@@ -18,7 +18,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending'}
 
 
 def customer_owner(expected):
@@ -113,7 +113,7 @@ def inspect_standard_policy_controls(core):
     core.CFHash.argtypes = [ctypes.c_void_p]
     core.CFHash.restype = ctypes.c_ulong
     attributes = {}
-    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren'):
+    for name in ('AXRole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows'):
         attributes[name] = core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
 
     def copy(element, name):
@@ -133,51 +133,74 @@ def inspect_standard_policy_controls(core):
         finally:
             core.CFRelease(value)
 
-    phrases = ('allow apps', 'allow applications', 'app store', 'identified developer', 'known developer')
-    controls, needs_auth, seen, queue = [], False, set(), []
+    phrases = ('allow apps', 'allow applications', 'app store', 'identified developer', 'known developer', 'privacy & security')
+    controls, needs_auth, queue = [], False, []
     application = ax.AXUIElementCreateApplication(pid)
     if not application:
         raise RuntimeError('Customer Settings AX unavailable')
     ax.AXUIElementSetMessagingTimeout(application, 1.0)
-    queue.append((application, 0))
     diagnostic_deadline = time.monotonic() + 20
+    pane_ready = False
     try:
-        while queue and len(seen) < 400 and time.monotonic() < diagnostic_deadline:
-            element, depth = queue.pop(0)
-            try:
-                identity = core.CFHash(element)
-                if identity in seen:
-                    continue
-                seen.add(identity)
-                role = text(element, 'AXRole')
-                needs_auth = needs_auth or role == 'AXSecureTextField'
-                if role == 'AXSecureTextField':
-                    continue  # Never read an authentication field's contents.
-                title, description, value = (text(element, name) for name in ('AXTitle', 'AXDescription', 'AXValue'))
-                label = next((v for v in (title, description) if any(p in v.lower() for p in phrases)), '')
-                value = value if any(p in value.lower() for p in phrases) else ''
-                if (role in ('AXPopUpButton', 'AXRadioButton', 'AXStaticText', 'AXMenuItem') and
-                        (label or value) and len(controls) < 8):
-                    controls.append({'role': role, 'label': label, 'value': value})
-                children = copy(element, 'AXChildren') if depth < 18 else None
-                if children:
-                    try:
-                        if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
-                            for index in range(min(core.CFArrayGetCount(children), 100)):
-                                if len(queue) < 400:
-                                    queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
-                    finally:
-                        core.CFRelease(children)
-            finally:
+        # PID availability does not mean this SwiftUI pane has painted. Start
+        # only from windows, excluding the application's global menu entirely.
+        while time.monotonic() < diagnostic_deadline:
+            windows = copy(application, 'AXWindows')
+            controls, needs_auth, seen = [], False, set()
+            if windows:
+                try:
+                    if core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
+                        for index in range(min(core.CFArrayGetCount(windows), 4)):
+                            queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(windows, index)), 0))
+                finally:
+                    core.CFRelease(windows)
+            while queue and len(seen) < 400 and time.monotonic() < diagnostic_deadline:
+                element, depth = queue.pop(0)
+                try:
+                    identity = core.CFHash(element)
+                    if identity in seen:
+                        continue
+                    seen.add(identity)
+                    role = text(element, 'AXRole')
+                    needs_auth = needs_auth or role == 'AXSecureTextField'
+                    if role in ('AXSecureTextField', 'AXMenuBar', 'AXMenuBarItem'):
+                        continue
+                    title, description, value = (text(element, name) for name in ('AXTitle', 'AXDescription', 'AXValue'))
+                    label = next((v for v in (title, description) if any(p in v.lower() for p in phrases)), '')
+                    value = value if any(p in value.lower() for p in phrases) else ''
+                    pane_ready = pane_ready or (role in ('AXWindow', 'AXStaticText') and
+                        any('privacy & security' in v.lower() for v in (label, value)))
+                    row = {'role': role, 'label': label, 'value': value}
+                    if (role in ('AXWindow', 'AXPopUpButton', 'AXRadioButton', 'AXStaticText', 'AXButton', 'AXCheckBox', 'AXScrollArea') and
+                            (label or value) and row not in controls and len(controls) < 8):
+                        controls.append(row)
+                    children = copy(element, 'AXChildren') if depth < 18 else None
+                    if children:
+                        try:
+                            if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
+                                for index in range(min(core.CFArrayGetCount(children), 100)):
+                                    if len(queue) < 400:
+                                        queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                        finally:
+                            core.CFRelease(children)
+                finally:
+                    core.CFRelease(element)
+            for element, _ in queue:
                 core.CFRelease(element)
+            queue.clear()
+            if needs_auth or (pane_ready and any(row['role'] in ('AXPopUpButton', 'AXRadioButton') and
+                    any(p in (row['label'] + row['value']).lower() for p in phrases[:-1]) for row in controls)):
+                break
+            time.sleep(0.5)
     finally:
+        core.CFRelease(application)
         for element, _ in queue:
             core.CFRelease(element)
         for attribute in attributes.values():
             core.CFRelease(attribute)
     if not valid_policy_layout(controls):
         raise RuntimeError('Closed customer policy layout required')
-    return controls, needs_auth
+    return controls, needs_auth, pane_ready
 
 
 def restore_identified_developers(expected):
@@ -230,8 +253,8 @@ def restore_identified_developers(expected):
         try:
             with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
                 PHASE = 'ax-layout'
-                POLICY_LAYOUT, needs_auth = inspect_standard_policy_controls(core)
-                PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout'
+                POLICY_LAYOUT, needs_auth, pane_ready = inspect_standard_policy_controls(core)
+                PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
         finally:
             if lifecycle is not None and not lifecycle['restored']:
                 PHASE = 'ax-restore'
