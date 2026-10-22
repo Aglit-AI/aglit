@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
@@ -439,7 +440,8 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
-  const preferFallbackInputTransport = detectMobileEmbed();
+  const preferFallbackInputTransport = detectMobileEmbed() ||
+    (Boolean(registeredDeviceId) && isCustomerHostGuestView());
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
