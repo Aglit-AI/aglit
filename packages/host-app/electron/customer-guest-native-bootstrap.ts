@@ -8,6 +8,7 @@ import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authori
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import {customerMacVendorZipInspection} from './customer-mac-vendor-zip';
 import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
 
 export interface CustomerGuestNativeInstalledReceipt {
@@ -50,7 +51,7 @@ process.stdin.on('end',()=>{try{
   if(!version||version.length>128||/[\x00-\x1f]/.test(version))throw Error('Invalid vendor version');return version;
  };
  const vendorUpdateRequired=()=>{const error=new Error('Reviewed official vendor installer required');error.code='AGLIT_VENDOR_UPDATE_REQUIRED';throw error};
- const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion)=>{
+ const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion,archiveKind='dmg')=>{
   for(const name of names)for(const dir of ['/Applications',applications]){const app=path.join(dir,name);if(fs.existsSync(app))return{app,version:verify(app,id,team),installedByBootstrap:false};}
   const dmg=path.join(stage,'vendor.dmg');
   run('/usr/bin/curl',['--disable','--fail','--silent','--show-error','--proto','=https','--max-redirs','0','--max-filesize',String(maxBytes),'--output',dmg,url]);
@@ -67,20 +68,30 @@ process.stdin.on('end',()=>{try{
   // size and mtime admission and compare the entire held file's SHA-256.
   const stableDownload=()=>{const st=fs.fstatSync(fd),named=fs.lstatSync(dmg);if(st.size!==admitted.size||st.mtimeMs!==admitted.mtimeMs||st.uid!==admitted.uid||st.nlink!==1||named.dev!==st.dev||named.ino!==st.ino||digest()!==downloadedDigest)throw Error('Vendor download changed');};
   stableDownload();
-  mounted=fs.mkdtempSync(path.join(stage,'mounted-'));fs.chmodSync(mounted,448);run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
-  const name=names.find(n=>fs.existsSync(path.join(mounted,n)));if(!name)throw Error('Official installer app missing');
-  // The current Google DMG carries Finder/resource-fork metadata that strict
-  // codesign correctly rejects. Normalize only a private staged copy, preserving
-  // quarantine and all signatures; admit its bytes before publishing the app.
-  const source=path.join(stage,'verified-app',name);fs.mkdirSync(path.dirname(source),{mode:448});
-  run('/usr/bin/ditto',[path.join(mounted,name),source]);
+  const extracted=path.join(stage,'verified-app');fs.mkdirSync(extracted,{mode:448});
+  let name,source;
+  if(archiveKind==='zip'){
+   if(!downloadSha256||!downloadVersion)throw Error('Reviewed official vendor installer required');
+   const receipt=JSON.parse(run('/usr/bin/python3',['-I','-c',${JSON.stringify(customerMacVendorZipInspection)},dmg,extracted,downloadSha256]));
+   if(!receipt||Object.keys(receipt).sort().join(',')!=='app,entries,expandedBytes,links'||!names.includes(receipt.app)||!Array.isArray(receipt.links))throw Error('Reviewed official vendor installer required');
+   stableDownload();run('/usr/bin/ditto',['-x','-k',dmg,extracted]);stableDownload();
+   name=receipt.app;source=path.join(extracted,name);
+   const roots=fs.readdirSync(extracted);if(roots.length!==1||roots[0]!==name||fs.lstatSync(source).isSymbolicLink())throw Error('Reviewed official vendor installer required');
+   for(const relative of receipt.links){const link=path.join(extracted,relative);if(!fs.lstatSync(link).isSymbolicLink()||!fs.realpathSync(link).startsWith(source+path.sep))throw Error('Reviewed official vendor installer required');}
+  }else if(archiveKind==='dmg'){
+   mounted=fs.mkdtempSync(path.join(stage,'mounted-'));fs.chmodSync(mounted,448);run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
+   name=names.find(n=>fs.existsSync(path.join(mounted,n)));if(!name)throw Error('Official installer app missing');
+   source=path.join(extracted,name);run('/usr/bin/ditto',[path.join(mounted,name),source]);
+  }else throw Error('Reviewed official vendor installer required');
+  // Normalize Finder/resource-fork metadata only on a private staged copy,
+  // preserving quarantine and signatures before the unchanged native admission.
   for(const attribute of ['com.apple.FinderInfo','com.apple.ResourceFork'])run('/usr/bin/xattr',['-dr',attribute,source]);
   const sourceVersion=verify(source,id,team);if(downloadVersion&&sourceVersion!==downloadVersion)vendorUpdateRequired();stableDownload();
   const destination=path.join(applications,name);if(fs.existsSync(destination))throw Error('Vendor destination appeared during installation');
   run('/usr/bin/ditto',[source,destination]);
   const version=verify(destination,id,team);
   if(downloadVersion&&version!==downloadVersion)vendorUpdateRequired();stableDownload();
-  run('/usr/bin/hdiutil',['detach',mounted,'-quiet']);mounted=undefined;fs.unlinkSync(dmg);
+  if(mounted){run('/usr/bin/hdiutil',['detach',mounted,'-quiet']);mounted=undefined;}fs.unlinkSync(dmg);
   fs.rmSync(path.dirname(source),{recursive:true,force:true});
   return{app:destination,version,installedByBootstrap:true};
   }finally{fs.closeSync(fd)}
@@ -92,11 +103,11 @@ process.stdin.on('end',()=>{try{
  if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
- // Mutable upstream URLs are accepted only for this actual reviewed release.
- // Future bytes require a reviewed installer update, before mounting/copying.
+ // A versioned official asset keeps shipped setup independent of latest-release changes.
+ // Different bytes still require review before extraction/copying.
  progress('codex');
  const codex=install(['Codex.app','ChatGPT.app'],'com.openai.codex','2DC432GLL2',${JSON.stringify(customerMacCodexRelease.url)},2*1024*1024*1024,
-  ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)});
+  ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)},${JSON.stringify(customerMacCodexRelease.archiveKind)});
  progress('computer-tools');
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');

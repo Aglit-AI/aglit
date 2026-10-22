@@ -1,8 +1,9 @@
 /** Reviewed official Mac distribution. A mutable vendor URL never grants admission. */
 export const customerMacCodexRelease = {
  version: '26.1016.62342',
- url: 'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',
- sha256: '11f4f73404d0b0794d7e813c54c9adf7ef1e6f7ae99f4527cb267e2da81ccfb5',
+ archiveKind: 'zip',
+ url: 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-26.1016.62342.zip',
+ sha256: 'b3e8d80bb5ad4f6234216f81e615dbbf043bd9af3774e9fca8be58ee4d0df317',
  plugin: '26.1016.62342',
  browser: '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4',
  host: 'c9f0e286e04890d6c0fed4a0e5623e4f37b9cba8e774c39963d0d49c20f8bcf8',
