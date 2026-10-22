@@ -8,6 +8,7 @@ const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../scripts/d
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
 const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
 const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deploy/customer-windows-signature.cjs');
+const {releaseInputs,assertReleaseInputCoverage}=require('../../scripts/deploy/package-release-inputs.cjs');
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
 if(['AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'].some(key=>Object.hasOwn(process.env,key)))throw Error('Mac vendor-image resources cannot enter a Windows artifact');
 const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
@@ -59,6 +60,11 @@ if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..
 const releaseRoot=path.join(repo,'release');if(path.dirname(output)!==releaseRoot)throw Error('Exact Windows controller release root required');
 if(fs.existsSync(releaseRoot))admitWindowsDirectory(releaseRoot,false);else createPrivateWindowsChild(repo,releaseRoot);
 const updateNames=['install-shared-host-controller.ps1','current-customer-host-preservation.ps1'];
+assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(fs.readFileSync(path.join(repo,relative),'utf8'))),[
+ ...updateNames.map(name=>'scripts/deploy/'+name),
+ 'scripts/tools/aglit-codex-signed-proxy.js',
+ ...templates.map(row=>'packages/host-app/electron/'+row.name),
+]);
 const updateResources=updateNames.map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return['host-update/'+name,from,bytes];});
 // Only full setup artifacts can prepare/restore a native VBox employee. The descriptor
 // admits fixed public code, never a fleet identity, credential or ready claim.
