@@ -110,17 +110,20 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     try {
       let incomplete = 0;
       while (!cleaned && rfb) {
+        phase = 'frame-read';
         const pixels = await rfb.frame();
         if (!pixels) {
           if (++incomplete > 4) throw unavailable();
           await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000); continue;
         }
         incomplete = 0;
+        phase = 'frame-authority';
         await assertLive(); if (!window || window.isDestroyed() || ++sequence > 2147483647) throw unavailable();
         const acknowledged = new Promise<void>((resolve, reject) => {
           ack = { sequence, resolve, reject, timer: setTimeout(() => { ack = undefined; reject(unavailable()); }, 10000) };
         });
         window.webContents.send(vendorConsoleChannels.frame, { width: rfb.width, height: rfb.height, sequence, rgba: new Uint8Array(pixels) });
+        phase = 'frame-ack';
         await acknowledged;
         if (sequence === 1) trace('first-frame');
         await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000);
@@ -168,7 +171,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
         });
         inputTail = queued.catch(() => {}).finally(() => { pendingInputs--; });
         await queued;
-      } catch { if (!cleaned && window && !window.isDestroyed() && event.sender === window.webContents) fail(); throw unavailable(); }
+      } catch { if (!cleaned && window && !window.isDestroyed() && event.sender === window.webContents) { phase = 'input'; fail(); } throw unavailable(); }
     });
     ownsHandler = true;
     trace('endpoint');

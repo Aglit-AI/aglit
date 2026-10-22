@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { app, safeStorage } from 'electron';
 import { createModelProxyServer } from '../../model-proxy-service/src/server';
+import { startOAuthProxyLibrary } from '../../model-proxy-service/src/oauth-proxy-library';
 import type { LocalModelSessionGrant } from '../../model-proxy-service/src/local-model-dispatch-contract';
 import { LocalInferenceKeyStore } from './local-inference-key-store';
 import { LocalInferenceDispatch } from './local-inference-dispatch';
@@ -12,8 +13,10 @@ export async function createCustomerLocalInference(deps: {
   ownerId: string;
   accountId: string;
   model: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude';
   codexCliPath: string;
+  /** Native admitted resource only; never a renderer or HTTP input. */
+  oauthLibraryPath?: string;
   assertOwner: () => Promise<unknown>;
   isManagedHost: () => boolean;
   fleetPublicKeys: readonly string[];
@@ -25,8 +28,15 @@ export async function createCustomerLocalInference(deps: {
 }) {
   await deps.assertOwner();
   if (process.platform !== 'darwin' || !app.isReady() || !deps.ownerId || !deps.accountId ||
-      !deps.model || !['codex', 'grok'].includes(deps.provider) || !path.isAbsolute(deps.codexCliPath) || !deps.authorizeGuestSession)
+      !deps.model || !['codex', 'grok', 'muse', 'antigravity', 'claude'].includes(deps.provider) || !path.isAbsolute(deps.codexCliPath) || !deps.authorizeGuestSession)
     throw new Error('Customer inference unavailable');
+  let usesLibrary = false;
+  const originalCredential = deps.credential();
+  try {
+    if (!Buffer.isBuffer(originalCredential) || originalCredential.length > 1048576) throw new Error('Customer inference unavailable');
+    try { usesLibrary = JSON.parse(originalCredential.toString('utf8'))?.kind === 'aglit-oauth-library-credential-v1'; } catch {}
+  } finally { originalCredential.fill(0); }
+  if (!usesLibrary && deps.provider !== 'codex' && deps.provider !== 'grok') throw new Error('Provider OAuth login required');
   const signerRoot = path.join(app.getPath('userData'), 'protected-local-inference');
   const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, deps);
   // An existing signer directory must contain its original identity: never regenerate.
@@ -40,10 +50,17 @@ export async function createCustomerLocalInference(deps: {
     return grant && grant.expiresAt > Date.now() ? { ...grant } : null;
   };
   const dispatch = new LocalInferenceDispatch({ sign: signer.sign, resolveGrant });
+  const libraryLifetime = new AbortController();
+  let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
   const server = createModelProxyServer({
     host: '127.0.0.1', port: 0, backend: 'codex', upstreamBaseUrl: null,
     upstreamAuthorization: null, codexCliPath: deps.codexCliPath,
     localSignerPublicKey: signer.publicKey, resolveLocalSessionGrant: resolveGrant,
+    ...(usesLibrary ? { localOAuthAccount: { ownerId: deps.ownerId, accountId: deps.accountId, provider: deps.provider,
+      library: { dispatch: async (body: Buffer, signal?: AbortSignal) => {
+        if (!library) throw new Error('Provider OAuth connection unavailable');
+        return library.dispatch(body, signal);
+      } } } } : {}),
     localAccountOwners: { [deps.ownerId]: {
       codex: deps.provider === 'codex' ? { [deps.accountId]: home } : {},
       grok: deps.provider === 'grok' ? { [deps.accountId]: home } : {},
@@ -60,13 +77,22 @@ export async function createCustomerLocalInference(deps: {
     closed = true;
     if (timer) clearInterval(timer);
     dispatch.dispose(); grants.clear(); signer.dispose();
+    libraryLifetime.abort();
     server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
+    await library?.close();
     fs.rmSync(home, { recursive: true, force: true });
   };
   try {
     const credential = deps.credential();
-    try { fs.writeFileSync(authFile, credential, { flag: 'wx', mode: 0o600 }); }
+    try {
+      if (usesLibrary) library = await startOAuthProxyLibrary({ provider: deps.provider,
+        executable: deps.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
+        profileRoot: signerRoot, credential, signal: libraryLifetime.signal, assertOwner: deps.assertOwner,
+        persistCredential: async bytes => { await deps.assertOwner(); deps.rotateCredential(bytes); },
+      });
+      else fs.writeFileSync(authFile, credential, { flag: 'wx', mode: 0o600 });
+    }
     finally { credential.fill(0); }
     await new Promise<void>((resolve, reject) => {
       const failed = () => reject(new Error('Customer inference unavailable'));
@@ -88,7 +114,17 @@ export async function createCustomerLocalInference(deps: {
         }
       })().catch(() => dispose()).finally(() => { checking = false; });
     }, 1000);
+    const models = async () => {
+      await deps.assertOwner();
+      if (closed) throw new Error('Customer inference unavailable');
+      if (!library) return [{ id: deps.model, name: deps.model }];
+      const view = await library.models();
+      await deps.assertOwner();
+      if (closed) throw new Error('Customer inference unavailable');
+      return view.status === 'connected' ? view.models : [];
+    };
     return {
+      models,
       // Mount only behind an authenticated, enrolled guest transport. Never raw HTTP/IPC.
       dispatch: async (sessionId: string, requestPath: '/v1/responses' | '/v1/chat/completions', body: Buffer, signal?: AbortSignal) => {
         if (signal?.aborted || !Buffer.isBuffer(body) || body.length > 1024 * 1024) throw new Error('Customer inference denied');
@@ -99,11 +135,12 @@ export async function createCustomerLocalInference(deps: {
           throw new Error('Customer inference denied');
         let requestModel: unknown;
         try { requestModel = JSON.parse(body.toString('utf8')).model; } catch {}
-        if (requestModel !== deps.model) throw new Error('Customer inference denied');
+        if (typeof requestModel !== 'string' || !(await models()).some(model => model.id === requestModel))
+          throw new Error('Customer inference denied');
         await deps.assertOwner();
         const id = randomUUID();
         grants.set(id, { ownerId: deps.ownerId, sessionId, accountId: deps.accountId,
-          provider: deps.provider, model: deps.model, expiresAt: Date.now() + 240_000 });
+          provider: deps.provider, model: requestModel, expiresAt: Date.now() + 240_000 });
         let prepared: Awaited<ReturnType<LocalInferenceDispatch['prepare']>> | undefined;
         let released = false;
         const release = async () => {
@@ -112,6 +149,7 @@ export async function createCustomerLocalInference(deps: {
           try {
             await deps.assertOwner();
             if (closed) return;
+            if (library) { await library.persistRefresh(); return; }
             const handle = fs.openSync(authFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
             let credential: Buffer | undefined;
             try {
@@ -139,6 +177,7 @@ export async function createCustomerLocalInference(deps: {
       persistRefresh: async () => {
         await deps.assertOwner();
         if (closed) throw new Error('Customer inference unavailable');
+        if (library) { await library.persistRefresh(); return; }
         const handle = fs.openSync(authFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
         let credential: Buffer | undefined;
         try {

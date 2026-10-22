@@ -10,6 +10,7 @@ import {
   resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
+import { customerModelCatalogSnapshot, hasCustomerModelCatalog } from './customer-model-catalog';
 import {
   GLM_FALLBACK_MODEL,
   isGlmFallbackActive,
@@ -112,6 +113,11 @@ const resolveCandidateModel = (
   requestedModel: string | null,
   requiresVision: boolean
 ): string | null => {
+  if (provider === 'codex' && hasCustomerModelCatalog()) {
+    const catalog = customerModelCatalogSnapshot();
+    const model = requestedModel ?? catalog?.defaultModel;
+    return model && catalog?.models.some(value => value.id === model) ? model : null;
+  }
   if (requiresVision) {
     const visionModels = new Set(getVisionModels(provider).map(model => model.id.toLowerCase()));
     if (visionModels.size === 0) {

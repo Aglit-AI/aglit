@@ -1,5 +1,6 @@
 import type {CustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type {CustomerLocalProviderConnection} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import type { CustomerOAuthAccountRequest, CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import type { CustomerHostConnectAction, CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
 // Only the host binary with overlaid native controls opts into their safe areas.
@@ -49,6 +50,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     stopVmForResources: () => request('stop-for-resources'),
     getState: () => request('state'), detectAccounts: () => request('detect-accounts'),
     connectProvider: (input: CustomerLocalProviderConnection) => request('connect-provider', input),
+    oauthProvider: (input: CustomerOAuthAccountRequest): Promise<CustomerOAuthAccountView> => request('oauth-provider', input),
     chooseDownloadedFactory: () => request('choose-downloaded-factory'),
     saveConfiguration: (input: unknown) => request('save', input),
     prepareWindows: () => request('prepare-windows'), installVmEngine: () => request('install-vm-engine'),

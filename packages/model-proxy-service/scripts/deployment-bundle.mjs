@@ -2,6 +2,8 @@ import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
+const sharedContractFiles = ['oauth-proxy-release.cjs', 'oauth-proxy-release.d.cts'];
+
 function builtFiles(root) {
   const files = {};
   const collect = (directory, prefix) => {
@@ -14,6 +16,8 @@ function builtFiles(root) {
   };
   collect(join(root, 'packages/model-proxy-service/dist/src'), 'src');
   collect(join(root, 'packages/host-setup-shared/dist/native'), 'shared-native');
+  for (const name of sharedContractFiles)
+    files['shared-contracts/' + name] = createHash('sha256').update(readFileSync(join(root, 'packages/host-setup-shared/src/contracts', name))).digest('hex');
   return files;
 }
 
@@ -37,6 +41,9 @@ export function copySharedNativeRuntime(root, bundleRoot) {
   const destination = join(bundleRoot, 'dependencies/host-setup-shared');
   mkdirSync(destination, { recursive: true });
   cpSync(join(root, 'packages/host-setup-shared/dist/native'), join(destination, 'dist/native'), { recursive: true });
+  mkdirSync(join(destination, 'src/contracts'), { recursive: true });
+  for (const name of sharedContractFiles)
+    cpSync(join(root, 'packages/host-setup-shared/src/contracts', name), join(destination, 'src/contracts', name));
   const shared = JSON.parse(readFileSync(join(root, 'packages/host-setup-shared/package.json'), 'utf8'));
   writeFileSync(join(destination, 'package.json'), JSON.stringify({ name: shared.name, version: shared.version, type: shared.type, exports: shared.exports }) + '\n');
 }
@@ -44,7 +51,7 @@ export function copySharedNativeRuntime(root, bundleRoot) {
 // The server now imports sibling runtime modules. Shipping just server.js
 // produces a release that cannot boot, even when the local build succeeds.
 export function copyModelProxyRuntime(source, destination) {
-  for (const file of ['server.js', 'glm-fallback.js']) {
+  for (const file of ['server.js', 'glm-fallback.js', 'oauth-proxy-library.js']) {
     if (!existsSync(join(source, file))) throw new Error(`Missing built runtime module: ${file}`);
   }
   cpSync(source, destination, { recursive: true });

@@ -1,0 +1,83 @@
+type Model = Readonly<{ id: string; name: string; provider: string }>;
+export type CustomerModelCatalog = Readonly<{ models: readonly Model[]; defaultModel: string | null }>;
+type Binding = {
+  read(): Promise<CustomerModelCatalog>;
+  snapshot: CustomerModelCatalog | null;
+};
+let binding: Binding | undefined;
+const unavailable = () => new Error('Connected account model catalog unavailable');
+const object = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
+/** Installed only by the admitted native supervisor. Neither environment claims
+ * nor an HTTP request can create a catalog binding. The token stays native. */
+export function mountCustomerModelCatalog(deps: {
+  environment: Readonly<Record<string, string>>; signal: AbortSignal; assertOwner(): Promise<void>;
+}) {
+  if (binding || deps.signal.aborted) throw unavailable();
+  const base = new URL(deps.environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
+  const token = deps.environment.AGLIT_PROXY_DUMMY_TOKEN;
+  if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port || base.username || base.password ||
+      base.search || base.hash || !['', '/', '/v1', '/backend-api/codex'].includes(base.pathname) ||
+      typeof token !== 'string' || !token || token.length > 4096 || /[\x00-\x1f\x7f]/.test(token)) throw unavailable();
+  const url = new URL(base.pathname === '/' || !base.pathname ? '/v1/models' : base.pathname + '/models', base.origin);
+  const lifetime = new AbortController();
+  let pending: Promise<CustomerModelCatalog> | undefined;
+  const current: Binding = { snapshot: null, read: () => pending ??= (async () => {
+    current.snapshot = null;
+    const requestLifetime = new AbortController(), stop = () => requestLifetime.abort();
+    const timer = setTimeout(stop, 15000);
+    lifetime.signal.addEventListener('abort', stop, { once: true });
+    if (lifetime.signal.aborted) stop();
+    try {
+      await deps.assertOwner();
+      if (binding !== current || lifetime.signal.aborted) throw unavailable();
+      const response = await fetch(url, { redirect: 'error', headers: { authorization: 'Bearer ' + token },
+        signal: requestLifetime.signal });
+      try {
+        if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
+        const reader = response.body?.getReader(); if (!reader) throw unavailable();
+        const chunks: Uint8Array[] = []; let size = 0;
+        try {
+          for (;;) { const next = await reader.read(); if (next.done) break;
+            size += next.value.byteLength; if (size > 262144) throw unavailable(); chunks.push(next.value); }
+          const data = object(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          if (!data || data.object !== 'list' || !Array.isArray(data.data) || data.data.length > 512) throw unavailable();
+          const seen = new Set<string>();
+          const models = data.data.map(value => {
+            const model = object(value);
+            if (!model || typeof model.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.id) ||
+                seen.has(model.id) || !['codex', 'grok', 'muse', 'antigravity', 'claude', 'gemini'].includes(model.owned_by as string)) throw unavailable();
+            seen.add(model.id);
+            return Object.freeze({ id: model.id, provider: model.owned_by as string,
+              name: typeof model.name === 'string' && model.name.trim() && model.name.length <= 200 ? model.name : model.id });
+          });
+          if (data.default_model !== null && (typeof data.default_model !== 'string' || !seen.has(data.default_model))) throw unavailable();
+          await deps.assertOwner();
+          if (binding !== current || lifetime.signal.aborted) throw unavailable();
+          return current.snapshot = Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
+        } finally { await reader.cancel().catch(() => undefined); }
+      } finally { await response.body?.cancel().catch(() => undefined); }
+    } catch { current.snapshot = null; throw unavailable(); }
+    finally { clearTimeout(timer); lifetime.signal.removeEventListener('abort', stop); stop(); }
+  })().finally(() => { pending = undefined; }) };
+  const close = () => {
+    lifetime.abort(); current.snapshot = null;
+    if (binding === current) binding = undefined;
+    deps.signal.removeEventListener('abort', close);
+  };
+  binding = current; deps.signal.addEventListener('abort', close, { once: true });
+  if (deps.signal.aborted) close();
+  return close;
+}
+
+export const hasCustomerModelCatalog = () => binding !== undefined;
+export const readCustomerModelCatalog = (): Promise<CustomerModelCatalog | null> => binding ? binding.read() : Promise.resolve(null);
+export const customerModelCatalogSnapshot = (): CustomerModelCatalog | null => binding?.snapshot ?? null;
+
+export async function assertCustomerModelSelection(provider: unknown, model: unknown): Promise<void> {
+  if (!binding) return;
+  const catalog = await readCustomerModelCatalog();
+  if (provider !== 'codex' || typeof model !== 'string' || !catalog?.models.some(value => value.id === model))
+    throw new Error('Selected model is unavailable for the connected account');
+}

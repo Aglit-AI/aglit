@@ -1,3 +1,4 @@
+import type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
 
@@ -60,7 +61,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  const privateJson=file=>{const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63)||st.nlink!==1||st.size>1048576)throw Error();return JSON.parse(fs.readFileSync(file,'utf8'))};
  const owner=privateJson(path.join(profile,'native-local-owner.json'));
  if(!/^VirtualMac/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8'}))||owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||
-   ['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data[k])||data.provider!=='codex')throw Error();
+   ['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data[k])||!['codex','grok','muse','antigravity','claude'].includes(data.provider))throw Error();
  const source=path.join(root,'sources',owner.vmId,'workspace'),manifest=privateJson(path.join(source,'aglit-development-source.json'));
  if(manifest.kind!=='aglit-local-development-source-v1'||!/^[a-f0-9]{40}$/.test(manifest.baseCommit)||!fs.existsSync(path.join(source,'packages/sdk/package.json')))throw Error();
  const runtime=path.join(root,'runtime'),node=path.join(runtime,'node-v25.6.0-darwin-arm64/bin/node'),tools=path.join(runtime,'pnpm-12.6.0'),pnpm=path.join(tools,'pnpm');
@@ -75,8 +76,10 @@ process.stdin.on('end',async()=>{let phase='source';try{
  }
  if(crypto.createHash('sha256').update(fs.readFileSync(pnpm)).digest('hex')!=='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4')throw Error();
  for(const name of ['user.npmrc','global.npmrc']){const file=path.join(tools,name);if(!fs.existsSync(file))fs.writeFileSync(file,'',{flag:'wx',mode:384});else if(fs.readFileSync(file).length)throw Error();}
+ const oauthVersion=require(path.join(source,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs')).oauthProxyLibraryRelease.version;
+ const oauthDirectory=path.join(runtime,'oauth-proxy-'+oauthVersion);
  const env={HOME:home,USER:os.userInfo().username,LOGNAME:os.userInfo().username,PATH:path.dirname(node)+':'+tools+':/usr/bin:/bin:/usr/sbin:/sbin',
-  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
+  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',...(data.provider!=='codex'?{AGLIT_DEV_OAUTH_PROXY_DIRECTORY:oauthDirectory}:{}),CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
   AGLIT_DEV_SERVER_PORT:'49117',AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:'49118',AGLIT_DEV_REMOTE_CHAT_PORT:'49119',AGLIT_DEV_REMOTE_WEBHOOK_PORT:'49120',AGLIT_DEV_ELECTRON_BRIDGE_PORT:'49121',
   AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',
   NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),npm_config_manage_package_manager_versions:'false',
@@ -89,6 +92,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  const packageDir=path.join(source,'packages/desktop-app');
  const loaded=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+job],{stdio:'ignore'}).status===0;
  if(!loaded){
+  if(data.provider!=='codex'&&!fs.existsSync(oauthDirectory))run(node,[path.join(source,'scripts/dev/stage-oauth-proxy.mjs'),oauthDirectory],source);
   notify('dependencies');
   run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
@@ -110,9 +114,10 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status!==0)
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,rendererPlist]);
  notify('start');
+ const rendererDeadline=Date.now()+120000;
  for(;;){
   const status=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{encoding:'utf8'});
-  if(status.status!==0||/last exit code = [1-9][0-9]*/.test(status.stdout))throw Error('Development source renderer exited');
+  if(Date.now()>=rendererDeadline||status.status!==0||/last exit code = [1-9][0-9]*/.test(status.stdout))throw Error('Development source renderer unavailable');
   try{
    const response=await fetch('http://127.0.0.1:5174/?aglitRemoteDesktopHost=1',{signal:AbortSignal.timeout(3000),redirect:'error'});
    if(response.ok&&response.headers.get('content-type')?.includes('text/html')){
@@ -121,10 +126,11 @@ process.stdin.on('end',async()=>{let phase='source';try{
   }catch{}
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
- const ledger=privateJson(path.join(profile,'provider-account-copies/codex.json'));
- if(ledger.state!=='ready'||ledger.provider!=='codex'||ledger.accountId!==data.accountId||['installationId','hostBinding','vmId'].some(k=>ledger[k]!==owner[k]))throw Error();
+ const ledger=privateJson(path.join(profile,'provider-account-copies',data.provider+'.json'));
+ if(data.browserAccountId){const browser=privateJson(path.join(profile,'provider-account-copies/codex.json'));if(browser.state!=='ready'||browser.provider!=='codex'||browser.accountId!==data.browserAccountId||['installationId','hostBinding','vmId'].some(k=>browser[k]!==owner[k]))throw Error();}
+ if(ledger.state!=='ready'||ledger.provider!==data.provider||ledger.accountId!==data.accountId||['installationId','hostBinding','vmId'].some(k=>ledger[k]!==owner[k]))throw Error();
  const selection={kind:'customer-mac-model-selection-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:owner.vmId,
-  enrollmentRevision:owner.enrollmentRevision,provider:'codex',accountId:data.accountId,model:data.model,browserAccountId:data.accountId,guestUid:uid};
+  enrollmentRevision:owner.enrollmentRevision,provider:data.provider,accountId:data.accountId,model:data.model,...(data.browserAccountId?{browserAccountId:data.browserAccountId}:{}),guestUid:uid};
  const selected=path.join(profile,'mac-model-selection.json');
  if(fs.existsSync(selected)){if(JSON.stringify(privateJson(selected))!==JSON.stringify(selection))throw Error('Original selection preserved')}
  else fs.writeFileSync(selected,JSON.stringify(selection),{flag:'wx',mode:384});
@@ -136,8 +142,11 @@ process.stdin.on('end',async()=>{let phase='source';try{
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
  notify('start');
+ const runtimeDeadline=Date.now()+300000;
  for(;;){
   if(JSON.stringify(privateJson(path.join(profile,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
+  const status=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+job],{encoding:'utf8'});
+  if(Date.now()>=runtimeDeadline||status.status!==0||/last exit code = [1-9][0-9]*/.test(status.stdout))throw Error('Development source runtime unavailable');
   try{const result=await fetch('http://127.0.0.1:49117/health',{signal:AbortSignal.timeout(3000),redirect:'error'});if(result.ok){const health=await result.json();
     if(health.localGuestSafe===true){process.stdout.write(JSON.stringify({state:'ready',source:manifest.baseCommit,vmId:owner.vmId}));return}}}catch{}
   await new Promise(resolve=>setTimeout(resolve,1000));
@@ -147,7 +156,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
 
 export async function startDevelopmentSourceRuntime(deps: {
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
-  owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; accountId: string; model: string;
+  owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
   const packet=captureDevelopmentSource();
   const nativeResources=await captureDevelopmentNativeResources();
@@ -155,7 +164,7 @@ export async function startDevelopmentSourceRuntime(deps: {
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   })))!=='staged')throw Error('Development guest source preparation failed');
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
 }

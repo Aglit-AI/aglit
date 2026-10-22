@@ -1,0 +1,76 @@
+import fs from 'node:fs';
+import type { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
+import { customerOAuthProviders, customerOAuthUnsupportedProviders, type CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+
+/** Native composition: callers supply verified OS ownership and the protected
+ * vault. Only the allowlisted OAuth URL is passed to the browser. */
+export async function customerOAuthAccount(deps: {
+  provider: CustomerOAuthProvider; mode: 'connect' | 'refresh'; ownerId: string;
+  vault: LocalAccountVault; executable: string; profileRoot: string; signal: AbortSignal;
+  assertOwner(): Promise<unknown>;
+  openOAuthUrl(url: string, userCode?: string): Promise<void>;
+}) {
+  if (!customerOAuthProviders.includes(deps.provider) || !['connect', 'refresh'].includes(deps.mode))
+    throw new Error('OAuth provider unavailable');
+  await deps.assertOwner(); deps.signal.throwIfAborted();
+  const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library.js');
+  const matches = deps.vault.list(deps.ownerId).filter(account => account.provider === deps.provider);
+  if (matches.length > 1) throw new Error('Choose a single protected provider account');
+  let account = matches[0];
+  if (customerOAuthUnsupportedProviders.some(provider => provider === deps.provider)) {
+    if (account) account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider, []);
+    return { provider: deps.provider, status: 'unavailable' as const, models: [], issue: 'provider-not-supported' as const,
+      ...(account ? { accountId: account.id } : {}) };
+  }
+  // Reconnecting replaces the provider account through a fresh OAuth flow.
+  // Refreshing restores only the existing protected library credential.
+  const credential = deps.mode === 'refresh' && account
+    ? deps.vault.credential(deps.ownerId, account.id, deps.provider) : undefined;
+  let replaced = false;
+  let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
+  try {
+    // A failed refresh must not leave the last catalog selectable as if the
+    // account had just been checked successfully.
+    if (deps.mode === 'refresh' && account)
+      account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider, []);
+    fs.mkdirSync(deps.profileRoot, { mode: 0o700, recursive: true });
+    library = await startOAuthProxyLibrary({ ...deps, credential,
+      async persistCredential(bytes) {
+        await deps.assertOwner();
+        if (account) {
+          deps.vault.rotate(deps.ownerId, account.id, deps.provider, bytes);
+          if (deps.mode === 'connect' && !replaced)
+            account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider, []);
+        }
+        else account = deps.vault.enrollOAuthLibrary(deps.ownerId, deps.provider, bytes, []);
+        replaced = true;
+      },
+    });
+    if (deps.mode === 'connect') {
+      const login = await library.beginLogin();
+      await deps.assertOwner(); deps.signal.throwIfAborted();
+      await deps.openOAuthUrl(login.url, login.userCode);
+      const deadline = Date.now() + 10 * 60 * 1000;
+      for (;;) {
+        await deps.assertOwner(); deps.signal.throwIfAborted();
+        const status = await library.loginStatus();
+        if (status === 'connected') break;
+        if (status === 'failed' || Date.now() >= deadline) throw new Error('Provider sign-in did not complete');
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => { clearTimeout(timer); reject(new Error('Provider sign-in cancelled')); };
+          const timer = setTimeout(() => { deps.signal.removeEventListener('abort', abort); resolve(); }, 1000);
+          deps.signal.addEventListener('abort', abort, { once: true });
+          if (deps.signal.aborted) abort();
+        });
+      }
+    }
+    const view = await library.models();
+    await deps.assertOwner(); deps.signal.throwIfAborted();
+    if (account) account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider,
+      view.status === 'connected' ? view.models.map(model => model.id) : []);
+    return { ...view, provider: deps.provider, ...(account ? { accountId: account.id } : {}) };
+  } finally {
+    credential?.fill(0);
+    await library?.close();
+  }
+}

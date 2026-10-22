@@ -1,23 +1,24 @@
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerLocalProviders = ['codex'] as const;
-export type CustomerLocalProvider = typeof customerLocalProviders[number];
+export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
+export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
 
 /** Login only. Native code chooses and verifies the official command. */
 export const customerLocalProviderConnectionSchema = {
   type: 'object', additionalProperties: false, required: ['provider', 'source'],
   properties: { provider: { enum: customerLocalProviders }, source: { const: 'new-login' } },
 } as const;
-export type CustomerLocalProviderConnection = { provider: CustomerLocalProvider; source: 'new-login' };
+export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: 'new-login' };
 
 export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,
   required: ['employeeName', 'providers', 'primaryProvider', 'model', 'systemPrompt'],
   properties: {
     employeeName: { type: 'string', minLength: 1, maxLength: 100 },
-    providers: { type: 'array', minItems: 1, maxItems: 1, uniqueItems: true, items: { enum: customerLocalProviders } },
-    primaryProvider: { enum: customerLocalProviders },
-    model: { type: 'string', minLength: 1, maxLength: 100 },
+    providers: { type: 'array', minItems: 1, maxItems: customerMacLocalProviders.length, uniqueItems: true, items: { enum: customerMacLocalProviders } },
+    primaryProvider: { enum: customerMacLocalProviders },
+    model: { type: 'string', minLength: 1, maxLength: 128 },
     systemPrompt: { type: 'string', maxLength: 16000 },
   },
 } as const;
@@ -128,6 +129,7 @@ export interface CustomerLocalSetupState {
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
   engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
+  modelAccounts?: import('./customer-oauth-account').CustomerOAuthAccountView[];
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {

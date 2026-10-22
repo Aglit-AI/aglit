@@ -1,3 +1,5 @@
+import { mountCustomerModelCatalog } from '../provider/customer-model-catalog';
+
 /** Native composition supplies this authority after verifying the original guest profile.
  * Environment flags, HTTP input and agent IDs never construct this authority.
  */
@@ -47,6 +49,7 @@ export class CustomerGuestSupervisorLifecycle {
   private service?: CustomerGuestSupervisorService;
   private closing?: Promise<void>;
   private disposed = false;
+  private closeModelCatalog?: () => void;
   private admittedEnvironment: Readonly<Record<string, string>> = Object.freeze({});
 
   constructor(
@@ -81,6 +84,9 @@ export class CustomerGuestSupervisorLifecycle {
           this.admittedEnvironment = Object.freeze({
             AGLIT_LOCAL_MODEL_PROXY_BASE_URL: '', AGLIT_PROXY_DUMMY_TOKEN: '', ...environment,
           });
+          if (process.platform === 'darwin' && environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL)
+            this.closeModelCatalog = mountCustomerModelCatalog({ environment: this.admittedEnvironment,
+              signal: this.abort.signal, assertOwner: () => service.assertOwner() });
           this.service = service;
           return service;
         } catch (error) {
@@ -114,6 +120,7 @@ export class CustomerGuestSupervisorLifecycle {
   close(): Promise<void> {
     if (!this.closing) {
       this.disposed = true;
+      this.closeModelCatalog?.(); this.closeModelCatalog = undefined;
       this.abort.abort();
       this.closing = (async () => {
         // Startup owns late disposal. A rejected startup has already closed any acquired service.

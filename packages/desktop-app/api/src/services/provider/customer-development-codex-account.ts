@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
+import { parseCustomerMacModelSelection } from '../../../../electron/customer-mac-model-selection-contract';
 
 /** Explicit source-development account routing, never a failed-proxy fallback. */
 export function usesCustomerDevelopmentCodexAccount(): boolean {
@@ -10,7 +11,22 @@ export function usesCustomerDevelopmentCodexAccount(): boolean {
       process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_RUNTIME === '1' ||
       process.env.AGLIT_MANAGED_DEVICE_ID) return false;
   const owner = readCustomerGuestLocalOwner();
-  return owner?.kind === 'customer-local-guest-owner-v1';
+  if (owner?.kind !== 'customer-local-guest-owner-v1') return false;
+  const profile = path.join(os.userInfo().homedir, 'Library/Application Support/Aglit Customer Guest/profile');
+  const file = path.join(profile, 'mac-model-selection.json');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const stat = fs.fstatSync(fd), named = fs.lstatSync(file);
+    if (!stat.isFile() || stat.uid !== owner.guestUid || stat.nlink !== 1 ||
+        (stat.mode & 0o777) !== 0o600 || stat.size < 1 || stat.size > 4096 ||
+        fs.realpathSync(file) !== file || stat.dev !== named.dev || stat.ino !== named.ino)
+      throw Error('Original development model selection required');
+    const selection = parseCustomerMacModelSelection(JSON.parse(fs.readFileSync(fd, 'utf8')), owner);
+    const after = fs.fstatSync(fd);
+    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs)
+      throw Error('Original development model selection changed');
+    return selection.provider === 'codex';
+  } finally { fs.closeSync(fd); }
 }
 
 export function removeDevelopmentCodexProxyEnvironment(env: Record<string, string | undefined>): void {

@@ -11,6 +11,7 @@ import { customerGuestDevelopmentNativeBootstrapProgram as customerGuestNativeBo
 import { customerGuestAccountCopyProgram } from '../electron/customer-guest-account-copy';
 import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import type { CustomerControllerStorage } from '../electron/customer-controller-storage';
+import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type { mountCustomerControllerAccounts } from '../electron/customer-controller-accounts';
 
 const node = '"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
@@ -44,7 +45,7 @@ printf ready`;
 export async function prepareDevelopmentGuestPrerequisites(deps: {
   consumer: CustomerMacVendorConsumer; storage: CustomerControllerStorage;
   owner(): Promise<Readonly<CustomerLocalOsPrincipal>>;
-  accounts: ReturnType<typeof mountCustomerControllerAccounts>;
+  accounts: ReturnType<typeof mountCustomerControllerAccounts>; selection: CustomerLocalDraft;
   signal: AbortSignal; assertDevelopment(): void; progress(phase: string): void;
 }) {
   deps.assertDevelopment();
@@ -71,8 +72,8 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
             if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start'].includes(value.phase))
               deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':'Connecting your AI…');
             if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
-                ['chrome','codex','computer-tools','microphone'].includes(value.phase))
-              deps.progress(value.phase === 'computer-tools' ? 'Connecting computer tools…' : value.phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…');
+                ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase))
+              deps.progress(value.phase === 'vendor-policy' ? 'Preparing app security…' : value.phase === 'computer-tools' ? 'Connecting computer tools…' : value.phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…');
           } catch { /* Never expose vendor output. */ }
         }
       }); child.stdin.on('error', () => child.kill());
@@ -82,13 +83,14 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
               ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
-              ['admission','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
-              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open'].includes(value.command) &&
+          const native = Object.fromEntries(Object.entries(value).filter(([key]) => !['vendorPolicyPhase','vendorPolicyErrorCode','vendorPolicyControls'].includes(key)));
+          if (Object.keys(native).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+              ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
+              [null,'python3','curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode)) {
-            phase = value.phase; nativeFailure = value;
+            phase = value.phase; nativeFailure = native;
           }
         } catch { /* Only a closed public phase can leave the guest. */ }
         diagnostics = '';
@@ -112,21 +114,33 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
     throw Error('Development guest owner unavailable');
   // Account import uses the existing protected vault and the same guest-side
   // custody/first-copy program. No credential is printed or persisted in logs.
-  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, async current => {
-    await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
-  });
-  prerequisiteStep = 'account';
-  const credential = deps.accounts.credential(owner.installationId, account.id, 'codex');
+  const primaryProvider = deps.selection.primaryProvider;
+  if (!primaryProvider || !deps.selection.providers.includes(primaryProvider) || !deps.selection.model)
+    throw Error('Select a connected development model first');
+  const copied: { provider: typeof primaryProvider; accountId: string; credential: string }[] = [];
+  const credentials: Buffer[] = [];
   try {
+    for (const provider of deps.selection.providers) {
+      const account = await deps.accounts.enrollLocalProvider(owner, provider, deps.signal, async current => {
+        await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
+      });
+      const credential = deps.accounts.credential(owner.installationId, account.id, provider); credentials.push(credential);
+      copied.push({ provider, accountId: account.id, credential: credential.toString('base64') });
+    }
+    prerequisiteStep = 'account';
     const result = JSON.parse(await rpc(node + ' -e ' + shellQuote(customerGuestAccountCopyProgram), Buffer.from(JSON.stringify({ version: 1,
-      installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId,
-      accounts: [{ provider: 'codex', accountId: account.id, credential: credential.toString('base64') }] }))));
-    if (result.receipts?.length !== 1 || result.receipts[0]?.provider !== 'codex' || result.receipts[0]?.accountId !== account.id || result.receipts[0]?.state !== 'ready')
+      installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, accounts: copied }))));
+    if (!Array.isArray(result.receipts) || result.receipts.length !== copied.length || copied.some(account =>
+      result.receipts.filter((receipt: { provider?: string; accountId?: string; state?: string }) =>
+        receipt.provider === account.provider && receipt.accountId === account.accountId && receipt.state === 'ready').length !== 1))
       throw Error('Development guest account import unavailable');
-  } finally { credential.fill(0); }
+  } finally { for (const credential of credentials) credential.fill(0); }
+  const accountId = copied.find(account => account.provider === primaryProvider)!.accountId;
+  const browserAccountId = copied.find(account => account.provider === 'codex')?.accountId;
+  copied.length = 0;
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
   deps.progress('Development guest prerequisites are installed.');
-  return { revision, native, accountId: account.id, record, destination, ssh, node, rpc };
+  return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
 }
