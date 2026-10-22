@@ -74,7 +74,7 @@ let checkingMemory=false,lowMemorySamples=0,memoryPaused=false;
 let memoryPause:Promise<void>|undefined;
 // Source development shares the physical Mac with existing managed guests.
 // Normal app shutdown stops only this profile's original isolated test VM.
-const memoryWatch=fresh?setInterval(()=>{
+const memoryWatch=fresh&&!process.argv.includes('--no-memory-guard')?setInterval(()=>{
  if(checkingMemory||quitting)return;
  if(memoryPaused||!consumer.hasOwnedVmProcess()){lowMemorySamples=0;return;}checkingMemory=true;
  void consumer.hasMemoryHeadroom().then(available=>{

@@ -3,9 +3,9 @@
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
 if(process.platform!=='darwin')throw Error('This development entry currently exercises the native Mac VM controller');
-let resources=path.join(output,'resources'),fresh=true,launch=true,paused=false,existingVmCpus;
+let resources=path.join(output,'resources'),fresh=true,launch=true,paused=false,noMemoryGuard=false,existingVmCpus;
 const args=process.argv.slice(2);
-for(let i=0;i<args.length;i++){if(args[i]==='--paused'){paused=true;continue;}if(args[i]==='--build-only'){launch=false;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}throw Error('Usage: dev [--managed] [--paused] [--build-only] [--existing-vm-cpus count] [--resources absolute-helper-directory]');}
+for(let i=0;i<args.length;i++){if(args[i]==='--no-memory-guard'){noMemoryGuard=true;continue;}if(args[i]==='--paused'){paused=true;continue;}if(args[i]==='--build-only'){launch=false;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}throw Error('Usage: dev [--managed] [--paused] [--no-memory-guard] [--build-only] [--existing-vm-cpus count] [--resources absolute-helper-directory]');}
 if(existingVmCpus&&!fresh)throw Error('CPU editing applies only to the isolated development VM');
 fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
@@ -24,7 +24,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  if(!launch)return;
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
- const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[])],{stdio:'inherit',env});
+ const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(noMemoryGuard?['--no-memory-guard']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[])],{stdio:'inherit',env});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>child.kill(signal));
  child.once('exit',code=>{process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
