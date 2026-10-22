@@ -1,3 +1,4 @@
+import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
@@ -367,8 +368,35 @@ export function mountCustomerSetup(deps: {
       // Reject an incomplete legacy draft before starting the VM or installing apps.
       await configuration.readReady();
       vmOperationPending = true;
-      try { return await deps.startGuest(await custody.options()); }
-      finally { vmOperationPending = false; }
+      const controller = new AbortController(); active.add(controller);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try {
+        const current = await custody.current();
+        if (!current.vmId) throw Error('Original native computer required');
+        const assertComputer = async (id: string) => {
+          await assertOwner(); controller.signal.throwIfAborted();
+          if ((await custody.current()).vmId !== id) throw Error('Original mini computer changed');
+        };
+        return await bootstrapCustomerHostComputer({
+          hasCodexLogin: async id => {
+            await assertComputer(id);
+            if (await codexCopy.state(scope, id) === 'ready' ||
+                deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex')) return true;
+            const detected = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
+            await assertComputer(id);
+            return detected.some(account => account.provider === 'codex' && account.status === 'available');
+          },
+          signInCodex: async (id, signal) => {
+            const assertBeforeCopy = async () => {
+              await assertComputer(id);
+              if (await codexCopy.state(scope, id) !== 'not-copied') throw Error('The mini computer keeps its existing Codex login');
+            };
+            await assertBeforeCopy();
+            await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+          },
+          bootstrapComputer: async id => { await assertComputer(id); return deps.startGuest(await custody.options()); },
+        }, current.vmId, controller.signal);
+      } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
       for (const controller of active) controller.abort();

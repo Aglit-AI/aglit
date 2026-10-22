@@ -109,6 +109,14 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       return Promise.all(customerLocalProviders.map(async provider=>{try{await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
         catch(error){return{provider,status:(error as NodeJS.ErrnoException).code==='ENOENT'?'missing' as const:'unavailable' as const};}}));
     },
+    /** Resolve this guest's preserved encrypted login before looking at host auth. */
+    async hasCodexLogin(vmId:string):Promise<boolean>{
+      if(!uuid.test(vmId))throw Error('Original enrolled mini computer required');
+      await live();await deps.assertEnrolledVm(vmId);
+      const index=await readIndex(vmId),accountId=index.accounts.codex;
+      if(accountId){const credential=await api.credential({provider:'codex',accountId,vmId});credential.fill(0);return true;}
+      return (await api.detect()).some(account=>account.provider==='codex'&&account.status==='available');
+    },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
       if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==customerLocalProviders.length||new Set(selected).size!==selected.length||selected.some(v=>!customerLocalProviders.some(provider=>provider===v)))throw new Error('Explicit Codex selection required');
       if(importing)throw new Error('Provider import already pending');

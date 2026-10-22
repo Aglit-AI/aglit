@@ -1,3 +1,4 @@
+import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -202,7 +203,19 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'activate-vm') {
       await choices.readReady();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
-      const result=await setup.activateVm();const state=await setup.getState();assertWindow();
+      const controller=new AbortController(),abort=()=>{controller.abort();setup.cancel();};
+      const window=assertWindow();window.webContents.once('destroyed',abort);
+      let result:Awaited<ReturnType<typeof setup.activateVm>>;
+      try{
+        const connection=await setup.getConnection(),computerId=connection.enrollment.guestHardwareId;
+        const assertComputer=async(id:string)=>{assertWindow();controller.signal.throwIfAborted();await setup.assertEnrolledVm(id);};
+        result=await bootstrapCustomerHostComputer({
+          hasCodexLogin:async id=>{await assertComputer(id);return accounts.hasCodexLogin(id);},
+          signInCodex:async id=>{await assertComputer(id);throw Error('Codex sign-in is not available in this Windows Host yet. Sign in to Codex on this computer, then retry setup.');},
+          bootstrapComputer:async id=>{await assertComputer(id);return setup.activateVm();},
+        },computerId,controller.signal);
+      }finally{window.webContents.removeListener('destroyed',abort);}
+      const state=await setup.getState();assertWindow();
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
       return result;
     }
