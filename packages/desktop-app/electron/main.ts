@@ -11636,7 +11636,14 @@ if (shouldRunRuntimeSupervisor) {
           const localVoiceTarget = details.resourceType === 'webSocket' &&
             target.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(target.hostname) &&
             target.port === String(port) && target.pathname === '/voice/ws';
-          if (localVoiceTarget) {
+          const registeredCapture = process.env.AGLIT_LOCAL_GUEST === '1' &&
+            details.method === 'GET' && target.protocol === 'http:' &&
+            ['127.0.0.1', 'localhost'].includes(target.hostname) && target.port === String(port) &&
+            ['getRegisteredDeviceWebRtcVideo', 'getRegisteredDeviceWebRtcFrame'].includes(
+              matchTerminalControlRoute('GET', target.pathname)?.operationId ?? '');
+          // The guest publisher keeps SDK credentials in main. The backend still
+          // checks the enrolled employee, attachment and live signaling tuple.
+          if (localVoiceTarget || registeredCapture) {
             for (const key of Object.keys(details.requestHeaders)) {
               if (key.toLowerCase() === 'x-aglit-sdk-authorization') delete details.requestHeaders[key];
             }

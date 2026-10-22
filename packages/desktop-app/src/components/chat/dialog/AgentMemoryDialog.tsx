@@ -613,6 +613,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
 
     const fetchSttCorrections = async () => {
+      if (isCustomerHostGuestView()) return;
       try {
         const response = await fetch(
           `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
@@ -2676,7 +2677,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : settingsReady ? (
+            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}
