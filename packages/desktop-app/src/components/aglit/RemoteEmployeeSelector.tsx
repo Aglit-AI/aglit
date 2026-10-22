@@ -12,10 +12,10 @@ import {
   RefreshCw,
   Settings,
   Trash2,
-  UserPlus,
-  X,
 } from 'lucide-react';
 
+import { NewHireAction } from './NewHireAction';
+import { HostComputerOptions } from './HostComputerOptions';
 import { DesktopPlatformIcon } from '../chat/shared/DesktopPlatformIcon';
 import {
   EmployeeStreamThumbnail,
@@ -136,7 +136,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
   onOpenAgentSettings,
 }: RemoteEmployeeSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [newHireDialogOpen, setNewHireDialogOpen] = useState(false);
   const [openingSelectorRefresh, setOpeningSelectorRefresh] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [openingSelectedLabel, setOpeningSelectedLabel] = useState<string | null>(null);
@@ -557,6 +556,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               <span className="text-base font-semibold">Employees</span>
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
+              <HostComputerOptions onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.label} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
@@ -737,58 +737,11 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
               ))}
             </div>
             <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setNewHireDialogOpen(true);
-                  setIsOpen(false);
-                }}
-                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[12px] bg-neutral-950 px-3 text-[12px] font-semibold text-white shadow-sm transition hover:bg-neutral-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-              >
-                <UserPlus size={15} aria-hidden="true" />
-                New Hire
-              </button>
+              <NewHireAction onClose={() => setIsOpen(false)} />
             </div>
           </div>
         ) : null}
-        {newHireDialogOpen ? (
-          <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-neutral-950/35 px-4">
-            <div className="w-full max-w-[26rem] rounded-[18px] border border-neutral-200 bg-white p-5 text-neutral-950 shadow-2xl">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="text-[15px] font-semibold">New hire setup</h2>
-                  <p className="mt-1 text-[12px] leading-5 text-neutral-600">
-                    Ask your team administrator to provision a new employee profile.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setNewHireDialogOpen(false)}
-                  className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-full text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/10"
-                  aria-label="Close new hire dialog"
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </div>
-              <div className="mt-4 rounded-[12px] border border-neutral-200 bg-neutral-50 p-3">
-                <p className="text-[12px] font-semibold text-neutral-900">Employee bundle</p>
-                <p className="mt-1 text-[12px] leading-5 text-neutral-600">
-                  Email account, managed computer, phone number, printers, workspace access, app
-                  access, device enrollment, and security policy setup.
-                </p>
-              </div>
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewHireDialogOpen(false)}
-                  className="rounded-[10px] border border-neutral-200 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-700 transition hover:bg-neutral-50"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
+
       </div>
     );
   }

@@ -1,13 +1,13 @@
 /** Reviewed official Mac distribution. A mutable vendor URL never grants admission. */
 export const customerMacCodexRelease = {
- version: '26.1013.40934',
+ version: '26.1016.51333',
  url: 'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',
- sha256: '37bd7189ec7d0580b265f3f3cba5ffba9cae90a0d72482241ce57414d97d6505',
- plugin: '26.1013.40934',
- browser: '44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e',
- host: '2296f0eb19652d45cebe67cf26e454eef52031a40b9ed2d21184c761f67f05cd',
- installManifest: 'b606b106974face8c96208a2fecee1d507527dcc3ea81f2a341b6e2acbd829ce',
- browserClient: '78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f',
+ sha256: 'bf48237a783feb93e880db86d8da98d6a2e03f3291936742ebbf86242df95a94',
+ plugin: '26.1016.51333',
+ browser: '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4',
+ host: '96a24a8b0bea4c149104775b2a6c23b3b89224b249d22ee8b1fbfe8350dc9557',
+ installManifest: 'f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab',
+ browserClient: '21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965',
 } as const;
 
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
@@ -23,7 +23,7 @@ function prepareCustomerNativePublicAssets(input) {
  const windows=process.platform==='win32',home=os.userInfo().homedir;
  const same=(a,b)=>windows?a.toLowerCase()===b.toLowerCase():a===b;
  if(!same(path.resolve(home),path.resolve(os.homedir())))fail();
- const run=(exe,args,data)=>{const result=cp.spawnSync(exe,args,{input:data,encoding:'utf8',timeout:30000,maxBuffer:1024*1024,windowsHide:true,
+ const run=(exe,args,data)=>{const result=cp.spawnSync(exe,args,{input:data,encoding:'utf8',maxBuffer:1024*1024,windowsHide:true,
   env:windows?{SystemRoot:process.env.SystemRoot,USERPROFILE:home,HOME:home,PATH:path.join(process.env.SystemRoot||'','System32')}:{HOME:home,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
   if(result.error||result.status!==0)fail();return result.stdout.trim()};
  const ps=windows?path.join(process.env.SystemRoot||'','System32/WindowsPowerShell/v1.0/powershell.exe'):undefined;
@@ -37,6 +37,7 @@ function prepareCustomerNativePublicAssets(input) {
  const versions=windows?{'26.1007.9446.0':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'b76503e9ff42c84edb09c4ebfdda125c136ff43dc853b7950b4e39e46ca448a3'}}:
   {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'},
    '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'},
+   '26.1013.40934':{plugin:'26.1013.40934',browser:'44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e',host:'2296f0eb19652d45cebe67cf26e454eef52031a40b9ed2d21184c761f67f05cd',installManifest:'b606b106974face8c96208a2fecee1d507527dcc3ea81f2a341b6e2acbd829ce',browserClient:'78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f'},
    [currentMacRelease.version]:currentMacRelease};
  const reviewed=versions[native.version];if(!reviewed)fail();
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
@@ -103,7 +104,36 @@ function prepareCustomerNativePublicAssets(input) {
  let manifestPath;
  if(windows){const dir=directory(profile,'native-browser-host/registration');manifestPath=path.join(dir,'com.openai.codexextension.json');write(manifestPath,Buffer.from(JSON.stringify(manifest,null,2)+'\n'));
   powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('');if($old -cne $r.path){throw 'Existing native Chrome registration preserved'}}else{New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath});
- }else{let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}manifestPath=path.join(dir,'com.openai.codexextension.json');write(manifestPath,Buffer.from(JSON.stringify(manifest,null,2)+'\n'),false);}
+ }else{
+  let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
+  manifestPath=path.join(dir,'com.openai.codexextension.json');
+  const target=Buffer.from(JSON.stringify(manifest,null,2)+'\n');
+  if(fs.existsSync(manifestPath)){
+   const before=inspect(manifestPath,false,false),previousBytes=bytes(manifestPath);
+   if(before.uid!==uid||(before.mode&0o022))fail();
+   if(!previousBytes.equals(target)){
+    // The official Codex bootstrap maintains this same extension registration.
+    // Reconcile only its exact known cache location, fields and reviewed host
+    // bytes; never replace another native host or change its allowed origins.
+    const previous=JSON.parse(previousBytes.toString('utf8'));
+    const cache=path.join(home,'.codex/plugins/cache/openai-bundled/chrome/latest');
+    const known={...manifest,path:path.join(cache,hostRelative)};
+    const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+    if(canonical(previous)!==canonical(known))fail();
+    const versioned=path.join(path.dirname(cache),reviewed.plugin),alias=fs.lstatSync(cache);
+    if(!alias.isSymbolicLink()||alias.uid!==uid||alias.nlink!==1||fs.realpathSync(cache)!==versioned)fail();
+    let parent=home;for(const segment of ['.codex','plugins','cache','openai-bundled','chrome',reviewed.plugin,...path.posix.dirname(hostRelative).split('/')]){
+     parent=path.join(parent,segment);const st=inspect(parent,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
+    const nativePath=path.join(versioned,hostRelative),native=inspect(nativePath,false,false);
+    if(native.uid!==uid||(native.mode&0o022)||digest(bytes(nativePath))!==reviewed.host)fail();
+    const staged=manifestPath+'.aglit-'+crypto.randomUUID();
+    try{write(staged,target,false);const current=inspect(manifestPath,false,false);
+     if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(manifestPath).equals(previousBytes)||fs.lstatSync(cache).ino!==alias.ino||fs.lstatSync(cache).ctimeMs!==alias.ctimeMs||fs.realpathSync(cache)!==versioned)fail();
+     fs.renameSync(staged,manifestPath);
+    }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+   }
+  }else write(manifestPath,target,false);
+ }
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();
  if(!JSON.parse(bytes(manifestPath)).allowed_origins.includes('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')||JSON.parse(bytes(manifestPath)).path!==host)fail();

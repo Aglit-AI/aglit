@@ -336,8 +336,14 @@ function createDispatchJournal(stateDirectory) {
         const source=sourceFor(prior.id);
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
-        if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        if(matched&&created<=failed&&failed<=finished){
+          const reconciled=database.prepare("SELECT kind,source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind LIKE 'worker-native-reconciled:%'").all(owner,prior.id);
+          if(reconciled.length>1||reconciled.some(row=>!/^worker-native-reconciled:[a-f0-9]{64}$/.test(row.kind)||row.source_commit!==failedSource||!Number.isFinite(Date.parse(row.at))||Date.parse(row.at)<finished))throw Error('Original native reconciliation event changed');
+          return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+            target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,
+            ...(reconciled.length?{native_command_closure_sha256:reconciled[0].kind.slice('worker-native-reconciled:'.length)}:{}),
+            closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        }
         // Older naturally ordered attempts cannot contain this failure.
         if(created<failed)throw Error('Closed failed package command predecessor unavailable');
         retain(prior);before=created;

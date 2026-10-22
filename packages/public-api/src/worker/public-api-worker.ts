@@ -951,6 +951,7 @@ const isDemoRequestNotificationEmailConfigured = (env: Env): boolean =>
 
 const sendDemoRequestNotificationEmail = async (env: Env, record: DemoRequestRecord) => {
   if (!isDemoRequestNotificationEmailConfigured(env)) {
+    if (record.requestType === 'hire_employee') throw new Error('Cloud employee request email unavailable');
     if (env.ENVIRONMENT !== 'test') {
       console.warn(
         '[PublicApi] Skipping demo request notification email: Gmail sending is not configured.'
@@ -1122,6 +1123,8 @@ async function handleDemoRequest(c: any) {
     await sendDemoRequestNotificationEmail(c.env, record);
   } catch (error) {
     console.error('[PublicApi] Failed to send demo request notification email:', error);
+    if (requestType === 'hire_employee') return c.json({ error: 'Service Unavailable',
+      message: 'Your cloud employee request could not be emailed. Please try again.' }, 503);
   }
 
   return c.json(

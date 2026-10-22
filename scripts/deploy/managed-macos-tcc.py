@@ -3,9 +3,11 @@
 import argparse
 import base64
 import json
+import hashlib
 import os
 import plistlib
 import signal
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -46,18 +48,18 @@ try:
     changed = False
     for service, client, encoded in grants:
         requirement = base64.b64decode(encoded)
-        current = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
+        current = connection.execute("select auth_value, auth_reason, csreq from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'", (service, client, int(client.startswith('/')))).fetchone()
         if current and current[0] == 2 and current[1] == 3 and bytes(current[2] or b'') == requirement:
             continue
         changed = True
-        connection.execute("delete from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client))
+        connection.execute("delete from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'", (service, client, int(client.startswith('/'))))
         now = int(time.time())
-        connection.execute("insert into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified, boot_uuid, last_reminded) values (?, ?, 0, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)", (service, client, requirement, now, now))
+        connection.execute("insert into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, policy_id, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified, boot_uuid, last_reminded) values (?, ?, ?, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)", (service, client, int(client.startswith('/')), requirement, now, now))
     connection.commit()
     native_grant_epoch = 0
     for service, client, encoded in grants:
         expected = base64.b64decode(encoded)
-        row = connection.execute("select auth_value, auth_reason, csreq, last_modified from access where service=? and client=? and client_type=0 and indirect_object_identifier='UNUSED'", (service, client)).fetchone()
+        row = connection.execute("select auth_value, auth_reason, csreq, last_modified from access where service=? and client=? and client_type=? and indirect_object_identifier='UNUSED'", (service, client, int(client.startswith('/')))).fetchone()
         if not row or row[0] != 2 or row[1] != 3 or bytes(row[2] or b'') != expected:
             raise RuntimeError("system TCC grant failed verification for " + client + "/" + service)
         if client in ('com.openai.codex', 'com.openai.sky.CUAService'):
@@ -378,7 +380,8 @@ def install_native_browser_host():
 
 def native_codex_grants(required=False):
     # Trust exact installed OpenAI bundles, never a caller-supplied executable/id.
-    apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"))
+    apps = [p for p in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"),
+                         Path.home() / "Applications/ChatGPT.app", Path.home() / "Applications/Codex.app")
             if p.is_dir() and bundle_identifier(p) == "com.openai.codex"]
     if not apps:
         if required:
@@ -387,7 +390,7 @@ def native_codex_grants(required=False):
     grants = []
     requirements = {}
     for app in apps:
-        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], timeout=30)
+        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], timeout=None)
         _, app_requirement = signing_details(app, "com.openai.codex", "2DC432GLL2")
         helper = app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
         if not helper.is_dir():
@@ -428,7 +431,8 @@ def refresh_native_codex_helpers(grant_epoch):
     """
     bundles = [Path.home() / ".codex/computer-use/Codex Computer Use.app"]
     bundles.extend(app / "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
-                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app")))
+                   for app in (Path("/Applications/ChatGPT.app"), Path("/Applications/Codex.app"),
+                               Path.home() / "Applications/ChatGPT.app", Path.home() / "Applications/Codex.app"))
     executables = set()
     for bundle in bundles:
         if not bundle.is_dir():
@@ -543,8 +547,8 @@ def grant_permissions(tcc_db, grants):
         for service, client, csreq in grants:
             existing = connection.execute(
                 "select auth_value, auth_reason, csreq from access where service=? and client=? "
-                "and client_type=0 and indirect_object_identifier='UNUSED'",
-                (service, client),
+                "and client_type=? and indirect_object_identifier='UNUSED'",
+                (service, client, int(client.startswith('/'))),
             ).fetchone()
             if (
                 existing is not None
@@ -555,9 +559,9 @@ def grant_permissions(tcc_db, grants):
                 continue
             changed = True
             connection.execute(
-                "delete from access where service=? and client=? and client_type=0 "
+                "delete from access where service=? and client=? and client_type=? "
                 "and indirect_object_identifier='UNUSED'",
-                (service, client),
+                (service, client, int(client.startswith('/'))),
             )
             connection.execute(
                 """
@@ -566,9 +570,9 @@ def grant_permissions(tcc_db, grants):
                     csreq, policy_id, indirect_object_identifier_type,
                     indirect_object_identifier, indirect_object_code_identity, flags,
                     last_modified, boot_uuid, last_reminded
-                ) values (?, ?, 0, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)
+                ) values (?, ?, ?, 2, 3, 1, ?, NULL, 0, 'UNUSED', NULL, 0, ?, 'UNUSED', ?)
                 """,
-                (service, client, csreq, now, now),
+                (service, client, int(client.startswith('/')), csreq, now, now),
             )
         connection.commit()
     finally:
@@ -680,9 +684,11 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
-def resolve_managed_capture_prompts(include_native_codex=False, native_only=False, probe_only=False):
+def resolve_managed_capture_prompts(include_native_codex=False, native_only=False, probe_only=False, customer_capture=False):
     """Resolve exact verified capture consent windows; never kill UNC."""
     names = [] if native_only else ["Aglit AI"]
+    if customer_capture:
+        names += ["Aglit Screen Capture Helper", "node"]
     if include_native_codex:
         names.append("Codex Computer Use")
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
@@ -728,8 +734,8 @@ def verify_permissions(tcc_db, grants):
         for service, client, csreq in grants:
             row = connection.execute(
                 "select auth_value, auth_reason, csreq from access where service=? and client=? "
-                "and client_type=0 and indirect_object_identifier='UNUSED'",
-                (service, client),
+                "and client_type=? and indirect_object_identifier='UNUSED'",
+                (service, client, int(client.startswith('/'))),
             ).fetchone()
             if row is None or row[0] != 2 or row[1] != 3 or bytes(row[2] or b"") != csreq:
                 failures.append(f"{service}:{client}")
@@ -758,6 +764,10 @@ for path in (root, directory):
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         raise RuntimeError('Unsafe managed native consent directory: ' + str(path))
+    # A private SSH umask can turn the requested 0755 into 0700. The runtime
+    # needs traversal to this public, root-owned helper; retain existing read
+    # restrictions and never grant group/other write access.
+    os.chmod(path, stat.S_IMODE(info.st_mode) | 0o111)
 target = directory / 'native-capture-consent.py'
 if target.exists() or target.is_symlink():
     info = target.lstat()
@@ -794,7 +804,9 @@ def verify_native_capture_consent_identity(tcc_db):
     relative = "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
     candidates = (Path.home() / ".codex/computer-use/Codex Computer Use.app",
                   Path("/Applications/ChatGPT.app") / relative,
-                  Path("/Applications/Codex.app") / relative)
+                  Path("/Applications/Codex.app") / relative,
+                  Path.home() / "Applications/ChatGPT.app" / relative,
+                  Path.home() / "Applications/Codex.app" / relative)
     helper = next((p for p in candidates if p.is_dir()), None)
     if helper is None:
         raise RuntimeError("Native Codex capture helper is missing")
@@ -835,8 +847,94 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
     return status
 
 
+def customer_guest_capture_scope():
+    """The native enrollment, fixed paths and publisher signatures own this scope."""
+    if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+        raise RuntimeError("Customer permission bootstrap requires the original VM")
+    profile = Path.home() / "Library/Application Support/Aglit Customer Guest/profile"
+    owner_file = profile / "native-local-owner.json"
+    for item in (profile, owner_file):
+        info = item.lstat()
+        if (stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or item.resolve() != item):
+            raise RuntimeError("Private native customer enrollment required")
+    owner_bytes = owner_file.read_bytes()
+    if len(owner_bytes) > 4096 or owner_file.stat().st_nlink != 1:
+        raise RuntimeError("Bounded original customer enrollment required")
+    owner = json.loads(owner_bytes)
+    if (owner.get("kind") != "customer-local-guest-owner-v1" or owner.get("guestUid") != os.getuid()
+            or not isinstance(owner.get("vmId"), str) or not owner["vmId"].startswith("aglit-")
+            or any(c not in "aglit-0123456789abcdef" for c in owner["vmId"])):
+        raise RuntimeError("Original customer VM enrollment required")
+    app = profile.parent / "Aglit AI.app"
+    if app.is_dir():
+        helper = app / "Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/bin/screen-capture-helper.app"
+    else:
+        helper = (Path.home() / "Library/Application Support/Aglit Host Development/sources"
+                  / owner["vmId"] / "workspace/packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app")
+    if helper.resolve() != helper:
+        raise RuntimeError("Canonical customer capture helper required")
+    run(["/usr/bin/codesign", "--verify", "--strict", str(helper)])
+    _, requirement = signing_details(helper, HELPER_BUNDLE_ID, "8DVJD3J343")
+    return owner_file, owner_bytes, app, requirement
+
+
+def bootstrap_customer_guest_permissions():
+    owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
+    # Same guest power policy as bootstrap-remote-mac-vm.sh. Never apply it to
+    # the physical Host or weaken password/remote-login policy.
+    run(["sudo", "-n", "/usr/bin/pmset", "-a", "sleep", "0", "disksleep", "0", "displaysleep", "0",
+         "powernap", "0", "standby", "0", "autopoweroff", "0", "hibernatemode", "0"])
+    run(["/usr/bin/defaults", "-currentHost", "write", "com.apple.screensaver", "idleTime", "-int", "0"])
+    grants = [(service, HELPER_BUNDLE_ID, requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
+    if app.is_dir():
+        _, main_requirement = signing_details(app, APP_BUNDLE_ID, "8DVJD3J343")
+        _, renderer_requirement = signing_details(find_renderer_helper(app), RENDERER_HELPER_BUNDLE_ID, "8DVJD3J343")
+        grants += [(service, client, req) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)
+                   for client, req in ((APP_BUNDLE_ID, main_requirement), (RENDERER_HELPER_BUNDLE_ID, renderer_requirement))]
+    else:
+        # Source launchd runs the real watcher under this pinned official Node.
+        # TCC attributes children to that launcher, not the requested helper.
+        node = Path.home() / "Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"
+        info = node.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
+                or node.resolve() != node or hashlib.sha256(node.read_bytes()).hexdigest()
+                != "b7512d27cbbe6127b514d9993280a628bf7c56f963fd1cf3be8020b888e0dfba"):
+            raise RuntimeError("Original pinned development launcher required")
+        run(["/usr/bin/codesign", "--verify", "--strict", str(node)])
+        details = run(["/usr/bin/codesign", "-dr", "-", str(node)])
+        designated = next(line.split("designated => ", 1)[1] for line in (details.stdout + details.stderr).splitlines() if "designated => " in line)
+        with tempfile.NamedTemporaryFile() as blob:
+            run(["/usr/bin/csreq", "-r=" + designated, "-b", blob.name])
+            node_requirement = Path(blob.name).read_bytes()
+        grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
+    grants += native_codex_grants(required=True)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError("Customer enrollment changed before permission bootstrap")
+    user_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+    capture = [g for g in grants if g[0] in CAPTURE_SERVICES]
+    user_changed = grant_permissions(user_db, capture)
+    system = grant_system_permissions(Path("/Library/Application Support/com.apple.TCC/TCC.db"), grants)
+    if user_changed or system["changed"]:
+        subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"],
+                       capture_output=True, check=False, timeout=10)
+        reload_user_tccd()
+    verify_permissions(user_db, capture)
+    native_grant_epoch = max(latest_native_grant_epoch(user_db, capture), system.get("nativeGrantEpoch", 0))
+    helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
+    source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
+    installed = install_native_capture_consent_helper(source)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError("Customer enrollment changed during permission bootstrap")
+    print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
+                      "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
+                      "nativeHelperRefresh": helper_refresh}))
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
     parser.add_argument("--app", default="/Applications/Aglit AI.app")
     parser.add_argument(
         "--signing-app",
@@ -871,6 +969,22 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.resolve_customer_capture_prompts_only:
+        if len(sys.argv) != 2:
+            parser.error("customer capture consent requires its own mode")
+        owner_file, owner_bytes, _, requirement = customer_guest_capture_scope()
+        verify_permissions(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db",
+                           [("kTCCServiceScreenCapture", HELPER_BUNDLE_ID, requirement)])
+        result = resolve_managed_capture_prompts(customer_capture=True)
+        if owner_file.read_bytes() != owner_bytes:
+            raise RuntimeError("Customer capture enrollment changed")
+        print(json.dumps({"success": True, **result}))
+        return
+    if args.customer_guest_bootstrap:
+        if len(sys.argv) != 2:
+            parser.error("customer guest bootstrap requires its own fixed mode")
+        bootstrap_customer_guest_permissions()
+        return
     if args.install_native_browser_host_only:
         if any((args.native_codex_only, args.require_native_codex, args.verify_only, args.grant_system_services,
                 args.resolve_capture_prompts_only, args.resolve_native_capture_prompts_only,

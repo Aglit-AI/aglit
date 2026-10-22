@@ -54,9 +54,9 @@ export async function startCustomerGuestModelSelection(deps: {
       const child = spawn('/usr/bin/ssh', [...deps.sshArgs, deps.destination, guestProgram(source)], { stdio: ['pipe', 'pipe', 'ignore'] });
       children.add(child); let output = '', failed = false, kill: ReturnType<typeof setTimeout> | undefined;
       const stop = () => { failed = true; child.kill('SIGTERM'); kill ??= setTimeout(() => child.kill('SIGKILL'), 2000); };
-      const timeout = setTimeout(stop, 90000); lifetime.signal.addEventListener('abort', stop, { once: true }); if (lifetime.signal.aborted) stop();
+      lifetime.signal.addEventListener('abort', stop, { once: true }); if (lifetime.signal.aborted) stop();
       child.on('error', stop); child.stdin.on('error', stop); child.stdout.on('data', b => { output += b; if (output.length > 4096) stop(); });
-      child.once('close', code => { clearTimeout(timeout); if (kill) clearTimeout(kill); lifetime.signal.removeEventListener('abort', stop); children.delete(child);
+      child.once('close', code => { if (kill) clearTimeout(kill); lifetime.signal.removeEventListener('abort', stop); children.delete(child);
         failed || code !== 0 || lifetime.signal.aborted ? reject(new Error('Guest model setup unavailable')) : resolve(output); });
       child.stdin.end(JSON.stringify(data));
     });

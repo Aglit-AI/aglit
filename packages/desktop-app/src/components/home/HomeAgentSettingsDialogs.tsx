@@ -35,6 +35,7 @@ import { resolveManagedAgentSource } from '../../utils/aglitWorkspace';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { useRemoteWorkspaceSelection } from '../../hooks/useRemoteWorkspaceSelection';
 import { useRemoteBootstrapStore } from '../../stores/remoteBootstrapStore';
+import { AgentAnywhereAccessSettings } from '../settings/AgentAnywhereAccessSettings';
 import { TeamAccessSettings } from '../settings/TeamAccessSettings';
 import { Dialog } from '../Dialog';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
@@ -1127,7 +1128,7 @@ export function HomeAgentSettingsDialogs({
   const securityContent = (() => {
     if (activeSecurityItem === 'people') {
       securityFooter = <HomeDialogActions onClose={onClose} />;
-      return <TeamAccessSettings teamId={teamId} />;
+      return <div className="space-y-5"><AgentAnywhereAccessSettings /><TeamAccessSettings teamId={teamId} /></div>;
     }
     if (activeSecurityItem === 'websites') {
       securityFooter = (

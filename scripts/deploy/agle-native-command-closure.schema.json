@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "deviceId", "targetId", "owner", "sourceCommit", "dispatchAttemptId", "workerPid", "workerBirth", "workerExitCode", "workerExitSignal", "stateSha256", "failedAt", "originalArchiveSha256", "configSha256", "guestCensusSha256", "guestBootSeconds", "hostMonitorCensusSha256", "inspectedAt", "toolSourceSha256"],
+  "properties": {
+    "kind": {"const": "aglit-agle-native-command-closure-v1"},
+    "deviceId": {"const": "6274c588cc041450"},
+    "targetId": {"enum": ["desktop-mac", "mobile-ios", "web-app"]},
+    "owner": {"enum": ["desktop-app", "mobile-app", "web-app"]},
+    "sourceCommit": {"const": "77ae6bafebb82efbbe793e6bf634273d673b0f43"},
+    "dispatchAttemptId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "workerPid": {"type": "integer", "minimum": 2},
+    "workerBirth": {"const": "Wed Oct 21 22:11:52 2026"},
+    "workerExitCode": {"const": 1},
+    "workerExitSignal": {"const": null},
+    "stateSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "failedAt": {"type": "string", "format": "date-time"},
+    "originalArchiveSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "guestCensusSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "guestBootSeconds": {"const": 1792654511},
+    "hostMonitorCensusSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "inspectedAt": {"type": "string", "format": "date-time"},
+    "toolSourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

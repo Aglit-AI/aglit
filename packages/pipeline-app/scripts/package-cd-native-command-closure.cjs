@@ -1,0 +1,36 @@
+'use strict';
+// A private native inspection receipt never replaces the current package lane
+// or its closed predecessor. It qualifies only these three retained failures.
+const path=require('node:path');
+const files=require('../../../scripts/deploy/package-receipt-files.cjs');
+const schema=require('../../../scripts/deploy/agle-native-command-closure.schema.json');
+const cases=Object.freeze({
+  'desktop-mac':['desktop-app','2beb7f25-19f6-4c98-985f-e1ffa5ae02ce',51104,'da1f8eaf703b73776c30c8d3ae6683fe8976c8d938157c66eafb5510879e1334'],
+  'mobile-ios':['mobile-app','cccc6e67-359a-49ad-80e0-c77354dde9b2',51099,'d6429dceddf8fa3133005eebd8773d897d8ce61be49339df6e0c539a7c381d97'],
+  'web-app':['web-app','e66f3d45-040b-4a51-afae-69cbfec14adc',51089,'b832f437b5376f0cc71bcc197fd97a3cc426be2ef60f56434f7eadd82220283b'],
+});
+function parse(bytes){
+ const value=JSON.parse(bytes);
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==[...schema.required].sort().join(','))throw Error('Exact native closure receipt required');
+ for(const [key,rule] of Object.entries(schema.properties)){
+  const input=value[key];
+  if(Object.hasOwn(rule,'const')&&input!==rule.const||rule.enum&&!rule.enum.includes(input)||rule.type==='string'&&typeof input!=='string'||rule.type==='integer'&&(!Number.isSafeInteger(input)||input<rule.minimum)||rule.pattern&&!new RegExp(rule.pattern).test(input)||rule.format==='date-time'&&(!Number.isFinite(Date.parse(input))||new Date(input).toISOString()!==input))throw Error('Invalid native closure receipt');
+ }
+ return value;
+}
+function readNativeCommandClosure(config,target,state,original){
+ const binding=cases[target.id];
+ if(process.platform!=='darwin'||!binding||state.failureCommandClosed!==false||state.sha!==schema.properties.sourceCommit.const||original.sha256!==binding[3])return undefined;
+ require('../src/original-agle-pipeline-identity.cjs').assertOriginalAglePipelineIdentity();
+ const root=path.join(config.stateDirectory,'package-dispatch','reconciliations');
+ const file=path.join(root,binding[1]+'-native-command-closure-v1.json'),held=files.read(file);
+ if(!held)return undefined;
+ files.directory(root,true);
+ const receipt=parse(held.bytes),archiveFile=path.join(root,binding[1]+'-native-command-original-v1.json'),archive=files.read(archiveFile);
+ if(receipt.targetId!==target.id||receipt.owner!==binding[0]||target.package!=='packages/'+binding[0]||receipt.dispatchAttemptId!==binding[1]||receipt.workerPid!==binding[2]||receipt.stateSha256!==original.sha256||receipt.failedAt!==state.failedAt||!archive||archive.sha256!==receipt.originalArchiveSha256||Date.parse(receipt.inspectedAt)<Date.parse(state.failedAt)||Date.parse(receipt.inspectedAt)>Date.now())throw Error('Original native closure binding changed');
+ return previous=>{
+  files.unchanged(file,held);files.unchanged(archiveFile,archive);
+  if(previous.id!==receipt.dispatchAttemptId||previous.owner!==receipt.owner||previous.worker_pid!==receipt.workerPid||previous.worker_birth!==receipt.workerBirth||previous.exit_code!==receipt.workerExitCode||previous.exit_signal!==receipt.workerExitSignal||previous.status!=='closed'||previous.native_command_closure_sha256!==held.sha256)throw Error('Native receipt requires its original committed dispatcher reconciliation');
+ };
+}
+module.exports={readNativeCommandClosure};
