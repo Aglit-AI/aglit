@@ -13,6 +13,7 @@ function ensurePackageDependencies(directory){
  // dependencies despite --filter. Model builds need only their native protocol
  // package and their own tools; install those original importers explicitly.
  const model=manifest.name==='@aglit-ai/model-proxy-service'&&relative==='packages/model-proxy-service';
+ const windowsDesktop=process.platform==='win32'&&manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app');
  const directories=model?[path.join(root,'packages/host-setup-shared'),pkg]:[root];
  if(model){
   const shared=JSON.parse(fs.readFileSync(path.join(directories[0],'package.json'),'utf8'));
@@ -23,7 +24,7 @@ function ensurePackageDependencies(directory){
  }
  for(const cwd of directories){
   const args=[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-build-dependencies','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',pnpm.executable,...pnpm.args,
-   'install',...(model?['--ignore-workspace','--lockfile-dir',root]:['--filter',manifest.name+'...']),'--frozen-lockfile','--ignore-scripts',...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+   'install',...(model?['--ignore-workspace','--lockfile-dir',root]:['--filter',manifest.name+'...']),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:process.env});
   if(result.error||result.status!==0)throw Error('Package dependency preparation failed; preserve the command output.');
  }
