@@ -147,7 +147,7 @@ void app.whenReady().then(async()=>{
  const cpuAt=process.argv.indexOf('--existing-vm-cpus');
  if(cpuAt>=0){if(!fresh||!/^\d{1,2}$/.test(process.argv[cpuAt+1]??''))throw Error('Isolated development CPU count required');await consumer.setCpuCount(Number(process.argv[cpuAt+1]));}
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,show:true,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({width:1000,height:800,show:true,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{additionalArguments:['--aglit-host-environment=development'],preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
   {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'toggleDevTools'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
  if(fresh && CUSTOMER_HOST_CONSOLE_ORIGIN==='https://console.aglit.app'){

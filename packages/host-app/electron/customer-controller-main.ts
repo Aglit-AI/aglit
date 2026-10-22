@@ -1,3 +1,4 @@
+import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -154,11 +155,13 @@ async function startController() {
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
   // Keep the active Host visible while reconnecting. Warm update candidates
   // stay private until the original generation hands over its window.
+  const selectedHostRelease=createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))();
+  const hostEnvironment=selectedHostRelease==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
   const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: !standby,
     titleBarStyle: 'hidden', autoHideMenuBar: true,
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 28 } } :
       { titleBarOverlay: { color: '#ffffff', symbolColor: '#171717', height: 64 } }),
-    backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+    backgroundColor: '#ffffff', webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   await standby?.restoreSession(window.webContents.session);
   window.webContents.on('dom-ready', () => {

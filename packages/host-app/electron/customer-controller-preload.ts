@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     shutdown: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'shutdown', computerId }),
   }),
   customerHost: Object.freeze({
+    environment: process.argv.includes('--aglit-host-environment=development') ? 'development' : process.argv.includes('--aglit-host-environment=canary') ? 'canary' : 'production',
     supportsChatRead:()=>ipcRenderer.sendSync('customer-host-chat-read:supported')===true,
     chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),
     onChatReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-chat-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-chat-read:invalidated',handler);};},
