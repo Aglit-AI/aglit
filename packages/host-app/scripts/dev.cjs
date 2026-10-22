@@ -18,7 +18,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
  const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'src/setup.css'),'utf8'),{from:path.join(root,'src/setup.css')});
  fs.writeFileSync(path.join(output,'setup.css'),css.css);
- await esbuild.build({entryPoints:[path.join(root,'electron/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
+ await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
  if(!launch)return;
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;

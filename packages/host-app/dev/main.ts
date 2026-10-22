@@ -122,7 +122,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
   const record=await consumer.current();
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
-  if(action==='activate-vm'){await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{started:record.vmId};}
+  if(action==='activate-vm'){phase='Starting your mini computer…';await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{started:record.vmId};}
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();
@@ -135,7 +135,7 @@ app.on('before-quit',event=>{
 });
 void app.whenReady().then(async()=>{
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({width:1000,height:800,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
   {label:'View',submenu:[{label:'Open mini computer',click:()=>void consumer.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'))},{type:'separator'},{role:'reload'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});

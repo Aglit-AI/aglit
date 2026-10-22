@@ -1,10 +1,14 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
-function captureDevelopmentNativeResources(){
+async function captureDevelopmentNativeResources(){
  const root=path.resolve(__dirname,'../../..');
  // Source development builds the same helper as packaging on the developer Mac;
  // a fresh guest must not require Xcode or silently omit native capture support.
- cp.execFileSync(process.execPath,[path.join(root,'packages/desktop-app/scripts/build-screen-capture-helper.js'),'--dev'],
-  {cwd:root,env:{...process.env,CSC_NAME:'Aglit AI, Inc. (8DVJD3J343)'},stdio:['ignore','ignore','inherit']});
+ await new Promise((resolve,reject)=>{
+  const child=cp.spawn(process.execPath,[path.join(root,'packages/desktop-app/scripts/build-screen-capture-helper.js'),'--dev'],
+   {cwd:root,env:{...process.env,ELECTRON_RUN_AS_NODE:'1',CSC_NAME:'Aglit AI, Inc. (8DVJD3J343)'},stdio:['ignore','ignore','inherit']});
+  let failed=false;child.once('error',()=>{failed=true;});
+  child.once('close',code=>code===0&&!failed?resolve():reject(Error('Development capture helper build failed')));
+ });
  const bin=path.join(root,'packages/desktop-app/dist-dev-electron/desktop-app/bin');
  return ['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'].map(name=>{
   const file=path.join(bin,name),st=fs.lstatSync(file);

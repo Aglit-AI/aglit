@@ -104,7 +104,36 @@ function prepareCustomerNativePublicAssets(input) {
  let manifestPath;
  if(windows){const dir=directory(profile,'native-browser-host/registration');manifestPath=path.join(dir,'com.openai.codexextension.json');write(manifestPath,Buffer.from(JSON.stringify(manifest,null,2)+'\n'));
   powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('');if($old -cne $r.path){throw 'Existing native Chrome registration preserved'}}else{New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath});
- }else{let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}manifestPath=path.join(dir,'com.openai.codexextension.json');write(manifestPath,Buffer.from(JSON.stringify(manifest,null,2)+'\n'),false);}
+ }else{
+  let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
+  manifestPath=path.join(dir,'com.openai.codexextension.json');
+  const target=Buffer.from(JSON.stringify(manifest,null,2)+'\n');
+  if(fs.existsSync(manifestPath)){
+   const before=inspect(manifestPath,false,false),previousBytes=bytes(manifestPath);
+   if(before.uid!==uid||(before.mode&0o022))fail();
+   if(!previousBytes.equals(target)){
+    // The official Codex bootstrap maintains this same extension registration.
+    // Reconcile only its exact known cache location, fields and reviewed host
+    // bytes; never replace another native host or change its allowed origins.
+    const previous=JSON.parse(previousBytes.toString('utf8'));
+    const cache=path.join(home,'.codex/plugins/cache/openai-bundled/chrome/latest');
+    const known={...manifest,path:path.join(cache,hostRelative)};
+    const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+    if(canonical(previous)!==canonical(known))fail();
+    const versioned=path.join(path.dirname(cache),reviewed.plugin),alias=fs.lstatSync(cache);
+    if(!alias.isSymbolicLink()||alias.uid!==uid||alias.nlink!==1||fs.realpathSync(cache)!==versioned)fail();
+    let parent=home;for(const segment of ['.codex','plugins','cache','openai-bundled','chrome',reviewed.plugin,...path.posix.dirname(hostRelative).split('/')]){
+     parent=path.join(parent,segment);const st=inspect(parent,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
+    const nativePath=path.join(versioned,hostRelative),native=inspect(nativePath,false,false);
+    if(native.uid!==uid||(native.mode&0o022)||digest(bytes(nativePath))!==reviewed.host)fail();
+    const staged=manifestPath+'.aglit-'+crypto.randomUUID();
+    try{write(staged,target,false);const current=inspect(manifestPath,false,false);
+     if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(manifestPath).equals(previousBytes)||fs.lstatSync(cache).ino!==alias.ino||fs.lstatSync(cache).ctimeMs!==alias.ctimeMs||fs.realpathSync(cache)!==versioned)fail();
+     fs.renameSync(staged,manifestPath);
+    }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+   }
+  }else write(manifestPath,target,false);
+ }
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();
  if(!JSON.parse(bytes(manifestPath)).allowed_origins.includes('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')||JSON.parse(bytes(manifestPath)).path!==host)fail();

@@ -123,8 +123,9 @@ export async function startDevelopmentSourceRuntime(deps: {
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; accountId: string; model: string;
 }) {
   const packet=captureDevelopmentSource();
+  const nativeResources=await captureDevelopmentNativeResources();
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),Buffer.from(JSON.stringify({
-    ...packet,nativeResources:captureDevelopmentNativeResources(),owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
+    ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   })))!=='staged')throw Error('Development guest source preparation failed');
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,

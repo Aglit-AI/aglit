@@ -598,7 +598,12 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     this.consoleOpening=true;
     try {
       const owner=await this.deps.owner();if(signal?.aborted)throw Error('Mini computer display cancelled');
-      const record=await this.activate(owner);
+      // The native console is also needed while the guest's SSH service starts.
+      // Keep the same original enrollment, keys, configuration and live Tart
+      // custody checks; runtime activation still verifies its guest receipt.
+      const record=await this.current();
+      if(!record||record.state!=='enrolled')throw Error('Finish local mini computer setup');
+      await this.scope(record,owner);await this.launch(record);
       await this.assertLive(record,owner);
       if(this.console){this.console.focus();return{vmId:record.vmId};}
       const live=async()=>{if(signal?.aborted)throw Error('Mini computer display cancelled');await this.assertLive(record,owner);};

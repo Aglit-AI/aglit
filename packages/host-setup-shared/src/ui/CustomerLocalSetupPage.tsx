@@ -32,6 +32,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
   const automaticPreparation = useRef(false);
+  const automaticActivation = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
@@ -154,15 +155,22 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
-  const steps = ['Set up your mini computer', 'Name your AI', 'Finish setup'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', 'Your mini computer is almost ready.'];
-  const centeredProgress=!embedded&&progressing&&(step===0||step===2);
+  useEffect(() => {
+    if (embedded || initializing || !bridge || step !== 2 || busy || error ||
+        !draftComplete || requiresConfigurationSave || automaticActivation.current ||
+        actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready') return;
+    automaticActivation.current = true;
+    void run('Preparing your mini computer…', () => bridge.activateVm());
+  }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
+  const steps = ['Set up your mini computer', 'Name your AI', 'Getting your mini computer ready'];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
+  const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
   const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
       {!embedded && <header className="space-y-4 text-center">
-        {(progressing || initializing) && <CustomerProgressRing />}
+        {(progressing || initializing || centeredProgress) && <CustomerProgressRing />}
         <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
         <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
@@ -228,13 +236,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
-      {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Finish setup">
+      {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Preparing your mini computer">
           {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
-          <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Finish setup</h2>
           {waitingForWindowsCodex && <p role="status">Preparing your mini computer…</p>}
           {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your Codex choices in the previous step before finishing setup.</p>}
-          {!busy && <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
-            onClick={() => bridge && void run('Getting your mini computer ready…', () => bridge.activateVm())}>{waitingForWindowsCodex ? 'Retry setup' : 'Finish setup'}</button>}
+          {!busy && (error || waitingForWindowsCodex || state.vm.configuration?.state === 'error' || state.vm.runtime?.state === 'error') &&
+            <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave || state.vm.runtime?.state === 'ready'}
+              onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
         {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
@@ -297,7 +305,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your Codex account and model are saved. Stop setup to edit the name or instructions.</p>}
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your Codex account.</p>}
       </section>
-      {step > 0 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
+      {step === 1 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending === 'Signing in to Codex…' && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}

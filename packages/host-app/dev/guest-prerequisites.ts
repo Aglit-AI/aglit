@@ -53,6 +53,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const live = async () => { deps.assertDevelopment(); deps.signal.throwIfAborted(); await deps.consumer.assertLive(record, owner); };
   const destination = options.sshUser + '@' + await deps.consumer.privateAddress(record, deps.signal);
   const ssh = customerGuestSshOptions(options);
+  let prerequisiteStep = 'node';
   async function rpc(command: string, input?: Buffer, requestSignal: AbortSignal = deps.signal): Promise<string> {
     await live();
     try { return await new Promise<string>((resolve, reject) => {
@@ -92,7 +93,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         } catch { /* Only a closed public phase can leave the guest. */ }
         diagnostics = '';
         if (nativeFailure) console.warn(JSON.stringify({ development: true, nativeFailure }));
-        status === 0 && !exceeded ? resolve(output) : reject(Error('Development guest prerequisite failed', { cause: { status, phase } }));
+        status === 0 && !exceeded ? resolve(output) : reject(Error('Development guest prerequisite failed', { cause: { status, phase, step: prerequisiteStep } }));
       });
       child.stdin.end(input);
     }); } finally { input?.fill(0); await live(); }
@@ -106,6 +107,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const identity = { kind: 'customer-local-guest-owner-v1', installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, enrollmentRevision: revision };
   deps.progress('Preparing the development runtime…');
   if (await rpc('/bin/sh -c ' + shellQuote(prepareNode), undefined) !== 'ready') throw Error('Official development Node unavailable');
+  prerequisiteStep = 'native-owner';
   if (await rpc(node + ' -e ' + shellQuote(customerGuestLocalOwnerProgram), Buffer.from(JSON.stringify(identity))) !== 'installed')
     throw Error('Development guest owner unavailable');
   // Account import uses the existing protected vault and the same guest-side
@@ -113,6 +115,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, async current => {
     await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
   });
+  prerequisiteStep = 'account';
   const credential = deps.accounts.credential(owner.installationId, account.id, 'codex');
   try {
     const result = JSON.parse(await rpc(node + ' -e ' + shellQuote(customerGuestAccountCopyProgram), Buffer.from(JSON.stringify({ version: 1,
@@ -121,6 +124,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
     if (result.receipts?.length !== 1 || result.receipts[0]?.provider !== 'codex' || result.receipts[0]?.accountId !== account.id || result.receipts[0]?.state !== 'ready')
       throw Error('Development guest account import unavailable');
   } finally { credential.fill(0); }
+  prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
   deps.progress('Development guest prerequisites are installed.');
