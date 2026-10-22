@@ -1,8 +1,11 @@
+import {app} from 'electron';
+import path from 'node:path';
+import {customerHostEnvironments} from '../../host-setup-shared/src/contracts/customer-host-environment';
 import type { CustomerLocalSetupState } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION, finishCustomerHostComputerSetup,
   type CustomerHostPlatformAdapter, type CustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
-import { customerSelectedMiniComputer } from './customer-mini-computers';
+import { customerMiniComputerRoot, customerSelectedMiniComputer } from './customer-mini-computers';
 
 /** One native process owns one catalog profile. New employee allocates its
  * profile in the native menu before launching this process. Never switch a live
@@ -20,6 +23,8 @@ export function customerProfilePlatformAdapter(deps: {
   select(signal: AbortSignal): Promise<void>;
   cancel(): Promise<void>;
 }) {
+  const environment = !app.isPackaged ? 'development' as const :
+    path.basename(customerMiniComputerRoot(deps.profile)) === customerHostEnvironments.canary.profileName ? 'canary' as const : 'production' as const;
   let closed = false;
   let cancelling: Promise<void> | undefined;
   const cancelOwned = () => cancelling ??= deps.cancel().finally(() => { cancelling = undefined; });
@@ -56,11 +61,11 @@ export function customerProfilePlatformAdapter(deps: {
       return { ...setup, vm: { ...setup.vm, configuration: { ...setup.vm.configuration, state: 'ready' } } };
     return setup;
   };
-  const computer = async (): Promise<CustomerHostComputer> => ({ ...resolve(), platform: deps.platform,
+  const computer = async (): Promise<CustomerHostComputer> => ({ ...resolve(), platform: deps.platform, environment,
     controls: await deps.controls.state() });
   const adapter: CustomerHostPlatformAdapter = {
     version: CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION,
-    platform: deps.platform,
+    platform: deps.platform, environment,
     async listComputers() { resolve(); return (await read()).vm.state === 'new' ? [] : [await computer()]; },
     async createComputer(signal) {
       const id = resolve().id;

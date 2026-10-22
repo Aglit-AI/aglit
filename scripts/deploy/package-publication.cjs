@@ -19,12 +19,14 @@ function parsePackagePublicationRequest(value){
  fields(value.binding,schema.$defs.binding);
  if(typeof value.ownerNonce!=='string'||!new RegExp(schema.properties.ownerNonce.pattern).test(value.ownerNonce))fail();
  if(action==='package-publication-settle'){
-  const s=value.settlement;object(s,schema.$defs.settlement.required);
+  const s=value.settlement;const abandoned=s?.outcome==='abandoned-incomplete-draft';
+  object(s,abandoned?[...schema.$defs.settlement.required,'incompleteDraft']:schema.$defs.settlement.required);
   if(!schema.$defs.settlement.properties.outcome.enum.includes(s.outcome)||typeof s.nativeOwnerClosed!=='boolean'||s.publicSnapshotSha256!==null&&(typeof s.publicSnapshotSha256!=='string'||!/^[a-f0-9]{64}$/.test(s.publicSnapshotSha256)))fail();
-  if(s.outcome==='verified'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256===null)||s.outcome==='no-write'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256!==null)||s.outcome==='uncertain'&&s.publicSnapshotSha256!==null)fail();
+  if(s.outcome==='verified'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256===null)||s.outcome==='no-write'&&(!s.nativeOwnerClosed||s.publicSnapshotSha256!==null)||s.outcome==='uncertain'&&s.publicSnapshotSha256!==null||abandoned&&(!s.nativeOwnerClosed||s.publicSnapshotSha256!==null))fail();
+  if(abandoned){object(s.incompleteDraft,['releaseId','snapshotSha256']);if(!Number.isSafeInteger(s.incompleteDraft.releaseId)||s.incompleteDraft.releaseId<1||typeof s.incompleteDraft.snapshotSha256!=='string'||!/^[a-f0-9]{64}$/.test(s.incompleteDraft.snapshotSha256))fail();}
  }
  // Canonical order makes persisted bindings independent of request key order.
  return Object.freeze({action,binding:Object.freeze(Object.fromEntries(schema.$defs.binding.required.map(key=>[key,value.binding[key]]))),ownerNonce:value.ownerNonce,
-  ...(action==='package-publication-settle'?{settlement:Object.freeze({...value.settlement})}:{})});
+  ...(action==='package-publication-settle'?{settlement:Object.freeze({...value.settlement,...(value.settlement.incompleteDraft?{incompleteDraft:Object.freeze({...value.settlement.incompleteDraft})}:{})})}:{})});
 }
 module.exports={parsePackagePublicationRequest};

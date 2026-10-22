@@ -39,7 +39,8 @@ function commandOperation(program,args) {
 function failureDetails(error,operation,details=error) {
   // Inspect only bounded native output privately; never serialize output or messages.
   const text=['stderr','stdout'].map(key=>{const value=details?.[key];return typeof value==='string'?value.slice(0,8192):Buffer.isBuffer(value)?value.subarray(0,8192).toString('utf8'):'';}).join('\n');
-  const statuses=[...text.matchAll(/(?:HTTP\/[0-9.]+\s+|\(HTTP\s+)([1-5][0-9]{2})(?=\s|\))/g)].map(match=>Number(match[1]));
+  const statuses=[...text.matchAll(/(?:HTTP\/[0-9.]+\s+|\(HTTP\s+)([1-5][0-9]{2})(?=\s|\))/g),
+    ...text.matchAll(/^package-publication-coordinator-http-([1-5][0-9]{2})\r?$/gm)].map(match=>Number(match[1]));
   const httpStatus=new Set(statuses).size===1?statuses[0]:null;
   const directCode=details?.code, childCode=details?.error?.code, status=details?.status, signal=details?.signal, name=error?.name;
   const code=failureCodes.has(directCode)?directCode:failureCodes.has(childCode)?childCode:null;
@@ -67,6 +68,14 @@ function parseJson(value,operation) {
   try { return JSON.parse(value); } catch(error) { throw rememberFailure(error,operation); }
 }
 function need(value, reason) { if (!value) throw Error(reason); }
+function nativeOwnerFailure(program,args,stderr) {
+  // Only this frozen local owner emits the bounded category. Never forward
+  // arbitrary subprocess output, paths, matched bytes or remote messages.
+  if(program!==process.execPath||args.length!==3||args[0]!==path.join(__dirname,'package-publication-owner.cjs')||args[1]!=='--input')return null;
+  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>128)return null;
+  const value=stderr.trim();
+  return /^(?:package|native)-publication-[a-z0-9-]{1,44}$/.test(value)?value:null;
+}
 function command(program, args, options = {}) {
   try {
   const nativeOptions = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options };
@@ -77,7 +86,12 @@ function command(program, args, options = {}) {
     Object.assign(error, { stderr: result.stderr, stdout: result.stdout, status: result.status, signal: result.signal }); throw error;
   }
   return result.stdout;
-  } catch(error) { throw rememberFailure(error,commandOperation(program,args)); }
+  } catch(error) {
+    rememberFailure(error,commandOperation(program,args));
+    const category=nativeOwnerFailure(program,args,error?.stderr);
+    if(category){const classified=Error(category);failureContexts.set(classified,failureSummary(error));throw classified;}
+    throw error;
+  }
 }
 function gh(args, options = {}) {
   if(nativeWriteAdmission&&args[0]==='release'&&['create','edit','upload'].includes(args[1]))nativeWriteAdmission();
@@ -218,6 +232,7 @@ function sourceInspectionInput(source,platform) {
     'packages/public-api/src/worker/team-access-catalog-shared.ts',
     'packages/pipeline-app/src/pipeline-controller-manifest.cjs',
     'packages/pipeline-app/src/pipeline-controller-source.cjs',
+    'packages/host-app/electron/customer-mac-vendor-consumer.ts',
     'packages/desktop-app/src/components/CompanyEmailLoginDialog.tsx',
     'packages/desktop-app/src/components/chat/multi-chat/MiniChatSettingsPopover.tsx',
     'packages/desktop-app/src/components/settings/SettingsDialog.tsx',
@@ -418,6 +433,7 @@ async function stage(packageName, platform, options) {
     stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt};
   const inputPath=path.join(workspace,'publication-input.json');receiptFiles.exclusive(inputPath,JSON.stringify(input)+'\n');
   readPublicationInput(inputPath).close();
+  failurePhase='publication';
   const output=command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--input',inputPath],{timeout:3*60*60*1000,maxBuffer:65536});
   const published=JSON.parse(output);need(published?.published===true&&published.package===packageName&&published.platform===platform&&published.sourceCommit===source&&published.version===version&&published.repository===repo&&/^[a-f0-9]{64}$/.test(published.publicSnapshotSha256),'publication-readback');
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
@@ -593,4 +609,4 @@ function reportFailure(error) {
   try { console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the native output and publication ownership for inspection.'); } catch {}
 }
 if(require.main===module) main(process.argv.slice(2)).catch(reportFailure);
-module.exports={releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};
+module.exports={nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};

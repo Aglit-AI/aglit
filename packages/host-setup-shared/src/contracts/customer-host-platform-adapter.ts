@@ -1,7 +1,8 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
+import type { CustomerHostEnvironment } from './customer-host-environment';
 
-export const CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION = 1 as const;
+export const CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION = 2 as const;
 export type CustomerHostPlatform = 'mac' | 'windows';
 
 /** Native catalog identity, not a Tart/Hyper-V name, path, credential or access grant. */
@@ -9,6 +10,7 @@ export interface CustomerHostComputer {
   readonly id: string;
   readonly name: string;
   readonly platform: CustomerHostPlatform;
+  readonly environment: CustomerHostEnvironment;
   readonly controls: CustomerHostVmControlState;
 }
 
@@ -20,6 +22,7 @@ export interface CustomerHostComputer {
 export interface CustomerHostPlatformAdapter {
   readonly version: typeof CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION;
   readonly platform: CustomerHostPlatform;
+  readonly environment: CustomerHostEnvironment;
   listComputers(): Promise<readonly CustomerHostComputer[]>;
   /** Allocate a separate identity/profile/disk; never reset an existing computer. */
   createComputer(signal: AbortSignal): Promise<CustomerHostComputer>;
@@ -61,7 +64,8 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   progress: (phase: CustomerHostSetupProgress) => void = () => {}): Promise<CustomerHostSetupResult> {
   signal.throwIfAborted();
   if (adapter.version !== CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION ||
-      !(await adapter.listComputers()).some(computer => computer.id === computerId && computer.platform === adapter.platform))
+      !['development', 'canary', 'production'].includes(adapter.environment) ||
+      !(await adapter.listComputers()).some(computer => computer.id === computerId && computer.platform === adapter.platform && computer.environment === adapter.environment))
     throw Error('Original native computer required');
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
@@ -96,12 +100,13 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
 export async function createCustomerHostComputer(adapter: CustomerHostPlatformAdapter, signal: AbortSignal,
   progress?: (phase: CustomerHostSetupProgress) => void): Promise<CustomerHostSetupResult> {
   signal.throwIfAborted();
-  if (adapter.version !== CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION) throw Error('Supported native Host adapter required');
+  if (adapter.version !== CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION || !['development', 'canary', 'production'].includes(adapter.environment))
+    throw Error('Supported native Host adapter required');
   const previous = new Set((await adapter.listComputers()).map(computer => computer.id));
   signal.throwIfAborted();
   const computer = await adapter.createComputer(signal);
   signal.throwIfAborted();
-  if (computer.platform !== adapter.platform || previous.has(computer.id))
+  if (computer.platform !== adapter.platform || computer.environment !== adapter.environment || previous.has(computer.id))
     throw Error('A separate new computer is required');
   return finishCustomerHostComputerSetup(adapter, computer.id, signal, progress);
 }

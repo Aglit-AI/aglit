@@ -98,8 +98,13 @@ func createDirectory(_ path: String, owner: uid_t = 0) throws {
     let held = try directory(path); close(held)
 }
 func privateInput() throws -> Data {
+    // Darwin creates anonymous pipes with mode 0660, and fchmod cannot change
+    // them. Those bits do not grant filesystem access: no linked path exists.
+    // Require an anonymous pipe from the admitted root/vendor owner; named FIFOs,
+    // terminals, regular files and other modes remain inadmissible.
     var st = stat(); try require(isatty(0) == 0 && fstat(0, &st) == 0 && st.st_mode & S_IFMT == S_IFIFO &&
-        [uid_t(0), uid_t(501)].contains(st.st_uid) && st.st_mode & 0o077 == 0)
+        st.st_nlink == 0 && ((st.st_uid == 0 && st.st_gid == 0) || (st.st_uid == 501 && st.st_gid == 20)) &&
+        [mode_t(0o600), mode_t(0o660)].contains(st.st_mode & 0o7777))
     let deadline = ProcessInfo.processInfo.systemUptime + 30; var data = Data()
     while true {
         try require(ProcessInfo.processInfo.systemUptime < deadline)
@@ -142,7 +147,13 @@ func machineIdentity() throws -> (mac: String, serial: String, uuid: String) {
         return result
     }
     let serial = try value("IOPlatformSerialNumber"), uuid = try value("IOPlatformUUID").lowercased()
-    let mac = try command("/usr/sbin/networksetup", ["-getmacaddress", "en0"]).1.split(separator: " ").last.map(String.init)?.lowercased() ?? ""
+    let address = try command("/usr/sbin/networksetup", ["-getmacaddress", "en0"]).1
+    let pattern = #"^Ethernet Address: ([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?: \(Device: en0\))?$"#
+    let expression = try NSRegularExpression(pattern: pattern)
+    let range = NSRange(address.startIndex..., in: address)
+    guard let match = expression.firstMatch(in: address, range: range),
+          let captured = Range(match.range(at: 1), in: address) else { throw EnrollmentRejected.guardFailed }
+    let mac = String(address[captured]).lowercased()
     try require(matches(serial, "^[A-Za-z0-9]{8,32}$") && matches(uuid, "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") &&
         matches(mac, "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$") && UInt8(mac.prefix(2), radix: 16)! & 3 == 2)
     return (mac, serial, uuid)

@@ -13,5 +13,5 @@ export function customerSetupFailureMessage(failure: unknown): string {
   if (matches(terms) || matches('Accept the computer setup license terms first')) return 'Review and accept the software license terms for this mini computer, then try again.';
   const codex = 'Install the official Codex app in Applications before signing in';
   if (matches(codex)) return codex;
-  return 'This setup step could not finish. Check the native window and try again.';
+  return 'Setup couldn’t finish. Try again.';
 }

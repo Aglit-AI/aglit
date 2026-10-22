@@ -5,6 +5,25 @@ This is the native implementation boundary, in addition to the existing shared
 setup UI, renderer bridge and `CustomerNativeVmControls`. The contract and shared
 continuation are available before either platform's migration is complete.
 
+Contract version 2 requires an explicit `environment` on both the native adapter
+and every computer: `development`, `canary`, or `production`. Shared continuation
+rejects computers from another environment before credentials or bootstrap.
+Use the profile/runtime mapping in `customer-host-environment.ts`: development
+uses its own VM and local development runtime; Canary uses a separate profile/VM
+and Canary guest release; production retains the original profile/VM and stable
+guest release. Reuse the official base image, but never reuse an employee disk,
+profile, identity, credentials or runtime across environments. Environment
+selection is native configuration, not renderer-supplied authority. Existing
+VMs remain in their original environment; never relabel them to test a release.
+Native profile selection and local guest-development startup must implement this
+contract; the contract alone does not establish that either runtime works.
+
+The shared New Hire action branches by application surface. Desktop creates a
+local computer through its native bridge. Web submits a cloud-device request
+through the existing public hire-request email endpoint. A desktop failure must
+never fall back to sending a cloud request. Email request acceptance does not
+mean that a cloud computer has already been provisioned.
+
 Use `createCustomerHostComputer` for **New employee** and
 `finishCustomerHostComputerSetup` to continue setup. Missing Codex credentials
 automatically enter official OAuth. The native adapter supplies the official
