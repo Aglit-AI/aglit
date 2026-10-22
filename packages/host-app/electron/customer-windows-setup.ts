@@ -1,13 +1,12 @@
 import path from 'node:path';
 import { acquireCustomerWindowsIso } from './customer-windows-iso';
-import { execFile } from 'node:child_process';
-import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
-import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
-import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
+import { customerWindowsHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
+import {CustomerWindowsHyperVCustody} from './customer-windows-hyperv-custody';
+import { readCustomerWindowsNativeFacts, customerWindowsProSupported, openCustomerWindowsFeatures } from './customer-windows-native';
 import {CustomerWindowsGuestRuntime,type CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import type {CustomerWindowsStorage} from './customer-windows-record-storage';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
-import { acquireCustomerWindowsEngine, CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256, CUSTOMER_VBOX_WINDOWS } from './customer-windows-acquisition';
+import { CUSTOMER_WINDOWS_DOWNLOAD_URL, CUSTOMER_WINDOWS_ISO_SHA256 } from './customer-windows-acquisition';
 import {customerLocalProviders, type CustomerLocalDraft} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {parseCustomerLocalDraft} from './customer-local-setup-storage';
 import {isCustomerWindowsConfiguredAgentId,customerWindowsPreservedRootAgentId} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
@@ -21,7 +20,7 @@ export interface CustomerWindowsSetupState {
   providerChoicesEditable:boolean;
 }
 export interface CustomerWindowsSetupDependencies {
-  /** Native caller only; development can boot without a foreground VBox window. */
+  /** Native caller only; development keeps the VM and Host in the background. */
   backgroundVm?: true;
   developmentApplication?:CustomerWindowsDevelopmentApplication;
   profile: string;
@@ -30,10 +29,8 @@ export interface CustomerWindowsSetupDependencies {
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string;preservedRoot?:true}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
   assertRuntime(): void;
-  assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
+  assertConsent(action:'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
-  /** Native shell.openPath, called solely with a publisher/hash-verified target. */
-  launchVendorInstaller(file:string):Promise<void>;
   /** Native shell.openExternal, only this factory's fixed Microsoft HTTPS page. */
   openExternal(url:string):Promise<void>;
   onDownloadProgress?(downloadedBytes:number):void;
@@ -41,15 +38,6 @@ export interface CustomerWindowsSetupDependencies {
   disconnectGuest?:()=>Promise<unknown>;
   assertControlActive?():void;
 }
-const engineInspectionScript = String.raw`
-$ErrorActionPreference='Stop'
-$p=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Oracle\VirtualBox\VBoxManage.exe'
-if (!(Test-Path -LiteralPath $p)) { [Console]::Write('missing'); exit 0 }
-$sig=Get-AuthenticodeSignature -LiteralPath $p
-if ((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed engine required' }
-if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=(Oracle Corporation|"Oracle America, Inc\.")(,|$)') { throw 'Oracle publisher required' }
-[Console]::Write($p)
-`;
 /** Root mounts this only behind first-party native IPC, not public account APIs. */
 export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
   let imageSource: 'automatic' | 'downloaded' = 'automatic';
@@ -65,7 +53,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     owner ??= {sid:facts.sid,hostBinding:facts.hostBinding};
     return facts;
   };
-  const custody = new CustomerWindowsGuestCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
+  const custody = new CustomerWindowsHyperVCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
     assertConsent:async (action,vmId) => {
       if (nativeVmControl && (action === 'open-mini-computer' || action === 'stop-mini-computer')) { await live(); return; }
       await deps.assertConsent(action,vmId);
@@ -81,16 +69,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
-    try {
-      const facts = await live();
-      const result = await runCustomerWindowsVerification(engineInspectionScript);
-      if (result === 'missing') return 'missing';
-      const expected = path.win32.join(facts.programFiles,'Oracle','VirtualBox','VBoxManage.exe');
-      if (result.toLowerCase() !== expected.toLowerCase()) return 'verification-unavailable';
-      const version = await new Promise<string>((resolve,reject) => execFile(result,['--version'],
-        {timeout:8000,maxBuffer:1024,windowsHide:true},(error,stdout) => error ? reject(new Error('Engine unavailable')) : resolve(String(stdout).trim())));
-      return version === `${CUSTOMER_VBOX_WINDOWS.version}r${CUSTOMER_VBOX_WINDOWS.revision}` ? 'ready' : 'verification-unavailable';
-    } catch { return 'verification-unavailable'; }
+    try {const facts=await live();return customerWindowsProSupported(facts)&&facts.hypervState===1?'ready':'missing';}
+    catch{return 'verification-unavailable';}
   };
   const exclusive = async <T>(action:(signal:AbortSignal)=>Promise<T>):Promise<T> => {
     if (operation) throw new Error('Mini computer setup is already active');
@@ -168,9 +148,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   return {
     vmControls,
     async getState():Promise<CustomerWindowsSetupState> {
-      await live();
-      const platform = await inspectCustomerHostPlatform();
-      const engine = await engineState();
+      const facts = await live();
+      const platform = customerWindowsHostPlatform(facts);
+      const engine = customerWindowsProSupported(facts)&&facts.hypervState===1?'ready' as const:'missing' as const;
       const admitted = platform.supported && platform.os === 'windows' && platform.preparation === 'ready' && engine === 'ready';
       const saved=admitted ? await custody.inspect() : await custody.savedState();
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
@@ -212,17 +192,15 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       return deps.accounts.importSelected(selected,saved.vmId,signal);
     }),
     prepareWindows:() => exclusive(async () => openCustomerWindowsFeatures(() => deps.assertConsent('prepare-windows'))),
-    installEngine:() => exclusive(async signal => {
-      await deps.assertConsent('install-mini-computer-engine');
-      const file = await acquireCustomerWindowsEngine({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
-        assertLive:async () => { await live(); },signal,progress:deps.onDownloadProgress});
-      await live(); if (signal.aborted) throw new Error('Mini computer setup cancelled');
-      await deps.launchVendorInstaller(file);
-      // The OS/vendor installer owns visible UAC/driver prompts. This is not an installation receipt.
+    installEngine:() => exclusive(async () => {
+      if(!customerWindowsProSupported(await live()))throw Error('Windows 11 Pro is required for mini computer setup');
+      await openCustomerWindowsFeatures(()=>deps.assertConsent('prepare-windows'));
+      return {started:true};
     }),
     openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
     createVm:(media: 'automatic' | 'downloaded' = 'automatic') => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
+      if (!customerWindowsProSupported(await live())) throw new Error('Windows 11 Pro is required for mini computer setup');
       imageSource = media;
       if(await engineState()!=='ready')throw new Error('Install the verified mini computer engine first');
       downloadingWindows = media === 'automatic'; downloadedBytes = 0;

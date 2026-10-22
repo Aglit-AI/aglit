@@ -1,0 +1,59 @@
+import {customerWindowsGuestUiProgram} from './customer-windows-guest-ui-program';
+import {gzipSync} from 'node:zlib';
+import {windowsDirectRemoteProgram,windowsDirectPipeline} from './customer-windows-direct-stream';
+const remote=windowsDirectRemoteProgram(String.raw`$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+   $info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand __UI_PROGRAM__'
+   $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true`.replace('__UI_PROGRAM__',()=>Buffer.from(customerWindowsGuestUiProgram,'utf16le').toString('base64')));
+const admission=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false,$true))
+$first=$reader.ReadLine();if(!$first -or $first.Length -gt 32768){throw 'Bounded native UI scope required'}
+$r=$first|ConvertFrom-Json
+function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
+Closed $r 'action,options,record,root'
+if($r.action -cne 'ui'){throw 'Native Hyper-V UI operation required'}
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
+if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
+$computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
+if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or [int]$os.OperatingSystemSKU -notin @(48,49,161,162,164,165) -or !$computer.HypervisorPresent){throw 'Windows 11 Pro with Hyper-V running is required'}
+if(![IO.Path]::IsPathRooted($r.root) -or [IO.Path]::GetFullPath($r.root) -ine $r.root -or [IO.Path]::GetFileName($r.root) -cne 'customer-windows-hyperv-v1'){throw 'Native Hyper-V profile required'}
+for($path=$r.root;$path;$path=Split-Path -Parent $path){if((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native Hyper-V paths required'}}
+$acl=Get-Acl -LiteralPath $r.root
+if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $identity.User.Value){throw 'Original private Hyper-V profile required'}
+foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($identity.User.Value,'S-1-5-18')){throw 'Private native Hyper-V access required'}}
+Closed $r.record 'hostBinding,hypervId,imageSha256,installationId,kind,phase,sid,vmId'
+$v4='^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'
+$owner=$r.record
+if($owner.kind -cne 'customer-windows-guest-v1' -or $owner.sid -cne $identity.User.Value -or $owner.installationId -cnotmatch $v4 -or $owner.vmId -cnotmatch $v4 -or $owner.imageSha256 -cnotmatch '^[a-f0-9]{64}$' -or $owner.phase -cnotin @('creating','setup')){throw 'Original native Hyper-V record required'}
+$sha=[Security.Cryptography.SHA256]::Create();try{$hostBinding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes((Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+if($owner.hostBinding -cne $hostBinding){throw 'Original physical Hyper-V host required'}
+$folder=Join-Path (Join-Path $r.root 'machines') $owner.installationId
+$disk=Join-Path $folder 'system.vhdx';$image=Join-Path $r.root 'installation.iso'
+function Result($value){[Console]::Write(($value|ConvertTo-Json -Compress -Depth 8))}
+if($owner.phase -cne 'setup' -or $owner.hypervId -cnotmatch $v4){throw 'Completed native Hyper-V creation required'}
+$vm=Get-VM -Id ([guid]$owner.hypervId)
+if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or ![IO.Path]::GetFullPath($vm.ConfigurationLocation).StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFullPath($vm.ConfigurationLocation) -ine $folder){throw 'Original private Hyper-V VM required'}
+$drives=@(Get-VMHardDiskDrive -VM $vm)
+if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
+
+Closed $r.options 'passwordFile,user'
+if($vm.State -ne 'Running' -or $r.options.user -cnotin @('aglit','admin') -or [IO.Path]::GetDirectoryName($r.options.passwordFile) -ine $r.root -or [IO.Path]::GetFileName($r.options.passwordFile) -cnotmatch '^guest-password-[a-f0-9-]{36}\.tmp$'){throw 'Original private UI credential required'}
+$password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]13,[char]10)
+$secret=ConvertTo-SecureString $password -AsPlainText -Force;$password=$null
+$credential=New-Object Management.Automation.PSCredential($r.options.user,$secret)
+$session=New-PSSession -VMId $vm.Id -Credential $credential -ErrorAction Stop
+$credential=$null;$secret.Dispose();$secret=$null
+`;
+const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json)}|ConvertTo-Json -Compress -Depth 8`;
+export const customerWindowsHyperVUiProgram=String.raw`
+$session=$null;$ps=$null;$credential=$null;$secret=$null
+try{
+${admission}
+${windowsDirectPipeline(remote,scope)}
+}catch{[Console]::Error.WriteLine('Original Hyper-V guest UI transport unavailable');exit 1}
+finally{if($secret){$secret.Dispose()};$credential=$null;if($ps){$ps.Dispose()};if($session){Remove-PSSession -Session $session -ErrorAction SilentlyContinue}}
+`;
+
+// Windows limits process command lines to 32 KiB. Compress only this fixed
+// main-process program; scoped metadata and frames still travel over stdin.
+export const customerWindowsHyperVUiCommand=String.raw`$m=[IO.MemoryStream]::new([Convert]::FromBase64String('__PROGRAM__'));$g=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$p=[IO.StreamReader]::new($g,[Text.Encoding]::UTF8);try{$s=$p.ReadToEnd()}finally{$p.Dispose();$g.Dispose();$m.Dispose()};& ([ScriptBlock]::Create($s))`.replace('__PROGRAM__',()=>gzipSync(Buffer.from(customerWindowsHyperVUiProgram)).toString('base64'));
+if(customerWindowsHyperVUiCommand.length>30000)throw Error('Bounded Windows UI process command required');

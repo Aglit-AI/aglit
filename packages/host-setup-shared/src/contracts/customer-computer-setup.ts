@@ -1,8 +1,7 @@
 /** Shared, versioned first-party setup contract. No renderer-supplied URL/path. */
 export const computerSetupTerms = {
-  windows: { version: 'windows11-26h2-vbox7.2.20-v1', documents: [
+  windows: { version: 'windows11-26h2-hyperv-v1', documents: [
     { id: 'windows11', label: 'Microsoft Windows 11 license terms', url: 'https://www.microsoft.com/en-us/useterms' },
-    { id: 'virtualbox', label: 'Oracle VirtualBox license', url: 'https://www.virtualbox.org/wiki/Licensing_FAQ' },
   ] },
   mac: { version: 'macos-tahoe26-tart2.32.1-v1', documents: [
     { id: 'macos', label: 'Apple macOS Tahoe license agreement', url: 'https://www.apple.com/legal/sla/docs/macOSTahoe.pdf' },

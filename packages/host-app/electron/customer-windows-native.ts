@@ -5,6 +5,7 @@ export const customerWindowsNativeProbe = String.raw`
 $ErrorActionPreference='Stop'
 $os=Get-CimInstance Win32_OperatingSystem
 $computer=Get-CimInstance Win32_ComputerSystem
+$hyperv=Get-CimInstance Win32_OptionalFeature -Filter "Name='Microsoft-Hyper-V-Hypervisor'"
 $processors=@(Get-CimInstance Win32_Processor)
 $feature=Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'"
 $whpUsable=$false
@@ -26,10 +27,10 @@ $machine=(Get-CimInstance Win32_ComputerSystemProduct).UUID
 if (!$machine -or $machine -eq '00000000-0000-0000-0000-000000000000') { throw 'Machine identity unavailable' }
 $sha=[Security.Cryptography.SHA256]::Create()
 try { $hostHash=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($machine.ToLowerInvariant())))).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
-[pscustomobject]@{build=[int]$os.BuildNumber;client=($os.ProductType -eq 1);sid=$identity.User.Value;hostBinding=('customer-windows:'+ $hostHash);whpState=if($feature){[int]$feature.InstallState}else{0};hypervisorPresent=[bool]$computer.HypervisorPresent;whpUsable=[bool]$whpUsable;firmwareVirtualization=(@($processors | Where-Object {$_.VirtualizationFirmwareEnabled -eq $true}).Count -eq $processors.Count -and $processors.Count -gt 0);programFiles=[Environment]::GetFolderPath('ProgramFiles')} | ConvertTo-Json -Compress
+[pscustomobject]@{osSku=[int]$os.OperatingSystemSKU;hypervState=if($hyperv){[int]$hyperv.InstallState}else{0};build=[int]$os.BuildNumber;client=($os.ProductType -eq 1);sid=$identity.User.Value;hostBinding=('customer-windows:'+ $hostHash);whpState=if($feature){[int]$feature.InstallState}else{0};hypervisorPresent=[bool]$computer.HypervisorPresent;whpUsable=[bool]$whpUsable;firmwareVirtualization=(@($processors | Where-Object {$_.VirtualizationFirmwareEnabled -eq $true}).Count -eq $processors.Count -and $processors.Count -gt 0);programFiles=[Environment]::GetFolderPath('ProgramFiles')} | ConvertTo-Json -Compress
 `;
 export interface CustomerWindowsNativeFacts {
-  build: number; client: boolean; sid: string; hostBinding: string;
+  osSku:number; hypervState:number; build: number; client: boolean; sid: string; hostBinding: string;
   whpState: number; hypervisorPresent: boolean; whpUsable: boolean; firmwareVirtualization: boolean; programFiles: string;
 }
 export function customerWindowsPowerShell(): string {
@@ -46,15 +47,20 @@ export function customerWindowsPowerShellEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 /** Fixed OS query, no renderer inputs, elevation, feature changes, or account claims. */
-export async function readCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeFacts> {
+let pendingNativeFacts:Promise<CustomerWindowsNativeFacts>|undefined;
+export function readCustomerWindowsNativeFacts():Promise<CustomerWindowsNativeFacts> {
+  // Concurrent UI reads share the same live observation; never cache a result.
+  return pendingNativeFacts??=(queryCustomerWindowsNativeFacts().finally(()=>{pendingNativeFacts=undefined;}));
+}
+async function queryCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeFacts> {
   const raw = await new Promise<string>((resolve, reject) => {
     execFile(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', customerWindowsNativeProbe],
       { timeout: 10000, maxBuffer: 4096, windowsHide: true, env: customerWindowsPowerShellEnvironment() }, (error, stdout) => error
         ? reject(new Error('Windows capability verification unavailable')) : resolve(String(stdout)));
   });
   const v = JSON.parse(raw) as CustomerWindowsNativeFacts;
-  if (!v || Object.keys(v).sort().join(',') !== 'build,client,firmwareVirtualization,hostBinding,hypervisorPresent,programFiles,sid,whpState,whpUsable' ||
-      !Number.isSafeInteger(v.build) || !Number.isSafeInteger(v.whpState) || ![0,1,2,3,4].includes(v.whpState) ||
+  if (!v || Object.keys(v).sort().join(',') !== 'build,client,firmwareVirtualization,hostBinding,hypervState,hypervisorPresent,osSku,programFiles,sid,whpState,whpUsable' ||
+      !Number.isSafeInteger(v.osSku) || !Number.isSafeInteger(v.hypervState) || ![0,1,2,3,4].includes(v.hypervState) || !Number.isSafeInteger(v.build) || !Number.isSafeInteger(v.whpState) || ![0,1,2,3,4].includes(v.whpState) ||
       typeof v.whpUsable !== 'boolean' || typeof v.client !== 'boolean' || typeof v.hypervisorPresent !== 'boolean' || typeof v.firmwareVirtualization !== 'boolean' ||
       !/^S-1-5-21-(\d+-){3}\d+$/.test(v.sid) || !/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding) ||
       !path.win32.isAbsolute(v.programFiles) || /[\r\n]/.test(v.programFiles)) throw new Error('Invalid native Windows capability result');
@@ -81,4 +87,9 @@ export function customerWindowsExecutionEngine(facts: CustomerWindowsNativeFacts
   }
   if (!facts.firmwareVirtualization) throw Error('Enable hardware virtualization in firmware before setup');
   return 'hwvirt';
+}
+
+/** Native edition facts only; browser user agents cannot prove Windows edition. */
+export function customerWindowsProSupported(facts:Pick<CustomerWindowsNativeFacts,'client'|'build'|'osSku'>):boolean {
+ return facts.client&&facts.build>=22000&&[48,49,161,162,164,165].includes(facts.osSku);
 }

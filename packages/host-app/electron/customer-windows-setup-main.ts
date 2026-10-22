@@ -120,12 +120,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creatingWithConsent && action === 'create-mini-computer' && !creatingWithConsent.vmId && vmId) {
         assertWindow(); creatingWithConsent.vmId = vmId; return;
       }
-      if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId === vmId) {
+      if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId) {
         assertWindow(); return;
       }
       const descriptions = {
-        'install-mini-computer-engine': ['Install the mini computer engine?', 'Download the verified free Oracle VirtualBox base package. Windows guides you through its installer and driver permissions. No Extension Pack is installed.'],
-        'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Windows Hypervisor Platform. Windows may require a restart. Aglit does not restart your computer.'],
+        'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Hyper-V. Windows may require a restart. Aglit does not restart your computer.'],
         'create-mini-computer': ['Create your mini computer?', 'Create a separate Windows mini computer on this physical computer. Existing virtual machines and personal files are preserved.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
@@ -147,7 +146,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       return result.canceled ? null : result.filePaths.length === 1 ? result.filePaths[0] : null;
     },
-    launchVendorInstaller: async file => { assertWindow(); const error = await shell.openPath(file); if (error) throw new Error('Windows could not open the verified installer'); },
     openExternal: async url => { assertWindow(); await shell.openExternal(url); },
   });
   const readValidation = async (action: 'start' | 'status', vmId: string) => {

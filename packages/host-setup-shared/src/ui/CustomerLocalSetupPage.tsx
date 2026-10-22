@@ -169,13 +169,13 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Set up your mini computer</h2>
-        {state && !state.platform.supported && <p role="alert">Mini computer setup is unavailable on this computer. Use an Apple silicon Mac or a supported Windows 11 computer.</p>}
+        {state && !state.platform.supported && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'Windows 11 Pro is required to set up a mini computer on Windows.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 Pro computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
-          <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : 'Turn on Windows Hypervisor Platform in Windows Features. Windows may ask you to restart afterward.'}</p>
+          <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : 'Turn on Hyper-V in Windows Features. Windows may ask you to restart afterward.'}</p>
           {state.platform.preparation === 'enable-windows-feature' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.prepareWindows())}>Open Windows settings</button>}
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation === 'ready' && state.engine !== 'ready' && <div className="space-y-3">
-          <p>Install the free mini computer engine. Windows will guide you through its installation.</p>
+          <p>Enable Hyper-V, included with Windows 11 Pro. Windows may ask you to restart.</p>
           <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">

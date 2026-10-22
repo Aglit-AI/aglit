@@ -1,0 +1,107 @@
+export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
+Closed $r 'action,options,record,root'
+if($r.action -cnotin @('create','inspect','prepare','run','copy','open','stop','resources')){throw 'Known native Hyper-V operation required'}
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
+if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
+$computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
+if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or [int]$os.OperatingSystemSKU -notin @(48,49,161,162,164,165) -or !$computer.HypervisorPresent){throw 'Windows 11 Pro with Hyper-V running is required'}
+if(![IO.Path]::IsPathRooted($r.root) -or [IO.Path]::GetFullPath($r.root) -ine $r.root -or [IO.Path]::GetFileName($r.root) -cne 'customer-windows-hyperv-v1'){throw 'Native Hyper-V profile required'}
+for($path=$r.root;$path;$path=Split-Path -Parent $path){if((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native Hyper-V paths required'}}
+$acl=Get-Acl -LiteralPath $r.root
+if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $identity.User.Value){throw 'Original private Hyper-V profile required'}
+foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($identity.User.Value,'S-1-5-18')){throw 'Private native Hyper-V access required'}}
+Closed $r.record 'hostBinding,hypervId,imageSha256,installationId,kind,phase,sid,vmId'
+$v4='^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'
+$owner=$r.record
+if($owner.kind -cne 'customer-windows-guest-v1' -or $owner.sid -cne $identity.User.Value -or $owner.installationId -cnotmatch $v4 -or $owner.vmId -cnotmatch $v4 -or $owner.imageSha256 -cnotmatch '^[a-f0-9]{64}$' -or $owner.phase -cnotin @('creating','setup')){throw 'Original native Hyper-V record required'}
+$sha=[Security.Cryptography.SHA256]::Create();try{$hostBinding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes((Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+if($owner.hostBinding -cne $hostBinding){throw 'Original physical Hyper-V host required'}
+$folder=Join-Path (Join-Path $r.root 'machines') $owner.installationId
+$disk=Join-Path $folder 'system.vhdx';$image=Join-Path $r.root 'installation.iso'
+function Result($value){[Console]::Write(($value|ConvertTo-Json -Compress -Depth 8))}
+if($r.action -ceq 'create'){
+ Closed $r.options 'cpuCount,memoryMiB'
+ if($owner.phase -cne 'creating' -or $null -ne $owner.hypervId -or $r.options.cpuCount -lt 2 -or $r.options.cpuCount -gt 8 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 16384 -or (Test-Path -LiteralPath $disk)){throw 'New bounded Hyper-V computer required'}
+ $switch=@(Get-VMSwitch -Name 'Default Switch');if($switch.Count -ne 1){throw 'Windows Default Switch required'}
+ $vm=New-VM -Name ('aglit-'+$owner.vmId) -Generation 2 -MemoryStartupBytes ([int64]$r.options.memoryMiB*1MB) -NewVHDPath $disk -NewVHDSizeBytes 128GB -Path $folder -SwitchName $switch[0].Name
+ $creation=[ordered]@{hypervId=$vm.Id.ToString();name=$vm.Name;installationId=$owner.installationId}
+ [IO.File]::WriteAllText((Join-Path $folder 'native-creation.json'),($creation|ConvertTo-Json -Compress))
+ Set-VM -VM $vm -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing -AutomaticStopAction Save
+ Set-VMProcessor -VM $vm -Count $r.options.cpuCount
+ Set-VMMemory -VM $vm -DynamicMemoryEnabled $false
+ Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows
+ Set-VMKeyProtector -VM $vm -NewLocalKeyProtector
+ Enable-VMTPM -VM $vm
+ $settings=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_VirtualSystemSettingData -Filter ("VirtualSystemIdentifier='"+$vm.Id.ToString()+"' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"))
+ if($settings.Count -ne 1){throw 'Original Hyper-V firmware identity unavailable'}
+ $hardware=$settings[0].BIOSGUID.Trim('{}').ToLowerInvariant()
+ if($hardware -cnotmatch $v4){throw 'Actual Hyper-V hardware UUID required'}
+ if($hardware -cne $owner.vmId){Rename-VM -VM $vm -NewName ('aglit-'+$hardware)}
+ Result @{hypervId=$vm.Id.ToString();vmId=$hardware};exit
+}
+if($owner.phase -cne 'setup' -or $owner.hypervId -cnotmatch $v4){throw 'Completed native Hyper-V creation required'}
+$vm=Get-VM -Id ([guid]$owner.hypervId)
+if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or ![IO.Path]::GetFullPath($vm.ConfigurationLocation).StartsWith($folder+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFullPath($vm.ConfigurationLocation) -ine $folder){throw 'Original private Hyper-V VM required'}
+$drives=@(Get-VMHardDiskDrive -VM $vm)
+if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
+if($r.action -ceq 'inspect'){
+ Closed $r.options 'kind'
+ $memory=Get-VMMemory -VM $vm;$cpu=Get-VMProcessor -VM $vm
+ Result @{state=$vm.State.ToString();cpuCount=[int]$cpu.Count;memoryMiB=[int]($memory.Startup/1MB)};exit
+}
+if($r.action -ceq 'open'){Closed $r.options 'kind';if($vm.State -notin @('Off','Saved','Running')){throw 'Stable original Hyper-V VM required'};if($vm.State -ne 'Running'){Start-VM -VM $vm|Out-Null};Result @{started=$true};exit}
+if($r.action -ceq 'stop'){Closed $r.options 'kind';if($vm.State -eq 'Running'){Stop-VM -VM $vm -Shutdown|Out-Null};Result @{requested=$true};exit}
+if($r.action -ceq 'resources'){
+ Closed $r.options 'cpuCount,display,memoryMiB'
+ if($vm.State -ne 'Off' -or $null -ne $r.options.display -or $r.options.cpuCount -lt 1 -or $r.options.cpuCount -gt 64 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 131072){throw 'Stopped native resource change required'}
+ Set-VMProcessor -VM $vm -Count $r.options.cpuCount;Set-VMMemory -VM $vm -StartupBytes ([int64]$r.options.memoryMiB*1MB)
+ Result @{saved=$true};exit
+}
+if($r.action -ceq 'prepare'){
+ Closed $r.options 'passwordFile,provisionScript,user'
+ if($vm.State -ne 'Off' -or $r.options.user -cnotin @('aglit','admin') -or [IO.Path]::GetDirectoryName($r.options.passwordFile) -ine $r.root -or [IO.Path]::GetFileName($r.options.passwordFile) -cnotmatch '^guest-password-[a-f0-9-]{36}\.tmp$' -or $r.options.provisionScript.Length -gt 65536){throw 'New owned Hyper-V preparation required'}
+ $password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]13,[char]10)
+ $credential=New-Object Management.Automation.PSCredential($r.options.user,(ConvertTo-SecureString $password -AsPlainText -Force))
+ $program=[ScriptBlock]::Create($r.options.provisionScript)
+ & $program -ExpectedHostName $computer.Name -ExpectedHostModel $computer.Model -VhdPath $disk -IsoPath $image -IsoSha256 $owner.imageSha256 -ImageIndex 1 -GuestComputerName ('aglit-'+$owner.vmId.Substring(0,8)) -GuestCredential $credential|Out-Null
+ $credential=$null;$password=$null
+ [IO.File]::WriteAllText((Join-Path $folder 'native-preparation.json'),(@{hypervId=$owner.hypervId;vmId=$owner.vmId;state='prepared'}|ConvertTo-Json -Compress))
+ Result @{prepared=$true};exit
+}
+if($r.action -ceq 'run'){Closed $r.options 'encoded,input,passwordFile,user'}else{Closed $r.options 'destination,passwordFile,source,user'}
+if($vm.State -ne 'Running' -or $r.options.user -cnotin @('aglit','admin') -or [IO.Path]::GetDirectoryName($r.options.passwordFile) -ine $r.root -or [IO.Path]::GetFileName($r.options.passwordFile) -cnotmatch '^guest-password-[a-f0-9-]{36}\.tmp$'){throw 'Original running Hyper-V guest transport required'}
+$password=(Get-Content -LiteralPath $r.options.passwordFile -Raw).TrimEnd([char]13,[char]10)
+$credential=New-Object Management.Automation.PSCredential($r.options.user,(ConvertTo-SecureString $password -AsPlainText -Force));$password=$null
+$session=$null
+try{
+ $session=New-PSSession -VMId $vm.Id -Credential $credential
+ $observed=Invoke-Command -Session $session -ScriptBlock { @{model=(Get-CimInstance Win32_ComputerSystem).Model;manufacturer=(Get-CimInstance Win32_ComputerSystem).Manufacturer;hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()} }
+ if($observed.model -cne 'Virtual Machine' -or $observed.manufacturer -cne 'Microsoft Corporation' -or $observed.hardware -cne $owner.vmId){throw 'Actual original Hyper-V guest required'}
+ if($r.action -ceq 'copy'){
+  $exists=Invoke-Command -Session $session -ScriptBlock {param($path)Test-Path -LiteralPath $path} -ArgumentList $r.options.destination
+  if($exists){throw 'Existing guest destination preserved'}
+  Copy-Item -LiteralPath $r.options.source -Destination $r.options.destination -ToSession $session
+  [Console]::Write('copied')
+ }else{
+  if($r.options.encoded.Length -gt 1048576 -or $r.options.input.Length -gt 12000000){throw 'Bounded native guest program required'}
+  $result=Invoke-Command -Session $session -ScriptBlock {
+   param($encoded,$data)
+   $start=New-Object Diagnostics.ProcessStartInfo
+   $start.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+   $start.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+$encoded
+   $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+   $child=New-Object Diagnostics.Process;$child.StartInfo=$start
+   if(!$child.Start()){throw 'Owned guest program could not start'}
+   $out=$child.StandardOutput.ReadToEndAsync();$err=$child.StandardError.ReadToEndAsync()
+   $bytes=[Convert]::FromBase64String($data)
+   try{$child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length);$child.StandardInput.Close()}finally{[Array]::Clear($bytes,0,$bytes.Length)}
+   if(!$child.WaitForExit(1500000)){throw 'Owned guest program observation expired'}
+   if($child.ExitCode -ne 0){throw 'Owned guest program failed'}
+   $out.GetAwaiter().GetResult()
+  } -ArgumentList $r.options.encoded,$r.options.input
+  [Console]::Write(($result -join [Environment]::NewLine))
+ }
+}finally{if($session){Remove-PSSession -Session $session};$credential=$null}
+`;

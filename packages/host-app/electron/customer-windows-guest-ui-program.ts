@@ -14,7 +14,7 @@ try {
  $r=$scope.owner
  if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId' -or $r.kind -cne 'customer-windows-local-guest-owner-v1'){throw 'Original guest UI enrollment required'}
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
- if($sid -cne $r.guestSid -or (Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.guestHardwareId){throw 'Original guest UI identity required'}
+ if($sid -cne $r.guestSid -or !((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.guestHardwareId){throw 'Original guest UI identity required'}
  $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
  function PrivateItem([string]$p,[bool]$directory){
   $item=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p

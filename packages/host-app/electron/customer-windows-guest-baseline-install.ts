@@ -49,7 +49,7 @@ foreach($row in @($b.files)){
 }
 if($expected.Count -lt 13 -or $expected.Count -gt 20000){throw 'Bounded native baseline closure required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if((Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Original enrolled guest required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Original enrolled guest required'}
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile';$application=Join-Path $parent 'application'
 function PrivateDirectory($file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Original private native directory required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Original private native directory required'}}}
 foreach($file in @($parent,$profile,$application)){PrivateDirectory $file}
