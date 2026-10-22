@@ -4,7 +4,6 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn,spawnSync}=require('node:child_process');
 const {isIP}=require('node:net');
 const {performance}=require('node:perf_hooks');
-const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net';
 const cache=new Map();
 const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
 const failureReasons=new Set(['low-space','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
@@ -13,16 +12,23 @@ function capacityError(reason){
  error.capacityReason=code;return error;
 }
 function profile(config){
- const d=config.devices?.[DEVICE];if(!d||d.transport!=='local'||process.platform!=='darwin')return null;
- if(d.physicalHost!==HOST||d.physicalHostSshUser!=='allen'||d.vmName!=='dev-base'||d.guestDns!=='agle.tailnet.ts.net'||!path.isAbsolute(config.stateDirectory))throw Error('Original Agle physical host binding unavailable');
+ if(process.platform!=='darwin')return null;
+ const bindings=Object.entries(config.devices||{}).filter(([,d])=>d?.transport==='local'&&['physicalHost','physicalHostSshUser','vmName','guestDns'].some(key=>d[key]!==undefined));
+ if(!bindings.length)return null;
+ if(bindings.length!==1)throw Error('Unique original physical host binding required');
+ const [deviceId,d]=bindings[0],host=d.physicalHost,user=d.physicalHostSshUser,vmName=d.vmName;
+ if(!/^[a-f0-9]{16}$/.test(deviceId)||typeof host!=='string'||!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(host)||
+    typeof user!=='string'||!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)||typeof vmName!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(vmName)||
+    typeof d.guestDns!=='string'||!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(d.guestDns)||!path.isAbsolute(config.stateDirectory))throw Error('Original physical host binding unavailable');
  const pin=path.join(config.stateDirectory,'physical-host-capacity-known-hosts'),s=fs.lstatSync(pin);
  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077)||s.size>4096||fs.realpathSync(pin)!==pin)throw Error('Verified private original host key pin required');
  const fd=fs.openSync(pin,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let bytes;
  try{const held=fs.fstatSync(fd),buffer=Buffer.alloc(4097);if(held.ino!==s.ino||held.dev!==s.dev||held.size!==s.size)throw Error('Original host key pin changed');const count=fs.readSync(fd,buffer,0,buffer.length,0),after=fs.fstatSync(fd),named=fs.lstatSync(pin);if(count!==s.size||count>4096||after.ino!==s.ino||after.mtimeMs!==s.mtimeMs||after.ctimeMs!==s.ctimeMs||named.ino!==s.ino||named.dev!==s.dev)throw Error('Original host key pin changed');bytes=buffer.subarray(0,count);}finally{fs.closeSync(fd);}
  const text=bytes.toString('utf8');
- if(!/^allens-macbook-pro\.tailnet\.ts\.net ssh-ed25519 [A-Za-z0-9+/=]+\n$/.test(text))throw Error('Exact verified original host key pin required');
- const key=crypto.createHash('sha256').update(bytes).digest('hex');
- return{pin,key};
+ const match=/^([^\s]+) ssh-ed25519 [A-Za-z0-9+/=]+\n$/.exec(text);
+ if(!match||match[1]!==host)throw Error('Exact verified original host key pin required');
+ const key=crypto.createHash('sha256').update(JSON.stringify({pin,deviceId,host,user,vmName,guestDns:d.guestDns})).update(bytes).digest('hex');
+ return{pin,key,deviceId,host,user,vmName};
 }
 function defaultGateway(){
  const r=spawnSync('/sbin/route',['-n','get','default'],{encoding:'utf8',timeout:3000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
@@ -32,14 +38,14 @@ function defaultGateway(){
 }
 function command(p,nonce,stream){
  const gateway=defaultGateway();
- const python=`import json,os,stat,time\np=os.path.expanduser('~/.tart/vms/dev-base/disk.img')\ns=os.lstat(p)\nassert os.getuid()==501 and stat.S_ISREG(s.st_mode) and s.st_uid==501 and os.path.realpath(p)==p\nidentity=[s.st_dev,s.st_ino,s.st_size]\nwhile True:\n s=os.lstat(p)\n assert [s.st_dev,s.st_ino,s.st_size]==identity and stat.S_ISREG(s.st_mode)\n v=os.statvfs(p)\n print(json.dumps({'kind':'aglit-original-host-capacity-v1','nonce':${JSON.stringify(nonce)},'deviceId':'${DEVICE}','physicalHost':'${HOST}','vmName':'dev-base','observedAt':int(time.time()*1000),'freeBytes':v.f_bavail*v.f_frsize,'diskIdentity':identity}),flush=True)\n if not ${stream?'True':'False'}: break\n time.sleep(1)\n`;
+ const python=`import json,os,stat,time\np=os.path.expanduser('~/.tart/vms/${p.vmName}/disk.img')\ns=os.lstat(p)\nassert os.getuid()==501 and stat.S_ISREG(s.st_mode) and s.st_uid==501 and os.path.realpath(p)==p\nidentity=[s.st_dev,s.st_ino,s.st_size]\nwhile True:\n s=os.lstat(p)\n assert [s.st_dev,s.st_ino,s.st_size]==identity and stat.S_ISREG(s.st_mode)\n v=os.statvfs(p)\n print(json.dumps({'kind':'aglit-original-host-capacity-v1','nonce':${JSON.stringify(nonce)},'deviceId':'${p.deviceId}','physicalHost':'${p.host}','vmName':'${p.vmName}','observedAt':int(time.time()*1000),'freeBytes':v.f_bavail*v.f_frsize,'diskIdentity':identity}),flush=True)\n if not ${stream?'True':'False'}: break\n time.sleep(1)\n`;
  // The gateway is transport only: authenticate the original physical host's
  // existing pinned key under its original DNS identity, never the discovered IP.
- return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
+ return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+p.host,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519',p.user+'@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
 }
-function decode(line,nonce,requireFresh=true){
+function decode(line,nonce,p,requireFresh=true){
  const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
- if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==DEVICE||v.physicalHost!==HOST||v.vmName!=='dev-base'||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw capacityError('malformed-frame');
+ if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==p.deviceId||v.physicalHost!==p.host||v.vmName!==p.vmName||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw capacityError('malformed-frame');
  if(requireFresh&&Date.now()-v.observedAt>5000)throw capacityError('stale-frame');
  if(v.observedAt-Date.now()>2000)throw capacityError('future-frame');
  return v;
@@ -49,7 +55,7 @@ function inspect(config){
  const old=cache.get(p.key);if(old&&Date.now()-old.observedAt>=-2000&&Date.now()-old.observedAt<2000)return old;
  const nonce=crypto.randomUUID(),r=spawnSync('/usr/bin/ssh',command(p,nonce,false),{encoding:'utf8',timeout:10000,maxBuffer:8192,stdio:['ignore','pipe','pipe']});
  if(r.error||r.status!==0||r.stderr.trim()||r.stdout.trim().split('\n').length!==1)throw Error('Authenticated original host capacity probe unavailable; keep build queued');
- const value=decode(r.stdout.trim(),nonce);if(profile(config)?.key!==p.key)throw Error('Original host trust pin changed during capacity probe');cache.set(p.key,value);return value;
+ const value=decode(r.stdout.trim(),nonce,p);if(profile(config)?.key!==p.key)throw Error('Original host trust pin changed during capacity probe');cache.set(p.key,value);return value;
 }
 function watch(config,onPressure,minimum){
  if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES)throw Error('Bounded original-host reserve and pressure handler required');
@@ -85,7 +91,7 @@ function watch(config,onPressure,minimum){
  const timer=setInterval(queueCheck,1000);timer.unref?.();
  child.stdout.on('data',bytes=>{try{
   buffer+=bytes.toString('utf8');if(buffer.length>8192)throw capacityError('malformed-frame');
-  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce,false);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce,p,false);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');
    const receivedAt=performance.now();lastFrameGapMs=boundedMs(next.observedAt-last.observedAt);lastReceiveGapMs=lastReceive===undefined?null:boundedMs(receivedAt-lastReceive);lastReceive=receivedAt;frameCount=Math.min(Number.MAX_SAFE_INTEGER,frameCount+1);
    if(next.freeBytes<minimum){fail('low-space',next);return;}last=next;receivedStreamFrame=true;cache.set(p.key,next);}
   queueCheck();

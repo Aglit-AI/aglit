@@ -1,6 +1,7 @@
 'use strict';
 const {validateRepositoryUrl:repositoryUrl,repositoryIdentity}=require('./device-pipeline-repository.cjs');
 const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
+const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
 const {resolveCommandContext}=require('./device-pipeline-execution-context.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -172,7 +173,7 @@ function createDevicePipelineService(options = {}) {
   }
   async function git(record,args, extra = {}) {
     const command=['-c','core.hooksPath=/dev/null',...(record.directory?['-C',record.directory]:['--git-dir',repositoryPath(record)]),...args];
-    const environment={...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'};
+    const environment=pipelineGitEnvironment(process.env);
     // Blob reads/diffs in a filtered clone may perform lazy fetches too.
     if(['fetch','worktree','config','show','diff'].includes(args[0]))return (await prepareCommand('git',command,{cwd:record.directory||repositoryPath(record),environment,maxBuffer:extra.maxBuffer||8*1024*1024})).stdout;
     return (await exec('git',command,{
@@ -297,7 +298,7 @@ function createDevicePipelineService(options = {}) {
       const url=repositoryUrl(input.repositoryUrl);
       let requestedBranch=branchName(input.branch);
       if(!requestedBranch){
-        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}})).stdout;
+        const head=(await exec('git',['ls-remote','--symref','--',url,'HEAD'],{timeout:60000,maxBuffer:16384,env:pipelineGitEnvironment(process.env)})).stdout;
         requestedBranch=branchName(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(head)?.[1]);
         if(!requestedBranch)throw Error('Repository default branch unavailable; select an explicit branch');
       }
@@ -316,7 +317,7 @@ function createDevicePipelineService(options = {}) {
       if (!fs.existsSync(destination)) {
         privateMkdir(path.dirname(destination));
         await prepareCommand('git',cloneArgs,
-          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'}});
+          {cwd:path.dirname(destination),maxBuffer:2*1024*1024,environment:pipelineGitEnvironment(process.env)});
       }
       if (!record.branch) record.branch=(await git(record,['symbolic-ref','--short','HEAD'])).trim();
       branchName(record.branch);
@@ -659,7 +660,7 @@ function createDevicePipelineService(options = {}) {
     const record={id:'external-repository-'+digest(repositoryIdentity(grant.repositoryUrl)+'\0'+grant.branch).slice(0,32),repositoryUrl:grant.repositoryUrl,branch:grant.branch};
     const directory=repositoryPath(record),args=['-c','core.hooksPath=/dev/null','clone','--bare','--filter=blob:none','--no-tags','--single-branch','--branch',grant.branch,'--',grant.repositoryUrl,directory];
     privateMkdir(path.dirname(directory));const receipt=assertPreparationClosed('git',args,stateRoot);if(fs.existsSync(directory)&&!receipt)throw Object.assign(Error('Unregistered native clone custody is unproven'),{nativeClosureUnconfirmed:true});
-    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:{...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15'},maxBuffer:1024*1024});
+    if(!fs.existsSync(directory))await prepareCommand('git',args,{cwd:stateRoot,environment:pipelineGitEnvironment(process.env),maxBuffer:1024*1024});
     ownedWorktree(directory);await git(record,['fetch','--no-tags','--no-recurse-submodules','origin','+refs/heads/'+grant.branch+':refs/heads/'+grant.branch]);return record;
   }
   function external(){

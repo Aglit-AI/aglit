@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{StringDecoder}=require('node:string_decoder');
 const storage=require('../scripts/package-cd-storage.cjs');
-const {sessionCommandEnvironment}=require('../../../scripts/deploy/pipeline-session-environment.cjs');
+const {pipelineGitEnvironment}=require('../../../scripts/deploy/pipeline-git-environment.cjs');
 const {verifyManifest}=require('./pipeline-controller-manifest.cjs');
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeHelper}){
@@ -10,7 +10,7 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const helper=worktreeHelper||[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),path.join(__dirname,'pipeline-resources/create-task-worktree.py')].find(file=>fs.existsSync(file));
  if(!helper)throw Error('Canonical controller source preparation helper unavailable');
- const environment={...sessionCommandEnvironment({environment:process.env}),GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:'ssh -o BatchMode=yes -o ConnectTimeout=15',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',ELECTRON_RUN_AS_NODE:'1'};
+ const environment={...pipelineGitEnvironment(process.env),GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',ELECTRON_RUN_AS_NODE:'1'};
  function privateRead(file){
   const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>2*1024*1024||s.uid!==process.getuid()||(s.mode&0o077))throw Error('Private controller preparation receipt required');
   return JSON.parse(fs.readFileSync(file,'utf8'));
@@ -36,7 +36,9 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
   }
  }
  async function prepare(previousSourceCommit){
-  const remote=(await run('git',['remote','get-url','origin'],repository,{capture:true})).trim();
+  // get-url applies local credential transport rewrites; authenticate the
+  // configured repository identity before allowing those existing rewrites.
+  const remote=(await run('git',['config','--get','remote.origin.url'],repository,{capture:true})).trim();
   if(!['git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git','https://github.com/Aglit-AI/monorepo.git'].includes(remote))throw Error('Only the fixed trusted Aglit controller repository may update installed controller code');
   await run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin','+refs/heads/master:refs/aglit-pipeline-controller/master'],repository);
   const commit=(await run('git',['rev-parse','refs/aglit-pipeline-controller/master^{commit}'],repository,{capture:true})).trim();
@@ -54,7 +56,10 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
   fs.mkdirSync(home,{recursive:true,mode:0o700});
   if(!fs.existsSync(source)){
    const includes=['packages/pipeline-app','packages/host-setup-shared','packages/types','scripts/deploy','scripts/dev','scripts/install'];
-   await run('python3',[helper,source,'--repo',repository,'--branch','pipeline-controller/'+commit,'--base',commit,...includes.flatMap(name=>['--include',name])],repository);
+   // Materializing the selected sparse files can require legitimate promisor
+   // blob downloads. This allocating operation already holds native capacity.
+   const materializationEnvironment={...environment};delete materializationEnvironment.GIT_NO_LAZY_FETCH;
+   await run('python3',[helper,source,'--repo',repository,'--branch','pipeline-controller/'+commit,'--base',commit,...includes.flatMap(name=>['--include',name])],repository,{env:materializationEnvironment});
   }
   const actual=(await run('git',['rev-parse','HEAD'],source,{capture:true})).trim();
   if(actual!==commit)throw Error('Retained controller source differs from requested commit');
