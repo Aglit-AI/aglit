@@ -632,7 +632,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               publish:()=>publishReport(config),assertClosedPreparationPredecessor:workerAdmission?.assertClosedPreparationPredecessor,shouldStop:stopped});
             if(advanced){packageWorkAttempted=true;targetWorkAttempted=true;currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;}
           }
-          if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext)) continue;
+          if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext) && freshBuild.originalQueueContext(currentContext).record) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
           const report = async recovery => {
