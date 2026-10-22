@@ -172,6 +172,19 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     <button type="button" className={primaryButton} disabled={busy || !bridge} onClick={() => bridge && void run('Starting your mini computer…', () => bridge.activateVm())}>Resume</button>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </div></main>;
+  // Active setup owns this view. Legacy recovery instructions remain available
+  // only when work settles, including an idle login requirement or actual error.
+  const loadingOnly = !embedded && !error && (busy || state?.vm.state === 'creating' || factoryPending ||
+    state?.vm.configuration?.state === 'installed');
+  if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-md space-y-6 text-center">
+      <CustomerProgressRing />
+      <h1 className="text-2xl font-semibold">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
+      <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
+      <button className={button} disabled={!bridge || stopping || initializing && !state}
+        onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>
+    </div>
+  </main>;
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
@@ -251,8 +264,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
               onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
-        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
-        {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
+        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Sign in with ChatGPT to continue setup.</p>}
         {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
