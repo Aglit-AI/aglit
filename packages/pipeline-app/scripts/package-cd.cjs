@@ -437,7 +437,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   if(!commandSuccessor)await save();
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
-  if(commandSuccessor && git(directory,['rev-parse','HEAD'])!==state.sha)throw Error('Closed command source changed before its successor');
+  if(commandSuccessor && git(directory,['rev-parse','HEAD'])!==(commandSuccessor.preparedSourceCommit||state.sha))throw Error('Closed command source changed before its successor');
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
   catch (error) {
