@@ -50,6 +50,7 @@ export class CustomerMacVendorConsumer {
   private cancelling = false;
   private closed = false;
   private consoleOpening = false;
+  private memorySample?: { at: number; compressed: number; swapped: number };
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-vendor-v1');
@@ -283,6 +284,22 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const output = (await this.command('/usr/bin/memory_pressure', ['-Q'])).stdout.toString('utf8');
     const values = [...output.matchAll(/^System-wide memory free percentage: (\d+)%$/gm)];
     if (values.length !== 1 || Number(values[0][1]) > 100) throw Error('Unable to check mini computer memory use');
+    const statistics = (await this.command('/usr/bin/vm_stat', [])).stdout.toString('utf8');
+    const pageSize = /^Mach Virtual Memory Statistics: \(page size of (\d+) bytes\)/m.exec(statistics);
+    const compressed = /^Compressions:\s+(\d+)\./m.exec(statistics);
+    const swapins = /^Swapins:\s+(\d+)\./m.exec(statistics);
+    const swapouts = /^Swapouts:\s+(\d+)\./m.exec(statistics);
+    if (!pageSize || !compressed || !swapins || !swapouts) throw Error('Unable to check mini computer memory compression');
+    const size = Number(pageSize[1]), previous = this.memorySample;
+    const sample = { at: performance.now(), compressed: Number(compressed[1]) * size,
+      swapped: (Number(swapins[1]) + Number(swapouts[1])) * size };
+    this.memorySample = sample;
+    const seconds = previous ? (sample.at - previous.at) / 1000 : 0;
+    // Free percentage alone admitted this VM during >1 GB/s compression and
+    // heavy swapping. Measure current churn; old swap occupancy is not pressure.
+    if (previous && seconds >= 1 && seconds <= 30 &&
+        (sample.compressed - previous.compressed) / seconds > 256 * 1024 ** 2 &&
+        (sample.swapped - previous.swapped) / seconds > 8 * 1024 ** 2) return 0;
     return os.totalmem() * Number(values[0][1]) / 100;
   }
   private memoryReserve() {
