@@ -11,6 +11,12 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
   const cwd = path.resolve(__dirname, '..');
   const config = require('../nodemon.json');
   const childEnv = { ...config.env, ...env };
+  const prebuiltEntry=childEnv.AGLIT_DEV_PREBUILT_ENTRY;
+  if(prebuiltEntry){
+    const expected=path.join(cwd,'dist-dev-electron','host-builds');
+    const relative=path.relative(expected,prebuiltEntry).split(path.sep);
+    if(childEnv.AGLIT_LOCAL_GUEST!=='1'||relative.length!==4||! /^[a-f0-9]{64}$/.test(relative[0])||relative.slice(1).join('/')!=='desktop-app/electron/main.js'||fs.realpathSync(prebuiltEntry)!==prebuiltEntry)throw Error('Original host-compiled development entry required');
+  }
   const delay = Number(config.delay) || 1500;
   let launcher = null;
   let builder = null;
@@ -117,7 +123,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
     // Build artifacts are immutable for the lifetime of their runtime generation.
     const buildEnv = {
       ...childEnv,
-      AGLIT_ELECTRON_DIST_DIR: path.resolve(
+      AGLIT_ELECTRON_DIST_DIR: prebuiltEntry ? path.resolve(path.dirname(prebuiltEntry),'../..') : path.resolve(
         cwd,
         childEnv.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
         'generations',
@@ -129,7 +135,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       launcher ? 'Building replacement; current Electron remains available.' : 'Building Electron.'
     );
     try {
-      if (strict) {
+      if (strict && !prebuiltEntry) {
         const tsc = require.resolve('typescript/bin/tsc');
         await buildStep(
           [tsc, '-p', './api/tsconfig.json', '--incremental', '--preserveWatchOutput'],
@@ -141,7 +147,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
           buildEnv
         );
       }
-      for (const script of [
+      for (const script of prebuiltEntry ? [] : [
         'build-electron-main.js',
         'build-mcp-stdio-server.js',
         'sync-runtime-scripts.js',
@@ -149,7 +155,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
         if (closing) return;
         await buildStep([path.join(__dirname, script)], buildEnv);
       }
-      if (process.platform === 'darwin' && buildEnv.AGLIT_API_SDK_USE_XPC !== '0') {
+      if (!prebuiltEntry && process.platform === 'darwin' && buildEnv.AGLIT_API_SDK_USE_XPC !== '0') {
         if (closing) return;
         await buildStep([path.join(__dirname, 'build-sdk-ipc-client.js')], {
           ...buildEnv,
@@ -228,14 +234,14 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
     } catch (error) {
       if (!closing) log(`Build or readiness failed; existing runtime retained. ${error.message}`);
     } finally {
-      if (!submitted) {
+      if (!submitted && !prebuiltEntry) {
         try {
           fs.rmSync(buildEnv.AGLIT_ELECTRON_DIST_DIR, { recursive: true, force: true });
         } catch (error) {
           log(`Could not remove unused build: ${error.message}`);
         }
       }
-      if (['darwin', 'win32'].includes(process.platform) && !closing && !cleaner) {
+      if (!prebuiltEntry && ['darwin', 'win32'].includes(process.platform) && !closing && !cleaner) {
         const child = start([
           path.join(__dirname, 'prune-dev-generations.js'),
           '--apply',
@@ -269,7 +275,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
   const ignores = [...config.ignore, 'dist-dev-electron/**/*', '**/_electron-tmp-*/**/*'].flatMap(
     pattern => [pattern, ...(pattern.endsWith('/**/*') ? [pattern.slice(0, -5)] : [])]
   );
-  const watcher = chokidar.watch(env.AGLIT_DEV_AUTO_RESTART === '0' ? [] : roots, {
+  const watcher = chokidar.watch(prebuiltEntry || env.AGLIT_DEV_AUTO_RESTART === '0' ? [] : roots, {
     cwd,
     ignored: file => {
       const relative = (path.isAbsolute(file) ? path.relative(cwd, file) : file)

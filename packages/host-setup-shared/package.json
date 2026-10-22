@@ -13,6 +13,10 @@
     "build:native": "tsc -p tsconfig.native.json"
   },
   "exports": {
+    "./oauth-proxy-release": {
+      "types": "./src/contracts/oauth-proxy-release.d.cts",
+      "default": "./src/contracts/oauth-proxy-release.cjs"
+    },
     "./native/local-account-vault": {
       "types": "./dist/native/local-account-vault.d.ts",
       "default": "./dist/native/local-account-vault.js"

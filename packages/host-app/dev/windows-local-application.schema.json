@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "arch",
+    "baselineFingerprint",
+    "bytes",
+    "codexBinary",
+    "codexSha256",
+    "fastGitUpdates",
+    "files",
+    "kind",
+    "launcher",
+    "platform",
+    "sha256",
+    "sourceCommit",
+    "supervisor",
+    "version"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-development-windows-guest-v1"
+    },
+    "platform": {
+      "const": "win32"
+    },
+    "arch": {
+      "const": "x64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "baselineFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 65536,
+      "maximum": 8589934592
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "launcher": {
+      "const": "Aglit AI.exe"
+    },
+    "supervisor": {
+      "const": "resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js"
+    },
+    "fastGitUpdates": {
+      "const": false
+    },
+    "codexBinary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "codexSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "files": {
+      "type": "array",
+      "minItems": 13,
+      "maxItems": 20000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bytes",
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8589934592
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

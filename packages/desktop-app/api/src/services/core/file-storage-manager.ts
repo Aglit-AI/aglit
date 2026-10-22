@@ -669,7 +669,7 @@ export class FileStorageManager implements StorageInterface {
     if (this.capacityReadView) return this.capacityReadView;
     const requireNamespace = (database: string): string => {
       const namespace = this.normalizeDatabaseName(database);
-      if (!['workspaces', 'oauth'].includes(namespace) || !this.usesSqlite(namespace))
+      if (!['workspaces', 'oauth', 'employee-phone-attachments'].includes(namespace) || !this.usesSqlite(namespace))
         throw new Error('Capacity configuration requires an initialized SQLite namespace');
       return namespace;
     };

@@ -2737,8 +2737,9 @@ const makeRawRequest = async (
   throwIfRequestAborted(options?.signal);
   if(context==='desktop'&&isCustomerHostGuestView()) {
     const terminalPost=method.toUpperCase()==='POST' && matchPrivateTerminalRoute('POST',new URL(path,'http://native-guest.invalid').pathname)?.operationId==='streamTerminalSessionPublicPost';
+    const nativeVideo=matchPrivateTerminalRoute(method.toUpperCase(),new URL(path,'http://native-guest.invalid').pathname)?.operationId==='getRegisteredDeviceWebRtcVideo';
     if(terminalPost && body!==undefined && body!==null)throw Error('Empty terminal stream body required');
-    return customerHostResponse(method,path,terminalPost?undefined:body,{signal:options?.signal,stream:terminalPost||Object.entries(options?.headers??{}).some(([key,value])=>key.toLowerCase()==='accept'&&String(value).includes('text/event-stream'))});
+    return customerHostResponse(method,path,terminalPost?undefined:body,{signal:options?.signal,stream:nativeVideo||terminalPost||Object.entries(options?.headers??{}).some(([key,value])=>key.toLowerCase()==='accept'&&String(value).includes('text/event-stream'))});
   }
   if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
     if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');
@@ -3457,7 +3458,7 @@ export class RuntimeAPI {
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = readPolicy?.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
       throwIfRequestAborted(signal);
-      const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
+      const pending = makeRequest<GetChatResponse>(isCustomerHostGuestView() ? 'desktop' : this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages
@@ -3493,7 +3494,7 @@ export class RuntimeAPI {
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
     if (readPolicy?.revalidateAuthorization) {
-      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle &&
+      if (this.context === 'remote' && !isCustomerHostGuestView() && deviceId && globalThis.crypto?.subtle &&
           !(isNativeRemoteSessionContext() && deviceId === getRemoteDeviceId())) {
         const { requestScopedRemoteJson } = await import('./scoped-remote-request');
         // A route read is durable state. Do not wait for the selected page's mutable

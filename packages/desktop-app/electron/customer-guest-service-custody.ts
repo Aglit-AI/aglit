@@ -1,3 +1,4 @@
+import { isCustomerGuestWorkerProvider } from './customer-guest-service-contract';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -27,7 +28,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
     if (path.dirname(file) !== profile) throw new Error('Fixed broker leaf required');
     const st = fs.lstatSync(file);
     if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || fs.realpathSync(file).toLowerCase() !== file.toLowerCase()) throw new Error('Original broker leaf required');
-    if (windows) windows.prove(file, false);
+    if (windows) windows.prove(file, false, false, !privateMode);
     else if (st.uid !== owner.guestUid || (privateMode ? (st.mode & 0o777) !== 0o600 : Boolean(st.mode & 0o022))) throw new Error('Private native broker leaf required');
     return st;
   };
@@ -50,7 +51,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
         value.kind !== (windows ? 'customer-windows-model-selection-v1' : 'customer-mac-model-selection-v1') ||
         ['installationId', 'vmId', 'enrollmentRevision'].some(k => value[k] !== owner[k as keyof CustomerGuestLocalOwner]) ||
         (windows ? value.guestSid !== owner.guestSid : value.guestUid !== owner.guestUid || value.hostBinding !== owner.hostBinding) ||
-        !['codex', 'grok', 'gemini', 'claude'].includes(value.provider) || !uuid.test(value.accountId) ||
+        !isCustomerGuestWorkerProvider(value.provider, windows ? 'windows' : 'mac') || !uuid.test(value.accountId) ||
         (value.browserAccountId !== undefined && !uuid.test(value.browserAccountId)) || typeof value.model !== 'string' || !/^[A-Za-z0-9._:/-]{1,128}$/.test(value.model))
       throw new Error('Original closed selected guest account required');
     return Object.freeze(value);
@@ -100,8 +101,12 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       const receipt = receiptRow && JSON.parse(receiptRow.value), agents = agentsRow && JSON.parse(agentsRow.value);
       if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner) || !Array.isArray(agents) || agents.length > 4096) throw new Error('Actual configured guest agent receipt required');
       const actual = agents.filter(agent => agent?.id === receipt.agentId && !agent.deletedAt);
-      if (actual.length !== 1 || actual[0].providerSettings?.chatProvider !== (['grok', 'gemini'].includes(selected.provider) ? 'codex' : selected.provider) ||
-          actual[0].providerSettings?.chatModel !== selected.model || actual[0].remoteMcpEnabled !== false || actual[0].remotePublicChatEnabled !== false)
+      // Mac model settings can select another model on the same copied account.
+      // Each inference grant independently checks that account's live catalog.
+      if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'gemini', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
+          (owner.kind === 'customer-local-guest-owner-v1'
+          ? typeof actual[0].providerSettings?.chatModel !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(actual[0].providerSettings.chatModel)
+          : actual[0].providerSettings?.chatModel !== selected.model) || actual[0].remoteMcpEnabled !== false || actual[0].remotePublicChatEnabled !== false)
         throw new Error('Actual registered selected guest agent required');
       db.exec('COMMIT'); await assertOwner(); if (JSON.stringify(selection()) !== JSON.stringify(selected) || identity(prove(file, false)) !== identity(original)) throw new Error('Original canary scope changed');
       for (const side of sidecars) if (identity(fs.fstatSync(side.fd)) !== identity(side.st) || identity(prove(side.file, false)) !== identity(side.st)) throw new Error('Original database sidecar changed');

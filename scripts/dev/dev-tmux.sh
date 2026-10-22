@@ -334,10 +334,7 @@ if reuse_or_wait_for_dev_session; then
   exit 0
 fi
 
-# Run GCP setup/check before tmux so prompts stay in the main terminal
-if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
-  node "$PROJECT_ROOT/scripts/install/ensure-gcloud.js" || true
-fi
+# Check local credentials before tmux so Keychain prompts stay in the main terminal.
 # Do not auto-download secrets on every dev boot: it can overwrite local rotations/edits.
 # Instead, check and let the user explicitly resolve (or rely on git hooks on pull).
 if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" ]]; then

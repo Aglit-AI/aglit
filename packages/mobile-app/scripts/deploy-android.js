@@ -224,28 +224,6 @@ function getFirebaseProjectIdFromGoogleServices() {
   }
 }
 
-function getGcloudAccessToken(scope) {
-  const scopeArg = scope ? ` --scopes=${quoteShellArg(scope)}` : '';
-  const token = run(`gcloud auth print-access-token${scopeArg}`, {
-    silent: true,
-    allowFail: true,
-  });
-  if (!token) {
-    return null;
-  }
-  const trimmed = token.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function getActiveGcloudAccount() {
-  const account = run('gcloud config get-value account', { silent: true, allowFail: true });
-  if (!account) {
-    return null;
-  }
-  const trimmed = account.trim();
-  return trimmed && trimmed !== '(unset)' ? trimmed : null;
-}
-
 async function firebaseRequest(url, accessToken, options = {}) {
   const quotaProject =
     process.env.GCP_PROJECT_ID ||
@@ -270,42 +248,36 @@ async function firebaseRequest(url, accessToken, options = {}) {
 
   if (!response.ok) {
     if (response.status === 403) {
-      const activeAccount = getActiveGcloudAccount();
       throw new Error(
         [
           `Firebase API permission denied (403) for ${url}.`,
-          activeAccount ? `Active gcloud account: ${activeAccount}.` : null,
-          'Use an account/service account with Firebase Admin permissions for this project, then retry.',
-          'Example: gcloud config set account <firebase-admin-account>',
+          'Verify the provisioned Firebase service account has the existing required project permissions; no fallback or IAM changes were attempted.',
         ]
           .filter(Boolean)
           .join(' ')
       );
     }
-    throw new Error(`Firebase API request failed (${response.status}): ${JSON.stringify(payload)}`);
+    throw new Error(`Firebase API request failed (${response.status}); response contents withheld.`);
   }
 
   return payload;
 }
 
-async function syncGoogleServicesFromFirebaseViaGcloud() {
+async function syncGoogleServicesFromFirebase() {
   if (typeof fetch !== 'function') {
     throw new Error('Global fetch is not available. Use Node 18+ for Firebase sync.');
   }
 
-  const gcloudVersion = run('gcloud --version', { silent: true, allowFail: true });
-  if (gcloudVersion === null) {
-    throw new Error('gcloud CLI is required for --sync-google-services but was not found.');
-  }
-
-  const accessToken = getGcloudAccessToken();
+  let accessToken = process.env.FIREBASE_ACCESS_TOKEN;
   if (!accessToken) {
-    throw new Error(
-      [
-        'Unable to get a gcloud access token.',
-        'Run `gcloud auth login` (or `gcloud auth activate-service-account`) and retry.',
-      ].join(' ')
-    );
+    const {resolveGoogleServiceAccount} = require('../../../scripts/dev/google-service-account.cjs');
+    const account = resolveGoogleServiceAccount({
+      purpose: 'firebase',
+      preset: envPreset,
+      root: operatorRoots.operatorPackageRoot,
+      readFile: file => readOperatorFile(file, {bound: operatorRoots.bound, optional: false, maximumBytes: 1048576}),
+    });
+    accessToken = await getGoogleServiceAccountAccessToken(account, 'https://www.googleapis.com/auth/cloud-platform');
   }
 
   const packageName = getAndroidPackageName();
@@ -463,12 +435,12 @@ function resolveAndroidHome() {
   return null;
 }
 
-async function getGooglePlayAccessToken(serviceAccount) {
+async function getGoogleServiceAccountAccessToken(serviceAccount, scope = 'https://www.googleapis.com/auth/androidpublisher') {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iss: serviceAccount.client_email,
-    scope: 'https://www.googleapis.com/auth/androidpublisher',
+    scope,
     aud: 'https://oauth2.googleapis.com/token',
     iat: now,
     exp: now + 3600,
@@ -494,7 +466,7 @@ async function getGooglePlayAccessToken(serviceAccount) {
   const tokenPayload = await tokenResponse.json();
   if (!tokenResponse.ok) {
     throw new Error(
-      `Google OAuth token request failed (${tokenResponse.status}): ${JSON.stringify(tokenPayload)}`
+      `Google OAuth token request failed (${tokenResponse.status}); response contents withheld.`
     );
   }
 
@@ -823,80 +795,15 @@ function buildAPK({ qaDebugSigning = false } = {}) {
 }
 
 
-function resolveServiceAccountKeyPath() {
-  const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-  if (fromEnvPath) {
-    const candidate = path.isAbsolute(fromEnvPath)
-      ? fromEnvPath
-      : path.resolve(operatorRoots.operatorPackageRoot, fromEnvPath);
-    if (fs.existsSync(candidate) && fs.statSync(candidate).size > 0) { readOperatorFile(candidate,{bound:operatorRoots.bound,optional:false,maximumBytes:1048576}); return candidate; }
-  }
-
-  const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
-  if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
-    const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
-    fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
-    return tmpPath;
-  }
-
-  // Fallback: fetch from GCP Secret Manager if gcloud is available.
-  const secretName =
-    process.env.GOOGLE_PLAY_KEY_SECRET_NAME ||
-    (envPreset === 'development'
-      ? 'aglit-google-play-service-account-key-development'
-      : 'aglit-google-play-service-account-key-production');
-  const projectId = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
-  try {
-    const json = execSync(
-      `gcloud secrets versions access latest --secret=${secretName} --project=${projectId}`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-    );
-    if (json && json.trim().startsWith('{')) {
-      const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
-      fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
-      return tmpPath;
-    }
-  } catch {
-    // ignore
-  }
-
-  return null;
-}
-
 async function resolveGooglePlayAccessToken() {
-  let accessToken = process.env.GOOGLE_PLAY_ACCESS_TOKEN || null;
-  let operatorAccount;
-  if(operatorRoots.bound){
-    const configuredPath=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
-    const inline=process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
-    if(configuredPath)operatorAccount=JSON.parse(readOperatorFile(path.isAbsolute(configuredPath)?configuredPath:path.resolve(operatorRoots.operatorPackageRoot,configuredPath),{bound:true,optional:false,maximumBytes:1048576}).toString('utf8'));
-    else if(inline){if(Buffer.byteLength(inline)>1048576)throw Error('Bounded Google Play account required');operatorAccount=JSON.parse(inline);}
-    else if(!accessToken){
-      const secretName=process.env.GOOGLE_PLAY_KEY_SECRET_NAME||(envPreset==='development'?'aglit-google-play-service-account-key-development':'aglit-google-play-service-account-key-production');
-      const projectId=process.env.GCP_PROJECT_ID||'peak-tide-473203-f4';
-      try{operatorAccount=JSON.parse(execFileSync('gcloud',['secrets','versions','access','latest','--secret='+secretName,'--project='+projectId],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:15000,maxBuffer:1048576}));}catch{throw Error('Existing Google Play service account unavailable; credential contents withheld');}
-    }
-  }
-  const keyPath = operatorRoots.bound ? null : resolveServiceAccountKeyPath();
-  if (keyPath || operatorAccount) {
-    const serviceAccount = operatorAccount || JSON.parse(fs.readFileSync(keyPath, 'utf8'));
-    if (!serviceAccount.client_email || !serviceAccount.private_key) {
-      throw new Error('Google Play signing account is invalid');
-    }
-    accessToken = await getGooglePlayAccessToken(serviceAccount);
-  }
-
-  if (!accessToken) {
-    accessToken = getGcloudAccessToken('https://www.googleapis.com/auth/androidpublisher');
-    if (accessToken) {
-      log('Using gcloud access token for Google Play submission.');
-    }
-  }
-
-  if (!accessToken) {
-    throw new Error('Google Play authentication is unavailable; submission did not complete');
-  }
-  return accessToken;
+  if (process.env.GOOGLE_PLAY_ACCESS_TOKEN) return process.env.GOOGLE_PLAY_ACCESS_TOKEN;
+  const {resolveGooglePlayAccount} = require('../../../scripts/dev/google-service-account.cjs');
+  const account = resolveGooglePlayAccount({
+    root: operatorRoots.operatorPackageRoot,
+    preset: envPreset,
+    readFile: file => readOperatorFile(file, {bound: operatorRoots.bound, optional: false, maximumBytes: 1048576}),
+  });
+  return getGoogleServiceAccountAccessToken(account);
 }
 
 function androidVersionCode(value) {
@@ -1257,7 +1164,7 @@ Options:
   --send-for-review  - Send Play changes for review; uses Play Console automation when API review send is blocked
   --no-console-automation - Disable Play Console UI automation fallback for review send/cancel
   --package-production-receipt <path> - Continue the exact saved internal AAB into production without uploading it again
-  --sync-google-services - Refresh android/app/google-services.json from Firebase via gcloud
+  --sync-google-services - Refresh android/app/google-services.json from Firebase using Keychain credentials
   --android-only     - (Legacy) Android only mode (default behavior)
 
 Examples:
@@ -1407,7 +1314,7 @@ async function main() {
         : 'Will send Google Play changes for review on commit without Console automation fallback'
     );
   }
-  if (syncGoogleServices) log('Will sync google-services.json from Firebase via gcloud');
+  if (syncGoogleServices) log('Will sync google-services.json from Firebase using Keychain credentials');
   if (track) log(`Using Google Play track: ${track}`);
   if (artifactOverride) log(`Using artifact path: ${artifactOverride}`);
 
@@ -1445,9 +1352,9 @@ async function main() {
     if (!submitOnly) {
       if (syncGoogleServices) {
         if (isDryRun) {
-          log('Dry run: would sync google-services.json from Firebase via gcloud');
+          log('Dry run: would sync google-services.json from Firebase using Keychain credentials');
         } else {
-          await syncGoogleServicesFromFirebaseViaGcloud();
+          await syncGoogleServicesFromFirebase();
         }
       }
       validateGoogleSignInAndroidConfig();

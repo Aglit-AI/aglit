@@ -5,12 +5,15 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const projectRoot = path.resolve(__dirname, '..');
+process.env.NODE_ENV = 'development';
+require('./dev-user-data').applyDevUserDataIsolation(process.env, { force: true });
 
 const bootstrapMarkers = [
-  path.join(projectRoot, 'dist-electron', 'runtime', 'node'),
+  path.join(projectRoot, 'dist-electron', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'),
   path.join(projectRoot, 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'),
-  path.join(projectRoot, 'dist-electron', 'desktop-app', 'electron', 'main.js'),
 ];
+// The development watcher builds main into dist-dev-electron on startup.
+// A production main.js is not a bootstrap prerequisite for source development.
 
 const shouldForceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === '1';
 const missingMarkers = bootstrapMarkers.filter(markerPath => !fs.existsSync(markerPath));
@@ -53,11 +56,14 @@ if (missingMarkers.length > 0) {
   console.log('[predev] AGLIT_DEV_BOOTSTRAP=1 set; running full desktop bootstrap.');
 }
 
-const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-const result = spawnSync(command, ['run', 'dev:bootstrap'], {
+const packageManager = require('../../../scripts/deploy/native-package-manager.cjs')
+  .nativePackageManager('pnpm');
+const result = spawnSync(packageManager.executable, [...packageManager.args, 'run', 'dev:bootstrap'], {
   cwd: projectRoot,
   stdio: 'inherit',
   env: process.env,
+  windowsHide: true,
 });
 
+if (result.error) throw result.error;
 process.exit(result.status ?? 1);

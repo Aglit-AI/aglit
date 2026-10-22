@@ -140,6 +140,7 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
+import { readCustomerModelCatalog } from './customer-model-catalog';
 import { isGlmFallbackActive, isGlmFallbackModel } from './glm-fallback';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -4631,7 +4632,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         agentReasoningEffort ??
         systemDefaultReasoningEffort;
 
-      const resolvedChatModel = resolveProviderModelSelection(
+      const customerCatalog = effectiveProviderForAgent === 'codex' ? await readCustomerModelCatalog() : null;
+      const resolvedChatModel = customerCatalog ? effectiveModelForAgent?.trim() || customerCatalog.defaultModel : resolveProviderModelSelection(
         effectiveProviderForAgent,
         effectiveModelForAgent
       );

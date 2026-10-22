@@ -3,6 +3,8 @@
     "electron/**/*",
     "src/components/chat/live-stream/**/*",
     "./api/src/**/*",
+    "../model-proxy-service/src/**/*",
+    "../host-setup-shared/src/**/*",
     "./cli/src/**/*",
     "../types/dist/**/*",
     "../public-api-client/dist/**/*",

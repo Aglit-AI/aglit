@@ -1,4 +1,15 @@
+import { admitComputerSetupResources, readComputerSetupResources } from './customer-computer-resources';
+import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
+import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
+import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
+import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
+import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
+import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
 import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -12,28 +23,36 @@ import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
-import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerLocalProviderConnectionSchema, parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-baseline-install';
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
-const actions = ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
+const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
+  backgroundVm?: true;
+  developmentArgs?:readonly string[];
+  developmentImportConsent?:(providers:readonly string[],vmId:string)=>Promise<void>;
+  developmentWindowsIso?: string;
+  developmentApplication?:CustomerWindowsDevelopmentApplication;
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
-  onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
+  onGuestReady?:(connection:CustomerHostProductConnection,reconnecting?:true)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
+  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
   let validationEpoch = 0;
+  let signIn:AbortController|undefined,activation:AbortController|undefined;
+  let signInClosed:Promise<void>|undefined,activationClosed:Promise<void>|undefined;
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
@@ -45,33 +64,50 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Open local setup to continue');
     return window;
   };
-  const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage });
+  const localStorage = createCustomerWindowsRecordStorage({ profile: app.getPath('userData'), assertRuntime, encryption: safeStorage });
+  const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
+  let creatingWithConsent: { vmId?: string } | undefined;
   const accounts = createCustomerWindowsAccounts({ profile: app.getPath('userData'), home: app.getPath('home'),
-    assertRuntime, protectedStorage: safeStorage,
+    assertRuntime, protectedStorage: localStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
     assertImportConsent: async (providers, vmId) => {
+      assertWindow();
+      if(deps.developmentImportConsent){
+        if(!deps.backgroundVm || process.env.NODE_ENV!=='development')throw Error('Scoped development consent required');
+        await deps.developmentImportConsent(providers,vmId);assertWindow();return;
+      }
+      if(continuation){
+        const draft=await choices.readReady();
+        if(providers.length!==1||providers[0]!=='codex'||draft.providers.length!==1||draft.providers[0]!=='codex')throw Error('Explicit Codex setup selection required');
+        assertWindow();return;
+      }
       const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Use your AI accounts?',
         message: 'Copy your selected AI accounts to this mini computer?',
-        detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores an encrypted local copy, and preserves the original logins. Credentials never appear here.`,
+        detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores a local copy in this mini computer's private Windows profile, and preserves the original logins. Credentials never appear here.`,
         buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
       assertWindow(); if (result.response !== 1) throw new Error('Account copy cancelled');
     },
   });
   setup = createCustomerWindowsSetup({
-    profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    developmentApplication:deps.developmentApplication,
+    ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
+    profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
-    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
+    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi(),true); },
     disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
-      const references = await accounts.importSelected(draft.providers, vmId, signal);
-      await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
+      const references = await accounts.importSelected(['codex'], vmId, signal);
+      if (!await setup.hasCodexLogin(signal))
+        await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
       {
         const selected = references.find(reference => reference.provider === draft.primaryProvider);
         if (!selected) throw new Error('Selected AI account unavailable');
@@ -84,6 +120,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
@@ -101,9 +139,19 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     assertConsent: async (action, vmId) => {
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
+      // The validated first-party Continue action already authorizes bootstrap.
+      // Its transaction still verifies native enrollment before guest effects.
+      if(action==='bootstrap-mini-computer'&&continuation){assertWindow();return;}
+      // The first-party setup click and current license acceptance authorize
+      // this new VM's creation and Windows installation as one operation.
+      if (creatingWithConsent && action === 'create-mini-computer' && !creatingWithConsent.vmId && vmId) {
+        assertWindow(); creatingWithConsent.vmId = vmId; return;
+      }
+      if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId) {
+        assertWindow(); return;
+      }
       const descriptions = {
-        'install-mini-computer-engine': ['Install the mini computer engine?', 'Download the verified free Oracle VirtualBox base package. Windows guides you through its installer and driver permissions. No Extension Pack is installed.'],
-        'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Windows Hypervisor Platform. Windows may require a restart. Aglit does not restart your computer.'],
+        'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Hyper-V. Windows may require a restart. Aglit does not restart your computer.'],
         'create-mini-computer': ['Create your mini computer?', 'Create a separate Windows mini computer on this physical computer. Existing virtual machines and personal files are preserved.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
@@ -119,12 +167,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
     selectWindowsIso: async () => {
+      if (deps.developmentWindowsIso) { assertWindow(); return deps.developmentWindowsIso; }
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
         properties: ['openFile'], filters: [{ name: 'Windows installation image', extensions: ['iso'] }] });
       assertWindow();
       return result.canceled ? null : result.filePaths.length === 1 ? result.filePaths[0] : null;
     },
-    launchVendorInstaller: async file => { assertWindow(); const error = await shell.openPath(file); if (error) throw new Error('Windows could not open the verified installer'); },
     openExternal: async url => { assertWindow(); await shell.openExternal(url); },
   });
   const readValidation = async (action: 'start' | 'status', vmId: string) => {
@@ -141,17 +189,17 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       validationVmId = vmId;
     } finally { window.webContents.removeListener('destroyed', abort); }
   };
-  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+  let continuation: AbortController | undefined;
+  let creationController: AbortController | undefined;
+  let creationInput: unknown;
+  let creationResult: unknown;
+  let stateReading:Promise<unknown>|undefined;
+  let visibleState:Record<string,unknown>&{vm:Awaited<ReturnType<typeof setup.getState>>['vm']}|undefined;
+  const invokeNative = async (fields: { action: string; input?: unknown }) => {
     const window = assertWindow();
-    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
-    if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
-        !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
-      throw new Error('Native setup requires its own main frame');
-    const fields = request as Record<string, unknown>;
-    if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
-        !actions.some(action => action === fields.action) || (!['save', 'save-resources'].includes(fields.action as string) && fields.input !== undefined))
-      throw new Error('Invalid Windows setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'windows'); await admitComputerSetupResources(app.getPath('userData'),input.resources); }
+    if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
     if (fields.action === 'read-vm-control') { const state = await setup.vmControls.state(); assertWindow(); return state; }
@@ -162,25 +210,40 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
     if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
-    if (fields.action === 'state') {
+    if (fields.action === 'state' || fields.action === 'state-native') {
+      // Progress is a read-only snapshot while this Host owns an action. Do not
+      // compete with its native transaction by reopening all native state on each poll.
+      // Every mutating action still independently proves its live native owner.
+      if(fields.action==='state'&&continuation&&visibleState)return {...visibleState,vm:{...visibleState.vm,...(setup.progress()?{phase:setup.progress()}:{}),nativeValidation:undefined}};
+      if(fields.action==='state'&&stateReading)return stateReading;
+      const reading=(async()=>{
       let state = await setup.getState();
       const saved = await choices.readStatus();
       const draft = saved?.draft ?? null;
       const epoch = validationEpoch;
       if (validationVmId && state.vm.vmId !== validationVmId) { nativeValidation = undefined; validationVmId = undefined; }
-      if (state.vm.state === 'enrolled' && state.vm.vmId && (state.vm.configuration?.agentId || validationVmId === state.vm.vmId)) {
+      // Browser proof starts from an active conversation in the product UI.
+      // Poll only an explicitly started challenge; an installed checkpoint is
+      // not proof and must not trigger repeated guest SDK sessions before UI opens.
+      if (state.vm.state === 'enrolled' && state.vm.vmId && validationVmId === state.vm.vmId) {
         try { await readValidation('status', state.vm.vmId); }
         catch { if(epoch===validationEpoch){nativeValidation = { state: 'revoked', reason: 'owner-or-invocation-changed' }; validationVmId = state.vm.vmId;} }
+        state = await setup.getState();
       }
       assertWindow();
-      state = await setup.getState();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      return { ...state, localSetupAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
+      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(app.getPath('userData')), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
+      return visibleState;
+      })();
+      if(fields.action==='state'){stateReading=reading.finally(()=>{stateReading=undefined;});return stateReading;}
+      return reading;
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
+      if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       const current = await choices.readStatus();
       return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }
@@ -189,38 +252,128 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       if (current.vm.state !== 'enrolled' || !current.vm.vmId) throw new Error('Start your AI inside the connected mini computer first');
       await readValidation('start', current.vm.vmId);
+      // An active product conversation owns its native browser challenge.
+      // Do not reload that product page and discard the conversation here.
+      if (!continuation && assertWindow().webContents.getURL() === entry) await platformSetup.finish(new AbortController().signal);
       return { success: true };
+    }
+    if(fields.action==='connect-provider'){
+      const input=fields.input as Record<string,unknown>;
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!==customerLocalProviderConnectionSchema.required.join(',')||input.provider!=='codex'||input.source!=='new-login')throw Error('Invalid Codex sign-in request');
+      if(creationController||continuation)throw Error('Wait for mini computer setup before signing in');
+      const controller=new AbortController();continuation=controller;
+      const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
+      try{const current=await setup.getState();
+        if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();return{success:true};}
+      finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
     if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
     if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
-    if (fields.action === 'create-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(); }
+    if (fields.action === 'create-vm') {
+      if (creationInput !== undefined) throw Error('Mini computer creation is already active');
+      const controller = new AbortController(); creationController = controller; creationInput = fields.input;
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try { await platformSetup.adapter.createComputer(controller.signal); return creationResult; }
+      finally { window.webContents.removeListener('destroyed', abort); creationController = undefined; creationInput = undefined; creationResult = undefined; }
+    }
+    if (fields.action === 'create-vm-native') {
+      const accepted = recordComputerSetupTerms(app.getPath('userData'), fields.input, 'windows', assertRuntime);
+      if (creatingWithConsent) throw Error('Mini computer setup is already active');
+      validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      creatingWithConsent = {};
+      try { return await setup.createVm(accepted.media,accepted.resources); }
+      finally { creatingWithConsent = undefined; }
+    }
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
     if (fields.action === 'activate-vm') {
+      if (continuation) throw Error('Mini computer setup is already active');
+      const controller = new AbortController(); continuation = controller;
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      try { await choices.readReady();await setup.openVm();return await platformSetup.finish(controller.signal); }
+      catch(error){
+        if(deps.developmentApplication&&!app.isPackaged){try{assertRuntime();const detail=error instanceof Error&&/^(Native UI stream failed|Guest UI initialization failed) [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+(?::resource[0-9]+)?$/.test(error.message)?error.message:'native-activation-unavailable';fs.writeFileSync(path.join(app.getPath('userData'),'development-activation-failure-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-activation-failure-v1',detail}),{flag:'wx',mode:0o600});}catch{}}
+        throw error;
+      }
+      finally { window.webContents.removeListener('destroyed', abort); if (continuation === controller) continuation = undefined; }
+    }
+    if (fields.action === 'activate-native') {
       await choices.readReady();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
-      const result=await setup.activateVm();const state=await setup.getState();assertWindow();
-      if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
-      return result;
+      const result = await setup.activateVm(); assertWindow(); return result;
     }
     if (fields.action === 'stop-vm') {
+      creationController?.abort(); continuation?.abort();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
-      const state = await setup.getState();
-      if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
-        return setup.vmControls.execute('stop');
-      await deps.onGuestDisconnected?.(); return setup.stopVm();
+      return setup.cancelAndStop();
     }
     throw new Error('Windows setup step unavailable');
+  };
+  const platformSetup = customerProfilePlatformAdapter({
+    profile: app.getPath('userData'), platform: 'windows', assertOwner: () => { assertWindow(); }, controls: setup.vmControls,
+    // Native setup decisions always obtain fresh state; renderer progress may use a snapshot.
+    invoke: (action, input) => invokeNative({ action: action==='state'?'state-native':action, input }),
+    canResumeCreation:()=>setup.canResumeCreation(),
+    // This process owns a profile allocated by the native collection menu.
+    create: async () => {
+      if (creationInput === undefined) throw Error('Accept the installer terms in this computer before creating it');
+      creationResult = await invokeNative({ action: 'create-vm-native', input: creationInput }); return creationResult;
+    },
+    hasCodexLogin: signal => setup.hasCodexLogin(signal),
+    // Preserve the existing native account-import/bootstrap transaction. It
+    // refuses a missing login instead of claiming that OAuth has completed.
+    signInCodex: async () => { await setup.prepareCodexLogin(); },
+    select: async () => { assertWindow(); await deps.onGuestReady?.(await (await setup.getConnection()).openProductUi()); },
+    cancel: () => setup.cancelAndStop(),
+  });
+  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+    const window = assertWindow();
+    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
+    if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
+        !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
+      throw new Error('Native setup requires its own main frame');
+    const fields = request as Record<string, unknown>;
+    if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
+        !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
+      throw new Error('Invalid Windows setup request');
+    return invokeNative(fields as { action: string; input?: unknown });
+  });
+  // Use the shared renderer contract and the same native collection/launcher as
+  // the menu. Every profile keeps its own process, enrollment and guest login.
+  const computerLauncher=app.isPackaged||deps.developmentArgs?customerMiniComputerLauncher({root:customerMiniComputerRoot(app.getPath('userData')),assertOwner:assertRuntime,developmentArgs:deps.developmentArgs}):undefined;
+  if(computerLauncher)ipcMain.handle('customer-host-computers-v1',async(event,input:unknown)=>{
+    const window=deps.window();
+    const allowed=()=>{try{return !!window&&!window.isDestroyed()&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&
+      (event.senderFrame.url===entry||new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN);}catch{return false;}};
+    if(!allowed()||deps.active?.()===false)throw Error('Original Host window required');
+    const request=parseCustomerHostComputersRequest(input);assertRuntime();
+    const selected=customerSelectedMiniComputer(app.getPath('userData'),assertRuntime),selectedId=selected.id??'original';
+    if(request.action==='list'){
+      const [draft,controls]=await Promise.all([choices.read(),setup.vmControls.state()]);assertRuntime();if(!allowed())throw Error('Original Host window changed');
+      return computerLauncher.collection.list().map(profile=>({id:profile.id??'original',name:profile.profile===selected.profile?draft?.employeeName??('Mini computer '+profile.number):'Mini computer '+profile.number,selected:profile.profile===selected.profile,
+        controls:profile.profile===selected.profile?controls:{state:'unavailable' as const,canStart:false,canStop:false,canRestart:false}}));
+    }
+    if(request.action==='create'){
+      if(continuation||creationController||creatingWithConsent)throw Error('Finish the current setup operation first');
+      const profile=await computerLauncher.collection.create();assertRuntime();if(!allowed())throw Error('Original Host window changed');await computerLauncher.open(profile);return;
+    }
+    if(request.action==='select'){
+      const profile=computerLauncher.collection.list().find(profile=>(profile.id??'original')===request.computerId);
+      if(!profile)throw Error('Original native computer required');await computerLauncher.open(profile);return;
+    }
+    if(request.action==='shutdown'&&request.computerId===selectedId){await setup.cancelAndStop();return;}
+    throw Error('Open the selected mini computer to control it');
   });
   const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
       const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit,since,...(viewer?{viewer}:{})});
       if(result.runtime.agentId!==state.vm.configuration.agentId||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original Windows configuration changed');
-      const baseline=installedCustomerWindowsGuestBaseline();
+      const baseline=deps.developmentApplication?.().baseline??installedCustomerWindowsGuestBaseline();
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
         guest:{vmId:connection.enrollment.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical(connection.enrollment)),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:null,factoryCheckpointSha256:null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
       };
@@ -228,9 +381,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
   app.once('will-quit', dispose);
-  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose,
+  return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
@@ -239,6 +392,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertRuntime();assertNoQualificationOwner();if((await setup.getState()).vm.configuration?.agentId!==result.agentId)throw Error('Original configured agent changed');return result;
     },
     readDownloadObservation,
+    refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
+    readDevelopmentRuntimeDiagnostics:()=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics();},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {
@@ -252,8 +407,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(!resources.stopped)throw Error('Original Windows guest shutdown remains unconfirmed');
     },
     openReadyProductUi:async()=>{
-    assertRuntime();const state=await setup.getState();
-    if(!['installed','ready'].includes(state.vm.configuration?.state??''))return null;
+    assertRuntime();const state=await platformSetup.adapter.getSetupState(platformSetup.currentId(), new AbortController().signal);
+    if(state.vm.configuration?.state !== 'ready' || state.vm.runtime?.state !== 'ready' || state.vm.nativeValidation?.state !== 'validated')return null;
     return(await setup.getConnection()).openProductUi();
   } };
 }

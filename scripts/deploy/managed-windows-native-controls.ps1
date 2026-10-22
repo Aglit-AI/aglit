@@ -120,34 +120,18 @@ foreach($dest in @($marketplace,$cache)){
    NODE_REPL_TRUSTED_SERVICES='{"browser":"@oai/browser-desktop/service","sky":"@oai/sky/service"}'
    CODEX_CLI_PATH=(Join-Path $r 'codex.exe');CUA_REPL_NODE_REPL_PATH=(Join-Path $r 'cua_node\bin\node_repl.exe');CUA_REPL_ENABLED_SURFACES='browser,computer'
   }
-  # Preserve the vendor's existing native pipe transport; direct helper spawn is
-  # unavailable inside the trusted REPL. This is routing metadata, never auth.json.
-  $vendorConfigPath=Join-Path $RuntimeProfileRoot ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$manifest.version+'\.mcp.json')
-  $cursor=$vendorConfigPath
-  while($cursor -and $cursor.StartsWith($RuntimeProfileRoot,[StringComparison]::OrdinalIgnoreCase)){
-   if((Test-Path $cursor) -and ((Get-Item $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe vendor native pipe configuration'}
-   $cursor=Split-Path -Parent $cursor
+  # Shared with Host setup; import routing metadata only, never credentials.
+  $sharedPipeSourceBase64='__AGLIT_SHARED_WINDOWS_NATIVE_PIPE__'
+  if($sharedPipeSourceBase64.StartsWith('__AGLIT_SHARED_')){
+   $sharedPipeModule=Join-Path $PSScriptRoot 'windows-native-pipe.cjs'
+   $sharedPipeSourceBase64=[Convert]::ToBase64String([IO.File]::ReadAllBytes($sharedPipeModule))
   }
-  if(-not(Test-Path $vendorConfigPath -PathType Leaf)){throw 'Launch the verified native app once to provision its native pipe'}
-  $vendorRuntime=Get-Content $vendorConfigPath -Raw|ConvertFrom-Json
-  $vendorServer=$vendorRuntime.mcpServers.cua_repl
-  $pipe=$vendorServer.env.SKY_CUA_NATIVE_PIPE_DIRECTORY
-  $pipePattern='^'+[regex]::Escape('\\.\pipe\codex-computer-use-')+'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
-  $vendorNode=[IO.Path]::GetFullPath([string]$vendorServer.command)
-  $runtimeNodePrefix=Join-Path $RuntimeProfileRoot 'AppData\Local\OpenAI\Codex\runtimes\cua_node'
-  $runtimeNodePattern='^'+[regex]::Escape($runtimeNodePrefix)+'\\[a-f0-9]{16}\\bin\\node\.exe$'
-  if($vendorNode -ine $node -and $vendorNode -cnotmatch $runtimeNodePattern){throw 'Unverified vendor native runtime path'}
-  $cursor=$vendorNode
-  while($cursor -and $cursor.StartsWith($RuntimeProfileRoot,[StringComparison]::OrdinalIgnoreCase)){
-   if((Test-Path $cursor) -and ((Get-Item $cursor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe vendor runtime path'}
-   $cursor=Split-Path -Parent $cursor
-  }
-  if(-not(Test-Path $vendorNode -PathType Leaf) -or (Get-FileHash $vendorNode -Algorithm SHA256).Hash -ine (Get-FileHash $node -Algorithm SHA256).Hash){throw 'Vendor native runtime differs from the verified Store bundle'}
-  if($vendorServer.env.SKY_CUA_NATIVE_PIPE -cne '1' -or
-   $vendorServer.env.NODE_REPL_UNTRUSTED_ENV_ALLOWLIST -cne 'CODEX_WINDOWS_REGISTERED_CORE' -or $pipe -cnotmatch $pipePattern){throw 'Unverified vendor native pipe transport'}
-  $envConfig.SKY_CUA_NATIVE_PIPE='1'
-  $envConfig.SKY_CUA_NATIVE_PIPE_DIRECTORY=$pipe
-  $envConfig.NODE_REPL_UNTRUSTED_ENV_ALLOWLIST='CODEX_WINDOWS_REGISTERED_CORE'
+  $pipeProgram='const m={exports:{}};new Function("module","require",Buffer.from("'+$sharedPipeSourceBase64+'","base64").toString("utf8"))(m,require);let input="";process.stdin.on("data",b=>{input+=b;if(input.length>4096)process.exit(1)});process.stdin.on("end",()=>{try{process.stdout.write(JSON.stringify(m.exports.readWindowsNativePipe(JSON.parse(input))))}catch{process.exitCode=1}});'
+  $pipeInput=@{resources=$r;pluginVersion=$manifest.version}|ConvertTo-Json -Compress
+  $pipeOutput=$pipeInput|& $node -e $pipeProgram
+  if($LASTEXITCODE -ne 0){throw 'Verified vendor native pipe required'}
+  $nativePipe=$pipeOutput|ConvertFrom-Json
+  foreach($name in @('SKY_CUA_NATIVE_PIPE','SKY_CUA_NATIVE_PIPE_DIRECTORY','NODE_REPL_UNTRUSTED_ENV_ALLOWLIST')){$envConfig[$name]=$nativePipe.$name}
   $server|Add-Member -NotePropertyName env -NotePropertyValue $envConfig -Force
   $server|Add-Member -NotePropertyName env_vars -NotePropertyValue @() -Force
   $configPath=Join-Path $cache '.mcp.json'

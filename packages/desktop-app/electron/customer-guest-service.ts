@@ -137,13 +137,15 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       if (healthRequest || modelsRequest || preflightRequest) {
         const handle = await refresh(); await admit(request);
         if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
-        // Exact metadata-only native-owner exceptions. No worker dispatch, model
-        // request, browser request, grant, agent or job manufacture occurs here.
+        // Exact metadata-only native-owner exceptions. The model catalog uses
+        // the selected held worker's read route; it never creates a job or grant.
         if (!healthRequest) {
-          if (!handle || handle.worker.binding.provider === 'claude') throw new Error('Selected Codex metadata unavailable');
+          if (!handle) throw new Error('Selected Codex metadata unavailable');
           if (preflightRequest) { response.writeHead(204); response.end(); return; }
-          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          response.end(JSON.stringify({ object: 'list', data: [{ id: handle.worker.binding.model, object: 'model' }] })); return;
+          handle.active++; permits.set(request, handle);
+          try { await handle.worker.handle(request, response); }
+          finally { permits.delete(request); handle.active--; if (handle.retired) retire(handle); }
+          return;
         }
         const selected = handle && custody.selection();
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -204,7 +206,8 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     listenCompletion = new Promise<void>((resolve, reject) => { const fail = () => reject(new Error('Original fixed guest broker unavailable')); server.once('error', fail); server.listen(49281, '127.0.0.1', () => { server.removeListener('error', fail); resolve(); }); });
     await listenCompletion;
     await custody.publishConnection({ version: 2, purpose: 'inference', baseUrl: 'http://127.0.0.1:49281', token, connectionId }); await assertOwner();
-    return Object.freeze({ assertOwner, environment: Object.freeze({ AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token }),
+    const environment: Record<string, string> = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token };
+    return Object.freeze({ assertOwner, environment: Object.freeze(environment),
       resolveCanaryAgent: async () => { await assertOwner(); const agent = await custody.resolveCanaryAgent(); await assertOwner(); return agent; }, close });
   } catch { await close(); throw new Error('Original guest service unavailable'); }
 }

@@ -43,7 +43,7 @@ const config = {
 const unsignedGithubWindows = ['unsigned-user-accepted', 'unsigned-build-only'].includes(process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY);
 if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
-    'GCP_KMS_KEY_URI', 'GCP_SIGNING_CERT_PATH', 'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
+    'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
     'WIN_CERTIFICATE_SUBJECT', 'WIN_CERTIFICATE_SHA1', 'AGLIT_WIN_CERT_SUBJECT', 'AGLIT_WIN_CERT_SHA1',
     'AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT', 'AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
   if (!unsignedGithubWindows || process.platform !== 'win32' || process.arch !== 'x64' ||
@@ -474,32 +474,22 @@ if (releaseDirOverride) {
   console.log(`[electron-builder] Using output dir override: ${resolved}`);
 }
 
-// GCP Cloud KMS signing (takes priority)
-const gcpKmsKeyUri = process.env.GCP_KMS_KEY_URI;
-const gcpSigningCertPath = process.env.GCP_SIGNING_CERT_PATH;
+// Windows certificate-store signing
+const winCertSubject =
+  process.env.WIN_CERT_SUBJECT ||
+  process.env.WIN_CERTIFICATE_SUBJECT ||
+  process.env.AGLIT_WIN_CERT_SUBJECT;
+const winCertSha1 =
+  process.env.WIN_CERT_SHA1 ||
+  process.env.WIN_CERTIFICATE_SHA1 ||
+  process.env.AGLIT_WIN_CERT_SHA1;
 
-if (gcpKmsKeyUri && gcpSigningCertPath) {
-  // Use custom GCP signing script
-  config.win.signtoolOptions.sign = './scripts/gcp-sign-windows.js';
-  console.log('[electron-builder] Using GCP Cloud KMS for Windows code signing');
-} else {
-  // Fall back to local certificate store signing
-  const winCertSubject =
-    process.env.WIN_CERT_SUBJECT ||
-    process.env.WIN_CERTIFICATE_SUBJECT ||
-    process.env.AGLIT_WIN_CERT_SUBJECT;
-  const winCertSha1 =
-    process.env.WIN_CERT_SHA1 ||
-    process.env.WIN_CERTIFICATE_SHA1 ||
-    process.env.AGLIT_WIN_CERT_SHA1;
+if (winCertSubject) {
+  config.win.signtoolOptions.certificateSubjectName = winCertSubject;
+}
 
-  if (winCertSubject) {
-    config.win.signtoolOptions.certificateSubjectName = winCertSubject;
-  }
-
-  if (winCertSha1) {
-    config.win.signtoolOptions.certificateSha1 = winCertSha1;
-  }
+if (winCertSha1) {
+  config.win.signtoolOptions.certificateSha1 = winCertSha1;
 }
 
 if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
@@ -553,6 +543,18 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
       })) throw Error('Non-target native dependency was packaged');
     }
   };
+}
+
+if (process.platform === 'darwin' && process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  const oauth = require('./scripts/utils/customer-oauth-proxy-resources.cjs').admitOAuthProxyResources(process.env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY);
+  process.once('exit', oauth.close);
+  config.extraResources = [...(config.extraResources || []), ...oauth.extraResources];
+  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
+  const resources = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+  config.beforePack = async context => { oauth.verifyInputs(); await before(context); oauth.verifyInputs(); };
+  config.afterPack = async context => { oauth.verifyInputs(); await after(context); oauth.verifyCopied(resources(context)); };
+  config.afterSign = async context => { oauth.verifyCopied(resources(context), true); await signed(context); oauth.verifyCopied(resources(context), true); };
 }
 
 module.exports = config;

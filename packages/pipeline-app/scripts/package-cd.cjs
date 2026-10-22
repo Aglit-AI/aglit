@@ -7,7 +7,7 @@ const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 
 const { DatabaseSync } = require('node:sqlite');
-const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest, packageCdBuildKey, parsePackageCdBuildRequest } = require('../src/package-cd-report.cjs');
+const { packageCdRunner, packageCdRunnerToken, parsePackageCdRunnerReport, parsePackageCdRunnerGate, parsePackageCdReport, parsePackageCdGate, packageCdGateKey, packageCdRecoveryKey, parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus, packageCdBuildKey, parsePackageCdBuildRequest } = require('../src/package-cd-report.cjs');
 const { resolveCloudflareDeployToken } = require('../../../scripts/deploy/cloudflare-deploy-auth.cjs');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('./package-cd-storage.cjs');
@@ -190,7 +190,7 @@ function runnerAuthorization(report) {
     const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath '"+file.replace(/'/g,"''")+"';if($sid -ne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or -not $a.AreAccessRulesProtected){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid){exit 1}}";
     const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
     // Windows PowerShell cannot load the parent PowerShell 7 module directory.
-    execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+    execFileSync(powershell,['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',windowsHide:true,timeout:3000,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
     const token=fs.readFileSync(fd,'utf8').trim(),after=fs.lstatSync(file),last=fs.fstatSync(fd);
     if(!packageCdRunnerToken.test(token)||after.dev!==held.dev||after.ino!==held.ino||after.size!==held.size||after.mtimeMs!==held.mtimeMs||last.ctimeMs!==held.ctimeMs||fs.realpathSync(file)!==file)throw Error('Queue credential changed');
     const authorization='Bearer '+token;runnerCredentials.set(report,authorization);return authorization;
@@ -632,11 +632,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               publish:()=>publishReport(config),assertClosedPreparationPredecessor:workerAdmission?.assertClosedPreparationPredecessor,shouldStop:stopped});
             if(advanced){packageWorkAttempted=true;targetWorkAttempted=true;currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;}
           }
-          if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext)) continue;
+          if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext) && freshBuild.originalQueueContext(currentContext).record) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
           const report = async recovery => {
-            write(file, { ...readState(), recovery }); await publishReport(config);
+            const state = readState(), next = parsePackageCdRecoveryStatus(recovery);
+            const previous = state.recovery === undefined ? undefined : parsePackageCdRecoveryStatus(state.recovery);
+            // Reprojecting terminal history must not replace the exact state
+            // already admitted by a new-source command successor.
+            if (!previous || ['requestId','status','requestedAt','reason','completedAt'].some(key => previous[key] !== next[key])) write(file, { ...state, recovery: next });
+            await publishReport(config);
           };
           recoveryJournal ??= createRecoveryJournal(config.stateDirectory);
           if (await reconcileRecovery({ target, journal: recoveryJournal, report })) continue;
@@ -684,6 +689,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               if(!successor)continue;
             }
           }
+          currentContext=freshBuild.originalQueueContext(currentContext);
           if (currentContext.record) {
             if (!freshBuild.continuesQueue(currentContext.record)) continue;
             if(currentContext.record.status==='completed' && currentContext.record.signature!==releaseSignature(config,originalTarget)) {

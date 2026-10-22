@@ -1,10 +1,15 @@
+import {windowsProfileAcl} from './customer-windows-profile-acl';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { customerWindowsPowerShellEnvironment } from './customer-windows-native';
+import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
+import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
 let profileWasAbsent = false;
+export function customerHostConfiguredProfile(): string | undefined { return configuredProfile; }
 /** A native pre-creation observation, never a caller's fresh-install flag. */
 export function customerHostProfileCreationWitness() {
   if (!configuredProfile || !isPrivateCustomerProfile(configuredProfile)) throw Error('Original private customer profile required');
@@ -58,7 +63,7 @@ foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.Security
 [Console]::Write('private')
 `;
   const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true}).trim();
+    ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
   if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
 }
 export function isPrivateCustomerProfile(profile: string): boolean {
@@ -190,13 +195,21 @@ export function configureCustomerHostProfile(app: {
     return false;
   try {
     assertFreshCustomerProfileEnvironment();
+    const miniComputer = customerMiniComputerArgument(process.argv);
     app.setName(CUSTOMER_HOST_PROFILE_NAME);
     // Select the dedicated OS profile before shared storage imports initialize.
-    const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    const root = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    // Additional profiles must have been created by this native owner's
+    // collection. A selector cannot manufacture, adopt or reset a profile.
+    const profile = miniComputer ? customerMiniComputers(root, () => {
+      if (!isPrivateCustomerProfile(root)) throw Error('Original native Host owner required');
+    }).read(miniComputer).profile : root;
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile);
-    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if(process.platform==='win32') {
+      if(!miniComputer)prepareWindowsCustomerHostProfile(profile);
+      else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');
+    } else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
       Object.assign(error, { code: 'AGLIT_CUSTOMER_PROFILE_DENIED' });
@@ -219,34 +232,6 @@ export function configureCustomerHostProfile(app: {
 }
 
 /** Windows has ACLs rather than POSIX mode bits. Never repair an existing profile. */
-function windowsProfileAcl(profile: string, created: boolean): boolean {
-  try {
-    if (!process.env.SystemRoot || !/^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot)) return false;
-    const script = String.raw`
-$ErrorActionPreference='Stop'
-$r=[Console]::In.ReadToEnd() | ConvertFrom-Json
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-$item=Get-Item -LiteralPath $r.path -Force
-if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Private profile required' }
-if ($r.created) {
- $acl=New-Object Security.AccessControl.DirectorySecurity
- $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false)
- foreach ($account in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))) {
-  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($account,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))
- }
- Set-Acl -LiteralPath $r.path -AclObject $acl
-}
-$acl=Get-Acl -LiteralPath $r.path
-if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected) { throw 'Profile owner changed' }
-foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
- if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')) { throw 'Profile must be private' }
-}
-[Console]::Write('private')
-`;
-    return execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-      ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], { encoding:'utf8',input:JSON.stringify({path:profile,created}),timeout:10000,maxBuffer:1024,windowsHide:true }).trim() === 'private';
-  } catch { return false; }
-}
 
 /** Immutable signed package selection only; actual native enrollment is mandatory. */
 export function isManagedExistingVmPackage(resourcesPath:string):boolean {

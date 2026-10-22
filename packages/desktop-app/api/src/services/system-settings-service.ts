@@ -26,6 +26,7 @@ export class NativeExecutionAdmissionError extends Error {
 }
 
 export interface SystemSettings {
+  preferredUIMode?: 'text' | 'voice';
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
@@ -533,6 +534,8 @@ export class SystemSettingsService {
 
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
+    if ('preferredUIMode' in updates && updates.preferredUIMode !== 'text' && updates.preferredUIMode !== 'voice')
+      throw new Error('Preferred UI mode must be text or voice');
 
     if (updates.providerSettings && typeof updates.providerSettings === 'object') {
       const ps: ProviderModelSettings = {};

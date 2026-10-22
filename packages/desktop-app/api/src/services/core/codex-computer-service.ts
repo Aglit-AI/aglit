@@ -34,7 +34,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       ? { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows',
           'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
           args: ['-NoProfile', '-NonInteractive', '-Command',
-            "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"] }
+            "$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -ceq 'VirtualBox'){'VirtualBox'}elseif($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation'){'Hyper-V'}"] }
       : undefined;
   if (!probe) return false;
   return new Promise(resolve => {
@@ -44,7 +44,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       // Same kernel/model proofs as the existing native customer guest composition.
       const model = stdout.trim();
       resolve(process.platform === 'darwin'
-        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox');
+        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox' || model === 'Hyper-V');
     });
   });
 }
@@ -73,7 +73,7 @@ export async function inspectExecutedCustomerNativeRuntime(agentId: string, sess
 type ManagedCaptureConsent = {
   status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
 };
-type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent> };
+type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent>; complete: () => Promise<ManagedCaptureConsent> };
 // Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
 let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
 
@@ -110,7 +110,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
   if (pythonHome) env.PYTHONHOME = pythonHome;
   else delete env.PYTHONHOME;
   delete env.PYTHONPATH;
-  let stopped = false, finished = false;
+  let stopped = false, finished = false, ready = false, completionRequested = false, completionSignalled = false;
   let child: ChildProcessWithoutNullStreams | undefined;
   let deadline: NodeJS.Timeout | undefined, killTimer: NodeJS.Timeout | undefined;
   let failure: string | undefined;
@@ -139,6 +139,14 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     }
     return done;
   };
+  const signalCompletion = () => {
+    if (!completionRequested || !ready || stopped || finished || completionSignalled || !child?.pid) return;
+    completionSignalled = true;
+    // Only Python receives the checkpoint signal; its verification children must finish.
+    try { process.kill(child.pid, 'SIGUSR1'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = 'Consent completion could not finish.'; }
+  };
+  const complete = () => { completionRequested = true; signalCompletion(); return done; };
   const run = async () => {
     if (stopped) return;
     let output = '';
@@ -148,7 +156,22 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
         // Own a process group so cleanup includes only this helper and its osascript.
         { env, stdio: 'pipe', detached: true, windowsHide: true });
       child.stdin.end();
-      child.stderr.resume(); // Never expose system dialog contents in logs or results.
+      let readiness = '';
+      child.stderr.on('data', data => {
+        if (ready) return;
+        readiness += data.toString();
+        if (readiness.length > 4096) { readiness = ''; return; }
+        let end: number;
+        while ((end = readiness.indexOf('\n')) >= 0) {
+          const line = readiness.slice(0, end); readiness = readiness.slice(end + 1);
+          try {
+            const event = JSON.parse(line);
+            if (Object.keys(event).join(',') === 'kind' && event.kind === 'aglit-native-capture-watch-ready-v1') {
+              ready = true; signalCompletion();
+            }
+          } catch { /* System dialog contents never leave the helper. */ }
+        }
+      });
       child.stdout.on('data', data => {
         if (failure) return;
         output += data.toString();
@@ -168,7 +191,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
           finish({ status: 'stopped', ...(result.success === true &&
             Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0
             ? { allowedCaptureDialogs: result.allowedCaptureDialogs } : {}) });
-        } else if (code === 0 && result?.success === true &&
+        } else if (code === 0 && result?.success === true && result.status === 'completed' &&
           Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0) {
           finish({ status: 'completed', allowedCaptureDialogs: result.allowedCaptureDialogs });
         } else if (stopped && ((code === 0 && !output.trim()) || signal === 'SIGTERM' || signal === 'SIGKILL')) {
@@ -185,7 +208,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     }
   };
   managedCaptureConsentQueue = managedCaptureConsentQueue.then(run, run);
-  return { stop };
+  return { stop, complete };
 }
 
 /** Native execution only. The registry owns authentication, approval and audit;
@@ -561,7 +584,7 @@ export class CodexComputerService {
             this.diagnostic(runtime, 'native-sky-startup', fields);
           }
         }
-        const consent = await captureConsent?.stop();
+        const consent = await captureConsent?.complete();
         if (consent) result._meta = { ...result._meta, managedNativeCaptureConsent: consent };
         if (runtime.deniedRequest) result._meta = { ...result._meta, nativeApprovalDenied: runtime.deniedRequest };
         if (process.env.AGLIT_LOCAL_GUEST === '1' && !result.isError && !runtime.deniedRequest && !signal?.aborted && !runtime.closed) {

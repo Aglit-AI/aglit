@@ -44,6 +44,35 @@ export interface CustomerHostPlatformAdapter {
   dispose(): void;
 }
 
+/** Bootstrap capability implemented by native setup before catalog migration.
+ * This is the same continuation used by the full platform adapter; native
+ * callbacks remain responsible for resolving the original enrolled computer.
+ */
+export type CustomerHostBootstrapAdapter<Result = void> =
+  Pick<CustomerHostPlatformAdapter, 'hasCodexLogin' | 'signInCodex'> & {
+    bootstrapComputer(computerId: string, signal: AbortSignal): Promise<Result>;
+  };
+
+export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHostBootstrapAdapter<Result>,
+  computerId: string, signal: AbortSignal,
+  progress: (phase: CustomerHostSetupProgress) => void = () => {}): Promise<Result> {
+  signal.throwIfAborted();
+  if (!computerId) throw Error('Original native computer required');
+  const signedIn = await adapter.hasCodexLogin(computerId, signal);
+  signal.throwIfAborted();
+  if (!signedIn) {
+    progress('signing-in');
+    await adapter.signInCodex(computerId, signal);
+    signal.throwIfAborted();
+    if (!await adapter.hasCodexLogin(computerId, signal)) throw Error('Codex sign-in did not finish');
+    signal.throwIfAborted();
+  }
+  progress('bootstrapping');
+  const result = await adapter.bootstrapComputer(computerId, signal);
+  signal.throwIfAborted();
+  return result;
+}
+
 export type CustomerHostSetupProgress = 'signing-in' | 'bootstrapping' | 'ready' | 'needs-attention';
 export interface CustomerHostSetupResult {
   readonly computerId: string;
@@ -54,6 +83,16 @@ export interface CustomerHostSetupResult {
 function ready(setup: CustomerLocalSetupState): boolean {
   return setup.vm.configuration?.state === 'ready' && setup.vm.runtime?.state === 'ready' &&
     setup.vm.nativeValidation?.state === 'validated';
+}
+
+/** A configured guest can open its product UI to perform native onboarding.
+ * This does not promote installation to validated readiness. */
+export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): boolean {
+  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
+    ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
+    setup.vm.runtime?.state === 'ready' &&
+    (!setup.vm.nativeValidation ||
+      ['waiting-for-native-onboarding', 'validating', 'validated'].includes(setup.vm.nativeValidation.state));
 }
 
 /** One platform-neutral continuation: reuse login or OAuth, bootstrap, then public UI.
@@ -70,23 +109,16 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
-  if (!ready(setup)) {
-    const signedIn = await adapter.hasCodexLogin(computerId, signal);
-    signal.throwIfAborted();
-    if (!signedIn) {
-      progress('signing-in');
-      await adapter.signInCodex(computerId, signal);
-      signal.throwIfAborted();
-      if (!await adapter.hasCodexLogin(computerId, signal)) throw Error('Codex sign-in did not finish');
-      signal.throwIfAborted();
-    }
-    progress('bootstrapping');
-    await adapter.bootstrapComputer(computerId, signal);
-    signal.throwIfAborted();
+  if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
+    await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);
     setup = await adapter.getSetupState(computerId, signal);
     signal.throwIfAborted();
   }
   if (!ready(setup)) {
+    // Native browser proof needs an active conversation in this product UI.
+    // Open the configured guest without claiming that proof has completed.
+    if (canOpenCustomerHostProduct(setup)) await adapter.selectComputer(computerId, signal);
+    signal.throwIfAborted();
     progress('needs-attention');
     return { computerId, state: 'needs-attention', setup };
   }

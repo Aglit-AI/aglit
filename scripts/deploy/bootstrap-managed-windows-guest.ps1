@@ -938,14 +938,12 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "[windows-bootstrap] configuring guest power policy and expanding C: partition"
+$guestPowerSettingsSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-guest-power-settings.ps1'))
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-  powercfg /change standby-timeout-ac 0 | Out-Null
-  powercfg /change standby-timeout-dc 0 | Out-Null
-  powercfg /change hibernate-timeout-ac 0 | Out-Null
-  powercfg /change hibernate-timeout-dc 0 | Out-Null
-  powercfg /change monitor-timeout-ac 0 | Out-Null
-  powercfg /change monitor-timeout-dc 0 | Out-Null
-  powercfg /hibernate off | Out-Null
+  param($GuestPowerSettingsSource)
+  & ([ScriptBlock]::Create($GuestPowerSettingsSource))
+} -ArgumentList @($guestPowerSettingsSource) | Out-Null
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   try {
     $desktopKey = 'HKCU:\Control Panel\Desktop'
     New-Item -Path $desktopKey -Force | Out-Null
@@ -1089,7 +1087,9 @@ do {
 } -MaxAttempts 3 | Out-Null
 
 Write-Output "[windows-bootstrap] installing managed Chrome file URL policy"
+$nativeChromeSettingsSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-native-chrome-extension-settings.ps1'))
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
+  param($NativeChromeSettingsSource)
   $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
   foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf', 'iofbnhmcehcinljmjnjgmneadmpjchag')) {
     [void]$ids.Add($id)
@@ -1160,21 +1160,9 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   }
 
   # Native OpenAI browser transport; preserve its file URL navigation grant.
-  $codexId = 'hehggadaopoacecdllhhajmbjkdcmajg'
-  $codexRecord = @{}
-  if ($settings.ContainsKey($codexId) -and $null -ne $settings[$codexId]) {
-    if ($settings[$codexId] -is [System.Collections.IDictionary]) {
-      foreach ($key in $settings[$codexId].Keys) { $codexRecord[$key] = $settings[$codexId][$key] }
-    } else {
-      foreach ($property in $settings[$codexId].PSObject.Properties) { $codexRecord[$property.Name] = $property.Value }
-    }
-  }
-  $codexRecord['file_url_navigation_allowed'] = $true
-  $codexRecord['installation_mode'] = 'force_installed'
-  $codexRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
-  $settings[$codexId] = $codexRecord
+  $settings=& ([scriptblock]::Create($NativeChromeSettingsSource)) -Settings $settings
   Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
   Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
-} -MaxAttempts 3 | Out-Null
+} -ArgumentList @($nativeChromeSettingsSource) -MaxAttempts 3 | Out-Null
 
 Write-Output "[windows-bootstrap] managed Windows guest bootstrap complete"

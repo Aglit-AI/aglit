@@ -1,18 +1,24 @@
+import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
+import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
+import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 import {parseCustomerWindowsPublicReleaseToolsProof,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './customer-windows-release-guest';
 import {managedWindowsReleaseGuestProgram} from './customer-windows-managed-release-guest';
 import {parseManagedPublicReleaseToolsInput,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,type ManagedPublicReleaseToolsInput,type ManagedPublicReleaseToolsProof} from '../../host-setup-shared/src/contracts/managed-public-release-tools.cjs';
 import fs from 'node:fs';
+import {customerWindowsCodexCache} from './customer-windows-codex-cache';
+import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
-import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
+import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsInstallDevelopmentBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
 import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from './customer-windows-guest-sign-in';
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
-import {CustomerWindowsGuestCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
+import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
 import {CUSTOMER_DOWNLOAD_GUEST_OBSERVATION} from './customer-download-guest-observation';
 import {openCustomerWindowsGuestUiLease} from './customer-windows-guest-ui-native';
@@ -30,9 +36,6 @@ import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRest
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
-export interface CustomerWindowsProtectedStorage {
-  isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
-}
 type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
   user:CustomerWindowsGuestUser;password:string;credentialPolicy?:'shared-admin-v1';state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
@@ -46,9 +49,12 @@ $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $computer=Get-CimInstance Win32_ComputerSystem
 $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if($computer.Model -ne 'VirtualBox' -or $hardware -ne $r.hardwareId -or $sid -notmatch '^S-1-5-21-(\d+-){3}\d+$'){throw 'Original native Windows VM required'}
+if(!($computer.Model -ceq 'VirtualBox' -or ($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')) -or $hardware -ne $r.hardwareId -or $sid -notmatch '^S-1-5-21-(\d+-){3}\d+$'){throw 'Original native Windows VM required'}
 $os=Get-CimInstance Win32_OperatingSystem;$tpm=Get-CimInstance -Namespace root/cimv2/security/microsofttpm -ClassName Win32_Tpm
-if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000 -or !$tpm -or $tpm.SpecVersion -notmatch '^2\.0' -or !(Confirm-SecureBootUEFI)){throw 'Supported Windows 11 TPM and Secure Boot required'}
+if($os.ProductType -ne 1 -or [int]$os.BuildNumber -lt 22000){throw 'Supported Windows 11 guest required'}
+if(!$tpm){throw 'Guest TPM provider is not ready'}
+if($tpm.SpecVersion -notmatch '^2\.0'){throw 'Guest TPM 2.0 required'}
+if(!(Confirm-SecureBootUEFI)){throw 'Guest Secure Boot required'}
 [pscustomobject]@{guestSid=$sid;guestHardwareId=$hardware;localAppData=[Environment]::GetFolderPath('LocalApplicationData');home=[Environment]::GetFolderPath('UserProfile')}|ConvertTo-Json -Compress
 `;
 const guestOwnerWriter=String.raw`
@@ -56,7 +62,7 @@ $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or $hardware -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Original native Windows VM required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or $hardware -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Original native Windows VM required'}
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile'
 function PrivateAcl($p,$isDirectory){
@@ -91,11 +97,17 @@ if(Test-Path -LiteralPath $file){
 const guestOwnerAssertion=guestOwnerWriter
  .replace('New-Item -ItemType Directory -Path $p|Out-Null;PrivateAcl $p $true',"throw 'Existing native guest profile required'")
  .replace("New-Item -ItemType File -Path $file|Out-Null;PrivateAcl $file $false;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))","throw 'Existing native guest enrollment required'");
+// Same live OS/TPM/Secure Boot, SID, hardware and private enrollment checks in
+// one guest invocation. No permission or identity result is cached.
+const guestEnrollmentAssertion=guestIdentityScript
+ .replace('$r.hardwareId','$r.guestHardwareId')
+ .replace("[pscustomobject]@{guestSid=$sid;guestHardwareId=$hardware;localAppData=[Environment]::GetFolderPath('LocalApplicationData');home=[Environment]::GetFolderPath('UserProfile')}|ConvertTo-Json -Compress",'')+
+ guestOwnerAssertion.replace('$r=[Console]::In.ReadToEnd()|ConvertFrom-Json','');
 const guestProvisioningCleanup=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid -ne $r.guestSid){throw 'Original guest provisioning required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid -ne $r.guestSid){throw 'Original guest provisioning required'}
 $winlogon=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 if($winlogon.AutoAdminLogon -ne '0' -or $winlogon.DefaultPassword -or [int]$winlogon.AutoLogonCount -ne 0){throw 'Temporary automatic login not retired'}
 # Remove only this generated answer at documented cached-answer locations.
@@ -106,7 +118,31 @@ foreach($relative in @('Panther\unattend.xml','Panther\Unattend\unattend.xml','S
  $item=Get-Item -LiteralPath $file -Force
  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536){throw 'Foreign cached answer preserved'}
  $text=[IO.File]::ReadAllText($file)
- if($text -notmatch "Aglit's Windows guest answer template" -or $text -notmatch 'Aglit Mini Computer'){throw 'Foreign cached answer preserved'}
+ $legacy=$text -match "Aglit's Windows guest answer template" -and $text -match 'Aglit Mini Computer'
+ $native=$false
+ if(!$legacy){
+  $settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing='Prohibit';$settings.XmlResolver=$null
+  $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($text),$settings)
+  try{$xml=New-Object Xml.XmlDocument;$xml.XmlResolver=$null;$xml.Load($reader)}finally{$reader.Dispose()}
+  $ns=New-Object Xml.XmlNamespaceManager($xml.NameTable);$ns.AddNamespace('u','urn:schemas-microsoft-com:unattend')
+  $components=@($xml.SelectNodes('/u:unattend/u:settings/u:component',$ns))
+  $computer=$xml.SelectSingleNode('/u:unattend/u:settings[@pass="specialize"]/u:component[@name="Microsoft-Windows-Shell-Setup"]/u:ComputerName',$ns)
+  $shell=$xml.SelectSingleNode('/u:unattend/u:settings[@pass="oobeSystem"]/u:component[@name="Microsoft-Windows-Shell-Setup"]',$ns)
+  if($shell){
+   $accounts=@($shell.SelectNodes('u:UserAccounts/u:LocalAccounts/u:LocalAccount',$ns))
+   $commands=@($shell.SelectNodes('u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine',$ns)|ForEach-Object {$_.InnerText})
+   $expected=@('reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /t REG_DWORD /d 0 /f','reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f','reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f')
+   # Recognize the first local-dev bootstrap's retired command as inert data.
+   # It is compared by its reviewed digest and is never executed again.
+   $oldCommand=$false
+   if($commands.Count -eq 1 -and $r.developmentCleanupSha256 -ceq '91ab8f911343c4b829bc4b0363909b21f50f9099b8c34440997011b05e5d38cb'){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$oldCommand=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($commands[0])))).Replace('-','').ToLowerInvariant() -ceq $r.developmentCleanupSha256}finally{$sha.Dispose()}
+   }
+   $native=$components.Count -eq 3 -and $computer.InnerText -ceq ('aglit-'+$r.guestHardwareId.Substring(0,8)) -and $accounts.Count -eq 1 -and $accounts[0].Name -ceq $r.user -and $accounts[0].Group -ceq 'Administrators' -and $shell.AutoLogon.Username -ceq $r.user -and (($commands.Count -eq 3 -and ($commands -join [char]0) -ceq ($expected -join [char]0)) -or $oldCommand)
+  }
+ }
+ if(!$legacy -and !$native){throw 'Foreign cached answer preserved'}
  Remove-Item -LiteralPath $file -Force
 }
 [Console]::Write('retired')
@@ -116,12 +152,28 @@ $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or $hardware -ne $r.owner.guestHardwareId -or $sid -ne $r.owner.guestSid){throw 'Native guest identity changed'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or $hardware -ne $r.owner.guestHardwareId -or $sid -ne $r.owner.guestSid){throw 'Native guest identity changed'}
 $profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile'
 $marker=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($marker.$name -ne $r.owner.$name){throw 'Native guest enrollment changed'}}
 if($r.path -notin @('/customer-guest/configuration','/customer-guest/session-authority')){throw 'Native SDK operation unavailable'}
 $file=Join-Path $profile 'ipc\sdk-ipc.json'
+# Match managed startup: observe the actual local runtime before configuration.
+$deadline=[DateTime]::UtcNow.AddSeconds(75);$ready=$false
+while([DateTime]::UtcNow -lt $deadline){
+ if(Test-Path -LiteralPath $file){
+  try{$probe=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/health');$probe.AllowAutoRedirect=$false;$probe.Timeout=2000;$probe.ReadWriteTimeout=2000;$reply=$probe.GetResponse();try{$ready=[int]$reply.StatusCode -eq 200}finally{$reply.Dispose()}}catch{$ready=$false}
+  if($ready){break}
+ }
+ Start-Sleep -Milliseconds 500
+}
+if(!$ready){
+ $exe=Join-Path (Split-Path -Parent $profile) 'application\Aglit AI.exe'
+ $processes=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -ceq $exe})
+ if(!$processes.Count){throw 'Guest Desktop did not stay running'}
+ if(!@($processes|Where-Object {$_.SessionId -gt 0}).Count){throw 'Guest Desktop needs its interactive session'}
+ throw 'Guest Desktop SDK did not become ready'
+}
 $item=Get-Item -LiteralPath $file -Force
 if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $item.Length -gt 16384){throw 'Private native SDK unavailable'}
 $acl=Get-Acl -LiteralPath $file
@@ -143,15 +195,17 @@ $response=$request.GetResponse();try{
 `;
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
+export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined};
 export class CustomerWindowsGuestRuntime {
- constructor(private readonly deps:{custody:CustomerWindowsGuestCustody;storage:CustomerWindowsProtectedStorage;assertRuntime():void}){}
- private async location(){this.deps.assertRuntime();if(!this.deps.storage.isEncryptionAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
+ private readonly storage: ReturnType<typeof windowsRecordStorage>;
+ constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
+ private async location(){this.deps.assertRuntime();if(!this.storage.isAvailable())throw new Error('Windows protected guest storage unavailable');return this.deps.custody.ownedPaths();}
  private async load():Promise<SecretRecord|null>{
   const paths=await this.location();const file=path.win32.join(paths.root,'guest-provisioning.dpapi');
   let stat:fs.Stats;try{stat=await fs.promises.lstat(file)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>16384||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Private guest provisioning record required');
   const encrypted=await fs.promises.readFile(file);try{
-   const v=JSON.parse(this.deps.storage.decryptString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
+   const v=JSON.parse(this.storage.decodeString(encrypted)) as SecretRecord;const owner=await (this.deps.custody.ownerMetadata?.()??this.deps.custody.ownerRecord());
    if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||!validCustomerWindowsGuestCredential(v)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
    const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','credentialPolicy','state','enrollment','signInMode','pendingPassword','activationTracking','activation']);
    if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
@@ -162,7 +216,7 @@ export class CustomerWindowsGuestRuntime {
    return v;
   }finally{encrypted.fill(0);}
  }
- private async save(v:SecretRecord){const paths=await this.location();const encrypted=this.deps.storage.encryptString(JSON.stringify(v));const temp=path.win32.join(paths.root,randomUUID()+'.dpapi.tmp');try{await fs.promises.writeFile(temp,encrypted,{flag:'wx'});await fs.promises.rename(temp,path.win32.join(paths.root,'guest-provisioning.dpapi'));}finally{encrypted.fill(0);}}
+ private async save(v:SecretRecord){const paths=await this.location();const encrypted=this.storage.encodeString(JSON.stringify(v));const temp=path.win32.join(paths.root,randomUUID()+'.dpapi.tmp');try{await fs.promises.writeFile(temp,encrypted,{flag:'wx'});await fs.promises.rename(temp,path.win32.join(paths.root,'guest-provisioning.dpapi'));}finally{encrypted.fill(0);}}
  private async admitManagedVBox(binding:CustomerManagedWindowsVBoxBinding){
   await assertCustomerManagedWindowsVBoxBinding(binding);
   const e=binding.enrollment,owner=await this.deps.custody.ownerRecord(),paths=await this.location();
@@ -230,17 +284,110 @@ export class CustomerWindowsGuestRuntime {
   const owner=await this.deps.custody.ownerRecord();const v:SecretRecord={kind:'customer-windows-provisioning-v1',sid:owner.sid,hostBinding:owner.hostBinding,installationId:owner.installationId,vmId:owner.vmId,...customerWindowsDefaultGuestCredential,state:'prepared',activationTracking:1};
   await this.save(v);await this.password(v,file=>this.deps.custody.prepareUnattended(file,v.user,signal));
  }
+ /** Rebuild only the retained, stopped, not-yet-installed guest's answer media.
+  * Native custody additionally rejects disks beyond the blank preparation size.
+  */
+ async resumeUnattendedPreparation(signal:AbortSignal):Promise<void>{
+  signal.throwIfAborted();const v=await this.load();
+  if(!v||v.state!=='prepared'||v.enrollment||v.activation||v.signInMode||v.pendingPassword)throw Error('Existing guest installation preserved');
+  const owner=await this.deps.custody.ownerRecord();
+  if(owner.vmId!==v.vmId||owner.installationId!==v.installationId||owner.sid!==v.sid||owner.hostBinding!==v.hostBinding)throw Error('Original prepared guest required');
+  await this.password(v,file=>this.deps.custody.prepareUnattended(file,v.user,signal,true));
+ }
  private async run(source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
   const v=await this.load();if(!v)throw new Error('Private guest provisioning unavailable');
   return this.runRecord(v,source,data,signal,timeout);
  }
  private async runRecord(v:SecretRecord,source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
+  if(this.deps.custody.runGuestProgram)return this.password(v,file=>this.deps.custody.runGuestProgram!(v.user,file,source,data,{guestHardwareId:v.vmId,guestSid:v.enrollment?.guestSid??null},timeout+5000,signal));
   const record=Buffer.from(JSON.stringify(data)),code=Buffer.from(source,'utf16le');
   if(record.length<2||record.length>4*1024**2||code.length<2||code.length>262144){record.fill(0);code.fill(0);throw new Error('Bounded private guest program required');}
   const input=Buffer.from(JSON.stringify({code:code.toString('base64'),data:record.toString('base64'),scope:{guestHardwareId:v.vmId,guestSid:v.enrollment?.guestSid??null}}));
   record.fill(0);code.fill(0);
   try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestProgram,'utf16le').toString('base64')],input,timeout+5000,signal));}
   finally{input.fill(0);}
+ }
+
+ async readDevelopmentRuntimeDiagnostics():Promise<object>{
+  this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
+  const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
+  const hostPower=await this.deps.custody.readControlState();
+  if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
+  await this.assertEnrolledVm(v.vmId);
+  const source=customerWindowsPrivateFilePrelude+String.raw`
+$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $root 'profile';$sdkFile=Join-Path $profile 'ipc\\sdk-ipc.json'
+$installation=@{applicationPresent=(Test-Path -LiteralPath (Join-Path $root 'application\Aglit AI.exe') -PathType Leaf);archiveBytes=0;expectedArchiveBytes=$r.expectedArchiveBytes;copySource=$null}
+if($r.expectedArchiveSha -cmatch '^[a-f0-9]{64}$'){$archive=Join-Path $root ('native-baseline-'+$r.expectedArchiveSha+'.zip');if(Test-Path -LiteralPath $archive -PathType Leaf){$archiveItem=Get-Item -LiteralPath $archive -Force;if(!($archiveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){$installation.archiveBytes=$archiveItem.Length;$installation.archiveWrittenAt=$archiveItem.LastWriteTimeUtc.ToString('o')}}}
+$copyFile=Join-Path $profile 'application-copy.json';if(Test-Path -LiteralPath $copyFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($copyFile,$sid,$true);$copy=Get-Content -LiteralPath $copyFile -Raw|ConvertFrom-Json;if($copy.sourceCommit -cmatch '^[a-f0-9]{40}$'){$installation.copySource=$copy.sourceCommit}}
+$applicationPrefix=(Join-Path $root 'application')+'\'
+$installation.processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($applicationPrefix,[StringComparison]::OrdinalIgnoreCase)}|Select-Object -First 16 ProcessId,ParentProcessId,Name,SessionId)
+if($r.installationId -cmatch '^[a-f0-9-]{36}$'){$task=Get-ScheduledTask -TaskName ('Aglit Mini Computer '+$r.installationId) -ErrorAction SilentlyContinue;if($task){$taskInfo=$task|Get-ScheduledTaskInfo;$installation.startupTask=@{state=[string]$task.State;result=$taskInfo.LastTaskResult;lastRun=$taskInfo.LastRunTime.ToUniversalTime().ToString('o')}}}
+$startup=Join-Path $profile 'desktop-startup.log';$installation.startupErrors=@()
+$installation.databaseFiles=@(foreach($name in @('storage-v2.sqlite','storage-v2.sqlite-wal','storage-v2.sqlite-shm')){$file=Join-Path $profile $name;if(Test-Path -LiteralPath $file -PathType Leaf){$acl=Get-Acl -LiteralPath $file;$narrow=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){$narrow=$false}};@{leaf=$name;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=$narrow}}})
+$installation.brokerHealth=$null;$brokerFile=Join-Path $profile 'customer-model-transport.json'
+if(Test-Path -LiteralPath $brokerFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($brokerFile,$sid,$true);$broker=Get-Content -LiteralPath $brokerFile -Raw|ConvertFrom-Json;if($broker.baseUrl -cne 'http://127.0.0.1:49281' -or $broker.token -cnotmatch '^[a-f0-9]{64}$'){throw 'Original native broker required'};$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49281/health');$request.Timeout=55000;$request.Headers['Authorization']='Bearer '+$broker.token;$response=$null;try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response};if($response){try{$body=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$installation.brokerHealth=@{status=[int]$response.StatusCode;ok=($body.ok -eq $true);brokerReady=($body.brokerReady -eq $true);nativeBrowser=($body.nativeBrowser -eq $true)}}finally{$response.Dispose()}}}
+$installation.applicationFaults=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue|Where-Object {$_.Properties.Count -gt 7 -and $_.Properties[0].Value -ceq 'Aglit AI.exe'}|Select-Object -First 4|ForEach-Object {@{time=$_.TimeCreated.ToUniversalTime().ToString('o');module=[string]$_.Properties[3].Value;code=[string]$_.Properties[6].Value}})
+if(Test-Path -LiteralPath $startup -PathType Leaf){$installation.startupLogBytes=(Get-Item -LiteralPath $startup).Length}
+if(Test-Path -LiteralPath $startup -PathType Leaf){[AglitPrivateGuestFile]::Verify($startup,$sid,$true);$stream=[IO.File]::Open($startup,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$stream.Seek([Math]::Max(0,$stream.Length-65536),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($stream).ReadToEnd();$installation.startupErrors=@($text.Split([char]10)|Where-Object {$_ -match 'DeploySupervisor|Original.*unavailable|Error:|Exception|Failed to start'}|Select-Object -Last 12|ForEach-Object {$_.Substring(0,[Math]::Min(512,$_.Length))})}finally{$stream.Dispose()}}
+$directories=@();$private=$true;$slot=0
+foreach($p in @($root,$profile,(Split-Path $sdkFile))){$item=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;$narrow=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){$narrow=$false}};$admitted=$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid -and $narrow;$private=$private -and $admitted;$directories+=@{slot=$slot;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=$narrow};$slot++}
+if(!$private){@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+try{[AglitPrivateGuestFile]::Verify($sdkFile,$sid,$true)}catch{@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+$sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
+if($sdk.token -isnot [string] -or $sdk.token -cnotmatch '^[A-Za-z0-9._~-]{16,8190}$'){throw 'Original native SDK required'}
+function Probe([string]$method,[string]$route,[string]$body){
+ $started=[Diagnostics.Stopwatch]::StartNew();$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117'+$route);$request.Method=$method;$request.Timeout=45000;$request.ReadWriteTimeout=45000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
+ if($body){$request.ContentType='application/json';$bytes=[Text.Encoding]::UTF8.GetBytes($body);$request.ContentLength=$bytes.Length;$stream=$request.GetRequestStream();try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}}
+ $response=$null;$failure=$null
+ try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response;$failure=[string]$_.Exception.Status}
+ if(!$response){return @{method=$method;status=0;elapsedMs=$started.ElapsedMilliseconds;failure=$failure}}
+ try{$reader=[IO.StreamReader]::new($response.GetResponseStream());$text=$reader.ReadToEnd();$code=$null;try{$parsed=$text|ConvertFrom-Json;if($parsed.error -is [string] -and $parsed.error -cmatch '^[a-z][a-z0-9_]{0,100}$'){$code=$parsed.error};if($route -ceq '/__aglit/deploy/status'){$details=@{activeGenerationId=$parsed.supervisor.activeGenerationId;generations=@($parsed.supervisor.generations.PSObject.Properties.Value|Sort-Object startedAt|Select-Object -Last 6|ForEach-Object {@{id=$_.id;status=$_.status;pid=$_.pid;desktopCaptureReady=$_.desktopCaptureReady;mainOk=$_.lastHealth.mainOk;remoteOk=$_.lastHealth.remoteOk;localGuestSafe=$_.lastHealth.localGuestSafe;captureHealth=$_.lastHealth.desktopCaptureReady;hasError=[bool]$_.lastError}})}}}catch{};return @{method=$method;status=[int]$response.StatusCode;elapsedMs=$started.ElapsedMilliseconds;bytes=$text.Length;code=$code;details=$details}}finally{$response.Dispose()}
+}
+$captureNotes=@();$captureLogPresent=@();$captureLogSlot=0
+foreach($mainLog in @((Join-Path $profile 'logs\main.log'),(Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\logs\main.log'))){
+$present=Test-Path -LiteralPath $mainLog -PathType Leaf;$captureLogPresent+=$present
+if($present){$item=Get-Item -LiteralPath $mainLog -Force;$owner=(Get-Acl -LiteralPath $mainLog).GetOwner([Security.Principal.SecurityIdentifier]).Value;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $owner -cne $sid){throw 'Original guest application log required'};$logStream=[IO.File]::Open($mainLog,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$logStream.Seek([Math]::Max(0,$logStream.Length-524288),[IO.SeekOrigin]::Begin);$tail=[IO.StreamReader]::new($logStream).ReadToEnd();$captureNotes=@($tail.Split([char]10)|Where-Object {$_ -match '\[(RemoteDesktopWebRtc|RemoteDesktopWebRtcHost)\]' -and $_ -match '(Failed|failed|ready|timeout|timed out|source|capture)'}|Select-Object -Last 20|ForEach-Object {$_.Substring(0,[Math]::Min(512,$_.Length))})}finally{$logStream.Dispose()}}}
+$before=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id)
+$listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
+$get=$null;$runtimeState=$null
+if($listener){$get=Probe 'GET' '/agents' '';$runtimeState=Probe 'GET' '/__aglit/deploy/status' ''}
+# Diagnostics never create sessions or send messages.
+$listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
+$generationLogs=Join-Path $profile 'logs\deploy-generations';$generationCounts=@{};$deniedStages=@();$logFilesRead=0
+if(Test-Path -LiteralPath $generationLogs -PathType Container){
+ foreach($entry in @(Get-ChildItem -LiteralPath $generationLogs -File | Where-Object {$_.Name -cmatch '^[A-Za-z0-9_.-]{1,240}\.(out|err)\.log$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 6)){
+  try{[AglitPrivateGuestFile]::Verify($entry.FullName,$sid,$true);$f=[IO.File]::Open($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+   try{[void]$f.Seek([Math]::Max(0,$f.Length-262144),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($f).ReadToEnd();$logFilesRead++
+    foreach($pattern in @('NativeExecutionAdmission','MODULE_NOT_FOUND','Cannot find module','ERR_WORKER','TypeError','ReferenceError','SyntaxError','UnhandledPromiseRejection','EADDRINUSE','heap out of memory','API process exited','ECONNREFUSED')){$generationCounts[$pattern]=[int]$generationCounts[$pattern]+[regex]::Matches($text,[regex]::Escape($pattern)).Count}
+    $deniedStages+=@([regex]::Matches($text,'\[NativeExecutionAdmission\] denied (settings|native-owner|configuration-receipt|final-native-owner|final-settings-epoch)')|ForEach-Object {$_.Groups[1].Value})
+   }finally{$f.Dispose()}
+  }catch{}
+ }
+}
+$log=Join-Path $profile 'desktop-startup.log';$counts=@{}
+if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false);$f=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$f.Seek([Math]::Max(0,$f.Length-2097152),[IO.SeekOrigin]::Begin);$reader=[IO.StreamReader]::new($f);$text=$reader.ReadToEnd();foreach($pattern in @('NativeExecutionAdmission','native_execution_unavailable','EADDRINUSE','ECONNRESET','ECONNREFUSED','heap out of memory','API process exited','UnhandledPromiseRejection')){$counts[$pattern]=[regex]::Matches($text,[regex]::Escape($pattern)).Count}}finally{$f.Dispose()}}
+@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
+`;
+  const baseline=this.applicationSource().baseline;
+  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes},undefined,140000);
+  const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
+  if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
+  await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup};
+ }
+
+ /** Resume only this existing protected installation; never prepare credentials again. */
+ async enrollWhenReady(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+  const original=await this.load();if(!original)throw Error('Original Windows installation required');
+  if(this.deps.custody.startHeadless)await this.deps.custody.startHeadless(signal);
+  else await this.deps.custody.open('headless');
+  if(this.deps.custody.waitForGuestDesktop)await this.deps.custody.waitForGuestDesktop(signal);
+  else await this.waitForEnrollment(signal);
+  const current=await this.load();
+  if(!current||current.vmId!==original.vmId||current.installationId!==original.installationId||current.hostBinding!==original.hostBinding)throw Error('Original Windows installation changed');
+  if(current.state==='enrolled'&&current.enrollment){await this.assertEnrolledVm(current.vmId);return Object.freeze({...current.enrollment});}
+  return this.enroll(signal);
  }
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   const v=await this.load();if(!v)throw new Error('Private Windows installation must finish first');
@@ -251,13 +398,36 @@ export class CustomerWindowsGuestRuntime {
   // Persist the exact proposed revision before writing it, so an interrupted
   // cleanup retries this enrollment rather than proposing/adopting a new one.
   v.enrollment=owner;await this.save(v);
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: guest identity verified');
   if(await this.run(guestOwnerWriter,owner,signal)!=='enrolled')throw new Error('Native Windows guest enrollment unavailable');
-  if(await this.run(guestProvisioningCleanup,owner,signal)!=='retired')throw new Error('Private answer cleanup required');
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: retiring original answer');
+  if(await this.run(guestProvisioningCleanup,{...owner,user:v.user,...(this.deps.developmentApplication?{developmentCleanupSha256:'91ab8f911343c4b829bc4b0363909b21f50f9099b8c34440997011b05e5d38cb'}:{})},signal)!=='retired')throw new Error('Private answer cleanup required');
   await this.deps.custody.retireAnswerMedia(signal);
   v.state='enrolled';v.enrollment=owner;await this.save(v);return Object.freeze({...owner});
  }
+ /** Poll only the original guest integration; all native custody/identity errors
+  * remain terminal. Cancellation leaves the native owner to stop its own VM.
+  */
+ async waitForEnrollment(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+  signal.throwIfAborted();const existing=await this.load();
+  const deadline=Date.now()+60*60*1000;
+  for(;;){
+   signal.throwIfAborted();
+   try{if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}return await this.enroll(signal);}
+   catch(error){signal.throwIfAborted();if(!(error instanceof Error)||error.message!=='Mini computer operation failed; existing machines preserved'||Date.now()>=deadline)throw error;}
+   await new Promise<void>((resolve,reject)=>{
+    const finish=()=>{signal.removeEventListener('abort',abort);resolve();};
+    const timer=setTimeout(finish,15000);
+    const abort=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);reject(signal.reason);};
+    signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();
+   });
+  }
+ }
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
+  if(this.deps.custody.runGuestProgram){
+   if(await this.run(guestEnrollmentAssertion,v.enrollment)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
+  }
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
   if(result.guestSid!==v.enrollment.guestSid||result.guestHardwareId!==v.enrollment.guestHardwareId)throw new Error('Native enrolled Windows guest changed');
   if(await this.run(guestOwnerAssertion,v.enrollment)!=='enrolled')throw new Error('Existing private native guest enrollment required');
@@ -285,12 +455,72 @@ export class CustomerWindowsGuestRuntime {
    delete v.pendingPassword;v.signInMode=mode;await this.save(v);await this.assertEnrolledVm(v.vmId);
   }finally{if(choice?.mode==='password')choice.password.fill(0);}
  }
+ /** A restarted, newly enrolled Hyper-V guest can be at the sign-in screen.
+  * Establish its already-approved automatic session before Limited interactive
+  * Desktop tasks. Never reboot a computer with an activation checkpoint. */
+ async ensureFirstDesktopSession(signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!this.deps.custody.runGuestProgram||!v?.enrollment||v.signInMode!=='automatic'||v.activation)return;
+  await this.assertEnrolledVm(v.vmId);
+  const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$name=(Get-CimInstance Win32_ComputerSystem).UserName;if($name -ceq ($env:COMPUTERNAME+'\'+$r.user)){[Console]::Write('interactive')}elseif(!$name){[Console]::Write('signed-out')}else{throw 'Existing interactive guest account preserved'}`;
+  if(await this.run(script,{user:v.user},signal)==='interactive')return;
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: starting first automatic Desktop session');
+  await this.deps.custody.stop();const stopping=Date.now()+75000;
+  while((await this.deps.custody.inspect()).runtime!=='stopped'){
+   signal.throwIfAborted();if(Date.now()>=stopping)throw Error('Original graceful guest shutdown remains unconfirmed');await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  await this.deps.custody.open('headless');await this.waitForEnrollment(signal);
+  const deadline=Date.now()+90000;
+  for(;;){signal.throwIfAborted();if(await this.run(script,{user:v.user},signal)==='interactive')return;if(Date.now()>=deadline)throw Error('Automatic guest Desktop session unavailable');await new Promise(resolve=>setTimeout(resolve,2000));}
+ }
  /** Copy the exact immutable baseline without creating a launcher or starting an app. */
+ private applicationSource(){
+  this.deps.assertRuntime();
+  if(this.deps.developmentApplication){
+   // Native developer composition only; no renderer input or packaged opt-in.
+   if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Unpackaged development application required');
+   const local=this.deps.developmentApplication();
+   if(!path.win32.isAbsolute(local.archivePath))throw Error('Absolute local development archive required');
+   return {baseline:parseCustomerWindowsDevelopmentGuestBaseline(local.baseline),archivePath:local.archivePath};
+  }
+  return {baseline:installedCustomerWindowsGuestBaseline(),archivePath:customerWindowsGuestArchivePath()};
+ }
+ async recordDevelopmentVendorObservation(signal:AbortSignal):Promise<void>{
+  if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled guest required');
+  const output=await this.run(customerWindowsDevelopmentVendorObservation,{owner:v.enrollment},signal);
+  const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-vendor-observation-'+Date.now()+'.json'),output,{flag:'wx',mode:0o600});
+ }
+ async needsDevelopmentApplicationRefresh(signal:AbortSignal):Promise<boolean>{
+  if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development application required');
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled development guest required');
+  await this.assertEnrolledVm(v.vmId);const next=this.applicationSource().baseline;
+  const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:next.sourceCommit},signal));
+  if(prior&&prior.sourceCommit!==next.sourceCommit)return true;
+  // A software copy is not a completed bootstrap. Retry its existing native
+  // transaction after a dependency failure without replacing copied software.
+  const file=path.win32.join((await this.location()).root,'development-application-bootstrap.json');
+  const st=await fs.promises.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});if(!st)return true;
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>4096)throw Error('Original development bootstrap receipt required');
+  const receipt=JSON.parse(await fs.promises.readFile(file,'utf8'));
+  if(!receipt||Object.keys(receipt).sort().join(',')!=='kind,result,sourceCommit,vmId'||receipt.kind!=='customer-windows-development-bootstrap-v1'||receipt.vmId!==v.vmId||!/^[a-f0-9]{40}$/.test(receipt.sourceCommit))throw Error('Original development bootstrap receipt required');
+  return receipt.sourceCommit!==next.sourceCommit||receipt.result?.state!=='installed';
+ }
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
-  const baseline=installedCustomerWindowsGuestBaseline();
+  const source=this.applicationSource(),baseline=source.baseline;
+  if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication?.baselineForSource){
+   const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:baseline.sourceCommit},signal));
+   if(prior&&prior.sourceCommit!==baseline.sourceCommit){
+    if(Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Existing configured development application preserved');
+    const previous=this.deps.developmentApplication.baselineForSource(prior.sourceCommit);if(!previous)throw Error('Retained previous development build required');
+    const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+    const manifestSha256=createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex');
+    if(previous.version!==prior.version||manifestSha256!==prior.manifestSha256)throw Error('Previous development reservation changed');
+    if(await this.run(customerWindowsDevelopmentSoftwareRefresh,{owner:v.enrollment,next:{sourceCommit:baseline.sourceCommit,version:baseline.version},previous:{kind:previous.kind,sourceCommit:previous.sourceCommit,version:previous.version,manifestSha256,files:previous.files}},signal,180000)!=='refreshed')throw Error('Development application refresh unavailable');
+   }
+  }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-  const prepare=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Native VM required'};$p=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\application';if(!(Test-Path -LiteralPath $p)){New-Item -ItemType Directory -Path $p|Out-Null;$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))};Set-Acl -LiteralPath $p -AclObject $acl};$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Existing application preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing application preserved'}};[Console]::Write($p)`;
+  const prepare=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Native VM required'};$p=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\application';if(!(Test-Path -LiteralPath $p)){New-Item -ItemType Directory -Path $p|Out-Null;$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))};Set-Acl -LiteralPath $p -AclObject $acl};$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Existing application preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing application preserved'}};[Console]::Write($p)`;
   const target=await this.run(prepare,v.enrollment,signal);
   if(!path.win32.isAbsolute(target)||!target.endsWith('\\Aglit Customer Guest\\application'))throw new Error('Private guest application path unavailable');
   const sourceCommit=baseline.sourceCommit,version=baseline.version;
@@ -298,7 +528,7 @@ export class CustomerWindowsGuestRuntime {
   if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
   // A private qualification/customer build may carry the immutable guest archive.
   // No repository token or host account material is required inside the guest.
-  const bundled=customerWindowsGuestArchivePath();
+  const bundled=source.archivePath;
   let archivePath:string|undefined;
   let bundledStat:fs.Stats|undefined;
   try{bundledStat=await fs.promises.lstat(bundled);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
@@ -310,20 +540,55 @@ export class CustomerWindowsGuestRuntime {
    if(hash.digest('hex')!==baseline.sha256||stamp(await fs.promises.lstat(bundled))!==original)throw new Error('Bundled Windows archive changed');
    archivePath=path.win32.join(path.win32.dirname(target),'native-baseline-'+baseline.sha256+'.zip');
    if(signal.aborted)throw new Error('Native archive transfer cancelled');
-   const existing=await this.run(String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid -ne $r.owner.guestSid){throw 'Original guest archive required'};$expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Aglit Customer Guest\native-baseline-'+$r.sha256+'.zip');if($r.path -cne $expected){throw 'Original private archive path required'};if(!(Test-Path -LiteralPath $expected)){[Console]::Write('missing');exit};$st=Get-Item -LiteralPath $expected -Force;$acl=Get-Acl -LiteralPath $expected;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $r.bytes -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Existing guest archive preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Existing guest archive preserved'}};if((Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Existing guest archive preserved'};[Console]::Write('present')`,{owner:v.enrollment,path:archivePath,sha256:baseline.sha256,bytes:baseline.bytes},signal,120000);
+   const existing=await this.run(String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid -ne $r.owner.guestSid){throw 'Original guest archive required'};$expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Aglit Customer Guest\native-baseline-'+$r.sha256+'.zip');if($r.path -cne $expected){throw 'Original private archive path required'};if(!(Test-Path -LiteralPath $expected)){[Console]::Write('missing');exit};$st=Get-Item -LiteralPath $expected -Force;$acl=Get-Acl -LiteralPath $expected;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Existing guest archive type differs'};if($st.Length -ne $r.bytes){throw 'Existing guest archive size differs'};$archiveOwner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value;if($archiveOwner -cnotin @($sid,'S-1-5-32-544')){throw 'Existing guest archive owner differs'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Existing guest archive access differs'}};if((Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Existing guest archive checksum differs'};if($archiveOwner -cne $sid){$acl.SetOwner([Security.Principal.SecurityIdentifier]::new($sid));Set-Acl -LiteralPath $expected -AclObject $acl;if((Get-Acl -LiteralPath $expected).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Guest archive ownership repair failed'}};[Console]::Write('present')`,{owner:v.enrollment,path:archivePath,sha256:baseline.sha256,bytes:baseline.bytes},signal,120000);
    if(existing!=='present'&&existing!=='missing')throw new Error('Exact private archive state required');
    if(existing==='missing')await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',bundled,archivePath],undefined,25*60*1000+5000,signal));
    // The guest independently verifies the exact descriptor digest after copy.
    if(stamp(await fs.promises.lstat(bundled))!==original)throw new Error('Bundled Windows archive changed during transfer');
   }
-  if(await this.run(customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline,...(archivePath?{archivePath}:{})},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
-  if(JSON.stringify(installedCustomerWindowsGuestBaseline())!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
+  if(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsInstallDevelopmentBaseline():customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline,...(archivePath?{archivePath}:{})},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
+  if(JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
+ }
+ private async stageCachedCodexPackage(signal:AbortSignal){
+  const source=this.deps.developmentApplication?.codexPackagePath?.();if(!source)return;
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled vendor cache guest required');
+  const inspect=async(phase:'probe'|'seal')=>{
+   const result=JSON.parse(await this.run(customerWindowsCodexCache,{owner:v.enrollment,phase},signal,120000));
+   const leaf='native-baseline-'+customerWindowsCodexRelease.sha256+'.zip';
+   if(!result||Object.keys(result).sort().join(',')!=='path,state'||!['installed','missing','present'].includes(result.state)||typeof result.path!=='string'||!path.win32.isAbsolute(result.path)||!result.path.endsWith('\\Aglit Customer Guest\\'+leaf))throw Error('Fixed native vendor cache required');
+   return result as {state:'installed'|'missing'|'present';path:string};
+  };
+  const target=await inspect('probe');if(target.state!=='missing')return;
+  const st=await fs.promises.lstat(source);
+  if(!path.win32.isAbsolute(source)||!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==customerWindowsCodexRelease.bytes||(await fs.promises.realpath(source)).toLowerCase()!==source.toLowerCase())throw Error('Pinned local vendor package required');
+  const hash=createHash('sha256');for await(const bytes of fs.createReadStream(source))hash.update(bytes);
+  if(hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed local vendor package required');
+  signal.throwIfAborted();
+  await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source,target.path],undefined,15*60*1000,signal));
+  if((await inspect('seal')).state!=='present')throw Error('Actual copied vendor cache required');
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
-  await this.assertEnrolledVm(vmId);return receipt;
+  await this.stageCachedCodexPackage(signal);
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
+  await this.assertEnrolledVm(vmId);
+  if(baseline.kind==='aglit-development-windows-guest-v1'&&receipt.state==='installed'){
+   const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
+   await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
+  }
+  return receipt;
+ }
+ async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
+  await this.assertEnrolledVm(v.vmId);
+  const baseline=this.applicationSource().baseline;
+  const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  // Reuse the same native bootstrap admission and interactive task. A previous
+  // installation receipt cannot prove that its Desktop process is still alive.
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
+  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw Error('Original installed Desktop startup unavailable');
+  await this.assertEnrolledVm(v.vmId);
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */
@@ -401,6 +666,14 @@ export class CustomerWindowsGuestRuntime {
    uiSignal.throwIfAborted();admitted.held.assertLive();await assertCustomerManagedWindowsVBoxBinding(binding);await this.assertEnrolledVm(binding.enrollment.vmId);uiSignal.throwIfAborted();return connection;
   }catch(error){try{await connection?.detach();}finally{await admitted.held.close();}throw error;}
  }
+ async hasCodexLogin(signal:AbortSignal):Promise<boolean>{
+  signal.throwIfAborted();const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')return false;
+  await this.assertEnrolledVm(v.vmId);
+  const result=await this.run(customerWindowsCodexLoginState,{owner:v.enrollment},signal);
+  await this.assertEnrolledVm(v.vmId);signal.throwIfAborted();
+  if(result!=='connected'&&result!=='missing')throw Error('Native guest Codex observation unavailable');
+  return result==='connected';
+ }
  async copyProviderAccounts(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal):Promise<{provider:string;accountId:string;state:'copied'}[]>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||references.length>4)throw new Error('Native guest account transfer unavailable');
   const result:{provider:string;accountId:string;state:'copied'}[]=[];
@@ -415,7 +688,7 @@ export class CustomerWindowsGuestRuntime {
  async configureModelWorker(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,model,provider':'accountId,model,provider')||!['codex','grok','gemini','claude'].includes(selection.provider)||!uuid.test(selection.accountId)||(selection.browserAccountId&&!uuid.test(selection.browserAccountId))||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model))throw new Error('Closed native guest model selection required');
   await this.assertEnrolledVm(v.vmId);
-  const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original guest required'};$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile';$receipt=Get-Content -LiteralPath (Join-Path $profile ('provider-account-copies\'+$r.selection.provider+'.json')) -Raw|ConvertFrom-Json;if($receipt.installationId -ne $r.owner.installationId -or $receipt.vmId -ne $r.owner.vmId -or $receipt.guestSid -ne $sid.Value -or $receipt.provider -ne $r.selection.provider -or $receipt.accountId -ne $r.selection.accountId){throw 'Actual selected guest account required'};$value=[pscustomobject]@{kind='customer-windows-model-selection-v1';installationId=$r.owner.installationId;vmId=$r.owner.vmId;guestSid=$sid.Value;enrollmentRevision=$r.owner.enrollmentRevision;provider=$r.selection.provider;accountId=$r.selection.accountId;model=$r.selection.model};$rBrowser=$r.selection.browserAccountId;if($rBrowser){$browserReceipt=Get-Content -LiteralPath (Join-Path $profile 'provider-account-copies\\codex.json') -Raw|ConvertFrom-Json;if($browserReceipt.installationId -ne $r.owner.installationId -or $browserReceipt.vmId -ne $r.owner.vmId -or $browserReceipt.guestSid -ne $sid.Value -or $browserReceipt.provider -ne 'codex' -or $browserReceipt.accountId -ne $rBrowser){throw 'Actual selected browser account required'};Add-Member -InputObject $value -NotePropertyName browserAccountId -NotePropertyValue $rBrowser};$file=Join-Path $profile 'windows-model-selection.json';$json=$value|ConvertTo-Json -Compress;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $st.Length -gt 4096 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected -or (Get-Content -LiteralPath $file -Raw).Trim() -ne $json){throw 'Existing model selection preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing model selection preserved'}}}else{New-Item -ItemType File -Path $file|Out-Null;$acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','Allow')))};Set-Acl -LiteralPath $file -AclObject $acl;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))};[Console]::Write('selected')`;
+  const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original guest required'};$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile';$receipt=Get-Content -LiteralPath (Join-Path $profile ('provider-account-copies\'+$r.selection.provider+'.json')) -Raw|ConvertFrom-Json;if($receipt.installationId -ne $r.owner.installationId -or $receipt.vmId -ne $r.owner.vmId -or $receipt.guestSid -ne $sid.Value -or $receipt.provider -ne $r.selection.provider -or $receipt.accountId -ne $r.selection.accountId){throw 'Actual selected guest account required'};$value=[pscustomobject]@{kind='customer-windows-model-selection-v1';installationId=$r.owner.installationId;vmId=$r.owner.vmId;guestSid=$sid.Value;enrollmentRevision=$r.owner.enrollmentRevision;provider=$r.selection.provider;accountId=$r.selection.accountId;model=$r.selection.model};$rBrowser=$r.selection.browserAccountId;if($rBrowser){$browserReceipt=Get-Content -LiteralPath (Join-Path $profile 'provider-account-copies\\codex.json') -Raw|ConvertFrom-Json;if($browserReceipt.installationId -ne $r.owner.installationId -or $browserReceipt.vmId -ne $r.owner.vmId -or $browserReceipt.guestSid -ne $sid.Value -or $browserReceipt.provider -ne 'codex' -or $browserReceipt.accountId -ne $rBrowser){throw 'Actual selected browser account required'};Add-Member -InputObject $value -NotePropertyName browserAccountId -NotePropertyValue $rBrowser};$file=Join-Path $profile 'windows-model-selection.json';$json=$value|ConvertTo-Json -Compress;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $st.Length -gt 4096 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected -or (Get-Content -LiteralPath $file -Raw).Trim() -ne $json){throw 'Existing model selection preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing model selection preserved'}}}else{New-Item -ItemType File -Path $file|Out-Null;$acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','Allow')))};Set-Acl -LiteralPath $file -AclObject $acl;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))};[Console]::Write('selected')`;
   if(await this.run(script,{owner:v.enrollment,selection},signal)!=='selected')throw new Error('Native model selection unavailable');await this.assertEnrolledVm(v.vmId);
  }
  /** Local custody snapshot only. The existing product lease authenticates every transport request. */
@@ -429,7 +702,7 @@ export class CustomerWindowsGuestRuntime {
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
    verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true;agentId:string})=>{
-    await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
+    await this.assertEnrolledVm(v.vmId);const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');
     const program=windowsReleaseGuestProgram();
@@ -437,14 +710,14 @@ export class CustomerWindowsGuestRuntime {
     await this.assertEnrolledVm(v.vmId);return parseCustomerWindowsPublicReleaseToolsProof(JSON.parse(output));
    },
    readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;producerSourceCommit:string;since:number;viewer?:object})=>{
-    await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
+    await this.assertEnrolledVm(v.vmId);const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');
     const program=String.raw`const fs=require('fs'),path=require('path');const root=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest/profile');let raw='';process.stdin.on('data',b=>{raw+=b;if(Buffer.byteLength(raw)>131072)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(raw);`+CUSTOMER_DOWNLOAD_GUEST_OBSERVATION+String.raw`}catch{process.exitCode=1}});`;
     const script=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if((Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid -cne $r.owner.guestSid){throw 'Original guest required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid -cne $r.owner.guestSid){throw 'Original guest required'}
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile'
 function Private($file){$s=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($s.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original private native record required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native record required'}}}
 Private $parent;Private $profile
@@ -461,7 +734,7 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
    },
    openProductUi:async()=>{
     await this.assertEnrolledVm(v.vmId);
-    const baseline=installedCustomerWindowsGuestBaseline();
+    const baseline=this.applicationSource().baseline;
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw new Error('Admitted guest UI runtime unavailable');
     const lease=await this.password(v,file=>openCustomerWindowsGuestUiLease({custody:this.deps.custody,owner:enrollment,
@@ -471,13 +744,19 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
      // processes for assets/streams; teardown and expiry revoke this lease.
      assertLive:async()=>{this.deps.assertRuntime();},
     }));
-    return openCustomerWindowsGuestUi(lease);
+    let observer:((value:object)=>void)|undefined,diagnostic:number|undefined;
+    if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
+    const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};
+    try{const connection=await openCustomerWindowsGuestUi(lease,observer);connection.onInvalidated(closeDiagnostic);return connection;}catch(error){closeDiagnostic();throw error;}
    },
    configureModelWorker:(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{
     if(!['/customer-guest/configuration','/customer-guest/session-authority'].includes(operation)||!body||Array.isArray(body))throw new Error('Fixed native SDK operation required');
-    await this.assertEnrolledVm(v.vmId);const output=await this.run(localSdkScript,{owner:enrollment,path:operation,body},signal,15000);const result=JSON.parse(output);
+    await this.assertEnrolledVm(v.vmId);let output:string;try{output=await this.run(localSdkScript,{owner:enrollment,path:operation,body},signal,95000);}catch(error){
+     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'&&!require('electron').app.isPackaged&&!signal?.aborted){try{const diagnostic=await this.run(customerWindowsDevelopmentStartupObservation,{owner:enrollment},signal,45000);if(Buffer.byteLength(diagnostic)>65536)throw Error('Bounded startup observation required');const value=JSON.parse(diagnostic);if(value.kind!=='aglit-development-windows-startup-v1'||value.guestHardwareId!==enrollment.guestHardwareId||value.guestSid!==enrollment.guestSid)throw Error('Original startup observation required');const paths=await this.location();await fs.promises.writeFile(path.win32.join(paths.root,'development-desktop-startup-'+Date.now()+'.json'),diagnostic,{flag:'wx',mode:0o600});console.log('Development guest startup observation saved');}catch{console.warn('Development guest startup observation unavailable');}}
+     throw error;
+    }const result=JSON.parse(output);
     if(!result||typeof result!=='object'||Array.isArray(result)||result.local_installation_id!==enrollment.installationId)throw new Error('Native guest SDK ownership changed');
     await this.assertEnrolledVm(v.vmId);return result as Record<string,unknown>;
    },

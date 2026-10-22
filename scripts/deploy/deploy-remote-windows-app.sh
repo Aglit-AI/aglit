@@ -46,6 +46,8 @@ REMOTE_GUEST_HELPERS=(
   inspect-managed-windows-deployment.ps1
   remove-managed-windows-staging.ps1
   managed-windows-native-controls.ps1
+  windows-native-pipe.cjs
+  windows-native-chrome-extension-settings.ps1
 )
 HOST_ID=""
 TARGET_DEVICE_ID=""

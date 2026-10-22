@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+
+window.addEventListener('DOMContentLoaded',()=>{
+  document.documentElement.classList.add('aglit-native-host-window',`aglit-native-host-${process.platform}`);
+},{once:true});
 import { isVendorConsoleUrl, MAX_VENDOR_CONSOLE_PIXELS, parseVendorConsoleInput, vendorConsoleChannels } from '../electron/customer-mac-vendor-console-contract';
 
 if (isVendorConsoleUrl(window.location.href)) {

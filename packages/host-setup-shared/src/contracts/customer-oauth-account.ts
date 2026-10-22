@@ -1,0 +1,26 @@
+export const customerOAuthProviders = ['grok', 'muse', 'antigravity', 'claude'] as const;
+export type CustomerOAuthProvider = typeof customerOAuthProviders[number];
+// Consumer Antigravity logins cannot be used by third-party agents:
+// https://antigravity.google/docs/faq/#why-cant-i-use-third-party-software-such-as-claude-code-openclaw-or-opencode-with-my-antigravity-login
+export const customerOAuthUnsupportedProviders = ['antigravity'] as const;
+export type CustomerOAuthAccountRequest = { provider: CustomerOAuthProvider; mode: 'connect' | 'refresh' };
+export type CustomerOAuthAccountView = {
+  provider: CustomerOAuthProvider;
+  status: 'sign-in-required' | 'connected' | 'unavailable';
+  accountId?: string;
+  models: { id: string; name: string }[];
+  issue?: 'provider-setup-required' | 'provider-not-supported';
+  defaultModel?: string | null;
+};
+export const customerOAuthAccountRequestSchema = {
+  type: 'object', additionalProperties: false, required: ['provider', 'mode'],
+  properties: { provider: { enum: customerOAuthProviders }, mode: { enum: ['connect', 'refresh'] } },
+} as const;
+export function parseCustomerOAuthAccountRequest(input: unknown): CustomerOAuthAccountRequest {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid provider connection request');
+  const value = input as Record<string, unknown>;
+  if (Object.keys(value).sort().join(',') !== 'mode,provider' ||
+      !customerOAuthProviders.some(provider => provider === value.provider) ||
+      (value.mode !== 'connect' && value.mode !== 'refresh')) throw new Error('Invalid provider connection request');
+  return { provider: value.provider as CustomerOAuthProvider, mode: value.mode };
+}

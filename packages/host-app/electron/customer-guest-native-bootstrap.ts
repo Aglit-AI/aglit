@@ -1,12 +1,15 @@
 /// <reference path="./customer-python-source.d.ts" />
 import customerGuestPermissionProgram from '../../../scripts/deploy/managed-macos-tcc.py';
+import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-macos-customer-vendor-policy.py';
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
+import { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import {customerMacVendorZipInspection} from './customer-mac-vendor-zip';
 import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
 
 export interface CustomerGuestNativeInstalledReceipt {
@@ -22,7 +25,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
 function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
-const run=(exe,args)=>{const r=cp.spawnSync(exe,args,{encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';throw error}return r.stdout.trim()};
+const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission';
 const progress=phase=>{installPhase=phase;process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-progress-v1',phase})+'\n')};
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'])}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
@@ -33,7 +36,16 @@ process.stdin.on('end',()=>{try{
  const uid=process.getuid();const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Guest');
  const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63))throw Error('Private guest installation required');
  const profile=path.join(root,'profile'),pst=fs.lstatSync(profile);if(!pst.isDirectory()||pst.isSymbolicLink()||pst.uid!==uid||(pst.mode&63)||fs.realpathSync(profile)!==profile)throw Error('Private enrolled guest profile required');
- const expected=JSON.parse(input);if(!expected||Object.keys(expected).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,kind,vmId'||expected.kind!=='customer-local-guest-owner-v1')throw Error('Native guest enrollment required');
+ const request=JSON.parse(input);if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Native guest enrollment required');
+ const {nativeBaseline,...expected}=request;
+ ${permissions ? `if(!nativeBaseline)throw Error('Reviewed packaged guest baseline required');` : ''}
+ if(nativeBaseline!==undefined){
+  if(!nativeBaseline||typeof nativeBaseline!=='object'||Array.isArray(nativeBaseline))throw Error('Closed packaged guest baseline required');
+  const legacy=Object.hasOwn(nativeBaseline,'runtimeReleaseKeyId');
+  const keys='baselineFingerprint,bundleId,publisherTeamId,sourceCommit,version'+(legacy?',runtimeReleaseFeedUrl,runtimeReleaseKeyId':'');
+  if(Object.values(nativeBaseline).some(value=>typeof value!=='string'||value.length<1||value.length>512)||Object.keys(nativeBaseline).sort().join(',')!==keys.split(',').sort().join(',')||nativeBaseline.bundleId!=='ai.aglit.desktop'||nativeBaseline.publisherTeamId!=='8DVJD3J343'||!/^[a-f0-9]{40}$/.test(nativeBaseline.sourceCommit)||!/^[a-f0-9]{64}$/.test(nativeBaseline.baselineFingerprint)||!/^\d+\.\d+\.\d+$/.test(nativeBaseline.version)||legacy&&(!/^[a-f0-9]{64}$/.test(nativeBaseline.runtimeReleaseKeyId)||!/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.git#runtime-production\/darwin\/arm64\/[A-Za-z0-9_-]+$/.test(nativeBaseline.runtimeReleaseFeedUrl)))throw Error('Closed packaged guest baseline required');
+ }
+ if(!expected||Object.keys(expected).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,kind,vmId'||expected.kind!=='customer-local-guest-owner-v1')throw Error('Native guest enrollment required');
  const ownerFile=path.join(profile,'native-local-owner.json');
  const readOwner=()=>{const fd=fs.openSync(ownerFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==uid||st.nlink!==1||(st.mode&511)!==384||st.size<1||st.size>4096)throw Error('Private native enrollment required');const value=fs.readFileSync(fd,'utf8'),after=fs.fstatSync(fd),current=fs.lstatSync(ownerFile);if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs||current.dev!==st.dev||current.ino!==st.ino)throw Error('Native guest enrollment changed');return JSON.parse(value);}finally{fs.closeSync(fd)}};
  const owner=readOwner();
@@ -49,7 +61,7 @@ process.stdin.on('end',()=>{try{
   if(!version||version.length>128||/[\x00-\x1f]/.test(version))throw Error('Invalid vendor version');return version;
  };
  const vendorUpdateRequired=()=>{const error=new Error('Reviewed official vendor installer required');error.code='AGLIT_VENDOR_UPDATE_REQUIRED';throw error};
- const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion)=>{
+ const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion,archiveKind='dmg')=>{
   for(const name of names)for(const dir of ['/Applications',applications]){const app=path.join(dir,name);if(fs.existsSync(app))return{app,version:verify(app,id,team),installedByBootstrap:false};}
   const dmg=path.join(stage,'vendor.dmg');
   run('/usr/bin/curl',['--disable','--fail','--silent','--show-error','--proto','=https','--max-redirs','0','--max-filesize',String(maxBytes),'--output',dmg,url]);
@@ -66,31 +78,46 @@ process.stdin.on('end',()=>{try{
   // size and mtime admission and compare the entire held file's SHA-256.
   const stableDownload=()=>{const st=fs.fstatSync(fd),named=fs.lstatSync(dmg);if(st.size!==admitted.size||st.mtimeMs!==admitted.mtimeMs||st.uid!==admitted.uid||st.nlink!==1||named.dev!==st.dev||named.ino!==st.ino||digest()!==downloadedDigest)throw Error('Vendor download changed');};
   stableDownload();
-  mounted=fs.mkdtempSync(path.join(stage,'mounted-'));fs.chmodSync(mounted,448);run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
-  const name=names.find(n=>fs.existsSync(path.join(mounted,n)));if(!name)throw Error('Official installer app missing');
-  // The current Google DMG carries Finder/resource-fork metadata that strict
-  // codesign correctly rejects. Normalize only a private staged copy, preserving
-  // quarantine and all signatures; admit its bytes before publishing the app.
-  const source=path.join(stage,'verified-app',name);fs.mkdirSync(path.dirname(source),{mode:448});
-  run('/usr/bin/ditto',[path.join(mounted,name),source]);
+  const extracted=path.join(stage,'verified-app');fs.mkdirSync(extracted,{mode:448});
+  let name,source;
+  if(archiveKind==='zip'){
+   if(!downloadSha256||!downloadVersion)throw Error('Reviewed official vendor installer required');
+   const receipt=JSON.parse(run('/usr/bin/python3',['-I','-c',${JSON.stringify(customerMacVendorZipInspection)},dmg,extracted,downloadSha256]));
+   if(!receipt||Object.keys(receipt).sort().join(',')!=='app,entries,expandedBytes,links'||!names.includes(receipt.app)||!Array.isArray(receipt.links))throw Error('Reviewed official vendor installer required');
+   stableDownload();run('/usr/bin/ditto',['-x','-k',dmg,extracted]);stableDownload();
+   name=receipt.app;source=path.join(extracted,name);
+   const roots=fs.readdirSync(extracted);if(roots.length!==1||roots[0]!==name||fs.lstatSync(source).isSymbolicLink())throw Error('Reviewed official vendor installer required');
+   for(const relative of receipt.links){const link=path.join(extracted,relative);if(!fs.lstatSync(link).isSymbolicLink()||!fs.realpathSync(link).startsWith(source+path.sep))throw Error('Reviewed official vendor installer required');}
+  }else if(archiveKind==='dmg'){
+   mounted=fs.mkdtempSync(path.join(stage,'mounted-'));fs.chmodSync(mounted,448);run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
+   name=names.find(n=>fs.existsSync(path.join(mounted,n)));if(!name)throw Error('Official installer app missing');
+   source=path.join(extracted,name);run('/usr/bin/ditto',[path.join(mounted,name),source]);
+  }else throw Error('Reviewed official vendor installer required');
+  // Normalize Finder/resource-fork metadata only on a private staged copy,
+  // preserving quarantine and signatures before the unchanged native admission.
   for(const attribute of ['com.apple.FinderInfo','com.apple.ResourceFork'])run('/usr/bin/xattr',['-dr',attribute,source]);
   const sourceVersion=verify(source,id,team);if(downloadVersion&&sourceVersion!==downloadVersion)vendorUpdateRequired();stableDownload();
   const destination=path.join(applications,name);if(fs.existsSync(destination))throw Error('Vendor destination appeared during installation');
   run('/usr/bin/ditto',[source,destination]);
   const version=verify(destination,id,team);
   if(downloadVersion&&version!==downloadVersion)vendorUpdateRequired();stableDownload();
-  run('/usr/bin/hdiutil',['detach',mounted,'-quiet']);mounted=undefined;fs.unlinkSync(dmg);
+  if(mounted){run('/usr/bin/hdiutil',['detach',mounted,'-quiet']);mounted=undefined;}fs.unlinkSync(dmg);
   fs.rmSync(path.dirname(source),{recursive:true,force:true});
   return{app:destination,version,installedByBootstrap:true};
   }finally{fs.closeSync(fd)}
  };
+ progress('vendor-policy');
+ const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
+ const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
+ const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline})})));
+ if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
- // Mutable upstream URLs are accepted only for this actual reviewed release.
- // Future bytes require a reviewed installer update, before mounting/copying.
+ // A versioned official asset keeps shipped setup independent of latest-release changes.
+ // Different bytes still require review before extraction/copying.
  progress('codex');
  const codex=install(['Codex.app','ChatGPT.app'],'com.openai.codex','2DC432GLL2',${JSON.stringify(customerMacCodexRelease.url)},2*1024*1024*1024,
-  ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)});
+  ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)},${JSON.stringify(customerMacCodexRelease.archiveKind)});
  progress('computer-tools');
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
@@ -103,7 +130,7 @@ process.stdin.on('end',()=>{try{
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
-}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
+}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
 `; }
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
@@ -113,11 +140,19 @@ export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapPro
 export async function bootstrapCustomerGuestNative(deps: {
   enrollment: NativeCustomerGuestEnrollment; privateIp: string;
   assertLive(): Promise<void>; assertConsent(): Promise<void>; signal: AbortSignal;
-  progress?(phase: 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
+  progress?(phase: 'vendor-policy' | 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
 }): Promise<CustomerGuestNativeInstalledReceipt> {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
+  const baseline = parseCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
+  if (baseline.sha256 !== deps.enrollment.artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
+    throw new Error('Original enrolled packaged guest baseline required');
+  const nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
+    publisherTeamId: baseline.publisherTeamId, bundleId: baseline.bundleId, baselineFingerprint: baseline.baselineFingerprint,
+    ...(baseline.kind === 'aglit-customer-native-guest-baseline-v1' ? {
+      runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl,
+    } : {}) };
   await deps.assertLive(); await deps.assertConsent(); await deps.assertLive();
   if (deps.signal.aborted) throw new Error('Guest native installation cancelled');
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
@@ -136,7 +171,7 @@ export async function bootstrapCustomerGuestNative(deps: {
         const line = diagnostics.slice(0, end); diagnostics = diagnostics.slice(end + 1);
         try { const event = JSON.parse(line);
           if (Object.keys(event).sort().join(',') === 'kind,phase' && event.kind === 'aglit-guest-prerequisite-progress-v1' &&
-              ['chrome','codex','computer-tools','microphone'].includes(event.phase)) deps.progress?.(event.phase);
+              ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase)) deps.progress?.(event.phase);
         } catch { /* Vendor output and errors never cross into the product. */ }
       }
     });
@@ -146,7 +181,7 @@ export async function bootstrapCustomerGuestNative(deps: {
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
       : 'Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
-      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision}));
+      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
   });
   await deps.assertLive();
   return parseCustomerGuestNativeInstalledReceipt(output);

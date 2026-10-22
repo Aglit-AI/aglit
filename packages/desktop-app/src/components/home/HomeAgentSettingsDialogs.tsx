@@ -1329,6 +1329,7 @@ export function HomeAgentSettingsDialogs({
           <ReadOnlyNotice message="This agent is managed and its models can only be edited from its source." />
         ) : null}
         <ProviderModelSelector
+          agentId={agent.id}
           provider={agentProvider}
           model={agentModel}
           disabled={agentReadOnly || updateAgent.isPending}

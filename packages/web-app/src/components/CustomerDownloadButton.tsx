@@ -9,8 +9,8 @@ type CustomerDownloadButtonProps = {
 export function CustomerDownloadButton({ state, className }: CustomerDownloadButtonProps) {
   if (state.kind === 'ready') {
     return <a href={state.url} download={state.fileName} className={className}
-      aria-label={`Download for ${state.platform === 'windows' ? 'Windows' : 'Mac'}`}>
-      Download
+      aria-label={`Download for ${state.platform === 'windows' ? 'Windows 11 Pro' : 'Mac'}`}>
+      {state.platform === 'windows' ? 'Download for Windows 11 Pro' : 'Download'}
     </a>;
   }
   return <button type="button" disabled className={className}

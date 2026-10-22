@@ -4,6 +4,7 @@ import { type RuntimeApi, RuntimeApiEndpoint } from '@aglit-ai/types';
 import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { getRemotePublicApiAuthHeaders } from '../../../config/api';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useParticipantDesktopSelectionStore } from '../../../stores/participantDesktopSelectionStore';
@@ -102,7 +103,8 @@ export function useAssignedStreamDevices(scope: {
       current.scopeKey === scopeKey ? current : { scopeKey, deviceId: initialDeviceId ?? null }
     );
     setError(null);
-    if (!isVisible || !enabled || !sessionId || !agentId || !deviceId) return;
+    if (!isVisible || !enabled || !sessionId || !agentId ||
+      (!deviceId && !isCustomerHostGuestView())) return;
     const controller = new AbortController();
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
@@ -113,6 +115,11 @@ export function useAssignedStreamDevices(scope: {
             const requestController = new AbortController();
             const timeout = setTimeout(() => requestController.abort(), 12_000);
             try {
+              if (isCustomerHostGuestView()) {
+                const result = await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.GET_AGENT_DEVICES,
+                  { input: { agentId }, signal: requestController.signal });
+                return { devices: result.devices, participants: [], assignment: { agentId } };
+              }
               return await getRuntimeAPI().requestEndpoint(
                 RuntimeApiEndpoint.LIST_EMPLOYEE_STREAM_DEVICES,
                 {
