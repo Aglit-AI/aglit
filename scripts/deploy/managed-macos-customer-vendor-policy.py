@@ -18,7 +18,7 @@ import sys
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
 POLICY_LAYOUT = []
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback', 'ax-permission', 'ax-layout', 'ax-needs-auth', 'ax-restore', 'ax-context', 'ax-runtime', 'ax-image', 'ax-signature', 'ax-responsibility', 'ax-db-read', 'ax-db-write', 'ax-grant-check', 'ax-trust', 'ax-open', 'ax-pane-pending', 'ax-scroll', 'ax-select', 'ax-action-uncertain', 'ax-selection-pending'}
 
 
 def customer_owner(expected):
@@ -97,6 +97,8 @@ def inspect_standard_policy_controls(core):
     ax.AXUIElementCreateApplication.restype = ctypes.c_void_p
     ax.AXUIElementCopyAttributeValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     ax.AXUIElementCopyAttributeValue.restype = ctypes.c_int32
+    ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    ax.AXUIElementPerformAction.restype = ctypes.c_int32
     ax.AXUIElementCopyActionNames.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     ax.AXUIElementCopyActionNames.restype = ctypes.c_int32
     ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
@@ -138,7 +140,7 @@ def inspect_standard_policy_controls(core):
         finally:
             core.CFRelease(value)
 
-    def scroll_actions(element):
+    def action_names(element):
         value = ctypes.c_void_p()
         if ax.AXUIElementCopyActionNames(element, ctypes.byref(value)) or not value.value:
             return ''
@@ -147,12 +149,87 @@ def inspect_standard_policy_controls(core):
                 return ''
             actions = [string_value(core.CFArrayGetValueAtIndex(value, index))
                        for index in range(min(core.CFArrayGetCount(value), 8))]
-            return ','.join(action for action in actions if action.startswith('AX') and action[2:].isalpha())[:80]
+            return [action for action in actions if action.startswith('AX') and action[2:].isalpha()]
         finally:
             core.CFRelease(value)
 
+    def scroll_actions(element):
+        return ','.join(action_names(element))[:80]
+
+    def normalized(value):
+        return ' '.join(value.lower().replace('&', ' and ').split())
+
+    desired = {'app store and known developers', 'app store and identified developers'}
+    choices = desired | {'app store'}
+    content_path = 'window[0]/AXWindow[0]/AXGroup[0]/AXSplitGroup[3]/AXGroup[0]/AXGroup[0]'
+
+    def perform(element, action):
+        global PHASE
+        if action not in action_names(element):
+            raise RuntimeError('Observed native policy action unavailable')
+        name = core.CFStringCreateWithCString(None, action.encode(), 0x08000100)
+        try:
+            if ax.AXUIElementPerformAction(element, name):
+                PHASE = 'ax-action-uncertain'
+                raise RuntimeError('Native policy action outcome uncertain')
+        finally:
+            core.CFRelease(name)
+
+    def menu_choice(control):
+        pending = [(core.CFRetain(control), 0)]
+        found = []
+        try:
+            while pending and len(pending) < 100:
+                element, depth = pending.pop(0)
+                try:
+                    if text(element, 'AXRole') == 'AXMenuItem' and any(
+                            normalized(text(element, field)) in desired for field in ('AXTitle', 'AXDescription', 'AXValue')):
+                        found.append(core.CFRetain(element))
+                    children = copy(element, 'AXChildren') if depth < 7 else None
+                    if children:
+                        try:
+                            if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
+                                for index in range(min(core.CFArrayGetCount(children), 40)):
+                                    pending.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1))
+                        finally:
+                            core.CFRelease(children)
+                finally:
+                    core.CFRelease(element)
+            if len(found) != 1:
+                return None
+            return found.pop()
+        finally:
+            for element, _ in pending:
+                core.CFRelease(element)
+            for element in found:
+                core.CFRelease(element)
+
+    def choose_identified_developers(record):
+        global PHASE
+        PHASE = 'ax-select'
+        if any(normalized(record[field]) in desired for field in ('title', 'description', 'value')):
+            return True
+        option = menu_choice(record['element'])
+        if option is None:
+            actions = action_names(record['element'])
+            perform(record['element'], 'AXShowMenu' if 'AXShowMenu' in actions else 'AXPress')
+            for _ in range(10):
+                option = menu_choice(record['element'])
+                if option:
+                    break
+                time.sleep(0.1)
+        if option is None:
+            PHASE = 'ax-action-uncertain'
+            raise RuntimeError('Native policy menu not observed')
+        try:
+            perform(option, 'AXPress')
+        finally:
+            core.CFRelease(option)
+        return True
+
     phrases = ('allow apps', 'allow applications', 'app store', 'identified developer', 'known developer', 'privacy & security')
-    controls, needs_auth, queue = [], False, []
+    controls, needs_auth, queue, held = [], False, [], []
+    selected, scroll_rounds = False, 0
     application = ax.AXUIElementCreateApplication(pid)
     if not application:
         raise RuntimeError('Customer Settings AX unavailable')
@@ -163,6 +240,10 @@ def inspect_standard_policy_controls(core):
         # PID availability does not mean this SwiftUI pane has painted. Start
         # only from windows, excluding the application's global menu entirely.
         while time.monotonic() < diagnostic_deadline:
+            for element in held:
+                core.CFRelease(element)
+            held.clear()
+            records = []
             windows = copy(application, 'AXWindows')
             controls, needs_auth, seen = [], False, set()
             if windows:
@@ -184,6 +265,11 @@ def inspect_standard_policy_controls(core):
                     if role in ('AXSecureTextField', 'AXMenuBar', 'AXMenuBarItem'):
                         continue
                     title, description, value = (text(element, name) for name in ('AXTitle', 'AXDescription', 'AXValue'))
+                    if ancestry == content_path or ancestry.startswith(content_path + '/'):
+                        retained = core.CFRetain(element)
+                        held.append(retained)
+                        records.append({'element': retained, 'path': ancestry, 'role': role,
+                                        'title': title, 'description': description, 'value': value})
                     label = next((v for v in (title, description) if any(p in v.lower() for p in phrases)), '')
                     value = value if any(p in value.lower() for p in phrases) else ''
                     pane_ready = pane_ready or (role in ('AXWindow', 'AXStaticText') and
@@ -207,7 +293,7 @@ def inspect_standard_policy_controls(core):
                             if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
                                 for index in range(min(core.CFArrayGetCount(children), 100)):
                                     if len(queue) < 400:
-                                        queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1, (ancestry + '/' + role + '[' + str(index) + ']')[-120:]))
+                                        queue.append((core.CFRetain(core.CFArrayGetValueAtIndex(children, index)), depth + 1, ancestry + '/' + role + '[' + str(index) + ']'))
                         finally:
                             core.CFRelease(children)
                 finally:
@@ -215,19 +301,56 @@ def inspect_standard_policy_controls(core):
             for element, _, _ in queue:
                 core.CFRelease(element)
             queue.clear()
-            if needs_auth or (pane_ready and any(row['role'] in ('AXPopUpButton', 'AXRadioButton') and
-                    any(p in (row['label'] + row['value']).lower() for p in phrases[:-1]) for row in controls)):
+            if needs_auth or selected:
                 break
+            labels = [record for record in records if any(normalized(record[field]) == 'allow applications from'
+                      for field in ('title', 'description', 'value'))]
+            candidates = []
+            for record in records:
+                if not any(normalized(record[field]) in choices for field in ('title', 'description', 'value')):
+                    continue
+                if not any(action in action_names(record['element']) for action in ('AXPress', 'AXShowMenu')):
+                    continue
+                if any(record['path'].startswith(label['path'].rsplit('/', level)[0] + '/')
+                       for label in labels for level in (1, 2)):
+                    candidates.append(record)
+            candidates = [record for record in candidates if not any(
+                other['path'].startswith(record['path'] + '/') for other in candidates if other is not record)]
+            if pane_ready and len(candidates) == 1:
+                selected = choose_identified_developers(candidates[0])
+                time.sleep(0.3)
+                continue  # Inspect actual authentication state after the action.
+            # Associated rows may use AXMenuButton/AXComboBox or other native
+            # roles. Export those exact adjacent public controls, not a guessed
+            # role allowlist or the application's menus.
+            adjacent = [record for record in records if any(
+                record['path'].startswith(label['path'].rsplit('/', 1)[0] + '/') for label in labels)]
+            for record in adjacent:
+                if record['role'] in ('AXGroup', 'AXStaticText'):
+                    continue
+                row = {'role': record['role'], 'label': record['title'] or record['description'],
+                       'value': (record['value'] + ' ' + scroll_actions(record['element'])).strip()[:120]}
+                if row not in controls:
+                    controls.insert(0, row)
+                    controls = controls[:8]
+            scrollers = [record for record in records if record['path'] == content_path and record['role'] == 'AXScrollArea'
+                         and 'AXScrollDownByPage' in action_names(record['element'])]
+            if pane_ready and len(scrollers) == 1 and scroll_rounds < 4:
+                PHASE = 'ax-scroll'
+                perform(scrollers[0]['element'], 'AXScrollDownByPage')
+                scroll_rounds += 1
             time.sleep(0.5)
     finally:
         core.CFRelease(application)
+        for element in held:
+            core.CFRelease(element)
         for element, _, _ in queue:
             core.CFRelease(element)
         for attribute in attributes.values():
             core.CFRelease(attribute)
     if not valid_policy_layout(controls):
         raise RuntimeError('Closed customer policy layout required')
-    return controls, needs_auth, pane_ready
+    return controls, needs_auth, pane_ready, selected
 
 
 def restore_identified_developers(expected):
@@ -280,14 +403,18 @@ def restore_identified_developers(expected):
         try:
             with permissions.customer_vendor_policy_accessibility(lambda: customer_owner(expected), mark_phase) as lifecycle:
                 PHASE = 'ax-layout'
-                POLICY_LAYOUT, needs_auth, pane_ready = inspect_standard_policy_controls(core)
+                POLICY_LAYOUT, needs_auth, pane_ready, selected = inspect_standard_policy_controls(core)
                 PHASE = 'ax-needs-auth' if needs_auth else 'ax-layout' if pane_ready else 'ax-pane-pending'
         finally:
             if lifecycle is not None and not lifecycle['restored']:
                 PHASE = 'ax-restore'
-        # Do not select a control until this real product path has observed its
-        # supported native role/label/value. No coordinate or blind key input.
-        raise RuntimeError('Observed customer policy layout requires review')
+        if not selected:
+            raise RuntimeError('Observed customer policy layout requires review')
+        # The native policy getters, and then the unchanged vendor assessment,
+        # own success. A clicked menu item alone never completes bootstrap.
+        if not all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')):
+            PHASE = 'ax-needs-auth' if needs_auth else 'ax-selection-pending'
+            raise RuntimeError('Native policy selection not accepted')
     PHASE = 'readback'
     if not all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')):
         raise RuntimeError('Native policy readback failed')
