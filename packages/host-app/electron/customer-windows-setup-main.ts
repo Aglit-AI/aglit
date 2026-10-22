@@ -227,7 +227,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       let result:Awaited<ReturnType<typeof setup.activateVm>>;
       try{
         const connection=await setup.getConnection(),computerId=connection.enrollment.guestHardwareId;
-        const assertComputer=async(id:string)=>{assertWindow();controller.signal.throwIfAborted();await setup.assertEnrolledVm(id);};
+        const assertComputer=async(id:string)=>{assertWindow();controller.signal.throwIfAborted();await setup.assertEnrolledVm(id);controller.signal.throwIfAborted();};
         result=await bootstrapCustomerHostComputer({
           hasCodexLogin:async id=>{await assertComputer(id);return accounts.hasCodexLogin(id);},
           signInCodex:async(id,signal)=>{await assertComputer(id);await accounts.signInCodex(id,signal,()=>assertComputer(id));detectedAccounts=await setup.detectAccounts();},
