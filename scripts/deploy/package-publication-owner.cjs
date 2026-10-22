@@ -127,7 +127,7 @@ function nativePublicationFailure(stderr){
  // The frozen local publisher reports fixed guard categories. Keep only one
  // bounded publication category; discard all raw tool output and paths.
  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>131072)return null;
- const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44})$/gm)].map(row=>row[1]);
+ const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44}|release-source-superseded)$/gm)].map(row=>row[1]);
  return reasons.length===1?reasons[0]:null;
 }
 async function nativeChild(mode,inputFile,authorityFile){

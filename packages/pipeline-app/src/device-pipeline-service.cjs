@@ -740,8 +740,16 @@ function createDevicePipelineService(options = {}) {
   }
   async function prepareControllerActivation(input){
     validateControllerActivation(input);
-    if(ticking||mutationsPending||state.controllerDrain)throw Error('Controller activation requires quiescent exact catalog custody');
+    if(ticking||mutationsPending)throw Error('Controller activation requires quiescent exact catalog custody');
     const existing=controllerActivation(input);
+    // A process restart may reopen its exact committed activation for reads and
+    // owner transfer. Keep an unfinished drain intact: start/tick still refuse
+    // package admission, and a different activation cannot consume that hold.
+    const drain=state.controllerDrain;
+    if(drain&&(!existing||Object.keys(drain).sort().join(',')!=='drainId,requestedAt'||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drain.drainId||'')||typeof drain.requestedAt!=='string'||!Number.isFinite(Date.parse(drain.requestedAt))||
+      read(path.join(stateRoot,'controller-handoffs',drain.drainId+'.json'),null)))
+      throw Error('Controller activation requires original unclosed drain custody');
     if(!existing&&digest(JSON.stringify(state))!==input.previousStateSha256)throw Error('Exact preactivation catalog required');
     if(activationAttached!==input.id){
         const revision=digest(JSON.stringify(state)),owners=controllerOwnerReferences(),ownersSha256=digest(JSON.stringify(owners));

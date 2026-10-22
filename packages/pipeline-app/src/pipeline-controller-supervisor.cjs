@@ -162,8 +162,12 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    }
    if(resident&&!resident.hasExited())throw error();
    const receipt=selected.phase==='closed'||selected.phase==='installing'?selected.handoff:undefined;
+   // Reopen the same committed activation after process loss. A saved drain
+   // remains a drain; replacing its binding would strand its original owner.
+   const activation=selected.phase==='ready'?selected.activation:undefined;
+   if(selected.phase==='ready'&&!activation)throw Error('Original ready controller activation required');
    const next=await open(selected.candidate,receipt);
-   const actual=await activateConfirmed(selected.candidate,next,receipt);active=next;phase='active';return actual;
+   const actual=await activateConfirmed(selected.candidate,next,receipt,activation);active=next;phase='active';return actual;
   });
  }
  async function prepareInstalledPromotion(){
