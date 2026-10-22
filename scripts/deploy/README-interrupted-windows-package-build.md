@@ -6,10 +6,19 @@ publish, settle, or delete the interrupted build. Its old checkout, operation,
 selected receipt, and outputs remain untouched; the old state and configuration
 are retained byte for byte in a private archive.
 
-The closed request binds the original private configuration, state, run, terminal
+The closed request binds the original private configuration, state, run,
 attempt, operation, receipt, original host/SID, disabled original scheduled task
-and action, existing queue, and a distinct clean helper-created worktree at a
-descendant source. The existing native input must first pass normal `admit` at
+and action, existing queue, and a distinct clean helper-created worktree. The
+original `aglit-interrupted-windows-package-build-new-source-request-v1` requires
+a genuinely blocked attempt with its recorded nonzero exit and completion time,
+and a different descendant source. The separate
+`aglit-interrupted-windows-package-build-running-attempt-request-v1` requires the
+actual last attempt to remain running, with `exitCode` and `completedAt` both
+explicitly null in the request and retained attempt. Only this variant permits
+the same source commit in the distinct fresh root. Neither variant invents
+terminal metadata or changes the original run, attempt, operation or outputs;
+the old outcome and historical descendant closure remain unknown.
+The existing native input must first pass normal `admit` at
 the new source. A separately authorized protected standing publication policy
 must already bind the new root and exact input; no old receipt or build seal is
 copied. All later normal build, inspection, signing-policy, source, permission,

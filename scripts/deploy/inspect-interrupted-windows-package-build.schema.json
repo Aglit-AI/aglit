@@ -119,6 +119,120 @@
         }
       }
     },
+    "runningRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "configPath",
+        "configSha256",
+        "taskActionSha256",
+        "stateSha256",
+        "operationId",
+        "operationSha256",
+        "receiptSha256",
+        "runtimeSid",
+        "hostname",
+        "hardwareUuid",
+        "sourceRoot",
+        "sourceCommit",
+        "targetId",
+        "runId",
+        "attemptId",
+        "completedAt",
+        "exitCode",
+        "nextSource",
+        "nextSourceRoot",
+        "nativeBuildInputSha256",
+        "newPolicySha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-interrupted-windows-package-build-running-attempt-request-v1"
+        },
+        "configPath": {
+          "type": "string",
+          "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]{1,4093}$"
+        },
+        "configSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "taskActionSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "stateSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "operationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "operationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "receiptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "runtimeSid": {
+          "type": "string",
+          "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"
+        },
+        "hostname": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$"
+        },
+        "hardwareUuid": {
+          "type": "string",
+          "pattern": "^[A-F0-9]{8}-(?:[A-F0-9]{4}-){3}[A-F0-9]{12}$"
+        },
+        "sourceRoot": {
+          "type": "string",
+          "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]{1,4093}$"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "targetId": {
+          "const": "desktop-app-win"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "completedAt": {
+          "const": null
+        },
+        "exitCode": {
+          "const": null
+        },
+        "nextSource": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "nextSourceRoot": {
+          "type": "string",
+          "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]{1,4093}$"
+        },
+        "nativeBuildInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "newPolicySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
     "nativeResult": {
       "type": "object",
       "additionalProperties": false,

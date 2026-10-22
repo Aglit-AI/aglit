@@ -33,18 +33,24 @@ function shape(v,rule){
  return v;
 }
 function canonicalJson(bytes){need(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=65536,'interrupted-windows-build-input-invalid');let v;try{v=JSON.parse(bytes.toString('utf8'));}catch{need(false,'interrupted-windows-build-input-invalid');}need(json(v).equals(bytes),'interrupted-windows-build-input-invalid');return v;}
+function requestShape(request){
+ const rule=request?.kind===schema.$defs.request.properties.kind.const?schema.$defs.request:request?.kind===schema.$defs.runningRequest.properties.kind.const?schema.$defs.runningRequest:undefined;
+ need(rule,'interrupted-windows-build-input-invalid');return shape(request,rule);
+}
 function git(directory,args,maximum=1048576){const r=spawnSync('git',['--no-replace-objects','--no-optional-locks','-c','core.fsmonitor=false','-C',directory,...args],{encoding:null,windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:maximum,env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'}});need(!r.error&&!r.signal&&r.status===0&&!r.stderr.length,'interrupted-windows-build-source-unavailable');return r.stdout;}
 function inputs(request,config,state,operation,receipt){
- shape(request,schema.$defs.request);
+ requestShape(request);
+ const runningAttempt=request.kind===schema.$defs.runningRequest.properties.kind.const;
  need(config.branch==='master'&&config.report?.runner==='eglit'&&config.stateDirectory===path.join(path.dirname(request.configPath),'state')&&Array.isArray(config.targets),'interrupted-windows-build-config-changed');
  const targets=config.targets.filter(v=>v.id===request.targetId);need(targets.length===1,'interrupted-windows-build-config-changed');const target=targets[0];
  need(target.package==='packages/desktop-app'&&target.platform==='win32'&&target.directory===request.sourceRoot,'interrupted-windows-build-config-changed');
  need(state.id===target.id&&state.package===target.package&&state.sha===request.sourceCommit&&state.phase==='attention'&&state.stage==='build'&&state.failureCommandClosed===false&&(!Object.hasOwn(state,'failedAt')||state.failedAt===null)&&Array.isArray(state.completedStages)&&state.completedStages.length===0,'interrupted-windows-build-state-changed');
  const execution=parsePipelineExecution(state.execution),run=execution.run,attempt=execution.attempts.at(-1);
- need(run.id===request.runId&&run.pipelineId==='eglit:'+request.targetId&&run.sourceCommit===request.sourceCommit&&run.status==='running'&&run.completedAt===null&&attempt?.id===request.attemptId&&attempt.runId===run.id&&attempt.stepId==='build'&&attempt.attempt>=1&&attempt.status==='blocked'&&attempt.exitCode===request.exitCode&&attempt.signal===null&&attempt.logRef===attempt.id&&attempt.completedAt===request.completedAt,'interrupted-windows-build-attempt-changed');
+ need(run.id===request.runId&&run.pipelineId==='eglit:'+request.targetId&&run.sourceCommit===request.sourceCommit&&run.status==='running'&&run.completedAt===null&&attempt?.id===request.attemptId&&attempt.runId===run.id&&attempt.stepId==='build'&&attempt.attempt>=1&&attempt.signal===null&&attempt.logRef===attempt.id&&
+  (runningAttempt?attempt.status==='running'&&attempt.exitCode===null&&attempt.completedAt===null:attempt.status==='blocked'&&attempt.exitCode===request.exitCode&&attempt.completedAt===request.completedAt),'interrupted-windows-build-attempt-changed');
  need(operation.kind==='aglit-native-package-build-operation-v1'&&operation.version===1&&operation.id===request.operationId&&operation.action==='build'&&operation.packageName==='desktop-app'&&operation.platform==='win'&&operation.sourceRoot===request.sourceRoot&&operation.source===request.sourceCommit&&/^\d+\.\d+\.\d+$/.test(operation.marketingVersion)&&operation.state==='building'&&Number.isSafeInteger(operation.owner?.pid)&&operation.owner.pid>1&&Number.isSafeInteger(operation.owner.parentPid)&&operation.owner.parentPid>1&&operation.owner.platform==='win32'&&operation.stateFile===path.join(request.sourceRoot,'.deploy-state','desktop-app-package.json')&&operation.previousReceiptSha256===request.receiptSha256,'interrupted-windows-build-operation-changed');
  const workspace=path.join(request.sourceRoot,'release','github-build-'+operation.id);
- need(operation.plannedOutputs?.workspace===workspace&&operation.plannedOutputs.outputDirectory===path.join(workspace,'artifacts')&&/^[a-f0-9]{40}$/.test(receipt.source)&&/^\d+\.\d+\.\d+$/.test(receipt.version)&&receipt.platform==='win'&&receipt.continuous===true&&['signed','unsigned-user-accepted','unsigned-build-only'].includes(receipt.windowsSigningPolicy)&&request.nextSource!==request.sourceCommit&&path.resolve(request.nextSourceRoot)===request.nextSourceRoot&&request.nextSourceRoot.toLowerCase()!==request.sourceRoot.toLowerCase()&&typeof target.nativeBuildInput==='string','interrupted-windows-build-receipt-changed');
+ need(operation.plannedOutputs?.workspace===workspace&&operation.plannedOutputs.outputDirectory===path.join(workspace,'artifacts')&&/^[a-f0-9]{40}$/.test(receipt.source)&&/^\d+\.\d+\.\d+$/.test(receipt.version)&&receipt.platform==='win'&&receipt.continuous===true&&['signed','unsigned-user-accepted','unsigned-build-only'].includes(receipt.windowsSigningPolicy)&&(runningAttempt||request.nextSource!==request.sourceCommit)&&path.resolve(request.nextSourceRoot)===request.nextSourceRoot&&request.nextSourceRoot.toLowerCase()!==request.sourceRoot.toLowerCase()&&typeof target.nativeBuildInput==='string','interrupted-windows-build-receipt-changed');
  return {target,workspace};
 }
 function freshSource(request) {
@@ -89,7 +95,7 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
   need(process.platform === 'win32' && process.arch === 'x64' && ['inspect', 'apply'].includes(mode) && /^[a-f0-9]{64}$/.test(expectedRequestSha256 || ''), 'interrupted-windows-build-platform-required');
   const originalRequest = files.read(requestFile);
   need(originalRequest && originalRequest.sha256 === expectedRequestSha256, 'interrupted-windows-build-request-changed');
-  const request = shape(canonicalJson(originalRequest.bytes), schema.$defs.request);
+  const request = requestShape(canonicalJson(originalRequest.bytes));
   need(request.configPath.startsWith(path.join(os.homedir(), '.aglit-ai') + path.sep), 'interrupted-windows-build-original-profile-required');
   const revision = git(ROOT, ['rev-parse', 'HEAD']).toString().trim();
   need(/^[a-f0-9]{40}$/.test(revision) && !git(ROOT, ['status', '--porcelain', '--untracked-files=normal']).length, 'interrupted-windows-build-source-unavailable');
