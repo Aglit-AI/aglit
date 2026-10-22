@@ -40,8 +40,9 @@ async function buildHostSource(root,sourceId,signal){
   try{
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'dependencies'}));
    await run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone']);
-   // Local bootstrap compiles the checked-in contracts. Package prebuild hooks
-   // regenerate branding/interfaces and belong to explicit source generation.
+   // Interfaces are generated from canonical schemas in a fresh sparse checkout.
+   // Invoke that preparation explicitly, without the unrelated branding prebuild.
+   await run(pnpm,['--filter','@aglit-ai/types','run','generate:interfaces'],root);
    const compile=async(name,project='tsconfig.json')=>{const directory=path.join(root,'packages',name);await run(process.execPath,[require.resolve('typescript/bin/tsc',{paths:[directory]}),'-p',project],directory);};
    await compile('types');
    await compile('crypto');await compile('crypto','tsconfig.esm.json');
