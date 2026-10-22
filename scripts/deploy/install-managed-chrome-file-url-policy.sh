@@ -164,10 +164,12 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                       for key in ("ExtensionInstallForcelist", "ExtensionSettings")}}
         if actual != expected_domain:
             raise RuntimeError("Native Codex Chrome managed-source readback failed")
-        if changed:
-            subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
-                           capture_output=True, check=True)
-    if changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
+        # A cold login can restore Chrome before macOS loads this user's MCX
+        # source. Persisted values being unchanged does not prove the running
+        # browser has received them. Refresh only after the full source readback.
+        subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
+                       capture_output=True, check=True)
+    if (changed or mcx is not None) and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
                         ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
             result = subprocess.run(command, capture_output=True, timeout=10)
