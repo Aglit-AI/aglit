@@ -141,6 +141,8 @@ The native Pipeline builds and inspects the local release bytes, then uploads th
 
 Inspection runs before acquiring the central publication owner, so native builds and inspection stay parallel. The existing authenticated Pipeline endpoint atomically excludes public writes for the same package and channel across both platforms. Its private nonce binds the native operation and inspected receipt; expired or uncertain owners stay held and are never reassigned just because time elapsed. An async native owner keeps heartbeats running while the fixed writer uploads. It authorizes immediately before the first mutation and settles only after positive writer/descendant closure and verified public readback.
 
+The Windows owner admits its selected original runner configuration through native protected-file custody: the file is private even when its existing parent has broader access. It rechecks the same file bytes and identity before and after each central request. Credentials, publication authority, inputs and artifact records retain their private-parent admission; this distinction changes no ACL, path, token or publication permission.
+
 The first platform creates a public version draft, uploads the exact five-asset inventory, verifies it, then publishes it. The second appends only its disjoint platform assets, with its receipt last. Both paths update only that OS's monotonic update pointer and download/hash every public platform asset and pointer. Exact immutable bytes can be reconciled; changed bytes, incomplete drafts and uncertain writes remain held rather than being overwritten or replayed.
 
 Before reserving a publication stage, a new platform publication must pass the
