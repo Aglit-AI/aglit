@@ -152,7 +152,9 @@ async function startController() {
   await new Promise<void>((resolve, reject) => { server.once('error', () => reject(new Error('Local setup unavailable'))); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Local setup unavailable');
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: false,
+  // Keep the active Host visible while reconnecting. Warm update candidates
+  // stay private until the original generation hands over its window.
+  const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: !standby,
     titleBarStyle: 'hidden', autoHideMenuBar: true,
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 28 } } :
       { titleBarOverlay: { color: '#ffffff', symbolColor: '#171717', height: 64 } }),
