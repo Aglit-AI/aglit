@@ -112,8 +112,16 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
     throw Error('Development guest owner unavailable');
   // Account import uses the existing protected vault and the same guest-side
   // custody/first-copy program. No credential is printed or persisted in logs.
-  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, async current => {
+  const assertAccountOwner = async (current: CustomerLocalOsPrincipal) => {
     await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
+  };
+  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, assertAccountOwner).catch(async error => {
+    // Only an absent standard login starts OAuth. Invalid or inaccessible stores,
+    // cancellation and ownership changes retain their original failure.
+    if (!(error instanceof Error) || error.message !== 'Existing Codex login unavailable') throw error;
+    await assertAccountOwner(owner);
+    const existing = deps.accounts.listExisting(owner.installationId).find(account => account.provider === 'codex');
+    return existing ?? deps.accounts.signInCodex(owner, deps.signal, assertAccountOwner);
   });
   prerequisiteStep = 'account';
   const credential = deps.accounts.credential(owner.installationId, account.id, 'codex');
