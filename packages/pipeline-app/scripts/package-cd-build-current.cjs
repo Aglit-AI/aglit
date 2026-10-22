@@ -325,6 +325,12 @@ function context(config, target, journal) {
     executionSource:record.execution_source || request.buildSourceCommit};
 
 }
+function originalQueueContext(current) {
+  // Rejection of an old operator intent does not own a rebuilt device's
+  // original checkout. Keep its durable report, but let ordinary gated work run.
+  if (current.record?.status==='blocked' && current.record.reason==='stale-state' && current.record.retained_failure==='null' && current.retainedFailure===undefined) return {...current,record:undefined};
+  return current;
+}
 function writeExclusive(file, value) {
   const fd = fs.openSync(file,'wx',0o600);
   try { fs.writeFileSync(fd,JSON.stringify(value,null,2)+'\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -757,4 +763,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
+module.exports={originalQueueContext,supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
