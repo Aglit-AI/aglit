@@ -148,10 +148,25 @@ process.stdin.on('end',async()=>{let phase='source';try{
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
  notify('start');
+ const assertLauncher=()=>{
+  const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+job],{encoding:'utf8',maxBuffer:65536});
+  let status;
+  if(result.error||result.signal)status='inspection-unavailable';
+  else if(result.status!==0)status='unloaded';
+  else{
+   const state=result.stdout.match(/^\s*state\s*=\s*([^\r\n]+)$/m)?.[1]?.trim();
+   const ran=/^\s*runs\s*=\s*[1-9][0-9]*\s*$/m.test(result.stdout)||/^\s*last exit code\s*=/m.test(result.stdout)||/^\s*last terminating signal\s*=/m.test(result.stdout);
+   if(!state)status='inspection-unavailable';
+   else if(state==='exited'||state==='not running'&&ran)status='exited';
+  }
+  if(status){process.stderr.write(JSON.stringify({kind:'aglit-development-launcher-failed-v1',phase:'start',status})+'\n');throw Error('Development launcher unavailable');}
+ };
  for(;;){
   if(JSON.stringify(privateJson(path.join(profile,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
   try{const result=await fetch('http://127.0.0.1:49117/health',{signal:AbortSignal.timeout(3000),redirect:'error'});if(result.ok){const health=await result.json();
     if(health.localGuestSafe===true){process.stdout.write(JSON.stringify({state:'ready',source:manifest.baseCommit,vmId:owner.vmId}));return}}}catch{}
+  // Keep normal scheduling/retries unbounded; fail only on actual native launcher closure.
+  assertLauncher();
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
 }catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
