@@ -205,8 +205,6 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     await listenCompletion;
     await custody.publishConnection({ version: 2, purpose: 'inference', baseUrl: 'http://127.0.0.1:49281', token, connectionId }); await assertOwner();
     const environment: Record<string, string> = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token };
-    // Match the managed Windows bootstrap's hidden capture composition.
-    if (process.platform === 'win32') environment.AGLIT_DISABLE_BACKGROUND_THROTTLING = '1';
     return Object.freeze({ assertOwner, environment: Object.freeze(environment),
       resolveCanaryAgent: async () => { await assertOwner(); const agent = await custody.resolveCanaryAgent(); await assertOwner(); return agent; }, close });
   } catch { await close(); throw new Error('Original guest service unavailable'); }

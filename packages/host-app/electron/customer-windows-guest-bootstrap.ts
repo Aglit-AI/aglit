@@ -236,10 +236,16 @@ foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','gues
 
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
-$launcher=Join-Path $parent 'start-local-guest-v2.cmd'
+$previousLauncher=Join-Path $parent 'start-local-guest-v2.cmd'
+$launcher=Join-Path $parent 'start-local-guest-v3.cmd'
 # The separately admitted Desktop baseline may require the explicit supervisor entry.
 $legacyLines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"','set "AGLIT_USER_DATA_PATH='+$profile+'"','set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"','set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"','set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"','start "" "'+$exe+'" --aglit-runtime-supervisor')
 $lines=@('@echo off','set "AGLIT_LOCAL_GUEST=1"',('set "AGLIT_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_ELECTRON_USER_DATA_PATH='+$profile+'"'),('set "AGLIT_SDK_IPC_DIR='+$profile+'\ipc"'),('set "AGLIT_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('set "AGLIT_API_SDK_IPC_CONFIG_PATH='+$profile+'\ipc\sdk-ipc.json"'),('start "" "'+$exe+'" --aglit-runtime-supervisor'))
+$previousLines=$lines
+# Match managed Windows startup: invoke Electron directly so its real process
+# lifetime and native errors stay attached to the scheduled task's log handles.
+$lines=@($previousLines|Select-Object -SkipLast 1)+@('set "ELECTRON_ENABLE_LOGGING=1"','set "ELECTRON_ENABLE_STACK_DUMPING=1"','set "AGLIT_DISABLE_BACKGROUND_THROTTLING=1"',('"'+$exe+'" --aglit-runtime-supervisor --enable-logging'))
+if(Test-Path -LiteralPath $previousLauncher){[AglitPrivateGuestFile]::Verify($previousLauncher,$sid.Value,$false);if(((Get-Content -LiteralPath $previousLauncher)-join '\n') -cne ($previousLines-join '\n')){throw 'Original previous launcher preserved'}}
 if(Test-Path -LiteralPath $legacyLauncher){
  $legacy=Get-Item -LiteralPath $legacyLauncher -Force
  if($legacy.PSIsContainer -or ($legacy.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $legacy.Length -gt 16384 -or (([IO.File]::ReadAllLines($legacyLauncher))-join '\n') -cne ($legacyLines-join '\n')){throw 'Original legacy launcher preserved'}
@@ -259,8 +265,8 @@ if(Test-Path -LiteralPath $link){
  $linkItem=Get-Item -LiteralPath $link -Force
  if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
  $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
- if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
- if($priorShortcut.Arguments -ceq ('/d /c "'+$legacyLauncher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v2-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
+ if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
+ if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v3-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
 }
 if(!(Test-Path -LiteralPath $link)){
  $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
@@ -278,10 +284,11 @@ if($existing.Count -eq 0){
  $taskName='Aglit Mini Computer '+$r.owner.installationId
  $legacyArgument='/d /c "'+$legacyLauncher+'"'
  $legacyDiagnosticArgument='/d /c ""'+$legacyLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
+ $previousArgument='/d /c ""'+$previousLauncher+'" 1>>"'+$startupLog+'" 2>&1"'
  $argument='/d /c ""'+$launcher+'" 1>>"'+$startupLog+'" 2>&1"'
  $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
  if($task){
-  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or ($task.Actions[0].Arguments -cne $argument -and $task.Actions[0].Arguments -cne $legacyArgument -and $task.Actions[0].Arguments -cne $legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
+  if(!(OwnsGuestInteractiveTask $task) -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $task.Actions[0].Arguments -cnotin @($argument,$previousArgument,$legacyArgument,$legacyDiagnosticArgument) -or $task.Actions[0].WorkingDirectory -cne $parent){throw 'Existing desktop task preserved'}
   if($task.Actions[0].Arguments -cne $argument){$action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent;Set-ScheduledTask -TaskName $taskName -Action $action|Out-Null}
  }else{
   $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $argument -WorkingDirectory $parent

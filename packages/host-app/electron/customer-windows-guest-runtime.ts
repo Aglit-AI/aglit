@@ -316,10 +316,20 @@ export class CustomerWindowsGuestRuntime {
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $root 'profile';$sdkFile=Join-Path $profile 'ipc\\sdk-ipc.json'
+$installation=@{applicationPresent=(Test-Path -LiteralPath (Join-Path $root 'application\Aglit AI.exe') -PathType Leaf);archiveBytes=0;expectedArchiveBytes=$r.expectedArchiveBytes;copySource=$null}
+if($r.expectedArchiveSha -cmatch '^[a-f0-9]{64}$'){$archive=Join-Path $root ('native-baseline-'+$r.expectedArchiveSha+'.zip');if(Test-Path -LiteralPath $archive -PathType Leaf){$archiveItem=Get-Item -LiteralPath $archive -Force;if(!($archiveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){$installation.archiveBytes=$archiveItem.Length;$installation.archiveWrittenAt=$archiveItem.LastWriteTimeUtc.ToString('o')}}}
+$copyFile=Join-Path $profile 'application-copy.json';if(Test-Path -LiteralPath $copyFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($copyFile,$sid,$true);$copy=Get-Content -LiteralPath $copyFile -Raw|ConvertFrom-Json;if($copy.sourceCommit -cmatch '^[a-f0-9]{40}$'){$installation.copySource=$copy.sourceCommit}}
+$applicationPrefix=(Join-Path $root 'application')+'\'
+$installation.processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($applicationPrefix,[StringComparison]::OrdinalIgnoreCase)}|Select-Object -First 16 ProcessId,ParentProcessId,Name,SessionId)
+if($r.installationId -cmatch '^[a-f0-9-]{36}$'){$task=Get-ScheduledTask -TaskName ('Aglit Mini Computer '+$r.installationId) -ErrorAction SilentlyContinue;if($task){$taskInfo=$task|Get-ScheduledTaskInfo;$installation.startupTask=@{state=[string]$task.State;result=$taskInfo.LastTaskResult;lastRun=$taskInfo.LastRunTime.ToUniversalTime().ToString('o')}}}
+$startup=Join-Path $profile 'desktop-startup.log';$installation.startupErrors=@()
+$installation.applicationFaults=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000;StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue|Where-Object {$_.Properties.Count -gt 7 -and $_.Properties[0].Value -ceq 'Aglit AI.exe'}|Select-Object -First 4|ForEach-Object {@{time=$_.TimeCreated.ToUniversalTime().ToString('o');module=[string]$_.Properties[3].Value;code=[string]$_.Properties[6].Value}})
+if(Test-Path -LiteralPath $startup -PathType Leaf){$installation.startupLogBytes=(Get-Item -LiteralPath $startup).Length}
+if(Test-Path -LiteralPath $startup -PathType Leaf){[AglitPrivateGuestFile]::Verify($startup,$sid,$true);$stream=[IO.File]::Open($startup,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$stream.Seek([Math]::Max(0,$stream.Length-65536),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($stream).ReadToEnd();$installation.startupErrors=@($text.Split([char]10)|Where-Object {$_ -match 'DeploySupervisor|Original.*unavailable|Error:|Exception|Failed to start'}|Select-Object -Last 12|ForEach-Object {$_.Substring(0,[Math]::Min(512,$_.Length))})}finally{$stream.Dispose()}}
 $directories=@();$private=$true;$slot=0
 foreach($p in @($root,$profile,(Split-Path $sdkFile))){$item=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;$narrow=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){$narrow=$false}};$admitted=$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid -and $narrow;$private=$private -and $admitted;$directories+=@{slot=$slot;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=$narrow};$slot++}
-if(!$private){@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
-try{[AglitPrivateGuestFile]::Verify($sdkFile,$sid,$true)}catch{@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+if(!$private){@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
+try{[AglitPrivateGuestFile]::Verify($sdkFile,$sid,$true)}catch{@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$false}|ConvertTo-Json -Compress -Depth 4;exit 0}
 $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
 if($sdk.token -isnot [string] -or $sdk.token -cnotmatch '^[A-Za-z0-9._~-]{16,8190}$'){throw 'Original native SDK required'}
 function Probe([string]$method,[string]$route,[string]$body){
@@ -335,8 +345,9 @@ foreach($mainLog in @((Join-Path $profile 'logs\main.log'),(Join-Path ([Environm
 $present=Test-Path -LiteralPath $mainLog -PathType Leaf;$captureLogPresent+=$present
 if($present){$item=Get-Item -LiteralPath $mainLog -Force;$owner=(Get-Acl -LiteralPath $mainLog).GetOwner([Security.Principal.SecurityIdentifier]).Value;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $owner -cne $sid){throw 'Original guest application log required'};$logStream=[IO.File]::Open($mainLog,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$logStream.Seek([Math]::Max(0,$logStream.Length-524288),[IO.SeekOrigin]::Begin);$tail=[IO.StreamReader]::new($logStream).ReadToEnd();$captureNotes=@($tail.Split([char]10)|Where-Object {$_ -match '\[(RemoteDesktopWebRtc|RemoteDesktopWebRtcHost)\]' -and $_ -match '(Failed|failed|ready|timeout|timed out|source|capture)'}|Select-Object -Last 20|ForEach-Object {$_.Substring(0,[Math]::Min(512,$_.Length))})}finally{$logStream.Dispose()}}}
 $before=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id)
-$get=Probe 'GET' '/agents' ''
-$runtimeState=Probe 'GET' '/__aglit/deploy/status' ''
+$listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
+$get=$null;$runtimeState=$null
+if($listener){$get=Probe 'GET' '/agents' '';$runtimeState=Probe 'GET' '/__aglit/deploy/status' ''}
 # Diagnostics never create sessions or send messages.
 $listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
 $generationLogs=Join-Path $profile 'logs\deploy-generations';$generationCounts=@{};$deniedStages=@();$logFilesRead=0
@@ -352,9 +363,13 @@ if(Test-Path -LiteralPath $generationLogs -PathType Container){
 }
 $log=Join-Path $profile 'desktop-startup.log';$counts=@{}
 if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false);$f=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$f.Seek([Math]::Max(0,$f.Length-2097152),[IO.SeekOrigin]::Begin);$reader=[IO.StreamReader]::new($f);$text=$reader.ReadToEnd();foreach($pattern in @('NativeExecutionAdmission','native_execution_unavailable','EADDRINUSE','ECONNRESET','ECONNREFUSED','heap out of memory','API process exited','UnhandledPromiseRejection')){$counts[$pattern]=[regex]::Matches($text,[regex]::Escape($pattern)).Count}}finally{$f.Dispose()}}
-@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
+@{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
-  const output=await this.run(source,{agentId:checkpoint.agentId},undefined,140000);await this.assertEnrolledVm(v.vmId);return JSON.parse(output);
+  const baseline=this.applicationSource().baseline;
+  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes},undefined,140000);
+  const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
+  if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
+  await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup};
  }
 
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
@@ -546,6 +561,17 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
   }
   return receipt;
+ }
+ async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
+  await this.assertEnrolledVm(v.vmId);
+  const baseline=this.applicationSource().baseline;
+  const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  // Reuse the same native bootstrap admission and interactive task. A previous
+  // installation receipt cannot prove that its Desktop process is still alive.
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
+  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw Error('Original installed Desktop startup unavailable');
+  await this.assertEnrolledVm(v.vmId);
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */

@@ -1,4 +1,5 @@
 import { customerWindowsGuestUiRelay } from './customer-windows-guest-ui-relay';
+import windowsGuestPowerSettings from '../../../scripts/deploy/windows-guest-power-settings.ps1';
 
 // No credential or enrollment value is compiled into command-line arguments.
 // First stdin line is a closed private scope. Read one byte at a time so no
@@ -42,6 +43,7 @@ try {
  $owner=Get-Content -LiteralPath $ownerFile -Raw|ConvertFrom-Json
  if((@($owner.PSObject.Properties.Name|Sort-Object)-join ',') -cne (@($r.PSObject.Properties.Name|Sort-Object)-join ',')){throw 'Original guest UI enrollment changed'}
  foreach($name in $r.PSObject.Properties.Name){if($owner.$name -cne $r.$name){throw 'Original guest UI enrollment changed'}}
+ ${windowsGuestPowerSettings}
  $resource=3;$sdkFile=Join-Path $profile 'ipc\sdk-ipc.json';[void](PrivateItem (Join-Path $profile 'ipc') $true);$resource=4;$sdkItem=PrivateItem $sdkFile $false
  if($sdkItem.Length -gt 16384){throw 'Original guest UI authorization unavailable'}
  $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json

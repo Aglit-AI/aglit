@@ -80,7 +80,7 @@ $logs=@();foreach($file in @((Join-Path $profile 'desktop-startup.log'),(Join-Pa
  if(!(Test-Path -LiteralPath $file)){continue};$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){continue}
  $access=$true;foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18','S-1-5-32-544')){$access=$false}};if(!$access){continue}
  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite);try{$length=[int][Math]::Min(32768,$stream.Length);[void]$stream.Seek(-$length,[IO.SeekOrigin]::End);$bytes=New-Object byte[] $length;$read=$stream.Read($bytes,0,$length);$text=[Text.Encoding]::UTF8.GetString($bytes,0,$read)}finally{$stream.Dispose()}
- $lines=@($text -split '[\r\n]+'|Where-Object {$_}|Select-Object -Last 16)
+ $lines=@($text -split '[\r\n]+'|Where-Object {$_}|Select-Object -Last 40)
  $safe=($lines -join "\n") -replace '(?i)Bearer\s+\S+','Bearer [redacted]' -replace '(?i)(access_token|refresh_token|id_token|password|authorization|api[_-]?key)\s*[:=]\s*[^ ,;]+','$1=[redacted]' -replace '\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b','[redacted-token]' -replace '\bsk-[A-Za-z0-9_-]{12,}\b','[redacted-key]'
  $logs+=@{leaf=[IO.Path]::GetFileName($file);modified=$st.LastWriteTimeUtc.ToString('o');bytes=$st.Length;errors=$safe.Substring(0,[Math]::Min(8192,$safe.Length))}
 }

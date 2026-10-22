@@ -938,14 +938,12 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   } finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
 }
 Write-Output "[windows-bootstrap] configuring guest power policy and expanding C: partition"
+$guestPowerSettingsSource = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-guest-power-settings.ps1'))
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-  powercfg /change standby-timeout-ac 0 | Out-Null
-  powercfg /change standby-timeout-dc 0 | Out-Null
-  powercfg /change hibernate-timeout-ac 0 | Out-Null
-  powercfg /change hibernate-timeout-dc 0 | Out-Null
-  powercfg /change monitor-timeout-ac 0 | Out-Null
-  powercfg /change monitor-timeout-dc 0 | Out-Null
-  powercfg /hibernate off | Out-Null
+  param($GuestPowerSettingsSource)
+  & ([ScriptBlock]::Create($GuestPowerSettingsSource))
+} -ArgumentList @($guestPowerSettingsSource) | Out-Null
+Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   try {
     $desktopKey = 'HKCU:\Control Panel\Desktop'
     New-Item -Path $desktopKey -Force | Out-Null
