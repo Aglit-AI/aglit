@@ -3,12 +3,12 @@ import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
-import { customerLocalProviders } from '../contracts/customer-local-setup-contract';
+import { customerDefaultEmployeeName, customerLocalProviders } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 
 const providers = customerLocalProviders.map(id => ({ id, label: 'ChatGPT / Codex' }));
-const initialDraft: CustomerLocalDraft = { employeeName: 'Lucas', providers: [],
+const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm font-medium disabled:opacity-50';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
@@ -285,7 +285,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
             </label>;
           })}
           <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
-            value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
+            value={draft.employeeName} placeholder={customerDefaultEmployeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
           <details><summary className="cursor-pointer text-sm text-neutral-600">Customize your AI</summary><div className="mt-3 space-y-4">
           <label className="block text-sm">Model<select className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             disabled={!aiChoicesEditable}
@@ -296,8 +296,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
             rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
           </div></details>
           {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">Your Codex login is no longer available. Sign in or detect Codex again to continue.</p>}
-          <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run('Getting your mini computer ready…', async () => {
-            await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() });
+          <div className="flex justify-center"><button className={primaryButton} disabled={!draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run('Getting your mini computer ready…', async () => {
+            await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() || customerDefaultEmployeeName });
             if (live.current) setSelectedStep(2);
             await bridge.activateVm();
           })}>Continue</button></div>
