@@ -425,7 +425,7 @@ async function startController() {
   const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
     let failure: unknown;
     try { if (setup && 'custody' in setup) {
-      if(intent==='host-close'){const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw new Error('Finish the original mini computer setup before closing');}
+      if(intent==='host-close'){setup.assertSelectionIdle();const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw new Error('Finish the original mini computer setup before closing');}
       else await setup.custody.cancelFactorySetup();
     } } catch (error) { failure = error; }
     if(failure&&intent==='host-close')throw failure;

@@ -60,6 +60,7 @@ export function openCustomerMacComputerContext(deps: {
     },
     shutdown,
     async dispose() {
+      setup.assertSelectionIdle();
       const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw Error('Finish the original mini computer setup before closing');
       await setup.custody.suspendVendorGuestExplicitly();
       await controller.stop(undefined,'host-close');
