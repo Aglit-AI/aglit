@@ -22,7 +22,9 @@ ancestors.
 
 Run `--inspect <private-request> --request-sha256 <sha256>` first. After reviewing
 that exact plan, `--apply` uses the same arguments under the original exclusive
-queue. It writes a private intent, retains each original metadata file by a
+queue. Its isolated `state/interrupted-build-handoffs/<request-sha256>` archive
+uses the already-protected state parent and leaves legacy recovery directories
+untouched. It writes a private intent, retains each original metadata file by a
 held-handle no-overwrite rename, and creates the new files with an explicit
 owner/SYSTEM protected DACL before writing. The new state is only
 `waiting/build/capacityBeforeFetch` with no completed stages or old execution.

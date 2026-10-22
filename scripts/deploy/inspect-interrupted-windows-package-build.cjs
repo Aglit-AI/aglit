@@ -154,7 +154,7 @@ async function inspect(requestFile, expectedRequestSha256, mode = 'inspect') {
       hold(file, undefined, true); // Public Git metadata may be cloud-backed; retain same-fd bytes and exact Git joins.
     }
     const next = nextMetadata(config, request);
-    const archiveRoot = path.join(stateRoot, 'recovery', 'interrupted-builds', expectedRequestSha256);
+    const archiveRoot = path.join(stateRoot, 'interrupted-build-handoffs', expectedRequestSha256);
     need(!fs.existsSync(archiveRoot), 'interrupted-windows-build-handoff-already-present');
     const intent = json({kind: 'aglit-interrupted-windows-new-source-handoff-intent-v1', inspectionSource: revision,
       requestSha256: expectedRequestSha256, targetId: request.targetId, configPath: request.configPath,

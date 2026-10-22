@@ -115,8 +115,7 @@ try{
  if($r.mode-ceq'apply'){
   $phase='handoff-partial'
   $result.archiveRoot=$r.archiveRoot
-  NewPrivateDirectory (Join-Path $stateRoot 'recovery')
-  NewPrivateDirectory (Join-Path $stateRoot 'recovery\interrupted-builds')
+  NewPrivateDirectory (Join-Path $stateRoot 'interrupted-build-handoffs')
   [AglitInterruptedMetadata]::Absent($r.archiveRoot)
   NewPrivateDirectory $r.archiveRoot
   $null=WriteNew (Join-Path $r.archiveRoot 'intent.json') $intent
