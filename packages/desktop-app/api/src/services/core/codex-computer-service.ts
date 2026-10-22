@@ -191,7 +191,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
           finish({ status: 'stopped', ...(result.success === true &&
             Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0
             ? { allowedCaptureDialogs: result.allowedCaptureDialogs } : {}) });
-        } else if (code === 0 && result?.success === true &&
+        } else if (code === 0 && result?.success === true && result.status === 'completed' &&
           Number.isSafeInteger(result.allowedCaptureDialogs) && result.allowedCaptureDialogs >= 0) {
           finish({ status: 'completed', allowedCaptureDialogs: result.allowedCaptureDialogs });
         } else if (stopped && ((code === 0 && !output.trim()) || signal === 'SIGTERM' || signal === 'SIGKILL')) {

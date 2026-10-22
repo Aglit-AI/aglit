@@ -821,6 +821,9 @@ def resolve_customer_native_prompts(names, probe_only=False):
                 if not admitted:
                     validate_admission()
                     admitted = True
+                    # Signature admission can outlive this dialog snapshot.
+                    # Release it in finally and re-find the exact current button.
+                    continue
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
                 button = matches[0]
