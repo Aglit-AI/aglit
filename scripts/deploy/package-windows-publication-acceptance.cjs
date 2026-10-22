@@ -6,6 +6,8 @@ const files = require('./package-receipt-files.cjs');
 const { fields, assetNames } = require('./github-package-contract.cjs');
 const { validateBuild } = require('./package-build-receipt.cjs');
 const schema = require('./package-windows-publication-acceptance.schema.json');
+const continuousSchema = require('./package-windows-publication-policy.schema.json');
+const nativeBindingSchema = require('./package-cd-windows-native-input.schema.json').$defs.buildBinding;
 const { need } = files;
 const denied = 'Exact private Windows publication acceptance required';
 const directoryStamp = stat => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].map(String).join(':');
@@ -33,8 +35,9 @@ function parsePrivateJson(bytes) {
   return value;
 }
 
-function privateSnapshot(file, held) {
+function privateSnapshot(file, held, optional = false) {
   const original = files.read(file);
+  if (original === null && optional) return null;
   need(original, denied);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   const record = { file, original, fd }; held.push(record);
@@ -48,8 +51,8 @@ function privateSnapshot(file, held) {
   return record;
 }
 
-/** An explicit, separately retained operator record is required only when the
- * immutable original build says unsigned-build-only. Caller owns close() in
+/** Explicit native-owner policy is required only when the immutable original
+ * build says unsigned-build-only. Caller owns close() in
  * finally; native inspection, update metadata, gates and GitHub authority follow. */
 async function admit(options) {
   need(process.platform === 'win32' && options && typeof options === 'object' && !Array.isArray(options) &&
@@ -63,6 +66,7 @@ async function admit(options) {
   files.directory(stateDirectory, true);
   need(buildReceiptPath === path.join(stateDirectory, packageName + '-package.json'), denied);
   const acceptancePath = path.join(stateDirectory, 'windows-publication-acceptance-' + channel + '.json');
+  const continuousPath = path.join(stateDirectory, 'windows-publication-policy.json');
   const held = [], parents = []; let assets, closed = false;
   const parent = (file, privateOnly = false) => {
     files.directory(file, privateOnly);
@@ -88,12 +92,29 @@ async function admit(options) {
       relative[1].startsWith(prefix) && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(relative[1].slice(prefix.length)) &&
       (packageName === 'host-app' || relative[2] === 'artifacts'), denied);
     for (let i = 1; i <= relative.length; i++) parent(path.join(sourceRoot, ...relative.slice(0, i)));
-    const approvalFile = privateSnapshot(acceptancePath, held), approval = parsePrivateJson(approvalFile.original.bytes);
-    need(fields(approval, schema) && approval.package === packageName && approval.sourceCommit === source && approval.version === version &&
-      approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
-      sameAssets(approval.assets, built.assets), denied);
     const expectedNames = assetNames(version, 'win', packageName);
-    need(JSON.stringify(approval.assets.map(row => row.name)) === JSON.stringify(expectedNames), denied);
+    const continuousFile = privateSnapshot(continuousPath, held, true);
+    if (continuousFile) {
+      // A standing decision is distinct from a human approving each build. The
+      // original producer seal binds this exact receipt to the allowed inputs.
+      let continuous;
+      try { continuous = parsePrivateJson(continuousFile.original.bytes); } catch { throw Error(denied); }
+      need(fields(continuous, continuousSchema) && continuous.package === packageName && continuous.sourceRoot === sourceRoot &&
+        new Set(continuous.channels).size === continuous.channels.length && continuous.channels.includes(channel), denied);
+      const bindingPath = path.join(stateDirectory, 'windows-native-inputs-' + originalBuild.original.sha256 + '.json');
+      const bindingFile = privateSnapshot(bindingPath, held);
+      let binding;
+      try { binding = parsePrivateJson(bindingFile.original.bytes); } catch { throw Error(denied); }
+      need(fields(binding, nativeBindingSchema) && binding.package === packageName && binding.sourceCommit === source &&
+        binding.buildReceiptSha256 === originalBuild.original.sha256 && binding.nativeBuildInputSha256 === continuous.nativeBuildInputSha256, denied);
+    } else {
+      parents.push(() => { need(files.read(continuousPath) === null, denied); });
+      const approvalFile = privateSnapshot(acceptancePath, held), approval = parsePrivateJson(approvalFile.original.bytes);
+      need(fields(approval, schema) && approval.package === packageName && approval.sourceCommit === source && approval.version === version &&
+        approval.channel === channel && approval.buildReceiptSha256 === originalBuild.original.sha256 &&
+        sameAssets(approval.assets, built.assets), denied);
+      need(JSON.stringify(approval.assets.map(row => row.name)) === JSON.stringify(expectedNames), denied);
+    }
     assets = await files.holdAssets(built.directory, expectedNames, (packageName === 'host-app' ? 32 : 8) * 1024 ** 3);
     need(sameAssets(assets.assets, built.assets), denied);
     const verify = () => {

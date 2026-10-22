@@ -7,7 +7,12 @@ export function customerSetupFailureMessage(failure: unknown): string {
     return 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.';
   const download = 'The macOS download was interrupted. Retry setup to resume.';
   if (matches(download)) return download;
+  const memory = 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.';
+  if (matches(memory)) return memory;
+  if (matches('Unable to check mini computer memory use') ||
+      matches('Unable to check a running mini computer’s memory use'))
+    return 'Couldn’t check available memory. Try again after other mini computers finish starting.';
   const codex = 'Install the official Codex app in Applications before signing in';
   if (matches(codex)) return codex;
-  return 'This setup step could not finish. Check the native window and try again.';
+  return 'Setup couldn’t finish. Try again.';
 }

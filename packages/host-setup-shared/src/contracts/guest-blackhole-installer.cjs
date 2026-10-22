@@ -68,7 +68,7 @@ if test -e "$driver" || test -L "$driver"; then
 fi
 if test ! -e "$pkg" && test ! -L "$pkg"; then
   temporary="$(/usr/bin/mktemp "$stage/download.XXXXXX")"
-  /usr/bin/curl --disable --fail --silent --show-error --proto '=https' --max-redirs 0 --connect-timeout 20 --max-time 120 --max-filesize 4194304 --output "$temporary" '${blackHoleRelease.url}'
+  /usr/bin/curl --disable --fail --silent --show-error --proto '=https' --max-redirs 0 --max-filesize 4194304 --output "$temporary" '${blackHoleRelease.url}'
   test "$(/usr/bin/shasum -a 256 "$temporary" | /usr/bin/cut -d ' ' -f 1)" = '${blackHoleRelease.sha256}'
   # Exclusive publication does not replace a concurrently prepared package.
   /bin/ln "$temporary" "$pkg"

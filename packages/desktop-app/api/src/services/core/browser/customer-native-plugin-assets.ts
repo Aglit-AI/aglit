@@ -21,7 +21,7 @@ foreach($p in $items){
   if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private guest plugin assets required'}
  }
 }
-if($env:AGLIT_USER_DATA_PATH -ine $profile -or $env:AGLIT_ELECTRON_USER_DATA_PATH -ine $profile){throw 'Native customer profile composition changed'}
+if($env:AGLIT_USER_DATA_PATH -ine $profile){throw 'Native customer profile composition changed'}
 [pscustomobject]@{sid=$sid;root=$root;profile=$profile}|ConvertTo-Json -Compress
 `;
 
@@ -39,7 +39,9 @@ export function resolveCustomerGuestNativePluginAssets(): string | undefined {
   let root: string;
   if (owner.kind === 'customer-local-guest-owner-v1') {
     profile = path.join(kernelHome, 'Library/Application Support/Aglit Customer Guest/profile');
-    if (process.env.AGLIT_USER_DATA_PATH !== profile || process.env.AGLIT_ELECTRON_USER_DATA_PATH !== profile)
+    // Electron UI caches are isolated per generation. Only the shared native
+    // storage profile owns these assets; the UI cache path grants no authority.
+    if (process.env.AGLIT_USER_DATA_PATH !== profile)
       throw new Error('Native customer profile composition changed');
     root = path.join(profile, 'codex-home/.codex');
     const marketplace = path.join(root, '.tmp/bundled-marketplaces/openai-bundled');

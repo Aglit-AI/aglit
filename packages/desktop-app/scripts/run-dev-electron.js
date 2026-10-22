@@ -84,6 +84,7 @@ const ensureBundledNodeRuntime = () => {
   const result = spawnSync(process.execPath, [bundleScriptPath], {
     stdio: 'inherit',
     env,
+    windowsHide: true,
   });
   if (result.error) {
     throw result.error;

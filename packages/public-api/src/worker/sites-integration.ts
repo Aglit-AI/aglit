@@ -23,7 +23,9 @@ function loginContext(c: Context): Context {
 
 /** Only the central origin sets this host-only login cookie; child sites set their own site session. */
 export function normalizeSitesLoginCookies(response: Response): Response {
-  const headers = new Headers(response.headers);
+  // Hono preserves the previous response's cookies when assigning c.res.
+  // Normalize that owned response in place so it cannot restore discarded cookies.
+  const headers = response.headers;
   const cookies = headers.getSetCookie();
   headers.delete('Set-Cookie');
   for (const value of cookies) {
@@ -32,7 +34,7 @@ export function normalizeSitesLoginCookies(response: Response): Response {
     headers.append('Set-Cookie', `${LOGIN_COOKIE}=${pair.slice('aglit_session_id='.length)}; Path=/; Secure; HttpOnly; SameSite=Lax`);
   }
   headers.set('Cache-Control', 'private, no-store');
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  return response;
 }
 
 export const handlePrivateSites = createSitesGateway({

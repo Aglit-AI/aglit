@@ -104,7 +104,8 @@
             "files",
             "artifact-files",
             "write-private-file",
-            "empty-files"
+            "empty-files",
+            "public-git-directories"
           ]
         },
         "file": {
@@ -272,6 +273,20 @@
         }
       }
     },
+    "publicGitDirectoriesProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "files"],
+      "properties": {
+        "kind": {"const": "aglit-windows-public-git-directories-proof-v1"},
+        "files": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"$ref": "#/$defs/fileProof"}
+        }
+      }
+    },
     "artifactFileProof": {
       "type": "object",
       "additionalProperties": false,
@@ -380,6 +395,9 @@
     },
     {
       "$ref": "#/$defs/artifactFilesProof"
+    },
+    {
+      "$ref": "#/$defs/publicGitDirectoriesProof"
     }
   ]
 }

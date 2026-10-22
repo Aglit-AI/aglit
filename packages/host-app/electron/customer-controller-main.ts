@@ -26,7 +26,10 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { app, BrowserWindow, dialog, Menu, powerMonitor } from 'electron';
+import { app, BrowserWindow, dialog, Menu, powerMonitor, ipcMain } from 'electron';
+import { createCustomerHostComputers } from './customer-host-computers';
+import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
+import { parseCustomerHostComputersRequest } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import { configureCustomerHostProfile, isCustomerControllerPackage } from './customer-host-package';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { createCustomerControllerStorage } from './customer-controller-storage';
@@ -164,8 +167,10 @@ async function startController() {
   window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   let product: CustomerHostProductConnection | undefined;
+  let computers: ReturnType<typeof createCustomerHostComputers<CustomerMacComputerContext>> | undefined;
+  const selectedProduct = () => computers ? computers.current().connection() : product;
   let releaseCheck:Awaited<ReturnType<typeof mountWindowsReleaseCheck>>|undefined;
-  const productOrigin=()=>product?new URL(product.url).origin:undefined;
+  const productOrigin=()=>selectedProduct()?new URL(selectedProduct()!.url).origin:undefined;
   window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN && new URL(target).origin !== productOrigin() && !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
@@ -275,18 +280,18 @@ async function startController() {
       if(!recovery||recovery.wanted()||updating||closing||quitting||window.isDestroyed())throw new Error('Original disconnected managed viewer required');
       startupPhase='guest-connection';await recovery.connect();
     }:undefined,
-    currentConnection:()=>product??null,connection:async()=>product&&product.isLive?.()!==false&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
-    state:()=>managedRecovery&&!managedRecovery.wanted()||managedWindowsRecovery&&!managedWindowsRecovery.wanted()?'disconnected':product?(product.isLive?.()===false||process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
+    currentConnection:()=>selectedProduct()??null,connection:async()=>{const selected=selectedProduct();return selected&&selected.isLive?.()!==false&&(computers||process.platform!=='darwin'||controller.getStatus().state==='ready')?selected:null;},
+    state:()=>computers?(selectedProduct()?.isLive?.()?'ready':'setup'):managedRecovery&&!managedRecovery.wanted()||managedWindowsRecovery&&!managedWindowsRecovery.wanted()?'disconnected':product?(product.isLive?.()===false||process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
-    let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===productOrigin());}catch{}
+    let allowed=false;try{allowed=Boolean(selectedProduct()&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
-    callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':product!.token}:headers});
+    callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':selectedProduct()!.token}:headers});
   });
   window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
     try{
       const target=new URL(details.url),current=new URL(window.webContents.getURL());
-      if(product&&current.origin===productOrigin()&&['http:','ws:'].includes(target.protocol)&&['127.0.0.1','localhost'].includes(target.hostname)&&[49117,49217,managed?.options.guestApiPort].includes(Number(target.port))){
-        const redirect=new URL(product.url);if(target.protocol==='ws:')redirect.protocol='ws:';redirect.pathname=target.pathname;redirect.search=target.search;
+      if(selectedProduct()&&current.origin===productOrigin()&&['http:','ws:'].includes(target.protocol)&&['127.0.0.1','localhost'].includes(target.hostname)&&[49117,49217,managed?.options.guestApiPort].includes(Number(target.port))){
+        const redirect=new URL(selectedProduct()!.url);if(target.protocol==='ws:')redirect.protocol='ws:';redirect.pathname=target.pathname;redirect.search=target.search;
         if(redirect.href!==details.url){callback({redirectURL:redirect.href});return;}
       }
       callback({});
@@ -295,15 +300,15 @@ async function startController() {
   let presentationGeneration=0;
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
-    const fallback=product?.url??entry;
+    const fallback=selectedProduct()?.url??entry;
     let deadline:ReturnType<typeof setTimeout>|undefined;
     try{await Promise.race([window.loadURL(releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:CUSTOMER_HOST_CONSOLE_ORIGIN+'/'),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
     catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}
     finally{if(deadline)clearTimeout(deadline);}
     if(!window.isDestroyed()&&(!standby||standby.active()))window.show();
   };
-  window.webContents.on('did-navigate',(_event,target,status)=>{if(status>=400&&new URL(target).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)void window.loadURL(product?.url??entry).catch(()=>undefined);});
-  window.webContents.on('did-fail-load',(_event,code,_description,target,mainFrame)=>{if(mainFrame&&code!==-3&&target!==entry&&target!==product?.url)void window.loadURL(product?.url??entry).catch(()=>undefined);});
+  window.webContents.on('did-navigate',(_event,target,status)=>{if(status>=400&&new URL(target).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)void window.loadURL(selectedProduct()?.url??entry).catch(()=>undefined);});
+  window.webContents.on('did-fail-load',(_event,code,_description,target,mainFrame)=>{if(mainFrame&&code!==-3&&target!==entry&&target!==selectedProduct()?.url)void window.loadURL(selectedProduct()?.url??entry).catch(()=>undefined);});
   const detachManagedViewer=async()=>{invalidateChat();nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();await controller.detachManagedForUpdate();};
   if(managedVBox&&managedVBoxRuntime)managedWindowsRecovery=createManagedViewerRecovery({
     blocked:()=>updating||Boolean(closing)||quitting||window.isDestroyed(),assertOwner:assertHostOwner,
@@ -356,7 +361,7 @@ async function startController() {
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
-    setup = mountCustomerSetup({ storage, accounts,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
+    setup = mountCustomerSetup({ storage, accounts, registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
@@ -364,6 +369,31 @@ async function startController() {
         if(isCustomerVendorPackage(process.resourcesPath)){await setup.custody.openSetup();return true;}
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
+    const originalSetup = setup;
+    if (isCustomerVendorPackage(process.resourcesPath)) {
+      const original: CustomerMacComputerContext = { setup: originalSetup, connection: () => product,
+        assertSelectionIdle: () => originalSetup.assertSelectionIdle(),
+        describe: () => originalSetup.describeComputer(), show: () => showPrimary(!product?.isLive?.()),
+        shutdown: () => stopGuest('user-stop').then(() => undefined), dispose: async () => {} };
+      computers = createCustomerHostComputers({ profile: app.getPath('userData'), storage, original, assertOwner: assertHostOwner,
+        selected: () => { invalidateChat(); nativeSdk.revoke(); },
+        open: async profile => { let context: CustomerMacComputerContext; context = openCustomerMacComputerContext({ profile, origin, accounts: accounts!, window: () => window,
+          assertRuntime, active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
+          show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); }, changed: () => { invalidateChat(); nativeSdk.invalidateChat(); } }); return context; },
+      });
+    }
+    ipcMain.handle('customer-first-party-setup', (event, request) => (computers?.current().setup ?? originalSetup).handleRequest(event, request));
+    if (computers) ipcMain.handle('customer-host-computers-v1', async (event, input) => {
+      const allowed = () => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
+        [entry, CUSTOMER_HOST_CONSOLE_ORIGIN].some(value => value === event.senderFrame?.url || value === new URL(event.senderFrame!.url).origin);
+      if (!allowed() || updating || closing || quitting || standby&&!standby.active()) throw Error('Original Host window required');
+      await assertHostOwner(); if (!allowed()) throw Error('Original Host window changed');
+      const request = parseCustomerHostComputersRequest(input);
+      if (request.action === 'list') return computers!.list();
+      if (request.action === 'create') return computers!.create();
+      if (request.action === 'select') return computers!.select(request.computerId);
+      return computers!.shutdown(request.computerId);
+    });
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();product=connection;await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
   else throw new Error('Supported native host required');
@@ -391,6 +421,9 @@ async function startController() {
     managedWindowsRecovery?.cancel();
     await downloadObserver.preflightCleanup();
     await stopOriginal();
+    await computers?.dispose();
+    ipcMain.removeHandler('customer-first-party-setup');
+    ipcMain.removeHandler('customer-host-computers-v1');
     // detach() joins the actual owned guestcontrol process. Failed opens also
     // remain tracked until close; neither a stopped VM nor revoked UI proves it.
     if(process.platform==='win32')assertCustomerWindowsGuestUiRelaysClosed();
@@ -500,7 +533,7 @@ async function startController() {
       apply:async update=>{
         if(!adopted&&(!setup||(process.platform==='darwin'?!('inspectFactoryHostUpdate' in setup):process.platform==='win32'?!('inspectCurrentCustomerUpdate' in setup):true)))return 'unsupported';
         await assertHostOwner();
-        if(updating||closing||quitting||managedWindowsOpening||controller.getStatus().state==='starting'||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)return 'busy';
+        if(computers?.hasAdditionalComputers()||updating||closing||quitting||managedWindowsOpening||controller.getStatus().state==='starting'||nativeSdk.updateBusy()||powerMonitor.getSystemIdleTime()<60)return 'busy';
         if(!adopted){
           if(process.platform==='darwin'&&setup&&'inspectFactoryHostUpdate' in setup){try{await setup.inspectFactoryHostUpdate();await setup.assertWarmHostUpdateSupported();}catch{return 'busy';}}
           else if(process.platform==='win32'&&setup&&'inspectCurrentCustomerUpdate' in setup){try{await setup.inspectCurrentCustomerUpdate();}catch{return 'busy';}}

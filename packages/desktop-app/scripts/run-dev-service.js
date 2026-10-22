@@ -164,6 +164,7 @@ async function main() {
       stdio: ['inherit', 'pipe', 'pipe'],
       shell: true,
       env: process.env,
+      windowsHide: true,
     });
     activeChild = child;
 

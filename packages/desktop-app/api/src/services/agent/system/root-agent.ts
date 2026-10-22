@@ -62,6 +62,7 @@ export const ROOT_AGENT_PROFILES = {
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
+  isDefault: true,
   shortDescription: 'Aglit AI root assistant and orchestrator.',
   description: 'Routes work across Aglit agents, tools, desktop, web, and mobile surfaces.',
   categories: ['Aglit', 'Root'],

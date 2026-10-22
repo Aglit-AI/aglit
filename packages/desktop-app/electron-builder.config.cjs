@@ -448,11 +448,17 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
 }
 
 // PNPM's dependency collector can omit the beforePack-installed binary from
-// the dependency archive. Carry it explicitly in every standard Windows build.
+// the dependency archive. Carry it explicitly in the native installer resources.
 if (process.platform === 'win32') {
   config.extraResources = [...(config.extraResources || []), {
     from: path.join(__dirname, 'node_modules', 'cloudflared', 'bin', 'cloudflared.exe'),
     to: 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
+  }];
+}
+if (process.platform === 'darwin') {
+  config.extraResources = [...(config.extraResources || []), {
+    from: path.join(__dirname, 'node_modules', 'cloudflared', 'bin', 'cloudflared'),
+    to: 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared',
   }];
 }
 
@@ -535,6 +541,8 @@ if (process.platform === 'darwin' && process.arch === 'arm64' && process.env.AGL
     await after(context);
     const fs = require('node:fs');
     const resources = path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
+    require('./scripts/utils/mac-cloudflared-package.cjs').assertBinary(
+      path.join(resources, 'app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'));
     const asar = require('@electron/asar');
     fsevents?.verifyCopied(resources, asar);
     const entries = asar.listPackage(path.join(resources, 'app.asar'));

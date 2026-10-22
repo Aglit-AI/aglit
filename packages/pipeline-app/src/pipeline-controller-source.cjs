@@ -43,7 +43,14 @@ function createControllerSourcePreparer({repositoryDirectory,stateRoot,worktreeH
   if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Trusted controller source unavailable');
   if(previousSourceCommit){if(!/^[a-f0-9]{40}$/.test(previousSourceCommit))throw Error('Invalid previous controller revision');await run('git',['merge-base','--is-ancestor',previousSourceCommit,commit],repository);}
   const home=path.join(root,commit),source=path.join(home,'source'),cached=path.join(home,'candidate.json');
-  if(fs.existsSync(cached)){const candidate=privateRead(cached);verifyManifest(candidate.root,candidate.manifest);return candidate;}
+  if(fs.existsSync(cached)){
+   const candidate=privateRead(cached);
+   if(candidate.root!==source||candidate.manifest?.sourceCommit!==commit)throw Error('Cached controller source binding differs');
+   const actual=(await run('git',['rev-parse','HEAD'],source,{capture:true})).trim();
+   if(actual!==commit)throw Error('Cached controller Git revision differs');
+   await run('git',['diff-index','--quiet','HEAD','--'],source);
+   verifyManifest(candidate.root,candidate.manifest);return candidate;
+  }
   fs.mkdirSync(home,{recursive:true,mode:0o700});
   if(!fs.existsSync(source)){
    const includes=['packages/pipeline-app','packages/host-setup-shared','packages/types','scripts/deploy','scripts/dev','scripts/install'];

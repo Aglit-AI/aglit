@@ -40,7 +40,7 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'blocker', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'recordedRecovery', 'blocker', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
 const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -157,6 +157,7 @@ function parsePackageCdReport(text) {
     if (target.recoverySupported !== undefined && target.recoverySupported !== true) throw Error('Invalid package CD recovery capability');
     if (target.recoveryVersion !== undefined && (target.recoveryVersion !== 2 || target.recoverySupported !== true)) throw Error('Invalid package CD recovery version');
     if (target.recovery !== undefined) parsePackageCdRecoveryStatus(target.recovery);
+    if (target.recordedRecovery !== undefined) parsePackageCdRecoveryStatus(target.recordedRecovery);
     if (target.mobileRelease !== undefined) {
       const mobile = target.mobileRelease;
       if (target.packageName !== '@aglit-ai/mobile-app' || !closed(mobile, ['version', 'platform', 'sourceCommit', 'stagingStage', 'productionStage', 'productionSupported', 'candidate']) || Object.keys(mobile).length !== (mobile.candidate === undefined ? 6 : 7) ||

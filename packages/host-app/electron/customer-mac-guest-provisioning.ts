@@ -1,3 +1,4 @@
+import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,6 +12,8 @@ import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from '../../ho
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
+  /** Unpackaged source development only; issued by its original native VM owner. */
+  readonly sourceDevelopment?: { assertOriginal(): Promise<void> };
   readonly options: Readonly<LocalMacGuestOptions>;
   /** Checks owner/OAuth, host enrollment, explicit activation, VM provenance and live publisher. */
   assertLive(): Promise<void>;
@@ -52,8 +55,10 @@ export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>)
     // their fixed -L/-R tunnel, so do not clear command-line forwarding here.
     '-o', 'ForwardAgent=no',
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
-    '-o', `UserKnownHostsFile=${options.sshKnownHostsFile}`,
-    '-o', `IdentityFile=${options.sshIdentityFile}`, '-o', 'IdentitiesOnly=yes',
+    // -o values use ssh_config parsing even when passed as one argv item.
+    // Quote the known-hosts path and pass the identity as its own -i argument.
+    '-o', `UserKnownHostsFile="${options.sshKnownHostsFile.replace(/["\\]/g, '\\$&')}"`,
+    '-i', options.sshIdentityFile, '-o', 'IdentitiesOnly=yes',
     '-o', `HostKeyAlias=aglit-guest-${options.vmId}`,
   ];
 }
@@ -286,6 +291,7 @@ export async function installCustomerGuestApp(
     throw new Error('Customer guest requires enrolled private SSH transport');
   const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
+  await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal);
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {
     const archive = await stageCustomerGuestArtifact(appArchive, directory, 'app.zip');

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "configPath", "configSha256", "activeSha256", "selectedSha256", "journalSha256", "generationId", "sourceCommit", "observedAt"],
+  "properties": {
+    "kind": {"const": "aglit-closed-package-cd-controller-v1"},
+    "configPath": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "configSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "activeSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "selectedSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "journalSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "generationId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "observedAt": {"type": "string", "format": "date-time"}
+  }
+}

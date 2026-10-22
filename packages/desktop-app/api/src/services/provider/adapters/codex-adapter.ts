@@ -1,3 +1,4 @@
+import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../customer-development-codex-account';
 import {
   classifyProviderPolicyRejection,
   sanitizeProviderPolicyFailure,
@@ -817,6 +818,7 @@ export class CodexAdapter implements ProviderAdapter {
     // adapter normalizes it here instead of relying on every caller to forward
     // the same env map.
     const env: Record<string, string | undefined> = { ...(params.env || {}) };
+    const directDevelopmentAccount = usesCustomerDevelopmentCodexAccount();
     const processLocalProxyDummyToken = process.env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
     const processLocalModelProxyBaseUrl = process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
     if (!env.AGLIT_PROXY_DUMMY_TOKEN?.trim() && processLocalProxyDummyToken) {
@@ -832,7 +834,7 @@ export class CodexAdapter implements ProviderAdapter {
     const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
     const localModelProxyBaseUrl = env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL?.trim();
-    if (!publicModelProxyToken && !localProxyDummyToken) {
+    if (!directDevelopmentAccount && !publicModelProxyToken && !localProxyDummyToken) {
       throw new Error(
         'Codex requires Aglit model proxy authentication; direct provider access is disabled.'
       );
@@ -848,7 +850,10 @@ export class CodexAdapter implements ProviderAdapter {
         : env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://console.aglit.ai/api/models/v1'
     )
       .trim()
-      .replace(/\/+$/, '');
+      .replace(/\/+$/, '')
+      // Native customer brokers publish their origin. Codex appends /responses
+      // to this config value, so retain the broker's versioned API boundary.
+      .replace(/^http:\/\/127\.0\.0\.1:49281$/, 'http://127.0.0.1:49281/v1');
     env.OPENAI_BASE_URL = resolveCodexOpenAiCompatibleBaseUrl(aglitModelProviderBaseUrl);
     const openAiApiKey = preferLocalModelProxy ? localProxyDummyToken : publicModelProxyToken;
     if (openAiApiKey) {
@@ -867,8 +872,9 @@ export class CodexAdapter implements ProviderAdapter {
       .join(', ');
     // TOML table scope lasts until the next table header. Keep root settings
     // before the provider table so Codex reads reasoning, tools, and instructions.
-    const modelProviderConfigLine = 'model_provider = "aglit"\n';
-    const aglitModelProviderConfig = `[model_providers.aglit]
+    if (directDevelopmentAccount) removeDevelopmentCodexProxyEnvironment(env);
+    const modelProviderConfigLine = directDevelopmentAccount ? 'model_provider = "openai"\n' : 'model_provider = "aglit"\n';
+    const aglitModelProviderConfig = directDevelopmentAccount ? '' : `[model_providers.aglit]
 name = "Aglit"
 base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
 wire_api = "responses"
@@ -1184,6 +1190,8 @@ ${aglitModelProviderConfig}`;
       }
     }
 
+    if (usesCustomerDevelopmentCodexAccount()) removeDevelopmentCodexProxyEnvironment(env);
+
     // Always pass the resolved user data path so MCP stdio uses the correct root.
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
@@ -1277,12 +1285,13 @@ ${aglitModelProviderConfig}`;
         })) {
           throw new Error('Native Codex control requires provisioned bundled plugin assets.');
         }
-        // Session authentication belongs exclusively to the Aglit model proxy.
+        // Source development uses the Host-approved account. Production keeps its proxy boundary.
         for (const authPath of [
           path.join(sessionCodexDir, 'auth.json'),
           path.join(sessionXdgCodexDir, 'auth.json'),
         ]) {
-          fs.rmSync(authPath, { force: true });
+          if (usesCustomerDevelopmentCodexAccount()) prepareCustomerDevelopmentCodexAccount(authPath);
+          else fs.rmSync(authPath, { force: true });
         }
         for (const fileName of seedFiles) {
           const dest = path.join(sessionCodexDir, fileName);

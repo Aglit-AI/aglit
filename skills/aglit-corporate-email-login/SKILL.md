@@ -22,6 +22,13 @@ For physical iPhone QA, use the paired USB device and verify the installed nativ
 
 Public API client route metadata determines the mount. With an API base ending in `/api`, auth routes such as `/auth/email/request-code` resolve at the origin root. Do not probe `/api/auth/...` and mistake its 401 for failure of the public login route.
 
+If a successful Sites code submission returns to the email form, inspect the
+response-cookie boundary before requesting another code. Sites requires its
+host-only `__Host-aglit-sites-login` cookie. Hono preserves previous response
+cookies when assigning `c.res`; normalize the owned response in place and exercise
+the actual middleware locally. Verify the fresh Sites journey after delivery;
+never accept a sibling's Domain cookie or weaken membership checks to hide a loop.
+
 ## Local development codes
 
 Some local worker versions return `delivery: development-log` when Gmail send credentials are absent. The challenge is generated and validated normally; use that exact generated code, never a fixed code for a corporate account.

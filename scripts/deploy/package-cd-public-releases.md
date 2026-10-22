@@ -141,7 +141,18 @@ The native Pipeline builds and inspects the local release bytes, then uploads th
 
 Inspection runs before acquiring the central publication owner, so native builds and inspection stay parallel. The existing authenticated Pipeline endpoint atomically excludes public writes for the same package and channel across both platforms. Its private nonce binds the native operation and inspected receipt; expired or uncertain owners stay held and are never reassigned just because time elapsed. An async native owner keeps heartbeats running while the fixed writer uploads. It authorizes immediately before the first mutation and settles only after positive writer/descendant closure and verified public readback.
 
+The Windows owner admits its selected original runner configuration through native protected-file custody: the file is private even when its existing parent has broader access. It rechecks the same file bytes and identity before and after each central request. Credentials, publication authority, inputs and artifact records retain their private-parent admission; this distinction changes no ACL, path, token or publication permission.
+
+Windows child records use the same CIM creation-time observation as publication ancestry checks. Native `Process.StartTime` has finer precision and can differ for the same process. Record the child's CIM birth only after checking its exact parent PID and Node executable; keep exact birth comparison, SID, ancestry and native job closure checks. Existing authority and child records are never rewritten to normalize a failed attempt.
+
 The first platform creates a public version draft, uploads the exact five-asset inventory, verifies it, then publishes it. The second appends only its disjoint platform assets, with its receipt last. Both paths update only that OS's monotonic update pointer and download/hash every public platform asset and pointer. Exact immutable bytes can be reconciled; changed bytes, incomplete drafts and uncertain writes remain held rather than being overwritten or replayed.
+
+Before reserving a publication stage, a new platform publication must pass the
+same latest relevant source check. This prevents an already superseded build
+from consuming a pending-stage slot. An existing exact version/platform receipt
+skips only this early check, preserving immutable reconciliation; its presence
+does not replace the native writer's fresh lookup and complete receipt, asset
+and publication checks. Read-only verification remains unchanged.
 
 After native inspection, the publisher checks authenticated master again before its first public mutation. The frozen package dependency graph and native inputs select relevant paths. A newer relevant tree change holds the old output; repository guidance, unrelated changes and a revert with no net input change do not. Unknown ancestry, a changing head or a capped comparison fails closed. The writer rechecks before uploading the selecting platform receipt, exposing a draft, and advancing its OS pointer. A newer relevant change during upload leaves the partial publication held for inspection and never advances its pointer; exact existing monotonic pointers can be reconciled. Required native cohort verification still separates canary from stable.
 
@@ -177,6 +188,18 @@ release reached demo devices and their actual tools run successfully. A failed
 required command stops the remaining stages. After inspection, a retry resumes
 that failed stage on the same artifact without rebuilding or replaying completed
 publications.
+
+Desktop and Host opt into automatic retry only for `deploy:verify-canary` and
+`deploy:verify-production`. A positively closed failed command may retry after
+at least one minute, doubling to a one-hour cap and respecting the runner interval.
+The controller retains the same source, saved artifact and completed stages, and
+rechecks the current gate and native closure before the retry. This can recover a
+transient offline failure before a native verification intent was created, or
+re-observe a completed proof. An interrupted tool/provider intent remains held;
+retry never resets it or repeats an uncertain mutation. Build and publication
+commands are not opted in. These manifest entries apply to both Mac and Windows
+verification; they neither enable gates nor authorize a Mac release. Existing
+source-successor policy remains separate from retrying the original artifact.
 
 Every device matching the built OS is required: canary Mac is Agle, Mike and Miki;
 canary Windows is Eglit; production Mac is Milly and Brian; production Windows is

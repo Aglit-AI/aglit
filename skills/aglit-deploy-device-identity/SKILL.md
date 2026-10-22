@@ -40,3 +40,7 @@ stuck or dispatching anything else. A queued publication is already admitted.
 Freeze the reviewed revision. Record each public/device target separately: expected commit, observed commit, live version/active generation, health and pending/failed targets. Verify the authenticated model gateway, a real streamed response and an in-flight chat/tool surviving promotion with unchanged identity and persisted history. Retain the prior runtime until active work drains; defer promotion if continuity or a required guard fails.
 
 Use [visual proof](../aglit-visual-proof/SKILL.md) for actual product acceptance. Keep one existing delivery checkpoint with merge, deployment and acceptance evidence distinguished, owner and precise remaining gate. No email, account, permission or purchase authority is implied by a release task.
+
+## Original physical hosts
+
+Milly belongs on physical `milly.tailnet.ts.net`; Miki belongs on physical `miki.tailnet.ts.net`. The October 8 incident explicitly authorized returning Milly to its original host; it grants no other reassignment. Never substitute another host in registries, aliases, tunnels, rollout targets or recovery paths. Preserve original device identity, data, accounts and profiles.

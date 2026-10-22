@@ -127,4 +127,4 @@ function originalControllerSourceDirectory(){
  if(fs.realpathSync(directory)!==directory)throw Error('Canonical original controller repository required');
  return directory;
 }
-module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory};
+module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:false};

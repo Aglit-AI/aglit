@@ -28,6 +28,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       env: runEnv,
       stdio: ipc ? ['inherit', 'inherit', 'inherit', 'ipc'] : 'inherit',
       detached: process.platform !== 'win32',
+      windowsHide: true,
     });
   const awaitSupervisor = (child, request) =>
     new Promise((resolve, reject) => {
@@ -72,7 +73,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return resolve();
       const killTree = signal => {
         if (process.platform === 'win32') {
-          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], () => {});
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
         } else {
           try {
             process.kill(-child.pid, signal);
@@ -148,7 +149,7 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
         if (closing) return;
         await buildStep([path.join(__dirname, script)], buildEnv);
       }
-      if (process.platform === 'darwin') {
+      if (process.platform === 'darwin' && buildEnv.AGLIT_API_SDK_USE_XPC !== '0') {
         if (closing) return;
         await buildStep([path.join(__dirname, 'build-sdk-ipc-client.js')], {
           ...buildEnv,
@@ -181,12 +182,28 @@ function runDevElectronWatcher(env, { strict = false } = {}) {
       if (launcher) {
         log('Build succeeded; current runtime serves while candidate proves readiness.');
         submitted = true;
-        await awaitSupervisor(launcher, {
-          type: 'replace-development-generation',
-          id: randomUUID(),
-          entryPath,
-        });
-        log('Replacement ready; supervisor selected it and retained existing session owners.');
+        const owner = launcher;
+        let waitingForDrain = false;
+        while (!closing && !pending && launcher === owner) {
+          try {
+            await awaitSupervisor(owner, {
+              type: 'replace-development-generation',
+              id: randomUUID(),
+              entryPath,
+            });
+            log('Replacement ready; supervisor selected it and retained existing session owners.');
+            return;
+          } catch (error) {
+            // This explicit capacity refusal happens before spawning a candidate.
+            // Retry the same immutable build after normal draining, preserving
+            // active provider work and the two-generation limit.
+            if (error.message !== 'Two runtime generations remain live; wait for draining work')
+              throw error;
+            if (!waitingForDrain) log('Waiting for existing work to drain before selecting the compiled replacement.');
+            waitingForDrain = true;
+            await new Promise(resolve => setTimeout(resolve, 2000));
+          }
+        }
         return;
       }
       submitted = true;

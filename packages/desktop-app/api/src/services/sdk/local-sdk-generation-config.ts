@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
+import { resolveLocalSdkUnixEndpoint } from './local-sdk-endpoint';
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
@@ -145,14 +146,17 @@ export const publishLocalSdkConfigForGeneration = (
   const endpoint =
     transport === 'pipe'
       ? resolvePipeName(`${ipcDir}-${endpointName}`)
-      : path.join(ipcDir, `${endpointName}.sock`);
+      : resolveLocalSdkUnixEndpoint(ipcDir, endpointName);
   if (options.requireExistingCredentials && transport === 'unix' &&
       (!fs.existsSync(endpoint) || !fs.statSync(endpoint).isSocket())) {
     throw new Error('Active generation SDK socket is unavailable');
   }
   const now = new Date().toISOString();
   const appBundlePath = process.platform === 'darwin' ? resolveMacAppBundlePath(appPath) : appPath;
-  const helperPath = process.platform === 'darwin'
+  const developmentHttpOnly = options.developmentEntryPath !== undefined &&
+    process.env.NODE_ENV === 'development' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+    process.env.AGLIT_API_SDK_USE_XPC === '0' && !isXpcOnly();
+  const helperPath = process.platform === 'darwin' && !developmentHttpOnly
     ? options.developmentEntryPath !== undefined
       ? resolveDevelopmentSdkHelper(options.developmentEntryPath)
       : ['app.asar.unpacked', 'app'].map(resources => path.join(
@@ -160,7 +164,7 @@ export const publishLocalSdkConfigForGeneration = (
           'desktop-app', 'bin', 'sdk-xpc-client'
         )).find(candidate => fs.existsSync(candidate))
     : undefined;
-  if (process.platform === 'darwin' && !helperPath) {
+  if (process.platform === 'darwin' && !developmentHttpOnly && !helperPath) {
     throw new Error('Generation SDK helper is missing from the selected app');
   }
   const xpcOnly = isXpcOnly();
@@ -218,7 +222,7 @@ export async function reconcileLocalSdkConfigForGeneration(
   }
   const endpointName = `sdk-${generationId.trim().replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 96)}`;
   const endpoint = process.platform === 'win32'
-    ? resolvePipeName(`${ipcDir}-${endpointName}`) : path.join(ipcDir, `${endpointName}.sock`);
+    ? resolvePipeName(`${ipcDir}-${endpointName}`) : resolveLocalSdkUnixEndpoint(ipcDir, endpointName);
   const accepted = await new Promise<boolean>(resolve => {
     const socket = net.createConnection(endpoint);
     let settled = false;

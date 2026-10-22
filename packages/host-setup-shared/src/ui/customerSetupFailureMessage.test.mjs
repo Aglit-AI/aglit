@@ -13,7 +13,7 @@ test('recognizes the official Codex requirement through the IPC wrapper',()=>{
  assert.equal(customerSetupFailureMessage(new Error('Error invoking remote method: Error: '+reason)),reason);
 });
 test('does not disclose unexpected native diagnostics',()=>{
- assert.equal(customerSetupFailureMessage(new Error('Native read failed: secret-token=do-not-display')),'This setup step could not finish. Check the native window and try again.');
+ assert.equal(customerSetupFailureMessage(new Error('Native read failed: secret-token=do-not-display')),'Setup couldn’t finish. Try again.');
 });
 
 test('keeps the recovery action from an interrupted native download', () => {

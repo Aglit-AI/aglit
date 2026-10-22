@@ -94,6 +94,14 @@ function executable(){
  if(process.platform!=='win32'||!process.env.SystemRoot||!path.win32.isAbsolute(process.env.SystemRoot))throw Error('Native Windows runtime custody required');
  return path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
 }
+function environment(){
+ const env={...process.env};
+ // A PowerShell 7 launcher can export incompatible modules to native Windows
+ // PowerShell. Load its own system security module for the SID/DACL checks.
+ for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
+ env.PSModulePath=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/Modules');
+ return env;
+}
 function input(root,profile,extra={}){
  if(!path.isAbsolute(root)||!path.isAbsolute(profile)||/[\r\n]/.test(root+profile))throw Error('Canonical Windows runtime paths required');
  const relative=path.relative(profile,root);
@@ -103,7 +111,7 @@ function input(root,profile,extra={}){
 }
 const args=()=>['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(proof,'utf16le').toString('base64')];
 function verify(root,profile,extra){
- try{if(execFileSync(executable(),args(),{input:JSON.stringify(input(root,profile,extra))+'\n',encoding:'utf8',timeout:20000,maxBuffer:4096,windowsHide:true,stdio:['pipe','pipe','ignore']})!=='private')throw Error();}
+ try{if(execFileSync(executable(),args(),{input:JSON.stringify(input(root,profile,extra))+'\n',encoding:'utf8',timeout:20000,maxBuffer:4096,windowsHide:true,env:environment(),stdio:['pipe','pipe','ignore']})!=='private')throw Error();}
  catch{throw Error('Native Windows runtime ACL verification failed');}
 }
 async function hold(root,profile){
@@ -111,7 +119,7 @@ async function hold(root,profile){
  // No rename/delete sharing on the original profile's full ancestor chain.
  for(let current=root;;current=path.dirname(current)){held.push({path:current,directory:true});if(path.dirname(current)===current)break;}
  for(const name of ['runtime-release.json','package.json','dist-electron/desktop-app/electron/main.js'])held.push({path:path.join(root,name),directory:false});
- const child=spawn(executable(),args(),{windowsHide:true,stdio:['pipe','pipe','ignore']});
+ const child=spawn(executable(),args(),{windowsHide:true,env:environment(),stdio:['pipe','pipe','ignore']});
  child.stdin.on('error',()=>{});
  let closed=false;
  const close=()=>{if(!closed){closed=true;child.stdin.end();child.kill();}};
@@ -136,7 +144,7 @@ async function holdPublicFiles(root,files){
  }
  for(const directory of directories)held.push({path:directory,directory:true});
  for(const file of files)held.push({path:file,directory:false});
- const child=spawn(executable(),args(),{windowsHide:true,stdio:['pipe','pipe','ignore']});let closing=false,exited;
+ const child=spawn(executable(),args(),{windowsHide:true,env:environment(),stdio:['pipe','pipe','ignore']});let closing=false,exited;
  const exit=new Promise(resolve=>child.once('close',(code,signal)=>{exited={code,signal};resolve(exited);}));
  child.stdin.on('error',()=>{});
  try{

@@ -70,6 +70,7 @@ function listRunningDesktopDevPids() {
       const payload = execSync(`powershell -NoProfile -Command "${escaped}"`, {
         stdio: ['ignore', 'pipe', 'ignore'],
         encoding: 'utf-8',
+        windowsHide: true,
       }).trim();
       if (!payload) {
         return [];
@@ -379,6 +380,7 @@ const child = spawn(command, args, {
   stdio: 'inherit',
   env,
   shell: false,
+  windowsHide: true,
 });
 
 process.on('SIGINT', () => {

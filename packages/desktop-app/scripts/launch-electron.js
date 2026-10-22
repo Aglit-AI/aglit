@@ -2,13 +2,14 @@ const fs = require('fs');
 const { createHash } = require('crypto');
 const { spawn } = require('child_process');
 const path = require('path');
+const os = require('os');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
 const { resolveElectronMainEntry } = require('./utils/electron-dist-paths');
 const { configureLocalDevNodeCa } = require('../../../scripts/dev/local-dev-node-ca');
 
 const devLauncherLockDir = path.join(
-  process.env.TMPDIR || '/tmp',
+  os.tmpdir(),
   'aglit-ai-dev-electron-launch.lock'
 );
 const devLauncherOwnerPath = path.join(devLauncherLockDir, 'owner.json');

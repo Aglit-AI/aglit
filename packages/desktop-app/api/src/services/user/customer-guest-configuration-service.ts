@@ -119,7 +119,8 @@ export class CustomerGuestConfigurationService {
         providerSettings: { chatProvider: input.provider === 'grok' || input.provider === 'gemini' ? 'codex' : input.provider, chatModel: input.model },
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       if (existing) await this.agents.updateAgent(agentId, configuration);
-      else await this.agents.createAgent({ ...configuration, id: agentId, toolIds: [...root.toolIds] });
+      else await this.agents.createAgent({ ...configuration, id: agentId,
+        baseAgentId: ROOT_AGENT_ID, toolIds: [...root.toolIds] });
       await live();
       return grant.owner.kind === 'local-os'
         ? { local_installation_id: grant.owner.principal.installationId, agentId, configured: true as const }

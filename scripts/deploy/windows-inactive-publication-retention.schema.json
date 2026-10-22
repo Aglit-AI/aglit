@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Retained bytes of an inactive original Windows publication operation",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind", "version", "policy", "stageId", "operationSha256", "nativeBindingSha256", "sourceRevision", "inspectionSource", "toolingSha256", "reservedBytes", "originalOwner", "directories", "assets", "allBytesRetained", "countOnly", "cleanupAuthority", "publicationAuthority", "historicalDescendantClosureVerified", "currentReferenceClosureVerified", "remoteOutcome"],
+  "properties": {
+    "kind": {"const": "aglit-windows-inactive-publication-retention-v1"},
+    "version": {"const": 1},
+    "policy": {"const": "canonical-preseal-no-continuation-c87-v1"},
+    "stageId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "operationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "nativeBindingSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "sourceRevision": {"const": "c87f499301e57cbabcd27c3e500f09843101d4c4"},
+    "inspectionSource": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "toolingSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "reservedBytes": {"type": "integer", "minimum": 65539, "maximum": 6442516480},
+    "originalOwner": {"type": "object", "additionalProperties": false,
+      "required": ["pid", "birth", "sid", "hardwareUuid", "volume"],
+      "properties": {
+        "pid": {"type": "integer", "minimum": 2, "maximum": 2147483647},
+        "birth": {"type": "string", "pattern": "^[0-9]{1,19}$"},
+        "sid": {"type": "string", "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+        "hardwareUuid": {"type": "string", "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"},
+        "volume": {"type": "string", "pattern": "^[a-f0-9]{8}$"}
+      }
+    },
+    "directories": {"type": "object", "additionalProperties": false,
+      "required": ["source", "original", "workspace", "output"],
+      "properties": {
+        "source": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"},
+        "original": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"},
+        "workspace": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"},
+        "output": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"}
+      }
+    },
+    "assets": {"type": "array", "minItems": 3, "maxItems": 3, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "size", "sha256", "originalIdentity", "copiedIdentity"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 200},
+        "size": {"type": "integer", "minimum": 1, "maximum": 2147483648},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "originalIdentity": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"},
+        "copiedIdentity": {"type": "string", "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"}
+      }
+    }},
+    "allBytesRetained": {"const": true},
+    "countOnly": {"const": true},
+    "cleanupAuthority": {"const": false},
+    "publicationAuthority": {"const": false},
+    "historicalDescendantClosureVerified": {"const": false},
+    "currentReferenceClosureVerified": {"const": false},
+    "remoteOutcome": {"const": "not-asserted"}
+  },
+  "$defs": {
+    "sealedFailedOwner": {
+      "description": "Closed selector/extra fields merged with the unchanged top-level receipt contract by the pure validator.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy",
+        "sourceRevision",
+        "sealed"
+      ],
+      "properties": {
+        "policy": {
+          "const": "canonical-sealed-failed-owner-no-continuation-2db-v1"
+        },
+        "sourceRevision": {
+          "const": "2db2e7998be2055040c9897169f465597605d232"
+        },
+        "sealed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "publicationInputSha256",
+            "metadata"
+          ],
+          "properties": {
+            "publicationInputSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "metadata": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "size",
+                  "sha256",
+                  "identity"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "enum": [
+                      "latest.yml",
+                      "github-release-win.json"
+                    ]
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65536
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "identity": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}:[0-9]{1,20}:[0-9]{1,19}$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

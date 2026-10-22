@@ -308,11 +308,15 @@ module.exports = async function beforePack(context) {
   } else {
     warn('  ⚠️  cloudflared not found in root node_modules');
   }
+  const pinnedMacCloudflared = context.electronPlatformName === 'darwin' && targetArch === 'arm64'
+    ? require('./utils/mac-cloudflared-package.cjs') : null;
+  pinnedMacCloudflared?.assertInputPolicy();
   await ensureBundledCloudflaredBinary({
     cloudflaredTarget,
     targetPlatform: context.electronPlatformName,
     targetArch,
   });
+  pinnedMacCloudflared?.assertBinary(path.join(cloudflaredTarget, 'bin', 'cloudflared'));
   endTimer('copy cloudflared');
 
   // Ensure critical runtime packages are present in local node_modules.

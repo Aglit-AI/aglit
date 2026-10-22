@@ -1,3 +1,4 @@
+import type {RecordedExecutionProvenance} from './legacy-pipeline-execution-version.cjs';
 export interface LegacySnapshotDatabase {
   prepare(sql: string): {all(...parameters: unknown[]): Record<string, unknown>[]};
 }
@@ -16,7 +17,7 @@ export interface LegacyPipelineSnapshot {
   readonly recovery: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>>;
   readonly build: Readonly<Record<string, readonly Readonly<Record<string, unknown>>[]>>;
   readonly files: readonly Readonly<{path: string; sha256: string; bytes: number; provenance: string; value: Readonly<Record<string, unknown>>}>[];
-  readonly executions: readonly Readonly<{execution: unknown; provenance: Readonly<{path: string; sha256: string}>}>[];
+  readonly executions: readonly Readonly<{execution: unknown; provenance: Readonly<RecordedExecutionProvenance>}>[];
   readonly blockers: readonly Readonly<Record<string, unknown>>[];
   readonly totals: Readonly<{bytes: number; rows: number; paths: number}>;
 }

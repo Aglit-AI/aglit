@@ -8,17 +8,18 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),json=value=>Buffer.from(
 const need=(value,code='package-publication-owner-denied')=>{if(!value)throw Error(code);};
 const closed=(value,keys)=>need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(','));
 function canonical(file){files.canonical(file);need(typeof file==='string'&&file.length<=4096&&!/[\x00-\x1f\x7f]/.test(file));return file;}
-function held(file){
- canonical(file);files.directory(path.dirname(file),true);const before=fs.lstatSync(file,{bigint:true}),stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
+function held(file,configuration=false){
+ const protectedConfiguration=process.platform==='win32'&&configuration===true;
+ canonical(file);files.directory(path.dirname(file),!protectedConfiguration);const before=fs.lstatSync(file,{bigint:true}),stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
  need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=65536n&&(process.platform==='win32'||before.uid===BigInt(process.getuid())&&!(before.mode&0o077n)));
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
  try{need(stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before));let bytes;
-  if(process.platform==='win32')bytes=require('./pipeline-windows-private.cjs').heldPrivateBytes(file,65536);
+  if(process.platform==='win32')bytes=protectedConfiguration?require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(file,65536):require('./pipeline-windows-private.cjs').heldPrivateBytes(file,65536);
   else{const value=Buffer.alloc(Number(before.size)+1);let at=0;while(at<value.length){const n=fs.readSync(fd,value,at,value.length-at,at);if(!n)break;at+=n;}need(BigInt(at)===before.size);bytes=value.subarray(0,at);}
   need(BigInt(bytes.length)===before.size&&stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before)&&stamp(fs.lstatSync(file,{bigint:true}))===stamp(before));return{bytes,sha256:files.hash(bytes),stamp:stamp(before)};
  }finally{fs.closeSync(fd);}
 }
-function unchanged(file,expected){const actual=held(file);need(actual.stamp===expected.stamp&&actual.bytes.equals(expected.bytes));}
+function unchanged(file,expected,configuration=false){const actual=held(file,configuration);need(actual.stamp===expected.stamp&&actual.bytes.equals(expected.bytes));}
 function nativeWindowsEnvironment(){
  const system='C:\\Windows',env={SystemRoot:system,WINDIR:system,PATH:system+'\\System32',PSModulePath:system+'\\System32\\WindowsPowerShell\\v1.0\\Modules'};
  need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase());
@@ -81,14 +82,14 @@ function response(value,owner){
  closed(value,['version','state','binding','expiresAt','authorized']);need(value.version===1&&LIVE.has(value.state)&&same(value.binding,owner.binding)&&Number.isSafeInteger(value.expiresAt)&&value.expiresAt>=0&&typeof value.authorized==='boolean');return value;
 }
 function client(owner){
- const configFile=held(owner.configPath),config=JSON.parse(configFile.bytes);
+ const configFile=held(owner.configPath,true),config=JSON.parse(configFile.bytes);
  need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
  // This NEW metadata-only mutex is central across Mac and Windows. Select its
  // fixed authority upfront; native job execution retains its existing transport.
  // The retired device-local runtime cannot own a distributed publication mutex.
  const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
  return async(action,settlement)=>{
-  unchanged(owner.configPath,configFile);
+  unchanged(owner.configPath,configFile,true);
   const role=held(config.commandCredentialPath),ingress=held(config.ingressCredentialPath),token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
   const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
@@ -96,8 +97,9 @@ function client(owner){
   let remote;
   try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}
-  unchanged(owner.configPath,configFile);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
-  need(remote.ok&&/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-denied');
+  unchanged(owner.configPath,configFile,true);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
+  need(remote.ok,'package-publication-coordinator-http-'+remote.status);
+  need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
   need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
   try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;need(total<=32768);chunks.push(Buffer.from(part.value));}}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -120,6 +122,13 @@ async function admission(inputFile){
 function groupAbsent(pid){try{process.kill(-pid,0);return false;}catch(error){if(error.code!=='ESRCH')throw error;}
  const rows=execFileSync('/bin/ps',['-axo','pid=,pgid='],{encoding:'utf8',timeout:5000,maxBuffer:4*1024**2,stdio:['ignore','pipe','ignore']});
  for(const line of rows.split('\n').filter(Boolean)){const m=/^\s*(\d+)\s+(\d+)\s*$/.exec(line);need(m);if(Number(m[1])===pid||Number(m[2])===pid)return false;}return true;}
+function nativePublicationFailure(stderr){
+ // The frozen local publisher reports fixed guard categories. Keep only one
+ // bounded publication category; discard all raw tool output and paths.
+ if(typeof stderr!=='string'||Buffer.byteLength(stderr)>131072)return null;
+ const reasons=[...stderr.matchAll(/^Release check: ((?:native|package)-publication-[a-z-]{1,44})$/gm)].map(row=>row[1]);
+ return reasons.length===1?reasons[0]:null;
+}
 async function nativeChild(mode,inputFile,authorityFile){
  need(['verify','write'].includes(mode));
  const windows=process.platform==='win32';need(windows||process.platform==='darwin');
@@ -129,9 +138,9 @@ async function nativeChild(mode,inputFile,authorityFile){
  const env={...process.env};for(const key of ['PIPELINE_RUNNER_TOKEN','PIPELINE_BUILD_TOKEN','PIPELINE_GITHUB_TOKEN','NODE_OPTIONS','NODE_PATH'])delete env[key];
  if(windows)env.PSModulePath=nativeWindowsEnvironment().PSModulePath;
  const child=spawn(command,args,{cwd:ROOT,env,windowsHide:true,detached:!windows,stdio:['pipe','pipe','pipe']});
- let count=0,overflow=false,spawnFailed=false;const chunks=[];
+ let count=0,overflow=false,spawnFailed=false;const chunks=[],errorChunks=[];
  const completed=new Promise(resolve=>{child.once('error',()=>{spawnFailed=true;});child.once('close',(code,signal)=>resolve({code,signal}));});
- for(const stream of [child.stdout,child.stderr]){stream.on('data',bytes=>{count+=bytes.length;if(count>131072)overflow=true;else if(stream===child.stdout)chunks.push(Buffer.from(bytes));bytes.fill(0);});stream.once('error',()=>{overflow=true;});}
+ for(const stream of [child.stdout,child.stderr]){stream.on('data',bytes=>{count+=bytes.length;if(count>131072)overflow=true;else if(stream===child.stdout)chunks.push(Buffer.from(bytes));else errorChunks.push(Buffer.from(bytes));bytes.fill(0);});stream.once('error',()=>{overflow=true;});}
  child.stdin.on('error',()=>{spawnFailed=true;});
  try{
   if(windows)child.stdin.end(JSON.stringify({ownerPid:process.pid,node:process.execPath,script:__filename,input:inputFile,authority:authorityFile??null,mode})+'\n');
@@ -140,7 +149,8 @@ async function nativeChild(mode,inputFile,authorityFile){
  const result=await completed;let nativeClosed=false;
  if(windows){try{const proof=JSON.parse(Buffer.concat(chunks).toString('utf8'));closed(proof,['kind','writerPid','writerBirth','exitCode','nativeOwnerClosed']);const record=JSON.parse(held(path.join(path.dirname(inputFile),mode==='verify'?'publication-verification-child.json':'publication-child.json')).bytes);nativeClosed=proof.kind==='aglit-package-publication-windows-child-v1'&&record.ownerPid===process.pid&&record.nativeOwnerPid===child.pid&&proof.writerPid===record.writerPid&&proof.writerBirth===record.writerBirth&&proof.exitCode===result.code&&proof.nativeOwnerClosed===true;}catch{/* Unknown closure retains central ownership. */}}
  else if(Number.isSafeInteger(child.pid)&&child.pid>1){const deadline=Date.now()+5000;do{try{nativeClosed=groupAbsent(child.pid);}catch{break;}if(nativeClosed)break;await new Promise(resolve=>setTimeout(resolve,100));}while(Date.now()<deadline);}
- return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal};
+ const failure=nativePublicationFailure(Buffer.concat(errorChunks).toString('utf8'));for(const bytes of errorChunks)bytes.fill(0);
+ return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal,failure};
 }
 async function authorize(authorityFile,inputFile){
  const original=held(authorityFile),owner=parseOwner(JSON.parse(original.bytes));need(authorityFile===path.join(path.dirname(inputFile),'publication-authority.json')&&owner.input===inputFile);assertOwnerAncestor(owner.owner);
@@ -158,6 +168,95 @@ function authorizePackagePublication(authorityFile,inputFile){
  const raw=execFileSync(process.execPath,[__filename,'--authorize',authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000,maxBuffer:4096,windowsHide:true});
  const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
 }
+async function incompleteDraft(authorityFile,releaseId,settle){
+ need(process.platform==='darwin'&&process.getuid()>0&&Number.isSafeInteger(releaseId)&&releaseId>0,'package-publication-incomplete-draft-denied');
+ const originals=[];
+ const read=file=>{const original=held(file);originals.push({file,original});return JSON.parse(original.bytes);};
+ const owner=parseOwner(read(authorityFile)),input=read(owner.input),inputSchema=require('./package-native-publication.schema.json');
+ const contract=require('./github-package-contract.cjs');closed(input,inputSchema.required);
+ for(const [key,rule]of Object.entries(inputSchema.properties))if(key!=='receipt')need(contract.fields(input[key],rule));
+ const receipt=contract.parseReceipt(input.receipt),workspace=path.dirname(authorityFile);
+ need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-incomplete-draft-input');
+ need(input.package==='desktop-app'&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
+ const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts','desktop-mac');
+ need(path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot))));
+ need(workspace===path.join(input.sourceRoot,'release','github-stage-'+input.operationId)&&authorityFile===path.join(workspace,'publication-authority.json')&&owner.input===path.join(workspace,'publication-input.json'));
+ need(input.stageEvidence===path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId,'operation.json'));
+ const terminalStage=read(input.stageEvidence);let stage=terminalStage,closedAt;
+ if(originals.at(-1).original.sha256!==input.stageEvidenceSha256){
+  need(terminalStage.state==='cleaned'&&Array.isArray(terminalStage.nativeChildren)&&terminalStage.nativeChildren.length>1&&terminalStage.nativeChildren.length<=32,'package-publication-incomplete-draft-stage');
+  const completion=read(path.join(path.dirname(input.stageEvidence),'completion.json'));
+  need(originals.at(-1).original.sha256===terminalStage.completionSha256&&completion.kind==='aglit-package-publication-stage-complete-v1'&&completion.id===input.operationId&&completion.terminalFailure===true&&completion.nativeStageReferenceClosureVerified===true&&completion.ownedNativeCommandGroupsClosed===true,'package-publication-incomplete-draft-stage-closure');
+  closedAt=Date.parse(completion.completedAt);need(Number.isFinite(closedAt)&&closedAt>=owner.createdAt&&closedAt<=Date.now(),'package-publication-incomplete-draft-stage-closure');
+  // Recover only the exact historical bytes pinned by the original input.
+  // Cleanup appended the publication owner's exit and its own completion hashes.
+  const pending={...terminalStage,state:'publication-pending'};delete pending.deleteIntentSha256;delete pending.completionSha256;
+  pending.nativeChildren=terminalStage.nativeChildren.slice(0,-1);
+  need(files.hash(json(pending))===input.stageEvidenceSha256,'package-publication-incomplete-draft-stage');stage=pending;
+  const exited=terminalStage.nativeChildren.at(-1);
+  need(exited.pid===owner.owner.pid&&Number.isSafeInteger(exited.status)&&exited.status>0&&exited.status<=255&&exited.signal===null&&exited.error===false&&exited.isolatedProcessGroup===true&&exited.groupAbsent===true,'package-publication-incomplete-draft-stage-closure');
+ }
+ need(stage.kind==='aglit-package-publication-stage-v1'&&stage.state==='publication-pending'&&stage.id===input.operationId&&stage.sourceRoot===input.sourceRoot&&stage.sourceRevision===input.source&&stage.requestedSource===input.source&&stage.workspace===workspace&&stage.packageName===input.package&&stage.platform===input.platform&&stage.releaseVersion===input.version&&stage.owner?.uid===process.getuid(),'package-publication-incomplete-draft-stage');
+ need(Array.isArray(stage.nativeChildren)&&stage.nativeChildren.length>0&&stage.nativeChildren.length<=32&&stage.nativeChildren.every(row=>Number.isSafeInteger(row.pid)&&row.pid>1&&row.status===0&&row.signal===null&&row.error===false&&row.isolatedProcessGroup===true&&row.groupAbsent===true),'package-publication-incomplete-draft-stage-closure');
+ const verification=read(path.join(workspace,'publication-verification-result.json'));closed(verification,['kind','binding','receiptSha256']);need(verification.kind==='aglit-native-package-publication-verification-v1'&&same(verification.binding,owner.binding)&&verification.receiptSha256===input.receiptSha256,'package-publication-incomplete-draft-verification');
+ const children=['publication-child.json','publication-verification-child.json'].map(name=>{
+  const child=read(path.join(workspace,name));closed(child,schema.$defs.child.required);
+  need(child.kind===schema.$defs.child.properties.kind.const&&child.ownerPid===owner.owner.pid&&child.platform==='darwin'&&Number.isSafeInteger(child.writerPid)&&child.writerPid>1&&child.nativeOwnerPid===child.writerPid&&child.nativeOwnerBirth===child.writerBirth&&typeof child.writerBirth==='string'&&child.writerBirth.length>0&&child.group===child.writerPid);return child;
+ });
+ const resultPath=path.join(workspace,'publication-writer-result.json');
+ function assertClosed(){
+  for(const row of originals)unchanged(row.file,row.original);
+  need(files.read(resultPath)===null,'package-publication-result-already-recorded');
+  const pids=[owner.owner.pid,stage.owner?.pid,...terminalStage.nativeChildren.flatMap(child=>[child.pid,-child.pid]),...children.flatMap(child=>[child.writerPid,-child.group])];
+  for(const pid of pids){need(Number.isSafeInteger(pid)&&Math.abs(pid)>1);try{process.kill(pid,0);throw Error('package-publication-native-owner-live');}catch(error){need(error.code==='ESRCH','package-publication-native-closure-held');}}
+ }
+ const repo='Aglit-AI/desktop-app-release-canary';
+ function github(suffix,absent=false){
+  try{return JSON.parse(execFileSync('/opt/homebrew/bin/gh',['api','repos/'+repo+suffix],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
+  catch(error){
+   if(absent&&error.status===1&&/\(HTTP 404\)/.test(String(error.stderr))){try{if(JSON.parse(String(error.stdout)).status==='404')return null;}catch{}}
+   throw Error('package-publication-incomplete-draft-read-unavailable');
+  }
+ }
+ function snapshot(){
+  const repository=github('');need(Number.isSafeInteger(repository.id)&&repository.id>0&&repository.full_name===repo&&repository.private===false&&repository.archived===false&&repository.permissions?.push===true,'package-publication-incomplete-draft-repository');
+  const release=github('/releases/'+releaseId),created=Date.parse(release.created_at),names=contract.releaseAssetNames(input.version,input.platform,input.package);
+  need(release.id===releaseId&&release.tag_name==='v'+owner.binding.version&&release.draft===true&&release.prerelease===false&&release.published_at===null&&Number.isFinite(created)&&created>=owner.createdAt&&created<=owner.createdAt+300000&&Array.isArray(release.assets)&&release.assets.length<names.length,'package-publication-incomplete-draft-changed');
+  // GitHub omits unfinished uploads from release.assets. Inspect the separate
+  // list, including a possible starter placeholder for the first native asset.
+  const assets=github('/releases/'+releaseId+'/assets?per_page=10');
+  need(Array.isArray(assets)&&github('/git/ref/tags/v'+owner.binding.version,true)===null,'package-publication-incomplete-draft-not-private');
+  let snapshots;
+  if(release.assets.length){
+   need(Number.isFinite(closedAt)&&assets.length===release.assets.length&&assets.length<names.length&&new Set(assets.map(asset=>asset.id)).size===assets.length&&Date.parse(release.updated_at)>=created&&Date.parse(release.updated_at)<=closedAt,'package-publication-incomplete-draft-changed');
+   const key=asset=>JSON.stringify([asset.id,asset.name,asset.size,asset.state,asset.digest,asset.created_at,asset.updated_at]);
+   need(same(release.assets.map(key).sort(),assets.map(key).sort()),'package-publication-incomplete-draft-asset-changed');
+   assets.sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
+   snapshots=assets.map((asset,index)=>{
+    const expected=stage.assets.find(row=>row.name===names[index]),at=Date.parse(asset.created_at),updated=Date.parse(asset.updated_at);
+    need(expected&&asset.name===names[index]&&Number.isSafeInteger(asset.id)&&asset.id>0&&asset.size===expected.size&&asset.state==='uploaded'&&asset.digest==='sha256:'+expected.sha256&&Number.isFinite(at)&&at>=created&&updated>=at&&updated<=closedAt,'package-publication-incomplete-draft-asset-changed');
+    return{id:asset.id,name:asset.name,size:asset.size,state:asset.state,digest:asset.digest,createdAt:asset.created_at,updatedAt:asset.updated_at};
+   });
+  }else{
+   need(release.updated_at===release.created_at&&assets.length<=1,'package-publication-incomplete-draft-changed');
+   snapshots=assets.map(asset=>{
+   const expected=receipt.assets[0],at=Date.parse(asset.created_at);
+   need(Number.isSafeInteger(asset.id)&&asset.id>0&&asset.name===expected.name&&asset.size===expected.size&&asset.state==='starter'&&asset.digest===null&&asset.updated_at===asset.created_at&&Number.isFinite(at)&&at>=created&&at<=owner.createdAt+300000,'package-publication-incomplete-draft-asset-changed');
+   return{id:asset.id,name:asset.name,size:asset.size,state:asset.state,digest:null,createdAt:asset.created_at,updatedAt:asset.updated_at};
+   });
+  }
+  return{kind:'aglit-abandoned-incomplete-draft-v1',repositoryId:repository.id,releaseId,tag:release.tag_name,createdAt:release.created_at,updatedAt:release.updated_at,assets:snapshots,tagAbsent:true};
+ }
+ const api=client(owner);assertClosed();
+ const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-draft-required');
+ const first=snapshot();assertClosed();const second=snapshot();need(same(first,second),'package-publication-incomplete-draft-changed');assertClosed();
+ const evidence={releaseId,snapshotSha256:files.hash(json(first))};
+ if(!settle)return{version:1,state:selected.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
+ const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-draft-required');assertClosed();
+ const settled=await api('package-publication-settle',{outcome:'abandoned-incomplete-draft',nativeOwnerClosed:true,publicSnapshotSha256:null,incompleteDraft:evidence});
+ need(settled.state==='closed','package-publication-incomplete-draft-settlement-held');assertClosed();
+ return{version:1,state:settled.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
+}
 async function own(inputFile){
  const input=await admission(inputFile);let timer,activeHeartbeat,stopping=false,centralHeld=false,api,owner;const authorityFile=path.join(path.dirname(inputFile),'publication-authority.json');
  const interrupted=()=>{stopping=true;centralHeld=true;if(api)void api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:false,publicSnapshotSha256:null}).catch(()=>{});};
@@ -166,7 +265,7 @@ async function own(inputFile){
   input.assertCurrent();
   // Independent native verification precedes the distributed write reservation.
   const verification=await nativeChild('verify',inputFile);
-  need(verification.success&&verification.nativeClosed,'package-publication-verification-held');
+  need(verification.success&&verification.nativeClosed,verification.failure??'package-publication-verification-held');
   const verified=held(path.join(path.dirname(inputFile),'publication-verification-result.json')),proof=JSON.parse(verified.bytes);
   closed(proof,['kind','binding','receiptSha256']);need(proof.kind==='aglit-native-package-publication-verification-v1'&&same(proof.binding,binding(input.input))&&proof.receiptSha256===input.input.receiptSha256);input.assertCurrent();need(!stopping,'package-publication-owner-interrupted');
   const identity=processIdentity(process.pid),configPath=canonical(process.env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(os.homedir(),'.aglit-ai/pipeline/config.json'));
@@ -184,18 +283,23 @@ async function own(inputFile){
   if(snapshot)settled=await api('package-publication-settle',{outcome:'verified',nativeOwnerClosed:true,publicSnapshotSha256:snapshot});
   else if(result.nativeClosed){try{settled=await api('package-publication-settle',{outcome:'no-write',nativeOwnerClosed:true,publicSnapshotSha256:null});}catch{settled=await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:true,publicSnapshotSha256:null});}}
   else settled=await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:false,publicSnapshotSha256:null});
-  need(snapshot&&settled.state==='closed','package-publication-outcome-held');
+  need(snapshot&&settled.state==='closed',result.failure??'package-publication-outcome-held');
   const repository='Aglit-AI/'+owner.binding.packageName+'-release'+(owner.binding.channel==='canary'?'-canary':'');
   return{published:true,url:'https://github.com/'+repository+'/releases/tag/v'+owner.binding.version,package:owner.binding.packageName,platform:owner.binding.platform,version:owner.binding.version,sourceCommit:owner.binding.source,repository,publicSnapshotSha256:snapshot};
  }catch(error){if(api)try{await api('package-publication-settle',{outcome:'uncertain',nativeOwnerClosed:false,publicSnapshotSha256:null});}catch{/* No expired or uncertain owner is reassigned. */}throw error;}
  finally{clearTimeout(timer);await activeHeartbeat?.catch(()=>{});clearTimeout(timer);process.removeListener('SIGINT',interrupted);process.removeListener('SIGTERM',interrupted);process.removeListener('SIGHUP',interrupted);input.close();}
 }
 async function main(){const a=process.argv.slice(2);
+ if(a.length===4&&['--inspect-incomplete-draft','--settle-incomplete-draft'].includes(a[0])&&a[2]==='--release-id'&&/^[1-9][0-9]{0,15}$/.test(a[3]))return incompleteDraft(a[1],Number(a[3]),a[0]==='--settle-incomplete-draft');
+ if(a.length===2&&a[0]==='--inspect'){
+  need(['darwin','win32'].includes(process.platform));const original=held(a[1]),owner=parseOwner(JSON.parse(original.bytes));
+  const result=await client(owner)('package-publication-inspect');unchanged(a[1],original);return result;
+ }
  if(a.length===2&&a[0]==='--input')return own(a[1]);
  if(a.length===4&&a[0]==='--authorize'&&a[2]==='--input')return authorize(a[1],a[3]);
  if(a.length===3&&a[0]==='--writer-gate'||a.length===2&&a[0]==='--verify-gate'){
   need(['darwin','win32'].includes(process.platform)&&fs.readFileSync(0,'utf8')==='run\n');const args=a[0]==='--verify-gate'?['--native-verify',a[1]]:['--native-write',a[1],a[2]];const result=spawnSync(process.execPath,[path.join(__dirname,'github-package-release.cjs'),...args],{cwd:ROOT,env:process.env,stdio:'inherit',windowsHide:true});need(!result.error&&result.status===0&&!result.signal);return;
  }throw Error('package-publication-arguments-denied');
 }
+module.exports={nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
 if(require.main===module)main().then(value=>{if(value)process.stdout.write(JSON.stringify(value)+'\n');}).catch(error=>{console.error(/^[a-z0-9-]{1,80}$/.test(error.message)?error.message:'package-publication-owner-held');process.exitCode=1;});
-module.exports={authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};

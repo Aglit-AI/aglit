@@ -10,6 +10,62 @@ credentials and candidate contents are never included. Unknown or malformed
 metadata produces only generic closed fields. JSON parsing failures identify
 their fixed internal boundary without including the input or parser message.
 
+The native publication owner reports coordinator failures as the fixed category
+`package-publication-coordinator-http-<status>`. The outer publisher retains that
+bounded HTTP status in its existing diagnostic without emitting the response
+body. A conflict is still a hold, not permission to take over.
+
+For an existing original owner, `package-publication-owner.cjs --inspect
+<absolute-publication-authority.json>` sends `package-publication-inspect` through
+the installed native runner credentials. The closed request requires the exact
+original binding and nonce; mismatched roles or owners disclose no other owner's
+binding. Inspection returns the recorded state, expiry and write-authorization
+flag without claiming, renewing, expiring or settling the owner, or adding an
+event. An absent owner returns 404 and remains absent. The private authority file
+and credentials are never printed. This check neither establishes native process
+closure nor authorizes resubmission, settlement, cleanup or lock removal.
+
+An original Mac Desktop Canary owner that already received write authorization
+can be reconciled with `--inspect-incomplete-draft <authority> --release-id <id>`, then
+`--settle-incomplete-draft <authority> --release-id <id>`. This narrow case requires the
+unchanged original authority/input/stage and independent native verification;
+the original stage owner, publication owner, writer, verifier and their isolated
+writer/verifier groups must be absent. The original stage's earlier children
+must already have positive recorded closure. A writer result is a hold.
+
+The native command reads GitHub twice through the existing original account. It
+requires the exact version's unchanged, unpublished, non-prerelease draft,
+created during that owner's admission window, with zero uploaded assets and no
+tag ref. The separate assets endpoint may contain only one unchanged `starter`
+placeholder matching the first asset's name/size in the verified native receipt,
+with no digest and timestamps within that owner's admission window. The release
+summary omits these unfinished uploads; the snapshot retains their exact metadata.
+Any live native process, changed file, uploaded asset, published release, tag, changed
+draft, missing access or different coordinator owner refuses settlement. The
+`abandoned-incomplete-draft` outcome records the draft ID and canonical snapshot digest
+against the original native role, binding and nonce. It closes only an already
+authorized held owner; it grants no write admission. The command does not upload,
+edit, publish or delete anything in GitHub, replay a command, or clean artifacts.
+Preserve the draft and all original evidence. An uncertain response requires
+inspection of that same owner, never a new claim or blind resubmission.
+
+Unexpected scanner failures additionally emit one closed "Release inspection
+failure:" record with a fixed operation, canonical inspection phase and finite
+exception class. The Windows guardian validates and reserializes that record only
+beside the existing "inspection-incomplete" category. Its source prepare/close
+and guardian launch/execution failures use the same bounded protocol, so a source
+custody recheck failure is distinguishable from a Python exception. Unknown
+classes become "Other"; messages, traces, filenames, paths and artifact data are
+never emitted. These records diagnose a failure and supply no inspection receipt.
+
+Official npm proof acquisition permits at most three attempts to open the same
+fixed registry request, with one- and two-second backoff, only for exact reset,
+aborted-connection or timeout exceptions (directly or as a URL error's reason).
+Every attempt consumes the existing fetch cap, and its timeout/backoff must fit
+the original deadline. HTTP, certificate, DNS, response-body, SRI and archive
+failures are not retried. A successful inventory is still cached only after its
+complete integrity and member proof; no failed bytes acquire proof or fallback.
+
 The diagnostic is best-effort and never replaces the original exception, return,
 exit failure or closed `Release check:` category. It does not authorize a retry,
 alternate credentials, uploads, promotion or any bypass of source, asset,
@@ -29,6 +85,17 @@ result/current source for the actual release build. A merged feature branch
 head can omit runtime changes integrated after that head. Preserve earlier
 candidates and rebuild normally for those required changes; never relabel an
 existing artifact or change its source/dirty metadata.
+
+Windows Host release inputs include the exact authored physical Pipeline
+executor/worker closure, artifact builder and package manifest pinned by the Host
+compiler. Normal CD observation and native latest-source admission use that same
+shared scope. Changes to those inputs require a normal new Host build; unrelated
+Pipeline UI source does not. Earlier artifacts retain their original source.
+The scope also includes the fixed registry used to derive the shipped public RSA
+fleet exclusions and the exact signer source copied into full Customer setup.
+This does not ship the registry or admit its private metadata as public content.
+The two Mac-named vendor schemas checked by the Windows compiler and the existing
+conditional GCP signing helper are also exact Windows Host inputs.
 
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.

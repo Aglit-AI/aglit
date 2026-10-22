@@ -34,6 +34,14 @@ export async function coordinatePackagePublication(storage:DurableObjectStorage,
   const event=(name:string,data:unknown,operationId=b.operationId)=>storage.sql.exec('INSERT INTO package_publication_events(package_name,channel,operation_id,at,event,data) VALUES (?,?,?,?,?,?)',b.packageName,b.channel,operationId,now,name,JSON.stringify(data));
   const response=()=>Response.json({version:1,state:row!.state,binding:JSON.parse(row!.binding),expiresAt:row!.expires_at,authorized:row!.authorized_at!==null} satisfies PackagePublicationResponse);
   const save=()=>storage.sql.exec('UPDATE package_publication_owners SET state=?,expires_at=?,authorized_at=?,settlement=? WHERE package_name=? AND channel=?',row!.state,row!.expires_at,row!.authorized_at,row!.settlement,b.packageName,b.channel);
+  // Inspection requires the original full binding, native role and nonce. It
+  // never claims an absent row, expires a live row, renews a lease or emits an
+  // event, including when the recorded expiry has elapsed.
+  if(request.action==='package-publication-inspect'){
+   if(!row)return Response.json({error:'Native publication not recorded'},{status:404});
+   const original=row.binding===binding&&row.nonce_sha256.length===nonce.length&&timingSafeEqual(new TextEncoder().encode(row.nonce_sha256),new TextEncoder().encode(nonce))&&row.scope===scope;
+   return original?response():conflict('Original native publication ownership required');
+  }
   if(row?.state==='active'&&row.expires_at<=now){row.state='held';save();const previous=JSON.parse(row.binding);event('expired-owner-held',{binding:previous},previous.operationId);}
   const owns=row&&row.binding===binding&&row.nonce_sha256.length===nonce.length&&timingSafeEqual(new TextEncoder().encode(row.nonce_sha256),new TextEncoder().encode(nonce))&&row.scope===scope;
   if(request.action==='package-publication-claim'){
@@ -55,6 +63,7 @@ export async function coordinatePackagePublication(storage:DurableObjectStorage,
   const settlement=JSON.stringify(s);
   if(row!.state==='closed')return row!.settlement===settlement?response():conflict('Original native publication settlement changed');
   if(s.outcome==='verified'&&row!.authorized_at===null||s.outcome==='no-write'&&row!.authorized_at!==null)return conflict('Native publication write admission and settlement disagree');
+  if(s.outcome==='abandoned-incomplete-draft'&&(row!.state!=='held'||row!.authorized_at===null))return conflict('Original held draft publication required');
   row!.state=s.outcome==='uncertain'?'held':'closed';row!.settlement=settlement;save();event('settled',{binding:b,settlement:s});return response();
  });
 }

@@ -3417,19 +3417,6 @@ softnet_ready() {{
   return 1
 }}
 
-target_cpu() {{
-  local host_cores
-  host_cores="$(/usr/sbin/sysctl -n hw.logicalcpu 2>/dev/null || printf '2')"
-  if [[ ! "$host_cores" =~ ^[0-9]+$ ]]; then
-    host_cores=2
-  fi
-  local target=$((host_cores - 2))
-  if (( target < 1 )); then
-    target=1
-  fi
-  printf '%s\\n' "$target"
-}}
-
 vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
@@ -3440,7 +3427,7 @@ while true; do
     continue
   fi
 
-  "$tart_bin" set "$vm_name" --cpu "$(target_cpu)" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  # Preserve the VM's configured CPU and memory, including operator reductions.
   if [[ -n "$vm_display" ]]; then
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
@@ -8864,19 +8851,6 @@ softnet_ready() {{
   return 1
 }}
 
-target_cpu() {{
-  local host_cores
-  host_cores="$(/usr/sbin/sysctl -n hw.logicalcpu 2>/dev/null || printf '2')"
-  if [[ ! "$host_cores" =~ ^[0-9]+$ ]]; then
-    host_cores=2
-  fi
-  local target=$((host_cores - 2))
-  if (( target < 1 )); then
-    target=1
-  fi
-  printf '%s\\n' "$target"
-}}
-
 vm_state() {{
   "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
@@ -8887,7 +8861,7 @@ while true; do
     continue
   fi
 
-  "$tart_bin" set "$vm_name" --cpu "$(target_cpu)" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  # Preserve the VM's configured CPU and memory, including operator reductions.
   if [[ -n "$vm_display" ]]; then
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
