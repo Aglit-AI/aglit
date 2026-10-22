@@ -174,7 +174,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   </div></main>;
   // Active setup owns this view. Legacy recovery instructions remain available
   // only when work settles, including an idle login requirement or actual error.
-  const loadingOnly = !embedded && !error && (busy || state?.vm.state === 'creating' || factoryPending ||
+  const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
+    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed');
   if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-md space-y-6 text-center">
