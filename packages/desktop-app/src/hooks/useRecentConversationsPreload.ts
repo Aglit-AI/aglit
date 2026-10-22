@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { useEffect } from 'react';
 import { isRemoteAccessAuthReady } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
@@ -20,7 +21,7 @@ export function useRecentConversationsPreload(enabled: boolean, selectedEmployee
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const { filters } = useRecentChatFilters(account);
-  const remote = getRemoteRuntime().enabled;
+  const remote = getRemoteRuntime().enabled && !isCustomerHostGuestView();
   const deviceId = selectedEmployeeDeviceId?.trim() || scopeDeviceId || routeDeviceId;
   const selectedOnly = filters.employee === 'selected';
 

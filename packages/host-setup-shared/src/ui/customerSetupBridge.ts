@@ -1,6 +1,7 @@
 import type { CustomerHostVmControlState } from '../contracts/customer-host-vm-control';
 import type { ComputerSetupInput } from '../contracts/customer-computer-setup';
 import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
+import type { CustomerOAuthAccountRequest, CustomerOAuthAccountView } from '../contracts/customer-oauth-account';
 import type { components } from '@aglit-ai/types';
 import type { UnmanagedProviderAccount } from '../../../shared-ui/src/components/UnmanagedEmployeeSetup';
 
@@ -59,6 +60,7 @@ export type CustomerLocalSetupBridge = {
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
   connectProvider?(input: CustomerLocalProviderConnection): Promise<unknown>;
+  oauthProvider?(input: CustomerOAuthAccountRequest): Promise<CustomerOAuthAccountView>;
   chooseDownloadedFactory?(): Promise<{ selected: boolean }>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;
   prepareWindows(): Promise<unknown>;

@@ -13,6 +13,7 @@ export type WakeWordSummonMode = 'voice' | 'text';
 
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
+  preferredUIMode?: 'text' | 'voice';
   enableAnywhereAccess?: boolean;
   remoteAccessDeviceId?: string;
   remoteAccessDeviceName?: string;

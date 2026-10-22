@@ -377,6 +377,18 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup};
  }
 
+ /** Resume only this existing protected installation; never prepare credentials again. */
+ async enrollWhenReady(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+  const original=await this.load();if(!original)throw Error('Original Windows installation required');
+  if(this.deps.custody.startHeadless)await this.deps.custody.startHeadless(signal);
+  else await this.deps.custody.open('headless');
+  if(this.deps.custody.waitForGuestDesktop)await this.deps.custody.waitForGuestDesktop(signal);
+  else await this.waitForEnrollment(signal);
+  const current=await this.load();
+  if(!current||current.vmId!==original.vmId||current.installationId!==original.installationId||current.hostBinding!==original.hostBinding)throw Error('Original Windows installation changed');
+  if(current.state==='enrolled'&&current.enrollment){await this.assertEnrolledVm(current.vmId);return Object.freeze({...current.enrollment});}
+  return this.enroll(signal);
+ }
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   const v=await this.load();if(!v)throw new Error('Private Windows installation must finish first');
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId},signal)) as {guestSid:string;guestHardwareId:string;localAppData:string;home:string};

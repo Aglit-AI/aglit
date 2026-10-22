@@ -10,7 +10,7 @@ const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
 const schema=require('../../scripts/deploy/customer-host-entry.schema.json');
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production') throw new Error('Native Windows x64 production builder required');
 if(process.env.CSC_IDENTITY_AUTO_DISCOVERY!=='false') throw new Error('Explicit unsigned Windows package configuration required');
-if(['CSC_LINK','WIN_CSC_LINK','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'].some(key=>Boolean(process.env[key]))) throw new Error('Unsigned customer build must not inherit signing credentials');
+if(['CSC_LINK','WIN_CSC_LINK','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'].some(key=>Boolean(process.env[key]))) throw new Error('Unsigned customer build must not inherit signing credentials');
 if(process.env.AGLIT_MANAGED_PLAIN_FILES || process.env.AGLIT_DESKTOP_DIST_SOURCE || ['AGLIT_BUNDLE_RUNTIME_TOOLS','AGLIT_BUNDLE_RUNTIME_PYTHON'].some(key=>process.env[key]==='0')) throw new Error('Complete shared ASAR runtime required');
 const root=path.resolve(__dirname,'../..');
 const git=args=>execFileSync('git',['-C',root,...args],{encoding:'utf8',timeout:15000}).trim();

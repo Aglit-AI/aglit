@@ -197,7 +197,6 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
     '/packages/chrome-extension/',
-    '/packages/desktop-app/scripts/gcp-sign-windows.js',
     '/packages/desktop-app/scripts/utils/build-info-fingerprint.js',
     '/packages/desktop-app/scripts/utils/build-info-fingerprint.d.ts',
     '/packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js',

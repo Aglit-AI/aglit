@@ -5,6 +5,7 @@ import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/con
 import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
+import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
@@ -50,6 +51,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
   let validationEpoch = 0;
+  let signIn:AbortController|undefined,activation:AbortController|undefined;
+  let signInClosed:Promise<void>|undefined,activationClosed:Promise<void>|undefined;
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
@@ -97,10 +100,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
-      const references = await accounts.importSelected(draft.providers, vmId, signal);
+      const references = await accounts.importSelected(['codex'], vmId, signal);
       if (!await setup.hasCodexLogin(signal))
         await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
       {
@@ -115,6 +120,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
@@ -235,6 +242,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
+      if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       const current = await choices.readStatus();
       return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }
@@ -372,7 +381,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
+  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{

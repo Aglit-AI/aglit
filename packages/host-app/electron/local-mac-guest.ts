@@ -1,3 +1,4 @@
+import { CUSTOMER_HOST_SOURCE_UI_PREFIX } from '../../host-setup-shared/src/contracts/customer-host-console';
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import { randomBytes, timingSafeEqual } from 'crypto';
@@ -388,6 +389,7 @@ export class LocalMacGuestController {
     this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
     fs.chmodSync(this.socketDirectory, 0o700);
     const socketPath = path.join(this.socketDirectory, 'api.sock');
+    const sourceUiSocket = this.activation!.sourceDevelopment ? path.join(this.socketDirectory, 'source-ui.sock') : undefined;
     let tunnelError: Error | null = null;
     this.tunnel = spawn(
       'ssh',
@@ -399,6 +401,7 @@ export class LocalMacGuestController {
         '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=2',
         '-L',
         `${socketPath}:127.0.0.1:${options.guestApiPort}`,
+        ...(sourceUiSocket ? ['-L', sourceUiSocket + ':127.0.0.1:5174'] : []),
         `${options.sshUser}@${guestIp}`,
       ],
       { stdio: 'ignore' }
@@ -491,10 +494,18 @@ export class LocalMacGuestController {
         response.writeHead(401).end();
         return;
       }
-      const headers = customerViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers);
+      const sourceUi = Boolean(sourceUiSocket && request.url?.startsWith(CUSTOMER_HOST_SOURCE_UI_PREFIX + '/'));
+      if(sourceUi){
+        await this.activation!.sourceDevelopment!.assertOriginal();
+        if(!['GET','HEAD'].includes(request.method ?? 'GET')){response.writeHead(405).end();return;}
+      }
+      // Source static files never receive SDK, cookie or caller authorization headers.
+      const headers: http.OutgoingHttpHeaders = sourceUi
+        ? {accept:request.headers.accept ?? '*/*',host:'127.0.0.1:5174'}
+        : customerViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers);
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request(
-        { socketPath, path: request.url, method: request.method, headers },
+        { socketPath:sourceUi ? sourceUiSocket : socketPath, path:sourceUi ? request.url!.slice(CUSTOMER_HOST_SOURCE_UI_PREFIX.length) : request.url, method: request.method, headers },
         guestResponse => {
           if(managed&&guestResponse.statusCode===401&&typeof headers['x-aglit-sdk-authorization']==='string')denyViewerConnection();
           response.writeHead(guestResponse.statusCode || 502, guestResponse.headers);

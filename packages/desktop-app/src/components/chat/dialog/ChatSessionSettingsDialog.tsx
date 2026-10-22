@@ -533,6 +533,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         ) : null}
         {activeTab === 'models' ? (
           <SessionModelsTab
+            agentId={identity.agentId || 'root-agent'}
             settings={sessionProviderSettings}
             onChange={onProviderSettingsChange}
             disabled={providerSettingsDisabled}

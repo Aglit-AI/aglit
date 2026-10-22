@@ -69,16 +69,8 @@ function main() {
   process.env.AGLIT_SKIP_GCP_SETUP = process.env.AGLIT_SKIP_GCP_SETUP || '1';
   process.env.AGLIT_SKIP_GCP_CHECK = process.env.AGLIT_SKIP_GCP_CHECK || '1';
 
-  // On macOS/Linux, dev-tmux handles GCP preflight before tmux starts.
+  // On macOS/Linux, dev-tmux checks the local credential store before tmux starts.
   if (isWin) {
-    if (process.env.AGLIT_SKIP_GCP_SETUP !== '1') {
-      spawnSync('node', ['scripts/install/ensure-gcloud.js'], {
-        cwd: root,
-        stdio: 'inherit',
-        shell: true,
-      });
-    }
-
     // Avoid overwriting local env edits on startup. Check only; resolve manually or via git hook.
     if (process.env.AGLIT_SKIP_GCP_CHECK !== '1' && process.env.AGLIT_SKIP_GCP_PULL !== '1') {
       spawnSync('node', ['scripts/dev/env-manager.js', 'check', 'dev'], {

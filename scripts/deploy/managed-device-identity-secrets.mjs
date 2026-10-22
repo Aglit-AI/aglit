@@ -4,10 +4,9 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isIP } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 
-import { runManagedDeviceGcloud } from './managed-device-gcloud-auth.mjs';
+import keychain from '../dev/deployer-secrets.cjs';
 
 const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
 const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-identity';
@@ -59,8 +58,6 @@ export const resolveSecretPrefix = () =>
   process.env.AGLIT_MANAGED_DEVICE_SECRET_PREFIX?.trim() || DEFAULT_SECRET_PREFIX;
 
 export const resolveSecretName = deviceId => `${resolveSecretPrefix()}-${deviceId}`;
-
-const gcloud = runManagedDeviceGcloud;
 
 const ensureDir = target => {
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });
@@ -132,15 +129,7 @@ export const validateSecretPayload = ({
 export const accessLatestIdentitySecret = deviceId => {
   const projectId = resolveSecretProjectId();
   const secretName = resolveSecretName(deviceId);
-  const raw = gcloud([
-    'secrets',
-    'versions',
-    'access',
-    'latest',
-    `--secret=${secretName}`,
-    `--project=${projectId}`,
-  ]);
-  return JSON.parse(raw);
+  return keychain.readSecretJson(secretName, {project: projectId});
 };
 
 export const restorePrivateKeyFromSecret = ({
@@ -254,42 +243,12 @@ export const restorePrivateKeyFromGuest = ({
   };
 };
 
-const ensureSecretExists = secretName => {
-  const projectId = resolveSecretProjectId();
-  try {
-    gcloud(['secrets', 'describe', secretName, `--project=${projectId}`]);
-  } catch {
-    gcloud([
-      'secrets',
-      'create',
-      secretName,
-      `--project=${projectId}`,
-      '--replication-policy=automatic',
-    ]);
-  }
-};
-
 export const uploadPrivateKeyToSecret = ({ deviceId, privateKeyPem }) => {
   const secretName = resolveSecretName(deviceId);
   const projectId = resolveSecretProjectId();
-  ensureSecretExists(secretName);
 
   const payload = buildSecretPayload({ deviceId, privateKeyPem });
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-device-secret-'));
-  const tempFile = path.join(tempDir, `${deviceId}.json`);
-  try {
-    fs.writeFileSync(tempFile, JSON.stringify(payload, null, 2), { mode: 0o600 });
-    gcloud([
-      'secrets',
-      'versions',
-      'add',
-      secretName,
-      `--project=${projectId}`,
-      `--data-file=${tempFile}`,
-    ]);
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
+  keychain.writeSecret(secretName, JSON.stringify(payload, null, 2), {project: projectId});
 
   return {
     secretName,

@@ -43,7 +43,7 @@ export interface CustomerWindowsSetupDependencies {
 export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies) {
   let imageSource: 'automatic' | 'downloaded' = 'automatic';
   let owner: {sid:string;hostBinding:string}|undefined;
-  let operation:AbortController|undefined;
+  let operation:AbortController|undefined,operationClosed:Promise<void>|undefined;
   let operationSettled: Promise<void> = Promise.resolve();
   let downloadingWindows = false, downloadedBytes = 0;
   let activationPhase:string|undefined;
@@ -79,9 +79,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     if (operation) throw new Error('Mini computer setup is already active');
     const current = new AbortController(); operation = current;
     let settle!: () => void;
-    operationSettled = new Promise<void>(resolve => { settle = resolve; });
+    operationSettled = new Promise<void>(resolve => { settle = resolve; }); operationClosed=operationSettled;
     try { await live(); return await action(current.signal); }
-    finally { if (operation === current) { operation = undefined; activationPhase=undefined; } settle(); }
+    finally { if (operation === current) { operation = undefined; operationClosed=undefined; activationPhase=undefined; } settle(); }
   };
   const configured = async () => {
     const checkpoint = await runtime.activationCheckpoint();
@@ -121,17 +121,19 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       try {
         if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
         if (command !== 'stop') {
+          const original=await custody.ownerRecord();
           await custody.open(deps.backgroundVm?'headless':'separate');
           // Reconnect only; do not repeat account import, app install or configuration.
-          const deadline = Date.now() + 60000;
           for (;;) {
             deps.assertControlActive?.();
             if (signal.aborted) throw Error('Original VM start cancelled');
+            if(JSON.stringify(await custody.ownerRecord())!==JSON.stringify(original))throw Error('Original mini computer changed');
+            if(await custody.readControlState()!=='running')throw Error('Original mini computer stopped before reconnecting');
             try {
               const connection = await runtime.getConnection();
               await deps.connectGuest?.(connection); return;
             }
-            catch { if (Date.now() >= deadline) throw Error('Original guest connection remains unavailable'); }
+            catch { signal.throwIfAborted(); }
             await new Promise(resolve => setTimeout(resolve, 1000));
           }
         }
@@ -193,7 +195,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     detectAccounts:async () => {
       await live();
       if (!deps.accounts) return customerLocalProviders.map(provider=>({provider,status:'unavailable' as const}));
-      return deps.accounts.detect();
+      const state=await runtime.state();
+      return deps.accounts.detect(state==='enrolled'?(await runtime.getConnection()).enrollment.guestHardwareId:undefined);
     },
     importSelectedProviders:(selected:readonly ('codex'|'claude'|'grok'|'gemini')[]) => exclusive(async signal => {
       if(!deps.accounts) throw new Error('Native protected provider accounts unavailable');
@@ -242,7 +245,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       progress('Windows guest enrolled');
       return {vmId:created.vmId,state:'enrolled' as const};
     }),
-    enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
+    enrollVm:() => exclusive(async signal => {await runtime.enrollWhenReady(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
     readDevelopmentRuntimeDiagnostics:() => runtime.readDevelopmentRuntimeDiagnostics(),
@@ -309,5 +312,6 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     stopVm:() => exclusive(async () => custody.stop()),
     cancelAndStop,
     cancel:() => { operation?.abort(); },
+    cancelAndWait:async()=>{const closed=operationClosed;operation?.abort();await closed;},
   };
 }

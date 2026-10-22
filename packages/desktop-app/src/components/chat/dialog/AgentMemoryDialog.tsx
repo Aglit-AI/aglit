@@ -34,6 +34,7 @@ import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSe
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
 import { TeamAccessSettings } from '../../settings/TeamAccessSettings';
+import { AgentDevicesSettings } from '../../settings/AgentDevicesSettings';
 import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector';
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
@@ -300,6 +301,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   equipmentDevices = [],
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
+  const settingsExecutionAgentId=isCustomerHostGuestView()?agentId:AGENT_SETTINGS_EXECUTION_AGENT_ID;
   const [localVmSettingsAvailable, setLocalVmSettingsAvailable] = useState(false);
   useEffect(() => {
     let current = true;
@@ -455,7 +457,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
         ] = await Promise.allSettled([
           withAgentSettingsTimeout(
             executeTool({
-              agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+              agentId: settingsExecutionAgentId,
               toolName: 'p1_agent',
               args: { action: 'get', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch agent config',
@@ -464,7 +466,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           ),
           withAgentSettingsTimeout(
             executeTool({
-              agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+              agentId: settingsExecutionAgentId,
               toolName: 'p1_agent',
               args: { action: 'get_memories', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
@@ -473,7 +475,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           ),
           withAgentSettingsTimeout(
             executeTool({
-              agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+              agentId: settingsExecutionAgentId,
               toolName: 'p1_memory',
               args: { action: 'list', type: 'app', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch app memories',
@@ -482,7 +484,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           ),
           withAgentSettingsTimeout(
             executeTool({
-              agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+              agentId: settingsExecutionAgentId,
               toolName: 'p1_memory',
               args: { action: 'list', type: 'website', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch website memories',
@@ -491,7 +493,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           ),
           withAgentSettingsTimeout(
             executeTool({
-              agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+              agentId: settingsExecutionAgentId,
               toolName: 'p1_agent',
               args: { action: 'get_skills', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch agent skills and project CUJs',
@@ -611,6 +613,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
 
     const fetchSttCorrections = async () => {
+      if (isCustomerHostGuestView()) return;
       try {
         const response = await fetch(
           `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
@@ -630,7 +633,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       try {
         const result = await Promise.race([
           executeTool({
-            agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+            agentId: settingsExecutionAgentId,
             toolName: 'p1_agent',
             args: { action: 'get', agentId, includeTeamEnergy: true },
             x_aglit_ai_tool_reason: 'UI: Fetch optional Team Energy',
@@ -668,7 +671,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setProposalsError(null);
     try {
       const result = await executeTool({
-        agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+        agentId: settingsExecutionAgentId,
         toolName: 'p1_memory',
         args: { action: 'get_learning_proposals' },
         x_aglit_ai_tool_reason: 'UI: Fetch learning proposals',
@@ -732,7 +735,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       setError(null);
       try {
         const result = await executeTool({
-          agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+          agentId: settingsExecutionAgentId,
           toolName: 'p1_agent',
           args: {
             action: 'update',
@@ -834,7 +837,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setError(null);
     try {
       const result = await executeTool({
-        agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+        agentId: settingsExecutionAgentId,
         toolName: 'p1_agent',
         args: {
           action: 'update_memories',
@@ -882,7 +885,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     setError(null);
     try {
       const result = await executeTool({
-        agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+        agentId: settingsExecutionAgentId,
         toolName: 'p1_agent',
         args: { action: 'clear_memories', agentId },
         x_aglit_ai_tool_reason: 'UI: Clear agent memories',
@@ -925,7 +928,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     try {
       const { type, key, memoryId } = editingMemory;
       const result = await executeTool({
-        agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+        agentId: settingsExecutionAgentId,
         toolName: 'p1_memory',
         args: {
           action: 'update',
@@ -988,7 +991,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       setError(null);
       try {
         const result = await executeTool({
-          agentId: AGENT_SETTINGS_EXECUTION_AGENT_ID,
+          agentId: settingsExecutionAgentId,
           toolName: 'p1_memory',
           args: {
             action: 'delete',
@@ -2138,6 +2141,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           Open Agent Settings from the device dropdown to see this agent&apos;s assigned equipment.
         </div>
       )}
+      <AgentDevicesSettings key={agentId} agentId={agentId} />
     </div>
   );
 
@@ -2673,7 +2677,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : settingsReady ? (
+            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : activeTab === 'equipment' && isCustomerHostGuestView() ? renderEquipmentTab() : settingsReady ? (
               <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}

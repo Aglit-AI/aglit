@@ -1,0 +1,4 @@
+interface:
+  display_name: "Aglit Host OAuth QA"
+  short_description: "Validate setup steps and OAuth model connections"
+  default_prompt: "Use $aglit-host-oauth-qa to verify the Host setup flow, connected provider models, and Codex harness behavior with fresh screenshots."

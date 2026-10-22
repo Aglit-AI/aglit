@@ -1,5 +1,6 @@
 import type {CustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type {CustomerLocalProviderConnection} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import type { CustomerOAuthAccountRequest, CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import type { CustomerHostConnectAction, CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
 // Only the host binary with overlaid native controls opts into their safe areas.
@@ -18,6 +19,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     shutdown: (computerId: string) => ipcRenderer.invoke('customer-host-computers-v1', { action: 'shutdown', computerId }),
   }),
   customerHost: Object.freeze({
+    environment: process.argv.includes('--aglit-host-environment=development') ? 'development' : process.argv.includes('--aglit-host-environment=canary') ? 'canary' : 'production',
     supportsChatRead:()=>ipcRenderer.sendSync('customer-host-chat-read:supported')===true,
     chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),
     onChatReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-chat-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-chat-read:invalidated',handler);};},
@@ -49,6 +51,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     stopVmForResources: () => request('stop-for-resources'),
     getState: () => request('state'), detectAccounts: () => request('detect-accounts'),
     connectProvider: (input: CustomerLocalProviderConnection) => request('connect-provider', input),
+    oauthProvider: (input: CustomerOAuthAccountRequest): Promise<CustomerOAuthAccountView> => request('oauth-provider', input),
     chooseDownloadedFactory: () => request('choose-downloaded-factory'),
     saveConfiguration: (input: unknown) => request('save', input),
     prepareWindows: () => request('prepare-windows'), installVmEngine: () => request('install-vm-engine'),

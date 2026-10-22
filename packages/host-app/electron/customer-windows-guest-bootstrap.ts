@@ -1,6 +1,7 @@
 /// <reference path="./native-assets.d.ts" />
 import windowsNativeChromeSettingsSource from '../../../scripts/deploy/windows-native-chrome-extension-settings.ps1';
 import {createHash} from 'node:crypto';
+import { customerWindowsCodexPackage } from './customer-windows-codex-package';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerNativePublicAssetsSource,customerNativePublicAssetsGuardCount,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
@@ -56,47 +57,7 @@ if(!(Test-Path -LiteralPath $chrome)){
 }
 $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
-# Fixed reviewed official package, registered for this enrolled guest user only.
-# Preserve the registered app. Its critical native assets must still match a reviewed hash set; there is no Store-page fallback.
-$vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
-if($vendor.Count -eq 0){
- $package=Join-Path $parent ('codex-'+[guid]::NewGuid().ToString()+'.msix')
- try{
-  $cachedPackage=Join-Path $parent 'native-baseline-${customerWindowsCodexRelease.sha256}.zip'
-  if(Test-Path -LiteralPath $cachedPackage){
-   [AglitPrivateGuestFile]::Verify($cachedPackage,$sid.Value,$false)
-   [IO.File]::Copy($cachedPackage,$package,$false)
-  }else{Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240}
-  $st=Get-Item -LiteralPath $package -Force
-  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne ${customerWindowsCodexRelease.bytes}){throw 'Reviewed official Codex package required'}
-  # Hold exact reviewed bytes against replacement/writes through OS registration.
-  $held=[IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-  try{
-  $sha=[Security.Cryptography.SHA256]::Create()
-  try{$digest=([BitConverter]::ToString($sha.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-  if($held.Length -ne $st.Length -or $digest -cne '${customerWindowsCodexRelease.sha256}'){throw 'Reviewed official Codex package required'}
-  $held.Position=0
-  $signature=Get-AuthenticodeSignature -LiteralPath $package
-  if($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.Subject -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified official Codex publisher required'}
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip=[IO.Compression.ZipFile]::OpenRead($package)
-  try{
-   $manifestEntry=$zip.GetEntry('AppxManifest.xml');if(!$manifestEntry -or $manifestEntry.Length -lt 1 -or $manifestEntry.Length -gt 65536){throw 'Bounded official app manifest required'}
-   $settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing='Prohibit';$settings.XmlResolver=$null
-   $stream=$manifestEntry.Open();$reader=[Xml.XmlReader]::Create($stream,$settings)
-   try{$manifest=New-Object Xml.XmlDocument;$manifest.XmlResolver=$null;$manifest.Load($reader)}finally{$reader.Dispose();$stream.Dispose()}
-   $identity=$manifest.DocumentElement.Identity
-   if($identity.Name -cne 'OpenAI.Codex' -or $identity.Version -cne '${customerWindowsCodexRelease.version}' -or $identity.ProcessorArchitecture -cne 'x64' -or $identity.Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Reviewed official app identity required'}
-  }finally{$zip.Dispose()}
-  Add-AppxPackage -Path $package -ErrorAction Stop|Out-Null
-  $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop)
-  if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cne '${customerWindowsCodexRelease.version}'){throw 'Reviewed current-user Store registration required'}
-  }finally{$held.Dispose()}
- }finally{if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force}}
-}
-if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Reviewed current-user official Codex Store registration required'}
-$vendorPackage=$vendor[0]
-if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
+${customerWindowsCodexPackage}
 
 # The same exact native-extension settings merge used by managed bootstrap.
 $nativeChromePolicyPath='HKLM:\Software\Policies\Google\Chrome';$nativeChromeSettings=@{}

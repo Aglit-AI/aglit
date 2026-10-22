@@ -10,6 +10,12 @@ A Windows serial tick can fast-forward its ordinary checkout and then fail befor
 
 External Windows monitors must not hold live mutable state or operation journals with immutable custody readers: those handles can block the runner's atomic replacement. Observe the authenticated Pipeline surface and native process/output metadata during activity. Admit immutable receipts after the settled boundary. The observed post-fast-forward state-rename `EPERM` did not identify which process held the file; a safe concurrent file-snapshot adapter has not been qualified.
 
+Recovery reporting validates both projections and skips the state write when all
+recovery fields are unchanged, while still publishing the report. Rewriting
+identical terminal history after successor admission replaces the state file and
+invalidates its receipt CAS. Changed recovery metadata still writes normally and
+must invalidate an older admission; do not relax the file identity/stamp checks.
+
 The runner does not inspect provider state or pin package command files for this decision. Package-owned commands handle provider identity, idempotency, version checks, and verification, and their exit code determines advancement.
 
 Fresh checkout preparation passes the canonical worktree helper's private

@@ -1,26 +1,34 @@
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
+import { customerProviderImages } from './customerProviderImages';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
-import { customerLocalProviders } from '../contracts/customer-local-setup-contract';
+import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
+import { customerOAuthUnsupportedProviders, type CustomerOAuthAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
-const providers = customerLocalProviders.map(id => ({ id, label: 'ChatGPT / Codex' }));
-const initialDraft: CustomerLocalDraft = { employeeName: 'Lucas', providers: [],
+const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
+const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = 'min-h-11 rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
+const oauthLabels: Record<CustomerOAuthProvider, string> = { grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 
-export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
+  const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
+  const [oauthAccounts, setOAuthAccounts] = useState<Partial<Record<CustomerOAuthProvider, CustomerOAuthAccountView>>>({});
+  const defaultModelFor = (provider: CustomerLocalProvider | null) => provider === 'codex' ? getDefaultModel('codex')?.id ?? null :
+    provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]?.defaultModel ?? null : null;
+  const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerLocalProviders).map(id => ({ id, label: providerLabels[id] }));
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,13 +50,17 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
   const automaticActivation = useRef(false);
+  const automaticEnrollment = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
     if (!bridge) throw new Error('Local setup unavailable');
     const result = await bridge.getState();
     if (result.localSetupAvailable !== true) throw new Error('Local setup unavailable');
-    if (shouldApply()) setState(result);
+    if (shouldApply()) {
+      setState(result);
+      setOAuthAccounts(Object.fromEntries((result.modelAccounts ?? []).map(account => [account.provider, account])));
+    }
     return result;
   }
 
@@ -77,8 +89,11 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       const available = detected.detectedAccounts.filter(account => account.status === 'available').map(account => account.provider);
       setDraft(current => {
         const primaryProvider = current.primaryProvider && available.includes(current.primaryProvider) ? current.primaryProvider : available[0] ?? null;
+        const account = detected.modelAccounts?.find(account => account.provider === primaryProvider);
+        const preferredModel = primaryProvider === 'codex' ? getDefaultModel('codex')?.id ?? null :
+          account?.status === 'connected' ? account.defaultModel ?? null : null;
         return { ...current, providers: available, primaryProvider,
-          model: primaryProvider ? current.model ?? getDefaultModel(primaryProvider)?.id ?? null : null };
+          model: primaryProvider ? (current.primaryProvider === primaryProvider ? current.model : null) ?? preferredModel : null };
       });
     })().catch(() => {
       if (!cancelled) setError('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.');
@@ -140,6 +155,14 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   }
 
 
+  useEffect(() => {
+    if (embedded || initializing || !bridge || automaticEnrollment.current || pending || stopping || error ||
+        actionBusy.current || actionCancelled.current || !state?.platform.supported || state.platform.os !== 'windows' ||
+        state.vm.state !== 'setup' || state.vm.phase !== 'installing-windows') return;
+    automaticEnrollment.current = true;
+    void run('Preparing your mini computer…', () => bridge.enrollWindowsVm());
+  }, [embedded, initializing, bridge, pending, stopping, error, state]);
+
   const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
@@ -148,31 +171,71 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
   const selectedAccountsAvailable = draft.providers.every(provider =>
     state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
-  const draftComplete = draft.providers.length === customerLocalProviders.length &&
+  const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
+  const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider === 'codex' ? PROVIDER_MODELS.codex.map(model => model.id) :
+    provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
+  const draftComplete = draft.providers.length > 0 &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
-    PROVIDER_MODELS[draft.primaryProvider].some(model => model.id === draft.model);
-  const codexDetection = state?.detectedAccounts.find(account => account.provider === 'codex');
+    modelsFor(draft.primaryProvider).some(model => model === draft.model);
+  const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
+  const accountPriority = (provider: CustomerLocalProvider) => accountAvailable(provider) ? 0 :
+    provider === 'codex' ? state?.detectedAccounts.some(account => account.provider === provider && account.status === 'unavailable') ? 1 : 2 :
+      oauthAccounts[provider]?.accountId ? 1 : 2;
+  const orderedProviders = [...providers].sort((a, b) => accountPriority(a.id) - accountPriority(b.id));
+  const selectedOAuth = draft.primaryProvider && draft.primaryProvider !== 'codex' ? oauthAccounts[draft.primaryProvider] : undefined;
+  const selectedAvailable = draft.primaryProvider !== null && accountAvailable(draft.primaryProvider);
+  const modelName = (id: string) => selectedOAuth?.models.find(model => model.id === id)?.name ?? id;
+  function connectOAuth(provider: CustomerOAuthProvider, mode: 'connect' | 'refresh') {
+    if (!bridge?.oauthProvider) return;
+    const label = oauthLabels[provider];
+    void run(mode === 'connect' ? `Connecting ${label}…` : `Checking ${label}…`, async () => {
+      setOAuthAccounts(current => ({ ...current, [provider]: undefined }));
+      const view = await bridge.oauthProvider!({ provider, mode });
+      if (live.current) {
+        setOAuthAccounts(current => ({ ...current, [provider]: view }));
+        if (mode === 'connect' && view.status === 'connected' && view.models.length)
+          setDraft(current => ({ ...current, providers: [...new Set([...current.providers, provider])],
+            primaryProvider: provider, model: current.primaryProvider === provider ? current.model ?? view.defaultModel ?? null : view.defaultModel ?? null }));
+      }
+    });
+  }
+
   const guestCodexPreserved = state?.vm.codexAccountCopy === 'copying' || state?.vm.codexAccountCopy === 'ready';
-  const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
+  const models = modelsFor(draft.primaryProvider);
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
-  const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration || state.draft ? 2 : 1 : 0;
-  const lastAvailableStep = state?.vm.state === 'enrolled'
-    ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
+  const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration || state.draft ? 3 : 1 : 0;
+  const lastAvailableStep = embedded ? Math.max(2, currentStep) : state?.vm.state === 'enrolled'
+    ? state.draft || state.vm.configuration ? 3 : 2 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
   useEffect(() => {
-    if (embedded || initializing || !bridge || step !== 2 || busy || error ||
+    if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
         actionBusy.current || actionCancelled.current || state?.vm.configuration?.state === 'ready' && state.vm.nativeValidation?.state === 'validated') return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
-  const steps = ['Set up your mini computer', 'Connect your AI', 'Getting your mini computer ready'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose an account found on this computer, then name your AI.', ''];
-  const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
+  const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', 'Connect an account and choose a model.', ''];
+  const centeredProgress=!embedded&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
   const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
   const progressLabel=stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
+
+  // Active setup owns this view. Legacy recovery instructions remain available
+  // only when work settles, including an idle login requirement or actual error.
+  const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
+    state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
+    state?.vm.configuration?.state === 'installed');
+  if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-md space-y-6 text-center">
+      <CustomerProgressRing />
+      <h1 className="text-2xl font-semibold">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
+      <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
+      <button className={button} disabled={!bridge || stopping || initializing && !state}
+        onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>
+    </div>
+  </main>;
   return (
     <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
@@ -185,8 +248,8 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
         onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
-      {embedded && state?.vm.state === 'enrolled' && <CustomerVmControls disabled={busy} />}
-      {embedded && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
+      {embedded && !accountsOnly && state?.vm.state === 'enrolled' && <CustomerVmControls disabled={busy} />}
+      {embedded && !accountsOnly && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Set up your mini computer</h2>
@@ -261,82 +324,116 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
             <button className={button} disabled={busy || !sshUser.trim()} onClick={() => bridge && void run('Connecting mini computer…', () => bridge.enrollVm({ sshUser: sshUser.trim() }))}>Connect mini computer</button>
           </div>}
         </>}
-        {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Connect your Codex account next.</p>}
+        {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Choose your AI provider next.</p>}
         {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
-      {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4" aria-label="Preparing your mini computer">
+      {state?.vm.state === 'enrolled' && <section hidden={step !== 3} className="space-y-4" aria-label="Preparing your mini computer">
           {embedded && progressing && <div className="space-y-3 text-center"><CustomerProgressRing /><p role="status" className="text-sm text-neutral-500">{progressLabel}</p></div>}
           {waitingForWindowsCodex && <p role="status">Preparing your mini computer…</p>}
-          {!busy && <button className={button} onClick={() => setSelectedStep(1)}>Review AI account</button>}
-          {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your Codex choices in the previous step before finishing setup.</p>}
+          {!busy && <button className={button} onClick={() => setSelectedStep(2)}>Review AI account</button>}
+          {(!draftComplete || requiresConfigurationSave) && <p role="alert">Review and save your model choices in the previous step before finishing setup.</p>}
           {!busy && (error || waitingForWindowsCodex || state.vm.configuration?.state === 'error' || state.vm.runtime?.state === 'error') &&
             <button className={primaryButton} disabled={!draftComplete || requiresConfigurationSave}
               onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
-        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Finish signing in to your AI provider inside your mini computer.</p>}
-        {state?.vm.configuration?.state === 'ready' && <p role="status">Your AI settings are saved. Open your mini computer to get started.</p>}
+        {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Sign in with ChatGPT to continue setup.</p>}
         {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
-      <section hidden={step !== 1} className="space-y-4 text-left" aria-label="Connect your AI">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Connect your AI</h2>
-        {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your Codex account and model, then choose Continue to update your saved setup.</p>}
-        {codexDetection?.status !== 'available' && <div className="space-y-2 text-sm text-neutral-600" role="status">
-          <p>{codexDetection?.status === 'unavailable' ? 'Aglit couldn’t use the default Codex login on this computer.' : 'No Codex login was detected on this computer.'}</p>
-
-        </div>}
-        <details open={codexDetection?.status !== 'available'} className="text-sm text-neutral-600"><summary className="cursor-pointer">{codexDetection?.status === 'available' ? 'Sign-in options' : 'Connect your account'}</summary>
-        {bridge?.connectProvider && <div className="mt-3 space-y-3">
-          {guestCodexPreserved && <p role="status">Your mini computer keeps its original Codex login. Its account copy has already started, so signing in here is unavailable.</p>}
-          <button className={primaryButton} disabled={busy || !editable || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
-            await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
-            if (live.current) setDraft(current => ({ ...current, providers: [...customerLocalProviders], primaryProvider: 'codex',
-              model: current.primaryProvider === 'codex' && PROVIDER_MODELS.codex.some(model => model.id === current.model)
-                ? current.model : getDefaultModel('codex')?.id ?? null }));
-          })}>Sign in with ChatGPT</button>
-        </div>}
-        <button className={button} disabled={!bridge || busy} onClick={() => bridge && void run('Detecting Codex…', () => bridge.detectAccounts())}>Detect Codex again</button>
-        </details>
-        <fieldset disabled={!editable} className="space-y-4">
-          {providers.map(provider => {
-            const detected = state?.detectedAccounts.find(account => account.provider === provider.id);
-            return <label key={provider.id} className="flex items-center gap-3 rounded-xl border border-neutral-200 px-4 py-3 text-sm">
-              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || (!draft.providers.includes(provider.id) && detected?.status !== 'available')}
-                onChange={event => setDraft(current => {
-                  const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
-                  const primaryProvider = current.primaryProvider && selected.includes(current.primaryProvider) ? current.primaryProvider : selected[0] ?? null;
-                  return { ...current, providers: selected, primaryProvider,
-                    model: primaryProvider === current.primaryProvider ? current.model : primaryProvider ? getDefaultModel(primaryProvider)?.id ?? null : null };
-                })} />
-              <span className="space-y-1"><span className="block font-medium">{provider.label}</span>
-                <span className="block text-xs text-neutral-500">{detected?.status === 'available' ? 'Login found on this computer' : detected?.status === 'unavailable' ? 'Login unavailable' : 'Sign in to continue'}</span></span>
-            </label>;
-          })}
-          <label className="block text-sm">Name your AI<input className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
+      <section hidden={step !== 1} className="space-y-5 text-left" aria-label="Name your AI">
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Name your AI</h2>
+        <fieldset disabled={!editable} className="space-y-5">
+          <label className="block text-sm">Name<input className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2.5 focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-100"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
-          <details><summary className="cursor-pointer text-sm text-neutral-600">Customize your AI</summary><div className="mt-3 space-y-4">
-          <label className="block text-sm">Model<select className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
-            disabled={!aiChoicesEditable}
-            value={draft.model ?? ''} onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
-            {!draft.primaryProvider && <option value="">Connect Codex first</option>}{models.map(model => <option key={model} value={model}>{model}</option>)}
-          </select></label>
-          <label className="block text-sm">Instructions<textarea className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
-            rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
-          </div></details>
-          {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">Your Codex login is no longer available. Sign in or detect Codex again to continue.</p>}
-          {state?.platform.os === 'windows' && <p className="text-sm text-neutral-600">Continue copies your selected Codex login into your mini computer, installs Aglit and Chrome, and sets the mini computer to sign in automatically. Your original login stays on this computer.</p>}
-          <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run('Getting your mini computer ready…', async () => {
-            await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() });
-            if (live.current) setSelectedStep(2);
-            await bridge.activateVm();
-          })}>Continue</button></div>
+          <div className="flex justify-center"><button type="button" className={primaryButton} disabled={!draft.employeeName.trim()}
+            onClick={() => { setDraft(current => ({ ...current, employeeName: current.employeeName.trim() })); setSelectedStep(2); }}>Continue</button></div>
         </fieldset>
-        {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your Codex account and model are saved. Stop setup to edit the name or instructions.</p>}
-        {state && !editable && !busy && !state.vm.selectionLocked && <p className="text-xs text-neutral-600">Stop setup before changing your Codex account.</p>}
       </section>
-      {step === 1 && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
+      <section hidden={step !== 2} className="space-y-4 text-left" aria-label="AI provider">
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Choose an AI provider</h2>
+        {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
+        <fieldset disabled={!editable} className="space-y-5">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span id="customer-provider-label" className="text-sm">AI provider</span>
+              {initializing && <span role="status" className="text-xs text-neutral-500">Checking accounts…</span>}
+            </div>
+            <div role="radiogroup" aria-labelledby="customer-provider-label" className="flex min-w-0 gap-2 overflow-x-auto pb-1"
+              onKeyDown={event => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)'));
+                if (!choices.length) return;
+                event.preventDefault();
+                const current = choices.indexOf(document.activeElement as HTMLButtonElement);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 :
+                  (current + (event.key === 'ArrowLeft' ? -1 : 1) + choices.length) % choices.length;
+                choices[next].focus(); choices[next].click();
+              }}>
+              {orderedProviders.map(provider => {
+                const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
+                return <button key={provider.id} type="button" role="radio" aria-checked={selected}
+                  aria-label={`${provider.id === 'codex' ? 'ChatGPT' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
+                  disabled={!aiChoicesEditable} className={`relative flex min-w-[80px] flex-1 flex-col items-center gap-2 rounded-xl border px-1 py-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
+                  onClick={() => setDraft(current => ({ ...current, primaryProvider: provider.id,
+                    providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider.id])] : current.providers.filter(accountAvailable),
+                    model: current.primaryProvider === provider.id ? current.model : defaultModelFor(provider.id) }))}>
+                  <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
+                  <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
+                  <span className={`flex h-4 items-center gap-1 text-[10px] ${connected ? 'text-neutral-600' : 'text-neutral-400'}`}>
+                    {connected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />}{providerUnsupported(provider.id) ? 'Unavailable' : connected ? 'Connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? 'Setup needed' : 'Sign in'}
+                  </span>
+                </button>;
+              })}
+              <button type="button" role="radio" aria-checked={false} aria-label="Custom endpoint, coming later" disabled title="Custom endpoints are not available yet"
+                className="flex min-w-[80px] flex-1 flex-col items-center gap-2 rounded-xl border border-transparent px-1 py-3 text-xs text-neutral-400">
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-8 w-8" aria-hidden="true"><path d="m11 10-6 6 6 6m10-12 6 6-6 6M18 7l-4 18" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                <span className="font-medium">Custom</span><span className="flex h-4 items-center text-[10px]">Coming later</span>
+              </button>
+            </div>
+            {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 items-center justify-between gap-3 text-xs text-neutral-500">
+              <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish setting up your Antigravity account, then sign in again.' : `Sign in to ${providerLabels[draft.primaryProvider]} to see your models`}</p>
+              {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? state?.platform.os === 'mac' && bridge?.connectProvider ?
+                <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
+                  await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
+                  if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
+                })}>Sign in</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
+                <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider}
+                  onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{selectedOAuth?.issue === 'provider-setup-required' ? 'Sign in again' : 'Sign in'}</button>)}
+            </div>}
+            {draft.primaryProvider === 'codex' && !selectedAvailable && state?.platform.os !== 'mac' && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
+          </div>
+          <label className="block text-sm">Model<select className="mt-2 block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2.5 focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-100"
+            disabled={!aiChoicesEditable || !selectedAvailable || !models.length} value={draft.model ?? ''}
+            onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
+            <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Sign in to see models'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
+          </select></label>
+          <details><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
+            <label className="block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2"
+              rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
+            {draft.primaryProvider && selectedAvailable && <button type="button" className="mr-4 text-xs underline underline-offset-4" disabled={busy} onClick={() => {
+              if (draft.primaryProvider === 'codex') { if (bridge) void run('Checking accounts…', () => bridge.detectAccounts()); }
+              else if (draft.primaryProvider) connectOAuth(draft.primaryProvider, 'refresh');
+            }}>Check connection</button>}
+            {draft.primaryProvider && (draft.primaryProvider === 'codex' ? bridge?.connectProvider && !guestCodexPreserved && selectedAvailable &&
+              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => void run('Signing in to Codex…', () => bridge.connectProvider!({ provider: 'codex', source: 'new-login' }))}>Sign in with another account</button> : selectedAvailable &&
+              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>Sign in with another account</button>)}
+          </div></details>
+          {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">A selected account is unavailable. Check its connection or sign in again to continue.</p>}
+          <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run(accountsOnly ? 'Saving AI settings…' : 'Getting your mini computer ready…', async () => {
+            const value = { ...draft, employeeName: draft.employeeName.trim() };
+            await bridge.saveConfiguration(value);
+            if (accountsOnly) { if (live.current) setSavedAccountDraft(JSON.stringify(value)); return; }
+            if (live.current) setSelectedStep(3);
+            await bridge.activateVm();
+          })}>{accountsOnly ? 'Save settings' : 'Continue'}</button></div>
+          {accountsOnly && savedAccountDraft === JSON.stringify(draft) && <p role="status" className="text-sm text-neutral-500">AI settings saved.</p>}
+        </fieldset>
+        {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your account and model are saved. Stop setup to edit the name or instructions.</p>}
+        {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your AI account.</p>}
+      </section>
+      {(step === 2 || step === 1 && !embedded) && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending && !stopping && state?.platform.os === 'windows' && ['new', 'creating', 'setup'].includes(state.vm.state) && <button className={button} onClick={() => void stop()}>Cancel setup</button>}
 

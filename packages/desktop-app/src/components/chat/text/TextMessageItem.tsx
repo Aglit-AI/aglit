@@ -984,75 +984,54 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
   const rawFormattedPreviewToolKey = rawFormattedPreviewTool
     ? resolveToolExecutionKey(rawFormattedPreviewTool, 'formatted-preview')
     : null;
-  const [formattedPreviewTool, setFormattedPreviewTool] = useState<ToolExecutionRecord | null>(
-    rawFormattedPreviewTool
-  );
-  const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
+  const previousFormattedPreviewToolRef = useRef<ToolExecutionRecord | null>(rawFormattedPreviewTool);
   const hasWaitPreviewTarget = toolPillDisplayTargets.some(isWaitPreviewExecution);
-  const userPinnedPreviewKeyRef = useRef<string | null>(null);
-  const userPinnedAtLatestPreviewKeyRef = useRef<string | null>(null);
+  const [userPinnedPreview, setUserPinnedPreview] = useState<{
+    key: string;
+    latestKey: string | null;
+  } | null>(null);
+  const pinnedPreviewTool =
+    userPinnedPreview?.latestKey === rawFormattedPreviewToolKey
+      ? toolPillDisplayTargets.find(
+          tool =>
+            resolveToolExecutionKey(tool, 'formatted-preview') === userPinnedPreview?.key &&
+            hasMeaningfulInlineFormattedPreview(tool)
+        ) ?? null
+      : null;
+  const retainPreviousPreview = Boolean(
+    !rawFormattedPreviewTool &&
+      hasWaitPreviewTarget &&
+      previousFormattedPreviewToolRef.current &&
+      !isWaitPreviewExecution(previousFormattedPreviewToolRef.current)
+  );
+  // Live records are derived, never mirrored into state by reference. Timeline
+  // reconciliation can replace tool objects without changing their execution key.
+  // Reading the current record also keeps same-key streamed results up to date.
+  const formattedPreviewTool = retainPreviousPreview
+    ? previousFormattedPreviewToolRef.current
+    : pinnedPreviewTool ?? rawFormattedPreviewTool;
+  useLayoutEffect(() => {
+    previousFormattedPreviewToolRef.current = formattedPreviewTool;
+  }, [formattedPreviewTool]);
+  const hasPinnedPreviewTool = pinnedPreviewTool !== null;
+  useEffect(() => {
+    if (userPinnedPreview && !retainPreviousPreview && !hasPinnedPreviewTool) {
+      setUserPinnedPreview(null);
+    }
+  }, [hasPinnedPreviewTool, retainPreviousPreview, userPinnedPreview]);
 
   const showToolPreviewInTimeline = useCallback(
     (tool: ToolExecutionRecord) => {
       if (isWaitPreviewExecution(tool) || !hasMeaningfulInlineFormattedPreview(tool)) {
         return;
       }
-      const key = resolveToolExecutionKey(tool, 'formatted-preview');
-      userPinnedPreviewKeyRef.current = key;
-      userPinnedAtLatestPreviewKeyRef.current = rawFormattedPreviewToolKey;
-      formattedPreviewKeyRef.current = key;
-      setFormattedPreviewTool(tool);
+      setUserPinnedPreview({
+        key: resolveToolExecutionKey(tool, 'formatted-preview'),
+        latestKey: rawFormattedPreviewToolKey,
+      });
     },
     [rawFormattedPreviewToolKey]
   );
-
-  useEffect(() => {
-    if (
-      !rawFormattedPreviewTool &&
-      hasWaitPreviewTarget &&
-      formattedPreviewTool &&
-      !isWaitPreviewExecution(formattedPreviewTool)
-    ) {
-      return;
-    }
-    let pinnedKey = userPinnedPreviewKeyRef.current;
-    if (pinnedKey && userPinnedAtLatestPreviewKeyRef.current !== rawFormattedPreviewToolKey) {
-      userPinnedPreviewKeyRef.current = null;
-      userPinnedAtLatestPreviewKeyRef.current = null;
-      pinnedKey = null;
-    }
-    if (pinnedKey) {
-      const pinnedTool = toolPillDisplayTargets.find(
-        tool => resolveToolExecutionKey(tool, 'formatted-preview') === pinnedKey
-      );
-      if (pinnedTool && hasMeaningfulInlineFormattedPreview(pinnedTool)) {
-        formattedPreviewKeyRef.current = pinnedKey;
-        setFormattedPreviewTool(previous => (previous === pinnedTool ? previous : pinnedTool));
-        return;
-      }
-      userPinnedPreviewKeyRef.current = null;
-      userPinnedAtLatestPreviewKeyRef.current = null;
-    }
-
-    const currentKey = formattedPreviewKeyRef.current;
-    if (currentKey === rawFormattedPreviewToolKey) {
-      setFormattedPreviewTool(previous =>
-        previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
-      );
-      return;
-    }
-
-    formattedPreviewKeyRef.current = rawFormattedPreviewToolKey;
-    setFormattedPreviewTool(previous =>
-      previous === rawFormattedPreviewTool ? previous : rawFormattedPreviewTool
-    );
-  }, [
-    formattedPreviewTool,
-    hasWaitPreviewTarget,
-    rawFormattedPreviewTool,
-    rawFormattedPreviewToolKey,
-    toolPillDisplayTargets,
-  ]);
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;

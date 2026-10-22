@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { isIP } from 'node:net';
 import { spawn } from 'node:child_process';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import { customerLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 import { guestProgram } from './customer-guest-configuration';
@@ -16,7 +16,7 @@ let input=Buffer.alloc(0);process.stdin.on('data',b=>{if(input.length+b.length>4
 process.stdin.on('end',()=>{try{
 const d=JSON.parse(input.toString('utf8'));input.fill(0);
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
-if(Object.keys(d).sort().join(',')!=='accounts,hostBinding,installationId,version,vmId'||d.version!==1||!uuid(d.installationId)||typeof d.hostBinding!=='string'||!d.hostBinding||d.hostBinding.length>256||!/^aglit-[0-9a-f-]{36}$/.test(d.vmId)||!Array.isArray(d.accounts)||!d.accounts.length||d.accounts.length>4)throw Error();
+if(Object.keys(d).sort().join(',')!=='accounts,hostBinding,installationId,version,vmId'||d.version!==1||!uuid(d.installationId)||typeof d.hostBinding!=='string'||!d.hostBinding||d.hostBinding.length>256||!/^aglit-[0-9a-f-]{36}$/.test(d.vmId)||!Array.isArray(d.accounts)||!d.accounts.length||d.accounts.length>${customerMacLocalProviders.length})throw Error();
 const home=fs.realpathSync(os.homedir());const uid=process.getuid();
 const check=(p,dir,privateMode=true)=>{const s=fs.lstatSync(p);if(s.isSymbolicLink()||s.uid!==uid||(s.mode&(privateMode?63:18))||(dir?!s.isDirectory():!s.isFile()||s.nlink!==1)||fs.realpathSync(p)!==p)throw Error();return s};
 check(home,true,false);
@@ -31,15 +31,16 @@ assertOwner();
 const ledger=path.join(root,'provider-account-copies');try{fs.mkdirSync(ledger,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}check(ledger,true);
 const seen=new Set(),receipts=[];
 for(const a of d.accounts){
-if(!a||Object.keys(a).sort().join(',')!=='accountId,credential,provider'||!['codex','claude','grok','gemini'].includes(a.provider)||seen.has(a.provider)||!uuid(a.accountId)||typeof a.credential!=='string'||!a.credential||a.credential.length>1398104||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.credential))throw Error();seen.add(a.provider);
+if(!a||Object.keys(a).sort().join(',')!=='accountId,credential,provider'||!['codex','claude','grok','gemini','muse','antigravity'].includes(a.provider)||seen.has(a.provider)||!uuid(a.accountId)||typeof a.credential!=='string'||!a.credential||a.credential.length>1398104||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.credential))throw Error();seen.add(a.provider);
 const bytes=Buffer.from(a.credential,'base64');a.credential='';
 try{
 if(!bytes.length||bytes.length>1048576)throw Error();const auth=JSON.parse(bytes.toString('utf8'));
-if(a.provider==='codex'){if(auth.auth_mode!=='chatgpt'||!auth.tokens?.access_token||!auth.tokens?.refresh_token||!auth.tokens?.id_token)throw Error()}
+if(['grok','muse','antigravity','claude'].includes(a.provider)&&auth.kind==='aglit-oauth-library-credential-v1'){if(Object.keys(auth).sort().join(',')!=='auth,kind,provider'||auth.kind!=='aglit-oauth-library-credential-v1'||auth.provider!==a.provider||!auth.auth||auth.auth.type!=={grok:'xai',muse:'meta',antigravity:'antigravity',claude:'claude'}[a.provider])throw Error()}
+else if(a.provider==='codex'){if(auth.auth_mode!=='chatgpt'||!auth.tokens?.access_token||!auth.tokens?.refresh_token||!auth.tokens?.id_token)throw Error()}
 else if(a.provider==='claude'){if(!auth.claudeAiOauth?.accessToken||!auth.claudeAiOauth?.refreshToken)throw Error()}
 else if(a.provider==='gemini'){if(!auth.access_token||!auth.refresh_token||!Number.isFinite(auth.expiry_date))throw Error()}
 else{if(Object.keys(auth).join(',')!=='https://auth.x.ai'||!auth['https://auth.x.ai'].key||!auth['https://auth.x.ai'].refresh_token)throw Error()}
-const dir=path.join(home,{codex:'.codex',claude:'.claude',grok:'.grok',gemini:'.gemini'}[a.provider]);
+const dir=path.join(home,{codex:'.codex',claude:'.claude',grok:'.grok',gemini:'.gemini',muse:'.muse',antigravity:'.antigravity'}[a.provider]);
 try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}check(dir,true,false);
 const file=path.join(dir,a.provider==='claude'?'.credentials.json':a.provider==='gemini'?'oauth_creds.json':'auth.json');
 const record=path.join(ledger,a.provider+'.json');let saved;
@@ -75,8 +76,8 @@ export async function copyCustomerGuestAccounts(deps: {
   if (deps.principal.kind !== 'customer-local-os-v1' || deps.principal.uid !== process.getuid?.() ||
       !/^aglit-[0-9a-f-]{36}$/.test(deps.options.vmId) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.options.sshUser) ||
       isIP(deps.guestIp) !== 4 || !(deps.guestIp.startsWith('10.') || deps.guestIp.startsWith('192.168.')) ||
-      deps.accounts.length !== customerLocalProviders.length || new Set(deps.accounts.map(a => a.provider)).size !== deps.accounts.length ||
-      deps.accounts.some(a => !customerLocalProviders.includes(a.provider) ||
+      !deps.accounts.length || deps.accounts.length > customerMacLocalProviders.length || new Set(deps.accounts.map(a => a.provider)).size !== deps.accounts.length ||
+      deps.accounts.some(a => !customerMacLocalProviders.includes(a.provider) ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(a.accountId)))
     throw new Error('Owned VM account copy unavailable');
   for (const file of [deps.options.sshIdentityFile, deps.options.sshKnownHostsFile]) {

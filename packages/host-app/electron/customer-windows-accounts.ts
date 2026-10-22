@@ -1,11 +1,12 @@
 import {loginCustomerWindowsCodex} from './customer-windows-codex-login';
+import { resolveCustomerWindowsCodexLoginCommand } from './customer-windows-codex-command';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {readCustomerWindowsNativeOwner} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {isPrivateCustomerProfile} from './customer-host-package';
-import {normalizeCustomerGeminiCredential} from './customer-codex-login';
+import {loginCustomerCodex,normalizeCustomerGeminiCredential} from './customer-codex-login';
 import {customerLocalProviders} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 
@@ -132,13 +133,27 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         await fs.promises.writeFile(temporary,encoded,{flag:'wx'});await fs.promises.rename(temporary,path.win32.join(directory,'codex-login.dpapi'));
       }finally{credential?.fill(0);normalized?.fill(0);encoded?.fill(0);await fs.promises.unlink(temporary).catch(()=>{});importing=false;}
     },
-    async detect(){
+    async detect(vmId?:string){
       await live();
+      if(vmId){
+        if(!uuid.test(vmId))throw Error('Original enrolled mini computer required');
+        await deps.assertEnrolledVm(vmId);const index=await readIndex(vmId),accountId=index.accounts.codex;
+        if(accountId){const credential=await api.credential({provider:'codex',accountId,vmId});credential.fill(0);return[{provider:'codex' as const,status:'available' as const,source:'protected-local-login' as const}];}
+      }
+
       return Promise.all(customerLocalProviders.map(async provider=>{try{const saved=await readLogin();if(saved){saved.fill(0);return{provider,status:'available' as const,source:'protected-local-login' as const};}
         const target=await file(provider);let bytes:Buffer|undefined,normalized:Buffer|undefined;
         try{bytes=await fs.promises.readFile(target);normalized=normalize(provider,bytes);await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
         finally{bytes?.fill(0);normalized?.fill(0);}}
         catch(error){return{provider,status:(error as NodeJS.ErrnoException).code==='ENOENT'?'missing' as const:'unavailable' as const};}}));
+    },
+    /** Resolve this guest's preserved encrypted login before looking at host auth. */
+    async hasCodexLogin(vmId:string):Promise<boolean>{
+      if(!uuid.test(vmId))throw Error('Original enrolled mini computer required');
+      await live();await deps.assertEnrolledVm(vmId);
+      const index=await readIndex(vmId),accountId=index.accounts.codex;
+      if(accountId){const credential=await api.credential({provider:'codex',accountId,vmId});credential.fill(0);return true;}
+      return (await api.detect()).some(account=>account.provider==='codex'&&account.status==='available');
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
       if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==customerLocalProviders.length||new Set(selected).size!==selected.length||selected.some(v=>!customerLocalProviders.some(provider=>provider===v)))throw new Error('Explicit Codex selection required');
@@ -179,6 +194,28 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       }
       return result;
       }finally{importing=false;}
+    },
+    /** A new official OAuth login is enrolled only when no preserved login exists. */
+    async signInCodex(vmId:string,signal:AbortSignal,assertOwner:()=>Promise<unknown>):Promise<void>{
+      const current=async()=>{await live();await assertOwner();signal.throwIfAborted();await deps.assertEnrolledVm(vmId);};
+      await current();
+      if(await api.hasCodexLogin(vmId))return;
+      if(importing)throw Error('Provider import already pending');
+      importing=true;let credential:Buffer|undefined;
+      try{
+        await ensureCustomerWindowsPrivateDirectory(directory);
+        const index=await readIndex(vmId);
+        const command=await resolveCustomerWindowsCodexLoginCommand(deps.profile,current,signal);
+        credential=await loginCustomerCodex({root:deps.profile,command,assertOwner:current,signal});
+        const normalized=normalize('codex',credential);credential.fill(0);credential=normalized;
+        await current();
+        // Never replace a concurrent native enrollment or any existing guest account.
+        if(JSON.stringify(await readIndex(vmId))!==JSON.stringify(index)||await api.hasCodexLogin(vmId))throw Error('Existing Codex login preserved');
+        const owner=await live(),accountId=randomUUID();
+        const encrypted=storage.encodeString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider:'codex',accountId,vmId,credential:credential.toString('base64')}));
+        try{await fs.promises.writeFile(path.win32.join(directory,accountId+'.dpapi'),encrypted,{flag:'wx'});}finally{encrypted.fill(0);}
+        index.accounts.codex=accountId;await writeIndex(index);
+      }finally{credential?.fill(0);importing=false;}
     },
     /** Main-only inference/guest-copy consumer; never expose this on renderer IPC. */
     async credential(reference:CustomerWindowsAccountReference):Promise<Buffer>{

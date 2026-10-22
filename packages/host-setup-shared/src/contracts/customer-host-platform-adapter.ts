@@ -44,6 +44,35 @@ export interface CustomerHostPlatformAdapter {
   dispose(): void;
 }
 
+/** Bootstrap capability implemented by native setup before catalog migration.
+ * This is the same continuation used by the full platform adapter; native
+ * callbacks remain responsible for resolving the original enrolled computer.
+ */
+export type CustomerHostBootstrapAdapter<Result = void> =
+  Pick<CustomerHostPlatformAdapter, 'hasCodexLogin' | 'signInCodex'> & {
+    bootstrapComputer(computerId: string, signal: AbortSignal): Promise<Result>;
+  };
+
+export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHostBootstrapAdapter<Result>,
+  computerId: string, signal: AbortSignal,
+  progress: (phase: CustomerHostSetupProgress) => void = () => {}): Promise<Result> {
+  signal.throwIfAborted();
+  if (!computerId) throw Error('Original native computer required');
+  const signedIn = await adapter.hasCodexLogin(computerId, signal);
+  signal.throwIfAborted();
+  if (!signedIn) {
+    progress('signing-in');
+    await adapter.signInCodex(computerId, signal);
+    signal.throwIfAborted();
+    if (!await adapter.hasCodexLogin(computerId, signal)) throw Error('Codex sign-in did not finish');
+    signal.throwIfAborted();
+  }
+  progress('bootstrapping');
+  const result = await adapter.bootstrapComputer(computerId, signal);
+  signal.throwIfAborted();
+  return result;
+}
+
 export type CustomerHostSetupProgress = 'signing-in' | 'bootstrapping' | 'ready' | 'needs-attention';
 export interface CustomerHostSetupResult {
   readonly computerId: string;
@@ -81,18 +110,7 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
   if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
-    const signedIn = await adapter.hasCodexLogin(computerId, signal);
-    signal.throwIfAborted();
-    if (!signedIn) {
-      progress('signing-in');
-      await adapter.signInCodex(computerId, signal);
-      signal.throwIfAborted();
-      if (!await adapter.hasCodexLogin(computerId, signal)) throw Error('Codex sign-in did not finish');
-      signal.throwIfAborted();
-    }
-    progress('bootstrapping');
-    await adapter.bootstrapComputer(computerId, signal);
-    signal.throwIfAborted();
+    await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);
     setup = await adapter.getSetupState(computerId, signal);
     signal.throwIfAborted();
   }

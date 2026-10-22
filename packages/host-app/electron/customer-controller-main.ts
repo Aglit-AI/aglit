@@ -1,3 +1,4 @@
+import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
 import { customerMiniComputerMenu } from './customer-mini-computer-menu';
@@ -158,7 +159,12 @@ async function startController() {
   await new Promise<void>((resolve, reject) => { server.once('error', () => reject(new Error('Local setup unavailable'))); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Local setup unavailable');
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit AI', ...customerHostWindowOptions(process.platform), show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+  // Keep the active Host visible while reconnecting. Warm update candidates
+  // stay private until the original generation hands over its window.
+  const selectedHostRelease=createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))();
+  const hostEnvironment=selectedHostRelease==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
+  const window = new BrowserWindow({ title: 'Aglit AI', ...customerHostWindowOptions(process.platform), show: !standby,
+    webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   await standby?.restoreSession(window.webContents.session);
   window.webContents.on('dom-ready', () => {

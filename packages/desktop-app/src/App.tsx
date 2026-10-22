@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from './api/customer-host-transport';
 import {customerHostBridge} from './api/customer-host-transport';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { nativeComputerUi } from './utils/native-control-ui';
@@ -283,6 +284,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
+  if (isCustomerHostGuestView()) return <AppShell {...props} remoteScoped={false} />;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -683,7 +685,7 @@ function AppShell({
   const [showTrialUpgradeDialog, setShowTrialUpgradeDialog] = useState(false);
   const [showWorkspacePlanUpgradeDialog, setShowWorkspacePlanUpgradeDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped);
-  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped);
+  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(customerHostBridge()));
   const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
     remoteScoped ? true : resolveSkipSetupFlag()
   );
@@ -1897,7 +1899,8 @@ function AppShell({
   // Trigger dependency installation on app load, but do not block initial navigation.
   // Installers continue in the background and can finish after Home is visible.
   useEffect(() => {
-    if (remoteScoped) {
+    // Native Host setup owns prerequisite installation before entering this UI.
+    if (remoteScoped || isNativeHostWindow) {
       setDependencyInstallChecked(true);
       return;
     }
@@ -2052,7 +2055,7 @@ function AppShell({
         clearTimeout(pollTimer);
       }
     };
-  }, [remoteScoped, t]);
+  }, [isNativeHostWindow, remoteScoped, t]);
 
   useEffect(() => {
     if (remoteScoped) {
@@ -2471,7 +2474,8 @@ function AppShell({
   useEffect(() => {
     // These security challenges belong to the local computer. The hosted
     // account shell has no device scope and must not retry this local-only API.
-    if (remoteScoped || isBrowserHostedAppShell || !isAuthResolved) {
+    // Native Host has its enrolled guest SDK; cloud challenge SSE has no native transport.
+    if (remoteScoped || isNativeHostWindow || isBrowserHostedAppShell || !isAuthResolved) {
       return;
     }
     if (typeof window === 'undefined') {
@@ -2541,7 +2545,7 @@ function AppShell({
         challengeStreamRef.current = null;
       }
     };
-  }, [isAuthResolved, isBrowserHostedAppShell, processChallengeSummary, remoteScoped]);
+  }, [isAuthResolved, isNativeHostWindow, isBrowserHostedAppShell, processChallengeSummary, remoteScoped]);
 
   useEffect(() => {
     if (challengeQueue.length === 0) {

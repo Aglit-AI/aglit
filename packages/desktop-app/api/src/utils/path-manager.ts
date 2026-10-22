@@ -1700,52 +1700,8 @@ export class PathManager {
     }
 
     if (this.isDevMode()) {
-      // Dev: use locally built helper from native source
-      const workspaceRoot = this.findWorkspaceRoot();
-      if (!workspaceRoot) {
-        throw new Error('Cannot find workspace root for dev screen-capture-helper');
-      }
-      const distPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper'
-      );
-      const distAppPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'bin',
-        'screen-capture-helper.app',
-        'Contents',
-        'MacOS',
-        'screen-capture-helper'
-      );
-      const debugPath = path.join(
-        workspaceRoot,
-        'packages',
-        'desktop-app',
-        'native',
-        'screen-capture-helper',
-        '.build',
-        'debug',
-        'screen-capture-helper'
-      );
-      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-        return debugPath;
-      }
-      if (fs.existsSync(distAppPath)) {
-        return distAppPath;
-      }
-      if (fs.existsSync(distPath)) {
-        return distPath;
-      }
-      return debugPath;
+      const candidates = this.getScreenCaptureHelperCandidates();
+      return candidates.find(candidate => fs.existsSync(candidate)) ?? candidates[0];
     }
 
     const bundledAppPath = this.getRuntimePath(

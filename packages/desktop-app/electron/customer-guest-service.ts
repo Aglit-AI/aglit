@@ -137,13 +137,15 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       if (healthRequest || modelsRequest || preflightRequest) {
         const handle = await refresh(); await admit(request);
         if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
-        // Exact metadata-only native-owner exceptions. No worker dispatch, model
-        // request, browser request, grant, agent or job manufacture occurs here.
+        // Exact metadata-only native-owner exceptions. The model catalog uses
+        // the selected held worker's read route; it never creates a job or grant.
         if (!healthRequest) {
-          if (!handle || handle.worker.binding.provider === 'claude') throw new Error('Selected Codex metadata unavailable');
+          if (!handle) throw new Error('Selected Codex metadata unavailable');
           if (preflightRequest) { response.writeHead(204); response.end(); return; }
-          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          response.end(JSON.stringify({ object: 'list', data: [{ id: handle.worker.binding.model, object: 'model' }] })); return;
+          handle.active++; permits.set(request, handle);
+          try { await handle.worker.handle(request, response); }
+          finally { permits.delete(request); handle.active--; if (handle.retired) retire(handle); }
+          return;
         }
         const selected = handle && custody.selection();
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });

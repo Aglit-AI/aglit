@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -938,7 +939,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const viewedUpdateEpoch = useWebChatDockStore(state => state.viewedUpdateEpoch);
   const refreshViewedUpdate = useWebChatDockStore(state => state.refreshViewedUpdate);
   const isRemoteWorkspaceContext = React.useMemo(() => {
-    return getRemoteRuntime().enabled;
+    return getRemoteRuntime().enabled && !isCustomerHostGuestView();
   }, []);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);

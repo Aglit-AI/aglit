@@ -7,6 +7,8 @@ import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-p
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
+import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
+import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -3531,7 +3533,18 @@ if (isDevModeEarly()) {
 }
 if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
-  if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
+  if (customerModelEnvironment) {
+    const owner = readCustomerGuestLocalOwner();
+    if (!owner || owner.kind !== 'customer-local-guest-owner-v1') throw new Error('Original native guest required');
+    Object.assign(process.env, customerModelEnvironment);
+    const lifetime = new AbortController();
+    mountCustomerModelCatalog({ environment: customerModelEnvironment, signal: lifetime.signal, assertOwner: async () => {
+      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
+          JSON.stringify(readCustomerGuestModelEnvironment(getUserDataPathEarly())) !== JSON.stringify(customerModelEnvironment))
+        throw new Error('Original native model connection changed');
+    } });
+    app.once('will-quit', () => lifetime.abort());
+  }
 }
 
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
@@ -11636,13 +11649,29 @@ if (shouldRunRuntimeSupervisor) {
           const localVoiceTarget = details.resourceType === 'webSocket' &&
             target.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(target.hostname) &&
             target.port === String(port) && target.pathname === '/voice/ws';
-          if (localVoiceTarget) {
+          const devApiOrigin = isDev ? new URL(process.env.VITE_DEV_SERVER_URL ||
+            `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`).origin : null;
+          const capturePath = target.pathname.replace(/^\/api\//, '/');
+          const registeredCapture = process.env.AGLIT_LOCAL_GUEST === '1' &&
+            details.method === 'GET' && target.protocol === 'http:' &&
+            ['127.0.0.1', 'localhost'].includes(target.hostname) &&
+            (target.port === String(port) || target.origin === devApiOrigin) &&
+            ['getRegisteredDeviceWebRtcVideo', 'getRegisteredDeviceWebRtcFrame'].includes(
+              matchTerminalControlRoute('GET', capturePath)?.operationId ?? '');
+          // The guest publisher keeps SDK credentials in main. The backend still
+          // checks the enrolled employee, attachment and live signaling tuple.
+          if (localVoiceTarget || registeredCapture) {
             for (const key of Object.keys(details.requestHeaders)) {
               if (key.toLowerCase() === 'x-aglit-sdk-authorization') delete details.requestHeaders[key];
             }
             const contents = require('electron').webContents.fromId(details.webContentsId);
             const frame = details.frame;
-            if (details.method === 'GET' && isOwnedLocalProductFrame(contents, frame) &&
+            const captureHost = registeredCapture && [
+              [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+              [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+            ].some(([host, documentUrl]) => host && !host.isDestroyed() && documentUrl &&
+              contents === host.webContents && frame === contents.mainFrame && frame?.url === documentUrl);
+            if (details.method === 'GET' && (captureHost || isOwnedLocalProductFrame(contents, frame)) &&
                 !target.username && !target.password && !target.hash) {
               Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
             }

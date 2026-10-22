@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 export type LocalModelSessionGrant = {
   ownerId: string;
   sessionId: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude';
   accountId: string;
   model: string;
   expiresAt: number;
