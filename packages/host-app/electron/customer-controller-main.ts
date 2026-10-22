@@ -16,7 +16,7 @@ import { isManagedExistingVmPackage } from './customer-host-package';
 import { isCustomerVendorPackage } from './customer-mac-vendor-contract';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createCustomerDownloadObserver} from './customer-download-observer';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from './customer-host-sdk';
 import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
@@ -57,25 +57,16 @@ import { mountCustomerHostUpdateCustody } from './customer-host-update-custody';
 import type { CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 
 let startupPhase = 'package-admission', startupFailureRecorded = false;
-const retryOccurrence = randomUUID();
-let retrySequence = 0;
-function recordStartupFailure(error: unknown, retry = false) {
-  if (!retry) { if (startupFailureRecorded) return; startupFailureRecorded = true; }
+function recordStartupFailure(error: unknown) {
+  if (startupFailureRecorded) return; startupFailureRecorded = true;
   const failure = error as { name?: unknown; code?: unknown; message?: unknown; sshExitCode?: unknown; sshSignal?: unknown; sshTermination?: unknown; sshStderrCategory?: unknown; sshNetworkFailure?: unknown } | null;
   const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
   const codes = ['EACCES','EPERM','ENOENT','EAGAIN','EMFILE','ENFILE','ENOMEM','EINVAL','ABORT_ERR','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','EHOSTDOWN','ENETDOWN','EPIPE','ENOBUFS','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
   const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Original managed guest network connection unavailable','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable','Customer profile initialization denied','Native Windows verification failed','Native Windows verification unavailable','Windows capability verification unavailable','Invalid native Windows capability result','Closed original managed host enrollment required','Original signed guest UI authorization unavailable','Existing authenticated guest transport must be administratively enrolled','Registered original guest public key required','Closed existing guest SSH enrollment required'];
-  messages.push('Original managed VM directory alias changed','Original canonical managed VM directory required','Original managed VM directory custody changed','Start the original managed VM before opening its desktop','Original managed VM private address unavailable','Guest does not possess the registered managed device identity');
   messages.push('Earlier app data is preserved; explicit controller preparation is required','Setup preparation cancelled; earlier app data stays in place','Existing full-runtime setup is preserved; explicit controller migration is required');
   try { const name=failure?.name, code=failure?.code, message=failure?.message;
     const sshExit=failure?.sshExitCode, sshSignal=failure?.sshSignal, sshTermination=failure?.sshTermination, sshStderr=failure?.sshStderrCategory, sshNetwork=failure?.sshNetworkFailure;
-    let sourceCommit: string | null = null;
-    if (retry && isCustomerControllerPackage(process.resourcesPath)) {
-      const entry = JSON.parse(fs.readFileSync(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8'));
-      if (typeof entry.sourceCommit === 'string' && /^[a-f0-9]{40}$/.test(entry.sourceCommit)) sourceCommit = entry.sourceCommit;
-    }
-    const record={kind:retry?'aglit-managed-viewer-retry-v1':'aglit-host-startup-failure-v1',phase:retry?'guest-connection':startupPhase,
-      ...(retry?{sourceCommit,occurrence:retryOccurrence,sequence:++retrySequence,pid:process.pid,observedAt:new Date().toISOString()}:{}),
+    const record={kind:'aglit-host-startup-failure-v1',phase:startupPhase,
       errorClass:typeof name==='string'&&classes.includes(name)?name:'unknown',
       nativeCode:typeof code==='string'&&codes.includes(code)?code:null,
       category:typeof message==='string'&&messages.includes(message)?message:'unclassified',
@@ -89,7 +80,7 @@ function recordStartupFailure(error: unknown, retry = false) {
     // classification after the exact native private profile is admitted.
     const profile=app.getPath('userData');
     if(process.platform!=='darwin'||profile!==path.join(app.getPath('appData'),'Aglit Customer Host')||!isPrivateCustomerProfile(profile))return;
-    const original=fs.lstatSync(profile,{bigint:true}),target=path.join(profile,retry?'customer-host-viewer-retries-v1.jsonl':'customer-host-startup-failures-v1.jsonl');
+    const original=fs.lstatSync(profile,{bigint:true}),target=path.join(profile,'customer-host-startup-failures-v1.jsonl');
     const fd=fs.openSync(target,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);
     try{
       const held=fs.fstatSync(fd,{bigint:true}),named=fs.lstatSync(target,{bigint:true}),current=fs.lstatSync(profile,{bigint:true});
@@ -339,14 +330,13 @@ async function startController() {
       finally{if(managedVBoxAttempt===attempt)managedVBoxAttempt=undefined;}
     },
     publish:connection=>{product=connection;managedVBoxCandidate=undefined;connection.onInvalidated?.(()=>{invalidateChat();nativeSdk.invalidateChat();managedWindowsRecovery?.invalidate();});},
-    failed:error=>{recordStartupFailure(error,true);console.warn(JSON.stringify({kind:'aglit-managed-viewer-retry-v1',reason:'connection-unavailable'}));},
+    failed:()=>{console.warn(JSON.stringify({kind:'aglit-managed-viewer-retry-v1',reason:'connection-unavailable'}));},
   });
   if(managed)managedRecovery=createManagedViewerRecovery({
     blocked:()=>updating||Boolean(closing)||quitting||window.isDestroyed(),assertOwner:assertHostOwner,
     detach:detachManagedViewer,connect:()=>controller.start(managed.options),
     publish:active=>{product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{chatInvalidations.add(listener);return()=>{chatInvalidations.delete(listener);};}};},
     failed:error=>{
-      recordStartupFailure(error,true);
       const value=error as {message?:unknown;code?:unknown;sshStderrCategory?:unknown;sshNetworkFailure?:unknown};
       const reasons=['Original host owner required','Native controller ownership changed','Managed host enrollment revoked','Original managed VM configuration changed','Original managed VM directory alias changed','Original canonical managed VM directory required','Original managed enrollment custody required','Original managed VM directory custody changed','Original managed host native verification failed','Start the original managed VM before opening its desktop','Original managed VM private address unavailable','Original managed guest network connection unavailable','Managed device identity verification failed','Guest does not possess the registered managed device identity','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy'];
       console.warn(JSON.stringify({kind:'aglit-managed-viewer-retry-v1',reason:typeof value?.message==='string'&&reasons.includes(value.message)?value.message:'connection-unavailable',
@@ -435,7 +425,7 @@ async function startController() {
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
     await downloadObserver.preflightCleanup();
-    await stopOriginal('user-stop');
+    await stopOriginal();
     await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-computers-v1');

@@ -6,7 +6,6 @@ import type {
   ToolId,
 } from '@aglit-ai/types';
 import { isValidToolId } from '@aglit-ai/types';
-import { getSessionMessageClientId } from '../../../stores/dedupeSessionMessages';
 import type { ChatAgentSummary } from './types';
 import type { ApiAgent } from '../../../types/api';
 import type { Agent } from '../../../stores/agentStore';
@@ -238,7 +237,8 @@ const getMessageStringField = (message: ConversationMessage, key: string): strin
 };
 
 const getClientMessageId = (message: ConversationMessage): string | null =>
-  getSessionMessageClientId(message) || getMessageStringField(message, CLIENT_MESSAGE_ID_KEY);
+  getMessageStringField(message, 'clientMessageId') ??
+  getMessageStringField(message, CLIENT_MESSAGE_ID_KEY);
 
 const hasClientSideMessageEvidence = (message: ConversationMessage): boolean => {
   const clientMessageId = getClientMessageId(message);
@@ -359,7 +359,7 @@ const shouldDedupeUserMessageEcho = (
     return true;
   }
   const echo = isClientEchoPlaceholder(previous) || isClientEchoPlaceholder(next);
-  if (previousClientId && nextClientId && previousClientId !== nextClientId) {
+  if (previousClientId && nextClientId && previousClientId !== nextClientId && !echo) {
     return false;
   }
 

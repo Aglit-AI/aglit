@@ -147,7 +147,6 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
         privateAddress: async (signal: AbortSignal) => { await assertLive(); if (signal.aborted) throw new Error('Original factory activation cancelled');
           const ip = await ownedVm!.privateAddress(signal); await assertLive(); return ip; },
         stopOriginal: () => ownedVm!.stopOriginal(),
-        ...(ownedVm.shutdownOriginal?{shutdownOriginal:()=>ownedVm!.shutdownOriginal!()}:{}),
       }) } : {}),
       assertLive,
       ...(ownedVm&&this.custody.completeHostUpdate?{completeHostUpdate:()=>this.custody.completeHostUpdate!(enrollment)}:{}),
@@ -198,15 +197,8 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
           // for its caller, while still cleaning up the original transport on close.
           try { await installation; } catch { /* cleanup also covers failed partial installs */ }
           const preserving=Boolean(enrollment.vendorProvenance)&&intent!=='user-stop'||preservedForHostUpdate||this.custody.isPreservedHostUpdate?.(enrollment)===true;
-          if(!preserving&&intent==='user-stop'&&ownedVm?.shutdownOriginal){
-            // Leave guest applications running until the authenticated OS shutdown.
-            // A failed normal shutdown must never fall through to forced cleanup.
-            try{await ownedVm.shutdownOriginal();}
-            catch(error){closing=undefined;throw error;}
-          }else{
-            try { if (transport&&!preserving) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
-            finally { if(!preserving)await ownedVm?.stopOriginal(); }
-          }
+          try { if (transport&&!preserving) await this.custody.stop(enrollment, transport.ssh, transport.destination); }
+          finally { if(!preserving)await ownedVm?.stopOriginal(); }
         })();
         return closing;
       },

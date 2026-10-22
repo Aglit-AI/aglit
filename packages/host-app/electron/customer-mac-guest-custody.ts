@@ -620,7 +620,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const owner=await this.owner();if(!sameOwner(owner,cleanup.owner))throw Error('Original native Stop owner required');
     const warm=this.vendorWarm;
     if(warm&&(warm.incumbent||warm.phase!=='active'||!vendorWarmActiveAcknowledged(this.deps.profile,warm.ticket,warm.activeProof)))throw Error('The original warm transfer remains held');
-    await this.vendor.shutdownOriginal(cleanup.record);
+    await this.vendor.stopOriginal(cleanup.record);
     if(issued){this.revokeVm(issued.saved.options.vmId);this.configurationStates.delete(issued.saved.revision);}
     this.vendorIssued=undefined;this.vendorCleanup=undefined;this.vendorReopened=undefined;this.vendorWarm=undefined;
   }
@@ -778,8 +778,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(enrollment.vendorProvenance!==undefined){
       await this.assertLive(enrollment);const issued=this.vendorIssued!,vendor=this.vendor!;
       return Object.freeze({privateAddress:async(signal:AbortSignal)=>{await this.assertLive(enrollment);return vendor.privateAddress(issued.record,signal);},
-        stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);},
-        shutdownOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.shutdownOriginal(issued.record);}});
+        stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);}});
     }
     if (enrollment.factoryProvenance === undefined) return undefined;
     await this.assertLive(enrollment); const issued = this.factoryIssued;

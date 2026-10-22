@@ -119,7 +119,7 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
  assertDevelopment();
  if(action==='state'){const record=await consumer.current(),native=await guestRuntime!.state();return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,draft:await configuration.read(),vm:{state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,...(memoryPaused?{pauseReason:'host-memory'}:{}),runtime:controller.getStatus()}};}
  if(action==='read-vm-control')return await control();
- if(action==='stop-vm'&&busy){let stopped=await consumer.cancelOwnedSetup();if(!stopped){await controller.stop();const record=await consumer.current();if(record?.state==='enrolled'){await consumer.shutdownOriginal(record);stopped=true;}}if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
+ if(action==='stop-vm'&&busy){let stopped=await consumer.cancelOwnedSetup();if(!stopped){await controller.stop();const record=await consumer.current();if(record?.state==='enrolled'){await consumer.stopOriginal(record);stopped=true;}}if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
  if(busy)throw Error('Finish the current setup operation first');busy=true;
  try{
   if(action==='detect-accounts'){const principal=await owner();detectedAccounts=await detectCustomerAccounts({principal,assertLive:assertOwner,signal:cancellation.signal});return{success:true};}
@@ -136,15 +136,15 @@ ipcMain.handle('customer-first-party-setup',async(event,request)=>{
   if(!record)throw Error('Create the development VM first');
   if(action==='open-vm-setup')return await consumer.openSetup();
   if(action==='activate-vm'){await memoryPause;memoryPaused=false;lowMemorySamples=0;phase='Starting your mini computer…';await configuration.readReady();if(!guestRuntime!.hasPrerequisites())guestRuntime!.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));const active=await controller.start(consumer.options(record));publish(active);await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');return{started:record.vmId};}
-  if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm'){await controller.stop();await consumer.shutdownOriginal(record)}await consumer.activate(await owner());return{started:record.vmId};}
-  if(action==='stop-vm'){await controller.stop();await consumer.shutdownOriginal(record);return{stopped:record.vmId};}
+  if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm')await consumer.stopOriginal(record);await consumer.activate(await owner());return{started:record.vmId};}
+  if(action==='stop-vm'){await controller.stop();await consumer.stopOriginal(record);return{stopped:record.vmId};}
   if(action==='read-resources')return await consumer.readResources();
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
 });
 app.on('before-quit',event=>{
  if(quitting)return;event.preventDefault();quitting=true;clearInterval(memoryWatch);
- void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();if(record.state==='enrolled')await consumer.shutdownOriginal(record);else await consumer.stopOriginal(record);}}await consumer.dispose();accounts.dispose();server.close();cancellation.abort();app.quit();}catch(error){quitting=false;console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');dialog.showErrorBox('Mini computer could not shut down','The running mini computer has been preserved. Keep Aglit open and retry Stop before quitting.');}})();
+ void(async()=>{try{nativeSdk?.dispose();if(managed)await managedRecovery?.stop();else{await controller.stop();await guestRuntime?.dispose();const record=await consumer.current();if(record?.plistSha256){await consumer.readResources();await consumer.stopOriginal(record);}}await consumer.dispose();}catch(error){console.error('Development shutdown could not finish:',error instanceof Error?error.message:'Cleanup unavailable');}finally{accounts.dispose();server.close();cancellation.abort();app.quit();}})();
 });
 void app.whenReady().then(async()=>{
  const cpuAt=process.argv.indexOf('--existing-vm-cpus');
