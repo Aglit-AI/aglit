@@ -97,5 +97,18 @@ This does not ship the registry or admit its private metadata as public content.
 The two Mac-named vendor schemas checked by the Windows compiler and the existing
 conditional GCP signing helper are also exact Windows Host inputs.
 
+Windows package freshness uses a positive authored deployment-tool closure in
+`package-release-inputs.cjs`, shared by Desktop and Host. It includes the native
+build, receipt, signing, inspection, publication and resource definitions, their
+schemas and imported helpers. Desktop additionally watches its compiler/runtime
+source roots, copied resources and the Pipeline source/workspace inputs it uses;
+it does not treat every private Package CD maintenance script as a customer input.
+The Mac scopes and recursive workspace dependency/manifests remain unchanged.
+New compiler inputs, copied authored resources and native tool-roster entries
+must be included in that scope. A filename's language or platform-sounding name
+does not exempt it: Mac-named schemas/helpers actually loaded by Windows remain
+inputs. This changes source relevance only; existing artifact, custody, signing,
+authorization and publication admission remain required.
+
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
