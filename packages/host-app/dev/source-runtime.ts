@@ -14,10 +14,20 @@ process.stdin.on('end',()=>{let incoming;try{
  if(owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data.owner[k]))throw Error();
  const manifest=data.manifest;
  if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
- if(manifest.kind!=='aglit-local-development-source-v1'||!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>10000||!/^[a-f0-9]{40}$/.test(manifest.baseCommit))throw Error();
+ if(manifest.kind!=='aglit-local-development-transfer-v1'||!Array.isArray(manifest.files)||manifest.files.length<1||manifest.files.length>10000||!/^[a-f0-9]{40}$/.test(manifest.baseCommit))throw Error();
  const files=manifest.files.map(row=>{if(typeof row.path!=='string'||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='..'||p==='.git'||p==='.env'||p==='node_modules')||
   !Number.isSafeInteger(row.bytes)||row.bytes<0||row.bytes>128*1024**2||!/^[a-f0-9]{64}$/.test(row.sha256))throw Error();return row.path;});
  if(new Set(files).size!==files.length||manifest.files.reduce((n,row)=>n+row.bytes,0)>512*1024**2)throw Error();
+ const sourceManifest=data.sourceManifest;
+ if(!sourceManifest||Object.keys(sourceManifest).sort().join(',')!=='baseCommit,files,kind'||sourceManifest.kind!=='aglit-local-development-source-v1'||sourceManifest.baseCommit!==manifest.baseCommit||!Array.isArray(sourceManifest.files)||sourceManifest.files.length<1||sourceManifest.files.length>10000)throw Error('Source-only development manifest required');
+ const sourcePaths=new Set();
+ for(const row of sourceManifest.files){
+  if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||typeof row.path!=='string'||row.path.split('/').some(part=>/^(?:dist(?:-.*)?|node_modules|\.cache)$/.test(part))||sourcePaths.has(row.path))throw Error('Source-only development inputs required');
+  const transferred=manifest.files.find(entry=>entry.path===row.path);
+  if(!transferred||transferred.bytes!==row.bytes||transferred.sha256!==row.sha256)throw Error('Original development source transfer required');sourcePaths.add(row.path);
+ }
+ if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
+
  let root=path.join(home,'Library/Application Support/Aglit Host Development');
  const directory=p=>{if(!fs.existsSync(p))fs.mkdirSync(p,{mode:448});const st=fs.lstatSync(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&18)||fs.realpathSync(p)!==p)throw Error();};
  directory(root);root=path.join(root,'sources');directory(root);root=path.join(root,owner.vmId);directory(root);
@@ -28,6 +38,18 @@ process.stdin.on('end',()=>{let incoming;try{
  if(JSON.stringify(listed)!==JSON.stringify(files.slice().sort()))throw Error();
  const unpacked=path.join(incoming,'unpacked');directory(unpacked);cp.execFileSync('/usr/bin/tar',['-xzf',tar,'-C',unpacked,'--no-same-owner','--no-same-permissions']);
  for(const row of manifest.files){const file=path.join(unpacked,row.path),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1||st.size!==row.bytes||crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')!==row.sha256)throw Error();}
+ if(JSON.stringify(JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'source-manifest.json'),'utf8')))!==JSON.stringify(sourceManifest))throw Error('Compiled source manifest differs');
+ const sourceHash=crypto.createHash('sha256');
+ for(const row of sourceManifest.files){sourceHash.update(row.path+'\0');sourceHash.update(fs.readFileSync(path.join(unpacked,row.path)));}
+ const worker=JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'desktop-app/customer-development-worker.json'),'utf8'));
+ if(Object.keys(worker).sort().join(',')!=='files,kind,source,sourceSha256'||worker.kind!=='aglit-development-customer-worker-v1'||worker.source!==sourceManifest.baseCommit||worker.sourceSha256!==sourceHash.digest('hex')||!Array.isArray(worker.files)||worker.files.length!==2)throw Error('Original source-bound worker receipt required');
+ const workerPaths=['electron/customer-mac-guest-worker.js','electron/customer-gemini-worker.js'];
+ for(const [index,row]of worker.files.entries()){
+  if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||row.path!==workerPaths[index])throw Error('Original worker closure required');
+  const bytes=fs.readFileSync(path.join(unpacked,data.compiledRuntime,'desktop-app',row.path));
+  if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Compiled worker changed');
+ }
+
  const workspace=path.join(root,'workspace');directory(workspace);
  const write=(file,bytes)=>{let dir=workspace;for(const segment of path.relative(workspace,path.dirname(file)).split('/').filter(Boolean)){dir=path.join(dir,segment);directory(dir)}
   if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1)throw Error();if(fs.readFileSync(file).equals(bytes))return;}
@@ -35,7 +57,8 @@ process.stdin.on('end',()=>{let incoming;try{
  for(const row of manifest.files)write(path.join(workspace,row.path),fs.readFileSync(path.join(unpacked,row.path)));
  if(data.fleet?.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(data.fleet.publicKeys)||data.fleet.publicKeys.length<1||data.fleet.publicKeys.length>100)throw Error();
  for(const key of data.fleet.publicKeys)if(typeof key!=='string'||key.includes('PRIVATE KEY')||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error();
- write(path.join(workspace,'aglit-development-source.json'),Buffer.from(JSON.stringify(manifest)));
+ write(path.join(workspace,'aglit-development-source.json'),Buffer.from(JSON.stringify(sourceManifest)));
+ write(path.join(workspace,'aglit-development-transfer.json'),Buffer.from(JSON.stringify(manifest)));
  write(path.join(workspace,'aglit-development-fleet-exclusions.json'),Buffer.from(JSON.stringify(data.fleet)));
  const nativeNames=['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'];
  if(!Array.isArray(data.nativeResources)||data.nativeResources.length!==nativeNames.length)throw Error('Development capture resources required');

@@ -1,9 +1,10 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const pending=new Map();
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-async function buildHostSource(root,sourceId,signal){
+async function buildHostSource(root,sourceId,signal,sourceInput){
  signal?.throwIfAborted();
  if(process.platform!=='darwin'||process.env.NODE_ENV!=='development'||!/^[a-f0-9]{64}$/.test(sourceId))throw Error('Physical Mac source development required');
+ if(!sourceInput||!/^[a-f0-9]{40}$/.test(sourceInput.baseCommit)||!Array.isArray(sourceInput.paths)||sourceInput.paths.length<1||sourceInput.paths.length>10000)throw Error('Explicit original development source closure required');
  const key=root+':'+sourceId;if(pending.has(key))return pending.get(key);
  const build=(async()=>{
   const packageDir=path.join(root,'packages/desktop-app'),relative='packages/desktop-app/dist-dev-electron/host-builds/'+sourceId;
@@ -13,7 +14,7 @@ async function buildHostSource(root,sourceId,signal){
    if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||value.sourceId!==sourceId||value.arch!==process.arch||value.platform!==process.platform)throw Error('Original host build required');
    const files=readFiles(root,relative);
    if(JSON.stringify(fileManifest(root,files))!==JSON.stringify(value.files))throw Error('Completed physical-host compilation changed');
-   return{relative,files};
+   return{relative,files,sourceManifest:JSON.parse(fs.readFileSync(path.join(output,'source-manifest.json'),'utf8'))};
   }
   fs.mkdirSync(output,{recursive:true,mode:0o700});
   const pnpm=path.join(root,'packages/host-app/.dev/pnpm');
@@ -34,6 +35,7 @@ async function buildHostSource(root,sourceId,signal){
   const env={...process.env,ELECTRON_RUN_AS_NODE:'1',NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_API_SDK_USE_XPC:'0',CSC_NAME:'-',
    // Match run-dev-electron: ordinary dev bundles transpile; strict checking is explicit.
    AGLIT_SKIP_ELECTRON_TYPE_CHECK:process.env.AGLIT_DEV_STRICT_ELECTRON_TSC==='1'?'0':'1',
+   AGLIT_DEV_SOURCE_MANIFEST:path.join(output,'source-manifest.json'),
    AGLIT_ELECTRON_DIST_DIR:output,PATH:path.dirname(pnpm)+path.delimiter+(process.env.PATH||'/usr/bin:/bin'),npm_config_manage_package_manager_versions:'false'};
   const fd=fs.openSync(path.join(root,'packages/host-app/.dev/host-source-build.log'),'a',0o600);
   const run=(exe,args,cwd=packageDir)=>new Promise((resolve,reject)=>{
@@ -52,12 +54,20 @@ async function buildHostSource(root,sourceId,signal){
    await compile('public-api-client');
    // Reuse canonical SDK schema/resource assembly without production obfuscation.
    await run(process.execPath,[path.join(root,'packages/sdk/scripts/build-production.js'),'--skip-obfuscation'],path.join(root,'packages/sdk'));
+   const sourceManifest={kind:'aglit-local-development-source-v1',baseCommit:sourceInput.baseCommit,files:sourceInput.paths.map(name=>{
+    if(typeof name!=='string'||name.startsWith('/')||name.includes('\\')||name.split('/').some(part=>!part||part==='..'||part==='.git'||part==='node_modules'||/^\.env(?:\.|$)/.test(part)))throw Error('Public development source path required');
+    const file=path.join(root,name),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||st.size>128*1024**2)throw Error('Regular source input required');
+    const bytes=fs.readFileSync(file);return{path:name,bytes:bytes.length,sha256:digest(bytes)};
+   })};
+   const sourceFile=env.AGLIT_DEV_SOURCE_MANIFEST,sourceBytes=Buffer.from(JSON.stringify(sourceManifest));
+   if(fs.existsSync(sourceFile)){const st=fs.lstatSync(sourceFile);if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)||!fs.readFileSync(sourceFile).equals(sourceBytes))throw Error('Original host source manifest changed');}
+   else fs.writeFileSync(sourceFile,sourceBytes,{flag:'wx',mode:0o600});
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'runtime'}));
    for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await run(process.execPath,[path.join(packageDir,'scripts',script)]);
    signal?.throwIfAborted();
    fs.writeFileSync(marker,JSON.stringify({sourceId,arch:process.arch,platform:process.platform,files:fileManifest(root,readFiles(root,relative))}),{flag:'wx',mode:0o600});
   }finally{fs.closeSync(fd);}
-  return{relative,files:readFiles(root,relative)};
+  return{relative,files:readFiles(root,relative),sourceManifest:JSON.parse(fs.readFileSync(path.join(output,'source-manifest.json'),'utf8'))};
  })();pending.set(key,build);
  try{return await build;}finally{pending.delete(key);}
 }
