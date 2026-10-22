@@ -139,6 +139,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
-  deps.progress('Development guest prerequisites are installed.');
+  console.info(JSON.stringify({kind:'aglit-development-native-prerequisites-ready-v1'}));
+  deps.progress('Preparing your mini computer…');
   return { revision, native, accountId: account.id, record, destination, ssh, node, rpc };
 }
