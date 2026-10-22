@@ -139,7 +139,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; accountId: string; model: string;
 }) {
-  const packet=await captureDevelopmentSource();
+  const packet=await captureDevelopmentSource(deps.signal);
   const nativeResources=await captureDevelopmentNativeResources();
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},

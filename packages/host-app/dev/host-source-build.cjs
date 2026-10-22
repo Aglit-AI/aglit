@@ -1,7 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const pending=new Map();
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
-async function buildHostSource(root,sourceId){
+async function buildHostSource(root,sourceId,signal){
+ signal?.throwIfAborted();
  if(process.platform!=='darwin'||process.env.NODE_ENV!=='development'||!/^[a-f0-9]{64}$/.test(sourceId))throw Error('Physical Mac source development required');
  const key=root+':'+sourceId;if(pending.has(key))return pending.get(key);
  const build=(async()=>{
@@ -17,7 +18,7 @@ async function buildHostSource(root,sourceId){
   fs.mkdirSync(output,{recursive:true,mode:0o700});
   const pnpm=path.join(root,'packages/host-app/.dev/pnpm');
   if(!fs.existsSync(pnpm)){
-   const response=await fetch('https://registry.npmjs.org/@pnpm/exe.darwin-arm64/-/exe.darwin-arm64-12.6.0.tgz',{redirect:'error'});
+   const response=await fetch('https://registry.npmjs.org/@pnpm/exe.darwin-arm64/-/exe.darwin-arm64-12.6.0.tgz',{redirect:'error',signal});
    if(!response.ok||!response.body)throw Error('Official development package manager unavailable');
    const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>21755915)throw Error('Official development package manager exceeded its bound');chunks.push(chunk);}
    const archive=Buffer.concat(chunks);if(digest(archive)!=='d109f1b2c56dac94978a6ad7bcdbe18809d1f43980f15ceeaef2875b468c0b78')throw Error('Official development package manager changed');
@@ -34,7 +35,7 @@ async function buildHostSource(root,sourceId){
    AGLIT_ELECTRON_DIST_DIR:output,PATH:path.dirname(pnpm)+path.delimiter+(process.env.PATH||'/usr/bin:/bin'),npm_config_manage_package_manager_versions:'false'};
   const fd=fs.openSync(path.join(root,'packages/host-app/.dev/host-source-build.log'),'a',0o600);
   const run=(exe,args)=>new Promise((resolve,reject)=>{
-   const child=cp.spawn(exe,args,{cwd:packageDir,env,stdio:['ignore',fd,fd]});child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Physical-host source compilation failed')));
+   const child=cp.spawn(exe,args,{cwd:packageDir,env,signal,stdio:['ignore',fd,fd]});child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Physical-host source compilation failed')));
   });
   try{
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'dependencies'}));
@@ -42,6 +43,7 @@ async function buildHostSource(root,sourceId){
    await run(pnpm,['run','build:deps:raw']);
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'runtime'}));
    for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await run(process.execPath,[path.join(packageDir,'scripts',script)]);
+   signal?.throwIfAborted();
    fs.writeFileSync(marker,JSON.stringify({sourceId,arch:process.arch,platform:process.platform,files:fileManifest(root,readFiles(root,relative))}),{flag:'wx',mode:0o600});
   }finally{fs.closeSync(fd);}
   return{relative,files:readFiles(root,relative)};
