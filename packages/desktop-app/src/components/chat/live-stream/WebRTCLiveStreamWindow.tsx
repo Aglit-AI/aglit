@@ -262,7 +262,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     sessionId: webRtcSignalingSessionId,
     streamType,
   });
-  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId });
+  const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId }) ??
+    (isCustomerHostGuestView() ? suppliedAgentId : null);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,

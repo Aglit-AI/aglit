@@ -1,3 +1,5 @@
+import { customerPhoneScope } from './customer-phone-scope';
+import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import type { LiveStream } from '@aglit-ai/types';
 import {
   normalizeRegisteredDeviceCatalog,
@@ -96,17 +98,14 @@ export async function registerIphoneToolStream(
     const { LiveStreamControllerService } =
       await import('../live-stream/live-stream-controller-service');
     const storage = container.resolve(FileStorageManager);
-    const scope = await resolveWorkspaceScope(storage, {}, context);
+    const local = await customerPhoneScope(storage, context.agentId);
+    const scope = local ? { workspaceId: local.scope.workspaceId, workspaceIdSource: 'device' } :
+      await resolveWorkspaceScope(storage, {}, context);
     if (scope.workspaceIdSource !== 'device' || !scope.workspaceId) return null;
-    const primaryLaptopDeviceId = (
-      process.env.AGLIT_MANAGED_DEVICE_ID ||
-      process.env.AGLIT_DEVICE_ID ||
-      ''
-    ).trim();
-    if (!primaryLaptopDeviceId) return null;
-    const assignments = await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
+    const primaryLaptopDeviceId = getLocalSessionDeviceId();
+    const assignments = local?.assignments ?? await getManagedWorkspaceDeviceAssignments(storage, scope.workspaceId);
     const device = selectIphoneToolStreamDevice(
-      registry,
+      local?.registry ?? registry,
       assignments,
       {
         workspaceId: scope.workspaceId,
