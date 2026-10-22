@@ -51,6 +51,12 @@ Supervised Desktop downloads live under the shared Aglit profile's
 boundary. A generation's separate Chromium profile is never the update root;
 that profile can change across promotions.
 
+Windows Desktop and Host package builds default to `unsigned-user-accepted`.
+No Windows signing identity is assumed. Explicit native input policies remain
+binding, including `signed` and `unsigned-build-only`; the latter still requires
+its existing publication acceptance. Saved receipts retain the actual policy,
+and the publisher inspects the selected bytes using that policy.
+
 Mac Host installers remain signed and notarized. The Desktop application runs
 inside the VM and requires its Aglit Developer ID signature, without a notary
 ticket. The public Desktop producer, independent publisher and native activation

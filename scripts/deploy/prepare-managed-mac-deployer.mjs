@@ -93,7 +93,7 @@ try {
       'true',
     ]);
     // resolve-mac verifies the registered fingerprint and restores the exact
-    // existing key from the guest or Secret Manager. Its JSON contains a private
+    // existing key from the guest or the deployer Keychain. Its JSON contains a private
     // key, so discard stdout entirely.
     checked(
       `Managed identity for ${device.deviceId}`,

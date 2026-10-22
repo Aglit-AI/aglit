@@ -1,7 +1,7 @@
 'use strict';
 // Store review observations are read-only and never authorize a release.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {execFileSync}=require('node:child_process');
+const {resolveGooglePlayAccount}=require('../dev/google-service-account.cjs');
 const {operatorConfigurationRoots,readOperatorFile}=require('./pipeline-operator-config.cjs');
 function operatorBytes(file){return readOperatorFile(file,{bound:process.env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined,optional:false,maximumBytes:1048576});}
 const urls={
@@ -13,7 +13,7 @@ const playStates={RELEASE_LIFECYCLE_STATE_DRAFT:'draft',RELEASE_LIFECYCLE_STATE_
 function credentials(repo){
  if(process.env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined&&operatorConfigurationRoots({sourceRoot:repo,packagePath:'packages/mobile-app'}).operatorRoot!==require('node:fs').realpathSync(repo))throw Error('Store operator root differs from trusted pipeline binding');
  const env={};
- const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|APP_STORE_CONNECT_(?:ISSUER_ID|KEY_ID|KEY_PATH|PRIVATE_KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|CLOUDSDK_CORE_ACCOUNT)$/;
+ const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|APP_STORE_CONNECT_(?:ISSUER_ID|KEY_ID|KEY_PATH|PRIVATE_KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|GOOGLE_PLAY_KEY_SECRET_NAME|GCP_PROJECT_ID)$/;
  for(const rel of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){
   const file=path.join(repo,rel);if(!fs.existsSync(file))continue;
   for(const line of operatorBytes(file).toString('utf8').split('\n')){
@@ -71,16 +71,11 @@ async function apple(repo,env){
 }
 async function playToken(repo,env){
  if(env.GOOGLE_PLAY_ACCESS_TOKEN)return env.GOOGLE_PLAY_ACCESS_TOKEN;
- let account;
- if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON)account=JSON.parse(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON);
- else if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)account=JSON.parse(operatorBytes(path.isAbsolute(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)?env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)).toString('utf8'));
- if(account){
-  const now=Math.floor(Date.now()/1000),assertion=jwt({alg:'RS256',typ:'JWT'},{iss:account.client_email,scope:'https://www.googleapis.com/auth/androidpublisher',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300},account.private_key,'RSA-SHA256');
-  const result=await json('https://oauth2.googleapis.com/token',null,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
-  if(typeof result.access_token!=='string'||!result.access_token)throw Error('Google credential unavailable');
-  return result.access_token;
- }
- return execFileSync('gcloud',['auth','print-access-token','--scopes=https://www.googleapis.com/auth/androidpublisher'],{cwd:repo,env:{...process.env,...(env.CLOUDSDK_CORE_ACCOUNT?{CLOUDSDK_CORE_ACCOUNT:env.CLOUDSDK_CORE_ACCOUNT}:{})},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:16384}).trim();
+ const account=resolveGooglePlayAccount({env,root:path.join(repo,'packages/mobile-app'),readFile:operatorBytes});
+ const now=Math.floor(Date.now()/1000),assertion=jwt({alg:'RS256',typ:'JWT'},{iss:account.client_email,scope:'https://www.googleapis.com/auth/androidpublisher',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300},account.private_key,'RSA-SHA256');
+ const result=await json('https://oauth2.googleapis.com/token',null,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+ if(typeof result.access_token!=='string'||!result.access_token)throw Error('Google credential unavailable');
+ return result.access_token;
 }
 async function google(repo,env){
  const token=await playToken(repo,env);if(!token)throw Error('Existing Play credential unavailable');
