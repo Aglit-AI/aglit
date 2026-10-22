@@ -3504,9 +3504,9 @@ export class AgentManagementService {
    * Generate a unique agent name if there are duplicates
    * If the name exists, append "Copy" and a number (e.g. "My Agent Copy", "My Agent Copy 2")
    */
-  private async generateUniqueName(name: string): Promise<string> {
+  private async generateUniqueName(name: string, ignoreCodeManagedRootName = false): Promise<string> {
     const allAgents = await this.getAllAgents(true); // Include hidden agents
-    const existingNames = new Set(allAgents.map(a => a.name?.toLowerCase()));
+    const existingNames = new Set(allAgents.filter(a => !ignoreCodeManagedRootName || a.id !== ROOT_AGENT_ID).map(a => a.name?.toLowerCase()));
 
     // If name is unique, use it
     if (!existingNames.has(name.toLowerCase())) {
@@ -3530,7 +3530,7 @@ export class AgentManagementService {
     return candidateName;
   }
 
-  async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }): Promise<AgentConfig> {
+  async createAgent(agentConfig: Omit<AgentConfig, 'id'> & { id?: string }, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     if (agentConfig.id === ROOT_AGENT_ID) {
       throw new Error('The root agent is code-managed; use its supported settings update instead.');
     }
@@ -3540,7 +3540,7 @@ export class AgentManagementService {
     }
 
     // Generate unique name if there are duplicates
-    const uniqueName = await this.generateUniqueName(agentConfig.name);
+    const uniqueName = await this.generateUniqueName(agentConfig.name, options?.ignoreCodeManagedRootName);
 
     // Generate ID from name if not provided
     const agentId = agentConfig.id || (await this.generateUniqueIdFromName(uniqueName));
@@ -3601,7 +3601,7 @@ export class AgentManagementService {
   }
 
   // Update an existing agent configuration
-  async updateAgent(agentId: string, updates: Partial<AgentConfig>): Promise<AgentConfig> {
+  async updateAgent(agentId: string, updates: Partial<AgentConfig>, options?: { ignoreCodeManagedRootName?: boolean }): Promise<AgentConfig> {
     if (await isManagedAgentId(this.storageManager, agentId)) {
       throw new Error(
         `Agent "${agentId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
@@ -3655,11 +3655,11 @@ export class AgentManagementService {
     if (updates.name && updates.name.toLowerCase() !== existingAgent.name?.toLowerCase()) {
       const allAgents = await this.getAllAgents(true); // Include hidden agents
       const duplicateName = allAgents.find(
-        a => a.id !== agentId && a.name?.toLowerCase() === updates.name?.toLowerCase()
+        a => a.id !== agentId && (!options?.ignoreCodeManagedRootName || a.id !== ROOT_AGENT_ID) && a.name?.toLowerCase() === updates.name?.toLowerCase()
       );
 
       if (duplicateName) {
-        updates.name = await this.generateUniqueName(updates.name);
+        updates.name = await this.generateUniqueName(updates.name, options?.ignoreCodeManagedRootName);
       }
     }
 
