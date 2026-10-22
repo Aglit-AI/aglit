@@ -13,7 +13,7 @@ import {applyPublicHostRelease} from './customer-host-public-apply';
 import {launchCurrentHostGeneration,prepareHostGenerationStandby} from './customer-host-generation-handoff';
 import {hostConsoleAccount,hostConsoleSession} from './customer-host-generation-session';
 import {generationHash} from './customer-host-generation-native';
-import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import { isCustomerVendorPackage } from './customer-mac-vendor-contract';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
@@ -158,11 +158,7 @@ async function startController() {
   await new Promise<void>((resolve, reject) => { server.once('error', () => reject(new Error('Local setup unavailable'))); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Local setup unavailable');
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: false,
-    titleBarStyle: 'hidden', autoHideMenuBar: true,
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 28 } } :
-      { titleBarOverlay: { color: '#ffffff', symbolColor: '#171717', height: 64 } }),
-    backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+  const window = new BrowserWindow({ title: 'Aglit AI', ...customerHostWindowOptions(process.platform), show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   await standby?.restoreSession(window.webContents.session);
   window.webContents.on('dom-ready', () => {

@@ -29,7 +29,8 @@ class GuestChannels {
   private readonly channels = new Map<string, Duplex>();
   private pending = '';
   private ended = false;
-  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false};
+  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false,httpFailures:0,lastHttpFailure:null as string|null};
+  recordHttpFailure(error:NodeJS.ErrnoException){const code=error.code??'';this.progress.httpFailures++;this.progress.lastHttpFailure=['ECONNREFUSED','ECONNRESET','EPIPE','ETIMEDOUT','HPE_INVALID_HEADER_TOKEN','HPE_INVALID_CONSTANT','HPE_INVALID_EOF_STATE','ERR_STREAM_PREMATURE_CLOSE'].includes(code)?code:'other';this.report();}
   private report(){try{this.observe?.({...this.progress});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
   constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void,private readonly observe?:(value:object)=>void) {
     lease.output.setEncoding('utf8');
@@ -68,7 +69,12 @@ class GuestChannels {
       if(bytes.length>32768||bytes.toString('base64')!==v.data)throw Error();
       if(!stream.push(bytes))this.send({kind:'pause',channel:v.channel});
     }else if(v.kind==='end')stream.push(null);
-    else if(v.kind==='close'){this.channels.delete(v.channel);stream.destroy();}
+    else if(v.kind==='close'){
+      this.channels.delete(v.channel);
+      // A native remoting batch can deliver data and close before HTTP's next-tick
+      // socket listener attaches. Drain buffered response bytes before teardown.
+      stream.push(null);stream.end();
+    }
     else stream.emit('connect');
   }
   connect():Duplex {
@@ -204,7 +210,7 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
         createConnection:()=>channels.connect() as Socket},response=>{
           res.writeHead(response.statusCode??502,response.headers);response.pipe(res);
         });
-      upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+      upstream.on('error',error=>{channels.recordHttpFailure(error);if(!res.headersSent)res.writeHead(502);res.end();});
       req.on('aborted',()=>upstream.destroy());res.on('close',()=>upstream.destroy());req.pipe(upstream);
     }catch{res.writeHead(403);res.end();}
   });

@@ -1,3 +1,11 @@
+import type {BrowserWindowConstructorOptions} from 'electron';
+
+/** Keep local development and installed Hosts on the same compact native shell. */
+export function customerHostWindowOptions(platform:NodeJS.Platform):BrowserWindowConstructorOptions {
+  return {width:840,height:680,titleBarStyle:'hidden',autoHideMenuBar:true,backgroundColor:'#ffffff',
+    ...(platform==='darwin'?{trafficLightPosition:{x:16,y:28}}:{titleBarOverlay:{color:'#ffffff',symbolColor:'#171717',height:64}})};
+}
+
 /** Native chrome for this signed host window, including setup and offline fallback. */
 export const CUSTOMER_HOST_WINDOW_CSS = `
 html.aglit-native-host-window .aglit-new-chat-main-shell:has(> .aglit-remote-workspace-header),
@@ -53,5 +61,9 @@ html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remo
 
 html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remote-workspace-header)) > #root {
   padding-top: 64px;
+}
+html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remote-workspace-header)) > #root > .min-h-screen,
+html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remote-workspace-header)) > #root > div > main.min-h-screen {
+  min-height: calc(100dvh - 64px);
 }
 `;

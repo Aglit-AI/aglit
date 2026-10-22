@@ -1,3 +1,4 @@
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
 import { customerProfilePlatformAdapter } from '../electron/customer-profile-platform-adapter';
 // Development-only entry. Runs the production vendor VM engine with its own
 // native owner and persistent private profile. Managed attachment is explicit.
@@ -182,7 +183,8 @@ void app.whenReady().then(async()=>{
  const cpuAt=process.argv.indexOf('--existing-vm-cpus');
  if(cpuAt>=0){if(!fresh||!/^\d{1,2}$/.test(process.argv[cpuAt+1]??''))throw Error('Isolated development CPU count required');await consumer.setCpuCount(Number(process.argv[cpuAt+1]));}
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({...customerHostWindowOptions(process.platform),show:!backgroundDevelopment,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
  if(fresh)Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mini computers',submenu:customerMiniComputerMenu({root,current:miniComputer,assertOwner:assertDevelopment,developmentArgs:[path.join(__dirname,'main.cjs'),'--resources',resources]})},{role:'editMenu'},{role:'windowMenu'}]));
 
  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));window.webContents.on('will-navigate',(event,target)=>{if(target!==url&&new URL(target).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)event.preventDefault();});

@@ -1,3 +1,5 @@
+import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-record-storage';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
 import {developmentWindowsApplication} from './windows-local-application';
 import { app, BrowserWindow, dialog, Menu, safeStorage } from 'electron';
@@ -10,6 +12,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { configureWindowsDevelopment, isCustomerHostRuntime } from './windows-runtime';
 import { customerMiniComputerMenu } from '../electron/customer-mini-computer-menu';
+import {createCustomerWindowsSetup} from '../electron/customer-windows-setup';
 import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
@@ -26,11 +29,36 @@ async function start() {
   const selected = await configureWindowsDevelopment();
   console.log('Host development: profile admitted');
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-admission')&&process.argv.includes('--background')){app.exit(0);return;}
-  if (!app.requestSingleInstanceLock()) {
-    fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
-    app.exit(0); return;
-  }
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
+  const commandFile=path.join(selected.profile,'development-command.json');
+  let command:'inspect-runtime'|'restart-host'|undefined;
+  if(backgroundDevelopment&&fs.existsSync(commandFile)){
+    const st=fs.lstatSync(commandFile);
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>128||fs.realpathSync(commandFile).toLowerCase()!==commandFile.toLowerCase())throw Error('Original development command required');
+    const value=JSON.parse(fs.readFileSync(commandFile,'utf8'));
+    if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','restart-host'].includes(value.action))throw Error('Closed development command required');
+    command=value.action;fs.unlinkSync(commandFile);
+  }
+  let acquired=app.requestSingleInstanceLock();
+  if(!acquired&&command==='restart-host'){
+    await app.whenReady();
+    const deadline=Date.now()+90000;
+    while(!acquired&&Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,500));acquired=app.requestSingleInstanceLock();}
+    if(!acquired)throw Error('Original Host must close before restart');
+  }
+  if(!acquired){
+    fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
+    if(command==='inspect-runtime'){
+      await app.whenReady();
+      const inspection=createCustomerWindowsSetup({profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
+        developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,
+        assertConsent:async()=>{throw Error('Read-only development inspection required');},
+        selectWindowsIso:async()=>null,openExternal:async()=>{throw Error('Read-only development inspection required');}});
+      const result=await inspection.readDevelopmentRuntimeDiagnostics().catch(()=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true}));
+      fs.writeFileSync(path.join(selected.profile,'development-runtime-diagnostic-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }
+    app.exit(0);return;
+  }
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
   const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div></body></html>';
@@ -60,8 +88,9 @@ async function start() {
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit Host Development', width: 1000, height: 800, show: !backgroundDevelopment || process.argv.includes('--show-host'),
+  const window = new BrowserWindow({ title: 'Aglit Host Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

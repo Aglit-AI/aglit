@@ -332,10 +332,22 @@ function Probe([string]$method,[string]$route,[string]$body){
 }
 $before=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id)
 $get=Probe 'GET' '/agents' ''
-$post=Probe 'POST' '/chats/init' (@{agentId=$r.agentId;userInitiated=$true;focus=$false}|ConvertTo-Json -Compress)
+# Diagnostics never create sessions or send messages.
+$listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
+$generationLogs=Join-Path $profile 'logs\deploy-generations';$generationCounts=@{};$deniedStages=@();$logFilesRead=0
+if(Test-Path -LiteralPath $generationLogs -PathType Container){
+ foreach($entry in @(Get-ChildItem -LiteralPath $generationLogs -File | Where-Object {$_.Name -cmatch '^[A-Za-z0-9_.-]{1,240}\.(out|err)\.log$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 6)){
+  try{[AglitPrivateGuestFile]::Verify($entry.FullName,$sid,$true);$f=[IO.File]::Open($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+   try{[void]$f.Seek([Math]::Max(0,$f.Length-262144),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($f).ReadToEnd();$logFilesRead++
+    foreach($pattern in @('NativeExecutionAdmission','MODULE_NOT_FOUND','Cannot find module','ERR_WORKER','TypeError','ReferenceError','SyntaxError','UnhandledPromiseRejection','EADDRINUSE','heap out of memory','API process exited','ECONNREFUSED')){$generationCounts[$pattern]=[int]$generationCounts[$pattern]+[regex]::Matches($text,[regex]::Escape($pattern)).Count}
+    $deniedStages+=@([regex]::Matches($text,'\[NativeExecutionAdmission\] denied (settings|native-owner|configuration-receipt|final-native-owner|final-settings-epoch)')|ForEach-Object {$_.Groups[1].Value})
+   }finally{$f.Dispose()}
+  }catch{}
+ }
+}
 $log=Join-Path $profile 'desktop-startup.log';$counts=@{}
 if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false);$f=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$f.Seek([Math]::Max(0,$f.Length-2097152),[IO.SeekOrigin]::Begin);$reader=[IO.StreamReader]::new($f);$text=$reader.ReadToEnd();foreach($pattern in @('NativeExecutionAdmission','native_execution_unavailable','EADDRINUSE','ECONNRESET','ECONNREFUSED','heap out of memory','API process exited','UnhandledPromiseRejection')){$counts[$pattern]=[regex]::Matches($text,[regex]::Escape($pattern)).Count}}finally{$f.Dispose()}}
-@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;post=$post;nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
+@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
   const output=await this.run(source,{agentId:checkpoint.agentId},undefined,140000);await this.assertEnrolledVm(v.vmId);return JSON.parse(output);
  }
