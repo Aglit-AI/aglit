@@ -34,13 +34,21 @@ async function buildHostSource(root,sourceId,signal){
   const env={...process.env,ELECTRON_RUN_AS_NODE:'1',NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_API_SDK_USE_XPC:'0',CSC_NAME:'-',
    AGLIT_ELECTRON_DIST_DIR:output,PATH:path.dirname(pnpm)+path.delimiter+(process.env.PATH||'/usr/bin:/bin'),npm_config_manage_package_manager_versions:'false'};
   const fd=fs.openSync(path.join(root,'packages/host-app/.dev/host-source-build.log'),'a',0o600);
-  const run=(exe,args)=>new Promise((resolve,reject)=>{
-   const child=cp.spawn(exe,args,{cwd:packageDir,env,signal,stdio:['ignore',fd,fd]});child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Physical-host source compilation failed')));
+  const run=(exe,args,cwd=packageDir)=>new Promise((resolve,reject)=>{
+   const child=cp.spawn(exe,args,{cwd,env,signal,stdio:['ignore',fd,fd]});child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Physical-host source compilation failed')));
   });
   try{
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'dependencies'}));
    await run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone']);
-   await run(pnpm,['run','build:deps:raw']);
+   // Local bootstrap compiles the checked-in contracts. Package prebuild hooks
+   // regenerate branding/interfaces and belong to explicit source generation.
+   const compile=async(name,project='tsconfig.json')=>{const directory=path.join(root,'packages',name);await run(process.execPath,[require.resolve('typescript/bin/tsc',{paths:[directory]}),'-p',project],directory);};
+   await compile('types');
+   await compile('crypto');await compile('crypto','tsconfig.esm.json');
+   await run(process.execPath,[path.join(root,'packages/crypto/scripts/write-esm-package.cjs')],path.join(root,'packages/crypto'));
+   await compile('public-api-client');
+   // Reuse canonical SDK schema/resource assembly without production obfuscation.
+   await run(process.execPath,[path.join(root,'packages/sdk/scripts/build-production.js'),'--skip-obfuscation'],path.join(root,'packages/sdk'));
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'runtime'}));
    for(const script of ['build-electron-main.js','build-mcp-stdio-server.js','sync-runtime-scripts.js'])await run(process.execPath,[path.join(packageDir,'scripts',script)]);
    signal?.throwIfAborted();
