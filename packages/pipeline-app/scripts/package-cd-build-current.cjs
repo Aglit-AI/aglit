@@ -34,7 +34,8 @@ function durableRepository(target) {
   const common = path.resolve(git(target.directory, ['rev-parse','--path-format=absolute','--git-common-dir']));
   if (path.basename(common) !== '.git' || /\/release-tooling\/runner-[a-f0-9]{40}\/source\/\.git$/.test(common)) throw Error('Durable original source repository required');
   const directory = path.dirname(common);
-  ownedRepository(directory); ownedRepository(common);
+  if (process.platform === 'win32') require('../../../scripts/deploy/customer-controller-windows-custody.cjs').admitPublicWindowsGitDirectories(directory,common);
+  else { ownedRepository(directory); ownedRepository(common); }
   if (path.resolve(git(directory, ['rev-parse','--show-toplevel'])) !== directory || path.resolve(git(directory, ['rev-parse','--path-format=absolute','--git-common-dir'])) !== common) throw Error('Original repository binding changed');
   const origin = git(directory, ['remote','get-url','origin']);
   if (!['https://github.com/Aglit-AI/monorepo.git','git@github.com:Aglit-AI/monorepo.git','ssh://git@github.com/Aglit-AI/monorepo.git'].includes(origin)) throw Error('Original repository origin unavailable');
