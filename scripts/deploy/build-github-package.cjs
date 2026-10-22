@@ -9,11 +9,11 @@ const {parseWaitingFrame}=require('./heavy-deploy-lease-disk-admission.cjs');
 const runningCapacity=require('./package-output-build-capacity.cjs');
 const root=path.resolve(__dirname,'../..');
 function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
-function signingPolicy(packageName,platform,policy='signed'){
+function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-user-accepted':'signed'){
  need(['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)&&
   (policy==='signed'||platform==='win'));return policy;
 }
-function buildInside(packageName,platform,policy='signed',reservation){
+function buildInside(packageName,platform,policy,reservation){
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -62,7 +62,7 @@ function buildInside(packageName,platform,policy='signed',reservation){
     Object.assign(env,{AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:policy,SKIP_CODE_SIGNING:'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
    }
    if(platform==='mac'){timing.skip('app-notarize');timing.skip('dmg-notarize');}
-   run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks','--sign'],env);
+   run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks',unsigned?'--no-sign':'--sign'],env);
    return env.AGLIT_RELEASE_DIR;
   }
   need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED);
@@ -99,11 +99,11 @@ function terminalCapacityFailure(result){
  }
  return frame;
 }
-function legacyBuild(packageName,platform,policy='signed',reservation){
- signingPolicy(packageName,platform,policy);
+function legacyBuild(packageName,platform,policy,reservation){
+ policy=signingPolicy(packageName,platform,policy);
  const env={...process.env};
  if(reservation)env.AGLIT_PACKAGE_BUILD_RESERVATION=JSON.stringify(reservation);else delete env.AGLIT_PACKAGE_BUILD_RESERVATION;
- const result=spawnSync(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,...(policy==='signed'?[]:['--windows-signing-policy',policy])],{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536});
+ const result=spawnSync(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,'--windows-signing-policy',policy],{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536});
  const capacity=terminalCapacityFailure(result);
  if(capacity)throw Object.assign(Error(JSON.stringify(capacity)),{capacityReason:capacity.capacityReason});
  need(!result.error&&result.status===0);
@@ -123,7 +123,7 @@ async function ownedBuild(packageName,platform,policy,reservation){
   if(!execution)return legacyBuild(packageName,platform,policy,reservation);
   const context=lifecycle.context(reservation),allocation=require('./package-output-allocation.cjs').original(context.capsule,context.record.allocationSha256);
   const env={...process.env,...execution.env,AGLIT_PACKAGE_BUILD_RESERVATION:JSON.stringify(reservation)};
-  const args=[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,...(policy==='signed'?[]:['--windows-signing-policy',policy])];
+  const args=[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform,'--windows-signing-policy',policy];
   let child,nativeClosed=false,nativeExited=false,cancelled=false;
   const handlers=new Map(['SIGINT','SIGTERM'].map(name=>[name,()=>{cancelled=true;if(child&&!nativeClosed)child.kill(name);} ]));
   for(const [name,handler]of handlers)process.on(name,handler);
@@ -168,8 +168,8 @@ async function prepareReadBuild(packageName,platform,policy,consumer){
   async failed(){if(!finished){finished=true;try{await operation.finish(false);}catch{/* Preserve unfinished original custody. */}}},
  };
 }
-function build(packageName,platform,policy='signed',reservation){
- signingPolicy(packageName,platform,policy);
+function build(packageName,platform,policy,reservation){
+ policy=signingPolicy(packageName,platform,policy);
  return platform==='mac'&&process.platform==='darwin'?ownedBuild(packageName,platform,policy,reservation):legacyBuild(packageName,platform,policy,reservation);
 }
 async function main(){try{const args=process.argv.slice(2),inside=args[0]==='--inside';if(inside)args.shift();need(args.length===2||args.length===4&&args[2]==='--windows-signing-policy');const policy=signingPolicy(args[0],args[1],args[3]);const metadata=process.env.AGLIT_PACKAGE_BUILD_RESERVATION;need(metadata===undefined||metadata.length<=16384);const reservation=metadata===undefined?undefined:JSON.parse(metadata);const releaseDirectory=await (inside?buildInside:build)(args[0],args[1],policy,reservation);console.log(JSON.stringify({releaseDirectory}));}catch(error){const running=runningCapacity.frame(error),frame=parseWaitingFrame(error?.message);if(running){console.error(JSON.stringify(running));process.exitCode=75;}else if(frame&&error.capacityReason===frame.capacityReason){console.error(JSON.stringify(frame));process.exitCode=75;}else{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}}

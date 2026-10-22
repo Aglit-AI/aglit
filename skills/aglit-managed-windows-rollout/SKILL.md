@@ -22,13 +22,12 @@ Use this skill for Windows managed-device work. Dedicated company Windows hosts/
 - Configure only minimum runtime credentials and seeded managed-device identity material.
 - Build Windows desktop release artifacts only on trusted `allens-*` Windows build machines.
 
-Pipeline standard archive Build requires a native Windows x64 runner. Its default
-path requests signing with `--sign` and `AGLIT_FORCE_WIN_SIGN=1`, using the builder's
-existing local certificate-store identity.
-Native admission must accept the resulting Authenticode signature before retaining
-the release. Missing signing credentials remain a build/admission blocker. Only an
-explicitly authorized runner policy `allowUnsignedWindows: true` selects the
-unsigned path; do not enable that policy to recover a missing signer.
+Pipeline standard archive Build requires a native Windows x64 runner. Windows
+Desktop and Host package commands default to the existing unsigned Windows policy;
+no Windows signing identity is assumed. Frozen native input descriptors preserve
+their explicit policy. Keep receipt hashes, privacy checks, native admission and
+publication acceptance for build-only artifacts. An explicitly selected signed
+build still requires its valid signer; never silently downgrade that request.
 
 ## Runtime Rules
 
