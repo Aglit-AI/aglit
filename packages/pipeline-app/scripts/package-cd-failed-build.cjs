@@ -5,6 +5,7 @@ const {execFileSync}=require('node:child_process');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
 const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
+const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
 
 const commit=/^[a-f0-9]{40}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -105,9 +106,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
+  const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
-      state.failureCommandClosed!==true&&!historicalHost || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      state.failureCommandClosed!==true&&!historicalHost&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
@@ -132,6 +134,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
         !/^[a-f0-9]{64}$/.test(previous.closed_predecessors.sha256||'') || !instant(previous.created_at) || !instant(previous.finished_at) ||
         Date.parse(previous.created_at)>Date.parse(state.failedAt) || Date.parse(state.failedAt)>Date.parse(previous.finished_at)) throw Error('Exact failed command closure required');
     originalPredecessor=previous;
+    reconciledNativeClosure?.(previous);
     return {kind:'package-dispatch-closed-v1',id:previous.id,owner,targetId:target.id,sourceCommit:admittedSource,packageSourceCommit:previous.source_commit,
       sourceEvidence:previous.target_source_evidence,sourceObservedAt:previous.target_source_observed_at,createdAt:previous.created_at,finishedAt:previous.finished_at,
       worker:{pid:previous.worker_pid,birth:previous.worker_birth,exitCode:previous.exit_code},closedPredecessors:previous.closed_predecessors};
