@@ -1,15 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {createCustomerWindowsNativeVerifier} from '../api/src/services/user/customer-windows-owner-verifier';
 import {randomUUID,generateKeyPairSync,createPrivateKey,createPublicKey,sign} from 'node:crypto';
 import {readCustomerWindowsGuestLocalOwner,type CustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
 export interface CustomerWindowsProtectedStorage {isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string}
 
 const privateProof=String.raw`
 $ErrorActionPreference='Stop'
-$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true);[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$script:hardware=$null
+function ProvePrivatePath($r){
+if(!$r -or (@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'action,created,directory,file,owner,profile' -or $r.action -cnotin @('prove','home') -or $r.created -isnot [bool] -or $r.directory -isnot [bool]){throw 'Closed native private path proof required'}
+if($r.action -ceq 'home' -and ($r.file -cne $r.profile -or !$r.directory -or $r.created)){throw 'Fixed native user home proof required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Native Windows guest required'}
+if(!$script:hardware){$computer=Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3;if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Native Windows guest required'};$script:hardware=(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 3).UUID.ToLowerInvariant()}
+if($script:hardware -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Native Windows guest required'}
 $profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile'
 if($profile -ine $r.profile){throw 'Exact native guest profile required'}
 $item=Get-Item -LiteralPath $r.file -Force
@@ -25,8 +30,16 @@ if($r.created){
 $acl=Get-Acl -LiteralPath $r.file
 if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Private native guest path required'}
 foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private native guest path required'}}
-[Console]::Write('private')
+if($r.action -ceq 'home'){return [Environment]::GetFolderPath('UserProfile')}
+return 'private'
+}
+while($null -ne ($line=[Console]::In.ReadLine())){
+ try{if($line.Length -gt 16384){throw 'Bounded native proof required'};$r=$line|ConvertFrom-Json;$value=ProvePrivatePath $r;[Console]::Out.WriteLine((@{value=$value}|ConvertTo-Json -Compress))}
+ catch{[Console]::Out.WriteLine('{"error":"native_private_path"}')}
+ [Console]::Out.Flush()
+}
 `;
+const privateVerifier=createCustomerWindowsNativeVerifier(privateProof);
 /** Guest-only native capability. No renderer-selected paths or claimed OS principals. */
 export class CustomerWindowsInferenceCustody {
  private readonly homes=new Set<string>();
@@ -36,11 +49,12 @@ export class CustomerWindowsInferenceCustody {
   if(!current||JSON.stringify(current)!==JSON.stringify(this.owner))throw new Error('Original Windows guest model owner required');
  }
  prove(file:string,directory:boolean,created=false):void{
+  this.assertOwner();
   if(process.platform!=='win32'||process.env.AGLIT_LOCAL_GUEST!=='1'||!path.win32.isAbsolute(file)||/[\r\n]/.test(file))throw new Error('Private Windows guest model path required');
   const st=fs.lstatSync(file);
   if(st.isSymbolicLink()||(directory?!st.isDirectory():!st.isFile()||st.nlink!==1)||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical Windows guest model path required');
   const systemRoot=process.env.SystemRoot;if(!systemRoot||!/^[A-Za-z]:\\[^\r\n]+$/.test(systemRoot))throw new Error('Native Windows system required');
-  try{const result=execFileSync(path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(privateProof,'utf16le').toString('base64')],{input:JSON.stringify({profile:this.profile,owner:this.owner,file,directory,created}),encoding:'utf8',timeout:10000,maxBuffer:1024,windowsHide:true,stdio:['pipe','pipe','ignore']});if(result!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
+  try{const result=privateVerifier.read(JSON.stringify({action:'prove',profile:this.profile,owner:this.owner,file,directory,created})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||result.value!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
  }
  directory(parent:string,name:string):string{
   this.assertOwner();if(!/^[A-Za-z0-9._-]{1,96}$/.test(name)||name==='.'||name==='..'||!this.within(parent))throw new Error('Scoped native model directory required');
@@ -65,9 +79,8 @@ export class CustomerWindowsInferenceCustody {
   try{fs.writeFileSync(temp,bytes,{flag:'wx'});this.prove(temp,false,true);this.assertOwner();this.prove(file,false);fs.renameSync(temp,file);this.prove(file,false);}finally{if(fs.existsSync(temp)){this.prove(temp,false);fs.unlinkSync(temp);}}
  }
  nativeUserHome():string{
-  this.assertOwner();const systemRoot=process.env.SystemRoot!;
-  const source=privateProof.replace("[Console]::Write('private')","[Console]::Write([Environment]::GetFolderPath('UserProfile'))");
-  let home:string;try{home=execFileSync(path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{input:JSON.stringify({profile:this.profile,owner:this.owner,file:this.profile,directory:true,created:false}),encoding:'utf8',timeout:10000,maxBuffer:2048,windowsHide:true,stdio:['pipe','pipe','ignore']});}catch{throw new Error('Native guest user home unavailable');}
+  this.assertOwner();this.prove(this.profile,true);
+  let home:string;try{const result=privateVerifier.read(JSON.stringify({action:'home',profile:this.profile,owner:this.owner,file:this.profile,directory:true,created:false})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||typeof result.value!=='string')throw Error();home=result.value;}catch{throw new Error('Native guest user home unavailable');}
   if(!path.win32.isAbsolute(home)||/[\r\n]/.test(home)||fs.realpathSync(home).toLowerCase()!==home.toLowerCase())throw new Error('Canonical native guest user home required');return home;
  }
  createAccountLease(credential:Buffer):string{

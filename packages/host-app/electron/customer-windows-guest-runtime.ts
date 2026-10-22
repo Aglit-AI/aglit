@@ -328,10 +328,15 @@ function Probe([string]$method,[string]$route,[string]$body){
  $response=$null;$failure=$null
  try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response;$failure=[string]$_.Exception.Status}
  if(!$response){return @{method=$method;status=0;elapsedMs=$started.ElapsedMilliseconds;failure=$failure}}
- try{$reader=[IO.StreamReader]::new($response.GetResponseStream());$text=$reader.ReadToEnd();$code=$null;try{$parsed=$text|ConvertFrom-Json;if($parsed.error -is [string] -and $parsed.error -cmatch '^[a-z][a-z0-9_]{0,100}$'){$code=$parsed.error}}catch{};return @{method=$method;status=[int]$response.StatusCode;elapsedMs=$started.ElapsedMilliseconds;bytes=$text.Length;code=$code}}finally{$response.Dispose()}
+ try{$reader=[IO.StreamReader]::new($response.GetResponseStream());$text=$reader.ReadToEnd();$code=$null;try{$parsed=$text|ConvertFrom-Json;if($parsed.error -is [string] -and $parsed.error -cmatch '^[a-z][a-z0-9_]{0,100}$'){$code=$parsed.error};if($route -ceq '/__aglit/deploy/status'){$details=@{activeGenerationId=$parsed.supervisor.activeGenerationId;generations=@($parsed.supervisor.generations.PSObject.Properties.Value|Sort-Object startedAt|Select-Object -Last 6|ForEach-Object {@{id=$_.id;status=$_.status;pid=$_.pid;desktopCaptureReady=$_.desktopCaptureReady;mainOk=$_.lastHealth.mainOk;remoteOk=$_.lastHealth.remoteOk;localGuestSafe=$_.lastHealth.localGuestSafe;captureHealth=$_.lastHealth.desktopCaptureReady;hasError=[bool]$_.lastError}})}}}catch{};return @{method=$method;status=[int]$response.StatusCode;elapsedMs=$started.ElapsedMilliseconds;bytes=$text.Length;code=$code;details=$details}}finally{$response.Dispose()}
 }
+$captureNotes=@();$captureLogPresent=@();$captureLogSlot=0
+foreach($mainLog in @((Join-Path $profile 'logs\main.log'),(Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\logs\main.log'))){
+$present=Test-Path -LiteralPath $mainLog -PathType Leaf;$captureLogPresent+=$present
+if($present){$item=Get-Item -LiteralPath $mainLog -Force;$owner=(Get-Acl -LiteralPath $mainLog).GetOwner([Security.Principal.SecurityIdentifier]).Value;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $owner -cne $sid){throw 'Original guest application log required'};$logStream=[IO.File]::Open($mainLog,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$logStream.Seek([Math]::Max(0,$logStream.Length-524288),[IO.SeekOrigin]::Begin);$tail=[IO.StreamReader]::new($logStream).ReadToEnd();$captureNotes=@($tail.Split([char]10)|Where-Object {$_ -match '\[(RemoteDesktopWebRtc|RemoteDesktopWebRtcHost)\]' -and $_ -match '(Failed|failed|ready|timeout|timed out|source|capture)'}|Select-Object -Last 20|ForEach-Object {$_.Substring(0,[Math]::Min(512,$_.Length))})}finally{$logStream.Dispose()}}}
 $before=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id)
 $get=Probe 'GET' '/agents' ''
+$runtimeState=Probe 'GET' '/__aglit/deploy/status' ''
 # Diagnostics never create sessions or send messages.
 $listener=@(Get-NetTCPConnection -State Listen -LocalPort 49117 -ErrorAction SilentlyContinue).Count
 $generationLogs=Join-Path $profile 'logs\deploy-generations';$generationCounts=@{};$deniedStages=@();$logFilesRead=0
@@ -347,7 +352,7 @@ if(Test-Path -LiteralPath $generationLogs -PathType Container){
 }
 $log=Join-Path $profile 'desktop-startup.log';$counts=@{}
 if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false);$f=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));try{[void]$f.Seek([Math]::Max(0,$f.Length-2097152),[IO.SeekOrigin]::Begin);$reader=[IO.StreamReader]::new($f);$text=$reader.ReadToEnd();foreach($pattern in @('NativeExecutionAdmission','native_execution_unavailable','EADDRINUSE','ECONNRESET','ECONNREFUSED','heap out of memory','API process exited','UnhandledPromiseRejection')){$counts[$pattern]=[regex]::Matches($text,[regex]::Escape($pattern)).Count}}finally{$f.Dispose()}}
-@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
+@{kind='aglit-development-runtime-diagnostic-v1';directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
   const output=await this.run(source,{agentId:checkpoint.agentId},undefined,140000);await this.assertEnrolledVm(v.vmId);return JSON.parse(output);
  }

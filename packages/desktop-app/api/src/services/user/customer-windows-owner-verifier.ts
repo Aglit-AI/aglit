@@ -16,20 +16,23 @@ let stopTimer;const stop=()=>{if(broken)return;broken=true;child.stdin.end();sto
 const fail=()=>{broken=true;finish(-1);child.stdin.destroy();child.kill();if(stopTimer)clearTimeout(stopTimer);};
 child.on('error',fail);child.once('close',()=>{fail();parentPort.close();});child.stdin.on('error',fail);
 child.stdout.setEncoding('utf8');child.stdout.on('data',chunk=>{pending+=chunk;if(pending.length>8192){fail();return;}let at;while((at=pending.indexOf('\n'))>=0){const line=pending.slice(0,at).replace(/\r$/,'');pending=pending.slice(at+1);if(!waiting||!line||Buffer.byteLength(line)>4096){fail();return;}finish(1,line);}});
-parentPort.on('message',message=>{if(message==='close'){stop();return;}if(message!=='owner'||waiting||broken){fail();return;}waiting=true;child.stdin.write('owner\n');});
+parentPort.on('message',message=>{if(message==='close'){stop();return;}if(typeof message!=='string'||message.length>16384||/[\r\n]/.test(message)||waiting||broken){fail();return;}waiting=true;child.stdin.write(message+'\n');});
 parentPort.once('close',stop);
 process.on('uncaughtException',fail);process.on('unhandledRejection',fail);
 `;
 type Verifier={worker:Worker;control:Int32Array;bytes:Uint8Array};
+/** Fixed native programs reuse a process, but every message runs their fresh proof. */
+export function createCustomerWindowsNativeVerifier(program:string){
 let verifier:Verifier|undefined;
-export function disposeCustomerWindowsOwnerVerifier():void {
+const dispose=():void=>{
  const current=verifier;verifier=undefined;if(current){current.bytes.fill(0);try{current.worker.postMessage('close');}catch{void current.worker.terminate().catch(()=>{});}}
-}
-process.once('exit',disposeCustomerWindowsOwnerVerifier);
-export function readCustomerWindowsOwnerFacts():unknown {
+};
+process.once('exit',dispose);
+const read=(message:string):unknown=>{
+ if(typeof message!=='string'||!message||message==='close'||message.length>16384||/[\r\n]/.test(message))throw Error('Closed native Windows proof required');
  const root=process.env.SystemRoot;
  if(process.platform!=='win32'||!root||!/^[A-Za-z]:\\[^\r\n]+$/.test(root))throw Error('Native Windows guest required');
- if(verifier&&Atomics.load(verifier.control,0)<0)disposeCustomerWindowsOwnerVerifier();
+ if(verifier&&Atomics.load(verifier.control,0)<0)dispose();
  if(!verifier){
   const control=new Int32Array(new SharedArrayBuffer(8)),bytes=new Uint8Array(new SharedArrayBuffer(4096));
   const worker=new Worker(workerSource,{eval:true,workerData:{control:control.buffer,bytes:bytes.buffer,program,ps:path.win32.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe')}});
@@ -37,8 +40,13 @@ export function readCustomerWindowsOwnerFacts():unknown {
   worker.on('error',()=>{Atomics.store(control,0,-1);Atomics.notify(control,0);});
   worker.once('exit',()=>{if(verifier===current)verifier=undefined;bytes.fill(0);});worker.unref();
  }
- const current=verifier;current.bytes.fill(0);Atomics.store(current.control,1,0);Atomics.store(current.control,0,0);current.worker.postMessage('owner');
- if(Atomics.wait(current.control,0,0,10000)==='timed-out'||Atomics.load(current.control,0)!==1){disposeCustomerWindowsOwnerVerifier();throw Error('Private native Windows guest ownership unavailable');}
- const length=Atomics.load(current.control,1);if(length<1||length>4096){disposeCustomerWindowsOwnerVerifier();throw Error('Invalid native Windows guest facts');}
+ const current=verifier;current.bytes.fill(0);Atomics.store(current.control,1,0);Atomics.store(current.control,0,0);current.worker.postMessage(message);
+ if(Atomics.wait(current.control,0,0,10000)==='timed-out'||Atomics.load(current.control,0)!==1){dispose();throw Error('Private native Windows guest ownership unavailable');}
+ const length=Atomics.load(current.control,1);if(length<1||length>4096){dispose();throw Error('Invalid native Windows guest facts');}
  try{return JSON.parse(Buffer.from(current.bytes.subarray(0,length)).toString('utf8'));}finally{current.bytes.fill(0);}
+};
+return {read,dispose};
 }
+const ownerVerifier=createCustomerWindowsNativeVerifier(program);
+export const disposeCustomerWindowsOwnerVerifier=()=>ownerVerifier.dispose();
+export const readCustomerWindowsOwnerFacts=():unknown=>ownerVerifier.read('owner');
