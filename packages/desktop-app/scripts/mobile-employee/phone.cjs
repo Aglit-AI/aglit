@@ -2,7 +2,7 @@
 
 const { validateControl } = require('./contract.cjs');
 
-function createPhoneController(binding, { bridgeToken = '', signal } = {}) {
+function createPhoneController(binding, { bridgeToken = '', signal, assertCurrent = async () => {} } = {}) {
   let frame;
   const bridgeUrl = new URL(binding.bridge_url);
   if (!['http:', 'https:'].includes(bridgeUrl.protocol) || bridgeUrl.username ||
@@ -10,6 +10,7 @@ function createPhoneController(binding, { bridgeToken = '', signal } = {}) {
     throw Error('A fixed bridge origin is required');
   }
   const bridge = async (route, payload) => {
+    await assertCurrent();
     const response = await fetch(new URL(route, bridgeUrl), {
       method: 'POST', redirect: 'error',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(35000)]) : AbortSignal.timeout(35000),

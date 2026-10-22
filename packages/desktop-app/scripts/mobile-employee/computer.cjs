@@ -15,7 +15,7 @@ await phone.drag({start_x: 100, start_y: 200, end_x: 100, end_y: 500, duration_m
 Coordinates are pixels of the last screenshot. View before input; inspect returned proof.
 Actions automatically return the original phone screenshot. Use capture with target_variable: 'phone' for final proof.
 There are no host filesystem, shell, browser, application installation or device-selection APIs.
-Code executes inside the networkless container; the host accepts only validated low-level phone operations.
+Code executes inside the employee VM; the physical host accepts only validated low-level phone operations.
 Do not retry uncertain mutations automatically. close discards JavaScript bindings without closing phone apps.`;
 
 function createComputer(control) {
@@ -60,8 +60,8 @@ function createComputer(control) {
         if (!targets.has(target)) throw Error('Capture requires an initialized iPhone variable');
         await target.screenshot();
       } else {
-        // The container, not Node's vm, is the security boundary. Even escaped
-        // JavaScript has no host mounts/network; the host revalidates every RPC.
+        // The employee VM, not Node's vm context, is the security boundary.
+        // The physical host revalidates every low-level phone operation.
         await vm.runInContext(`(async () => { ${args.code}\n })()`, context, { timeout: 1000 });
       }
       return { success: true, ...lastResult, output: output.join('\n').slice(0, 8192) };
