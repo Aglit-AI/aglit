@@ -94,6 +94,33 @@ process.stdin.on('end',async()=>{let phase='source';try{
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
   notify('build');run(pnpm,['run','build:deps:raw'],packageDir);
  }
+ // The hidden native WebRTC renderer consumes the same source Vite surface as
+ // ordinary local development; an API-only guest cannot publish an RTC answer.
+ const rendererJob=job+'.renderer',rendererPlist=path.join(stage,'renderer.plist');
+ const vite=path.join(path.dirname(require.resolve('vite/package.json',{paths:[packageDir]})),'bin/vite.js');
+ const rendererSpec={Label:rendererJob,ProgramArguments:[node,vite,'--host','127.0.0.1','--port','5174','--strictPort'],WorkingDirectory:packageDir,EnvironmentVariables:env,
+  RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'renderer.stdout'),StandardErrorPath:path.join(stage,'renderer.stderr')};
+ if(fs.existsSync(rendererPlist)){
+  const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',rendererPlist],{encoding:'utf8'}));
+  if(canonical(old)!==canonical(rendererSpec))throw Error('Original source renderer launcher preserved');
+ }else{
+  const json=rendererPlist+'.json';fs.writeFileSync(json,JSON.stringify(rendererSpec),{flag:'wx',mode:384});
+  cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',rendererPlist,json]);fs.chmodSync(rendererPlist,384);fs.unlinkSync(json);
+ }
+ if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status!==0)
+  cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,rendererPlist]);
+ notify('start');
+ for(;;){
+  const status=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{encoding:'utf8'});
+  if(status.status!==0||/last exit code = [1-9][0-9]*/.test(status.stdout))throw Error('Development source renderer exited');
+  try{
+   const response=await fetch('http://127.0.0.1:5174/?aglitRemoteDesktopHost=1',{signal:AbortSignal.timeout(3000),redirect:'error'});
+   if(response.ok&&response.headers.get('content-type')?.includes('text/html')){
+    const html=await response.text();if(html.length<1048576&&html.includes('/src/main.tsx'))break;
+   }
+  }catch{}
+  await new Promise(resolve=>setTimeout(resolve,1000));
+ }
  const ledger=privateJson(path.join(profile,'provider-account-copies/codex.json'));
  if(ledger.state!=='ready'||ledger.provider!=='codex'||ledger.accountId!==data.accountId||['installationId','hostBinding','vmId'].some(k=>ledger[k]!==owner[k]))throw Error();
  const selection={kind:'customer-mac-model-selection-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:owner.vmId,

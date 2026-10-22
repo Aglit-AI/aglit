@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "bindingSha256", "inspectedAt"],
+  "properties": {
+    "kind": {"const": "aglit-agle-retained-volume-plan-v1"},
+    "bindingSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "inspectedAt": {"type": "string", "format": "date-time"}
+  }
+}

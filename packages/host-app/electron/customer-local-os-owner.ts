@@ -38,6 +38,12 @@ export function createCustomerLocalOsOwner(profile: string, assertRuntime: () =>
   if (!path.isAbsolute(profile)) throw new Error('Native absolute profile required');
   const nativeSessionId = randomUUID();
   let adopted: Readonly<CustomerLocalOsPrincipal> | undefined;
+  // Hardware is fixed for this native process. Reuse its measured binding while
+  // checking the live UID, profile and installation identity on every request.
+  let physicalHostBinding: Promise<string> | undefined;
+  const hardware = () => physicalHostBinding ??= readNativePhysicalHostBinding(profile).catch(error => {
+    physicalHostBinding = undefined; throw error;
+  });
   return async (): Promise<Readonly<CustomerLocalOsPrincipal>> => {
     assertRuntime();
     const uid = process.getuid?.();
@@ -66,7 +72,7 @@ export function createCustomerLocalOsOwner(profile: string, assertRuntime: () =>
       installationId = bytes.slice(0, -1);
     } finally { await handle.close(); }
     const owner = parseCustomerLocalOsPrincipal({ kind: 'customer-local-os-v1', uid, installationId,
-      hostBinding: await readNativePhysicalHostBinding(profile), nativeSessionId });
+      hostBinding: await hardware(), nativeSessionId });
     if (adopted && !sameLocalOsSession(adopted, owner)) throw new Error('Local owner scope changed');
     adopted = owner;
     return owner;

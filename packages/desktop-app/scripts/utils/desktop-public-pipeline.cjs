@@ -24,21 +24,11 @@ function publicPipelineModules(packageDir) {
     const {originalControllerSourceDirectory}=require('./pipeline-controller-source-owner.cjs');
     module.exports={createLegacyPipelineCustody,isOriginalRepository,originalControllerSourceDirectory,requiresPrivateSourceParent:true};
   `;
-  const capacity = unavailable + `
-    function inspect(config){
-      if(process.platform==='darwin'&&config.devices?.['6274c588cc041450']?.transport==='local')unavailable();
-      return null;
-    }
-    function watch(config,onPressure,minimum){
-      if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<10000000000)
-        throw Error('Bounded original-host reserve and pressure handler required');
-      inspect(config);return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
-    }
-    module.exports={inspect,watch};
-  `;
+  // Capacity uses the existing private device configuration and host-key pin.
+  // Its implementation contains no employee routes and must remain executable
+  // before private controller source can be fetched and adopted.
   return new Map([
     [path.join(root,'legacy-pipeline-custody.cjs'),custody],
-    [path.resolve(packageDir,'../../scripts/deploy/pipeline-original-host-capacity.cjs'),capacity],
     [path.join(root,'legacy-pipeline-remote-evidence.cjs'),unavailable +
       'module.exports={createLegacyPipelineRemoteEvidenceReader:()=>({read:unavailable,readLog:unavailable})};'],
     [path.join(root,'original-windows-launch-context.cjs'),unavailable +

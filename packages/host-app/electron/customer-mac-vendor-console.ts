@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { parseVendorConsoleInput, vendorConsoleChannels } from './customer-mac-vendor-console-contract';
@@ -63,6 +63,12 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
   let window: BrowserWindow | undefined, rfb: VendorConsoleRfb | undefined, cleaned = false, ready = false, pendingInputs = 0;
   let ack: { sequence: number; resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> } | undefined;
   let inputTail = Promise.resolve(), sequence = 0, rateAt = Date.now(), rate = 0;
+  let phase = 'authority';
+  const trace = (value: string) => {
+    phase = value;
+    if (!app.isPackaged && process.env.NODE_ENV === 'development')
+      console.info(JSON.stringify({kind:'aglit-development-console-progress-v1',phase:value}));
+  };
   let resolveClosed!: () => void;
   const closed = new Promise<void>(resolve => { resolveClosed = resolve; });
   const partition = 'customer-vendor-console-'+randomBytes(16).toString('hex');
@@ -95,7 +101,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
     active = false; resolveClosed();
   };
   const stop = () => { status('closed'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
-  const fail = () => { status('unavailable'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
+  const fail = () => { trace('failed-'+phase); status('unavailable'); if (window && !window.isDestroyed()) window.destroy(); cleanup(); };
   const owned = (event: IpcMainInvokeEvent) => {
     if (cleaned || !window || window.isDestroyed() || event.sender !== window.webContents ||
       event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== url) throw unavailable();
@@ -116,6 +122,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
         });
         window.webContents.send(vendorConsoleChannels.frame, { width: rfb.width, height: rfb.height, sequence, rgba: new Uint8Array(pixels) });
         await acknowledged;
+        if (sequence === 1) trace('first-frame');
         await bounded(new Promise<void>(resolve => setTimeout(resolve, 400)), 1000);
       }
     } catch { if (!cleaned) fail(); }
@@ -152,7 +159,7 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
           clearTimeout(ack.timer); const done = ack.resolve; ack = undefined; done(); return;
         }
         if (input.kind === 'ready') {
-          if (ready || !rfb) throw unavailable(); ready = true; status('connected'); void pump(); return;
+          if (ready || !rfb) throw unavailable(); ready = true; trace('frames'); status('connected'); void pump(); return;
         }
         if (!ready || !rfb || pendingInputs >= 64) throw unavailable();
         pendingInputs++;
@@ -164,15 +171,18 @@ export async function openCustomerVendorConsole(options: CustomerVendorConsoleOp
       } catch { if (!cleaned && window && !window.isDestroyed() && event.sender === window.webContents) fail(); throw unavailable(); }
     });
     ownsHandler = true;
+    trace('endpoint');
     const endpointPromise = options.endpoint();
     // Erase a late result too when closing cancels endpoint resolution.
     void endpointPromise.then(endpoint => { if (signal.aborted) endpoint.password?.fill(0); }, () => {});
     const endpoint = await bounded(endpointPromise);
+    trace('authentication');
     rfb = await VendorConsoleRfb.connect(endpoint, { signal, assertLive,
       assertConnected: (localPort, remotePort) => bounded(options.assertConnected(localPort, remotePort)) });
     await assertLive();
+    trace('document');
     await bounded(window.loadURL(url), 15000); if (cleaned || window.isDestroyed()) throw unavailable();
     window.show(); window.focus();
     return { closed, async close() { stop(); await closed; }, focus() { if (!cleaned && window && !window.isDestroyed()) { window.show(); window.focus(); } } };
-  } catch { stop(); throw unavailable(); }
+  } catch { trace('failed-'+phase); stop(); throw unavailable(); }
 }

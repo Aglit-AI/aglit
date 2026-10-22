@@ -221,3 +221,11 @@ rather than claiming green verification. Service rollout identity must remain
 separate from native client identity when service packages gain their own
 verification commands; a backend source is not a client's source. No service
 framework, old deployment dispatch or always-successful placeholder is introduced.
+
+The Windows publication job retains its existing output limit and natural
+closure proof. After a failed child closes, it forwards only one bounded
+`native-publication-*` or `package-publication-*` diagnostic category, or exact
+`release-source-superseded`. Duplicate, unknown, invalid UTF-8 or oversized
+diagnostics remain unclassified; raw child output is discarded. This reports
+the observed failure without granting publication or closure authority, and
+cannot recover diagnostics discarded by an earlier wrapper.

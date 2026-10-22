@@ -233,14 +233,14 @@ function publishReport(config) {
   reportPending = pending;
   return pending.finally(() => { if (reportPending === pending) reportPending = undefined; });
 }
-function deployedReaderIncludes(config,readerCommit) {
+function deployedReaderIncludes(config,readerCommit,journal=buildJournal) {
   // The optional report field must not reach the old deployed API parser. A
   // native completed release is authoritative only for its exact integrated
   // source; a later in-flight build retains that last successful receipt.
   const target=config.targets.find(target=>target.package==='packages/public-api');
   if(!target)return false;
   try {
-    const current=targetContext(config,target),state=JSON.parse(fs.readFileSync(current.stateFile,'utf8'));
+    const current=freshBuild.context(config,target,journal),state=JSON.parse(fs.readFileSync(current.stateFile,'utf8'));
     if(!/^[a-f0-9]{40}$/.test(state.deployedSha||'')||!Number.isFinite(Date.parse(state.completedAt)))return false;
     git(current.target.directory,['--no-optional-locks','merge-base','--is-ancestor',readerCommit,state.deployedSha]);
     return true;
@@ -249,13 +249,16 @@ function deployedReaderIncludes(config,readerCommit) {
 async function writeReport(config) {
   if (!config.report) return;
   // Reporting is best effort: no reporting error may alter or replay a release.
+  let reportJournal;
   try {
-    const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b');
-    const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804');
-    const recordedRecoveryReaderReady=deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72');
-    const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629'));
+    reportJournal=buildJournal || (process.platform==='darwin' ? freshBuild.createBuildJournal(config.stateDirectory,true) : undefined);
+    const reportContext=target=>freshBuild.context(config,target,reportJournal);
+    const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b',reportJournal);
+    const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804',reportJournal);
+    const recordedRecoveryReaderReady=deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
+    const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
-      let current = targetContext(config,target), file = current.stateFile;
+      let current = reportContext(target), file = current.stateFile;
       let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
       let candidate;
       if(mobileReaderReady && mobileCandidateReaderReady && reportingMobileReleaseCapability(current.target,state.sha,state)) {
@@ -263,7 +266,7 @@ async function writeReport(config) {
         // Artifact hashing may overlap a new occurrence, including another
         // build at the same source. Project its latest state without borrowing
         // the older occurrence's candidate identity.
-        const latest=targetContext(config,target), latestBytes=fs.existsSync(latest.stateFile)?fs.readFileSync(latest.stateFile,'utf8'):'{}';
+        const latest=reportContext(target), latestBytes=fs.existsSync(latest.stateFile)?fs.readFileSync(latest.stateFile,'utf8'):'{}';
         if(latest.stateFile!==file || latestBytes!==bytes) {
           current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
         }
@@ -304,6 +307,7 @@ async function writeReport(config) {
     await response.body?.cancel();
     if (!response.ok) throw Error('Report rejected');
   } catch { console.error('Package CD status report unavailable; release progress is unchanged.'); }
+  finally { if(reportJournal!==buildJournal)reportJournal?.close(); }
 }
 async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
@@ -433,7 +437,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   state.gateObservations = await Promise.all(['build', ...target.stages].map(stage => readGate(config, target, stage)));
   if(!commandSuccessor)await save();
   if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
-  if(commandSuccessor && git(directory,['rev-parse','HEAD'])!==state.sha)throw Error('Closed command source changed before its successor');
+  if(commandSuccessor && git(directory,['rev-parse','HEAD'])!==(commandSuccessor.preparedSourceCommit||state.sha))throw Error('Closed command source changed before its successor');
   // Check before source fetch/checkout writes as well as every package command.
   try { storage.assertCapacity(storage.configuration(directory, config.stateDirectory)); }
   catch (error) {

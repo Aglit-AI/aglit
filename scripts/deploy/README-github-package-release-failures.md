@@ -57,6 +57,14 @@ and guardian launch/execution failures use the same bounded protocol, so a sourc
 custody recheck failure is distinguishable from a Python exception. Unknown
 classes become "Other"; messages, traces, filenames, paths and artifact data are
 never emitted. These records diagnose a failure and supply no inspection receipt.
+Source-close failures identify the fixed Git, source-byte, runtime-proof,
+descriptor/path-stamp or descriptor-close substep. A closed native code/stage and
+an independently parsed primary scanner failure may accompany that record; the
+whole failure remains bounded to 4096 bytes. A custody rejection still fails the
+inspection. Keep runtime and authored-source ctime checks: an owned running Node
+image allowed rename-away, temporary path replacement and restoration while its
+final identity and bytes matched. Neither a current hash nor metadata-only drift
+proves what happened during an earlier inspection.
 
 Official npm proof acquisition permits at most three attempts to open the same
 fixed registry request, with one- and two-second backoff, only for exact reset,
@@ -96,6 +104,33 @@ fleet exclusions and the exact signer source copied into full Customer setup.
 This does not ship the registry or admit its private metadata as public content.
 The two Mac-named vendor schemas checked by the Windows compiler and the existing
 conditional GCP signing helper are also exact Windows Host inputs.
+
+Windows package freshness uses a positive authored deployment-tool closure in
+`package-release-inputs.cjs`, shared by Desktop and Host. It includes the native
+build, receipt, signing, inspection, publication and resource definitions, their
+schemas and imported helpers. Desktop additionally watches its compiler/runtime
+source roots, copied resources and the Pipeline source/workspace inputs it uses;
+it does not treat every private Package CD maintenance script as a customer input.
+The Mac scopes and recursive workspace dependency/manifests remain unchanged.
+New compiler inputs, copied authored resources and native tool-roster entries
+must be included in that scope. A filename's language or platform-sounding name
+does not exempt it: Mac-named schemas/helpers actually loaded by Windows remain
+inputs. This changes source relevance only; existing artifact, custody, signing,
+authorization and publication admission remain required.
+
+The Windows Desktop compiler checks its actual authored metafile inputs against
+this scope; its generated private-Pipeline modules bind the public generator,
+without reading private JSON. Fixed runtime-resource copy lists and the Host
+compiler/copied-resource lists are checked at their build boundaries. Windows
+publication staging, owner and inspector rosters capture this classifier and
+reject uncovered tool entries. Add a genuine new input to the positive scope
+before building; these checks never authorize an artifact or publication.
+
+When narrowing compiler inputs, exercise the actual complete Electron Main and
+Worker builds locally with metafiles and no output writes. Leaf fixtures alone
+missed Main's cross-package Host viewer-policy and credential/generation schema
+imports. Bind the actual authored inputs to the frozen source and check every
+metafile against the scope before treating the narrowed closure as qualified.
 
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.

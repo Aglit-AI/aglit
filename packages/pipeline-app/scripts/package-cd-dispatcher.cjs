@@ -287,16 +287,21 @@ function createDispatchJournal(stateDirectory) {
         throw Error('Exact unstarted preparation successor required');
       let before=Date.parse(current.created_at);
       const priorRows=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) ORDER BY rowid DESC LIMIT 512').all(owner,id);
+      const metadataPredecessors=[];
       for(const prior of priorRows){
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at);
-        if(prior.status!=='closed'||prior.exit_code!==0||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)
+        const metadataOnly=database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-metadata-only' AND source_commit IS NULL LIMIT 1").get(owner,prior.id);
+        const closedMetadata=prior.exit_code===1&&prior.source_commit===null&&metadataOnly?.at===prior.finished_at&&
+          !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind='source-admitted' OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(owner,prior.id);
+        if(prior.status!=='closed'||prior.exit_code!==0&&!closedMetadata||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)
           throw Error('Previous package preparation requires native reconciliation');
+        if(closedMetadata){metadataPredecessors.push(prior.id);before=created;continue;}
         if(created<=requested&&requested<=finished&&prior.requested_source===preparedSource&&prior.source_commit===null){
           if(database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1").get(owner,prior.id,'target-source-admitted:'+targetId))
             throw Error('Original preparation already admitted a package command');
           if(!Number.isSafeInteger(prior.worker_pid)||typeof prior.worker_birth!=='string'||nativeProcessIdentity(prior.worker_pid).birth===prior.worker_birth)
             throw Error('Original preparation worker closure is unconfirmed');
-          return {...prior,target_id:targetId,preparation_source:preparedSource,successor_source:current.requested_source};
+          return {...prior,target_id:targetId,preparation_source:preparedSource,successor_source:current.requested_source,metadata_predecessors:metadataPredecessors};
         }
         if(created<requested)break;
         before=created;
@@ -336,8 +341,14 @@ function createDispatchJournal(stateDirectory) {
         const source=sourceFor(prior.id);
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
-        if(matched&&created<=failed&&failed<=finished)return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-          target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        if(matched&&created<=failed&&failed<=finished){
+          const reconciled=database.prepare("SELECT kind,source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind LIKE 'worker-native-reconciled:%'").all(owner,prior.id);
+          if(reconciled.length>1||reconciled.some(row=>!/^worker-native-reconciled:[a-f0-9]{64}$/.test(row.kind)||row.source_commit!==failedSource||!Number.isFinite(Date.parse(row.at))||Date.parse(row.at)<finished))throw Error('Original native reconciliation event changed');
+          return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+            target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,
+            ...(reconciled.length?{native_command_closure_sha256:reconciled[0].kind.slice('worker-native-reconciled:'.length)}:{}),
+            closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        }
         // Older naturally ordered attempts cannot contain this failure.
         if(created<failed)throw Error('Closed failed package command predecessor unavailable');
         retain(prior);before=created;

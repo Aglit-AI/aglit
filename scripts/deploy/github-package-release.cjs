@@ -74,7 +74,7 @@ function nativeOwnerFailure(program,args,stderr) {
   if(program!==process.execPath||args.length!==3||args[0]!==path.join(__dirname,'package-publication-owner.cjs')||args[1]!=='--input')return null;
   if(typeof stderr!=='string'||Buffer.byteLength(stderr)>128)return null;
   const value=stderr.trim();
-  return /^(?:package|native)-publication-[a-z0-9-]{1,44}$/.test(value)?value:null;
+  return /^(?:(?:package|native)-publication-[a-z0-9-]{1,44}|release-source-superseded)$/.test(value)?value:null;
 }
 function command(program, args, options = {}) {
   try {

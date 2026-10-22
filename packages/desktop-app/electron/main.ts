@@ -8538,7 +8538,7 @@ async function initializeServices() {
       console.log('🔧 Creating session assets router...');
       const liveStreamStateServiceForAssets =
         container.resolve<StreamStateRepository>('StreamStateRepository');
-      const sessionAssetsRouter = createSessionAssetsRouter(
+      const buildSessionAssetsRouter = (prefix: string) => createSessionAssetsRouter(
         {
           storageManager,
           liveStreamStateService: liveStreamStateServiceForAssets,
@@ -8556,9 +8556,11 @@ async function initializeServices() {
           },
         },
         {
-          prefix: 'session-assets',
+          prefix,
         }
       );
+      const sessionAssetsRouter = buildSessionAssetsRouter('session-assets');
+      const privateAssetsRouter = buildSessionAssetsRouter('assets');
       console.log('✅ Session assets router created');
 
       console.log('🔧 Creating session live stream router...');
@@ -9026,6 +9028,7 @@ async function initializeServices() {
       validateAndMountRouter('/skills', createSkillsRouter(), 'Skills');
       validateAndMountRouter('/api/skills', createSkillsRouter(), 'Skills (API compatibility)');
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
+      validateAndMountRouter('/assets', privateAssetsRouter, 'Private Assets');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(
         '/session-live-streams',
@@ -12030,6 +12033,15 @@ if (shouldRunRuntimeSupervisor) {
       } else if (skipManagedLocalWindow) {
         logStartupMilestone('createWindow_skipped', { reason: 'managed-runtime-headless' });
         console.log('[ManagedRuntime] Skipping local app window for managed hidden runtime.');
+        // Capture still needs its isolated renderer when there is no local app window.
+        const hostBase = isDev
+          ? process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`
+          : `http://127.0.0.1:${process.env.SERVER_PORT || '49117'}`;
+        try {
+          await ensureRemoteDesktopHostWindow(hostBase);
+        } catch (error) {
+          console.warn('[RemoteDesktopWebRtc] Failed to start headless capture renderer:', error);
+        }
       } else {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }

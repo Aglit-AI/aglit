@@ -59,6 +59,8 @@ export interface VendorConsoleTransportAuthority {
 export class VendorConsoleRfb {
   private reader: RfbReader;
   private pixels = Buffer.alloc(0);
+  private coverage = new Uint8Array(0);
+  private covered = 0;
   private keys = new Set<number>();
   private pointer = { x: 0, y: 0 };
   width = 0; height = 0;
@@ -103,6 +105,7 @@ export class VendorConsoleRfb {
   private dimensions(width: number, height: number) {
     if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > MAX_VENDOR_CONSOLE_PIXELS) throw unavailable();
     this.pixels.fill(0); this.width = width; this.height = height; this.pixels = Buffer.alloc(width * height * 4);
+    this.coverage = new Uint8Array(width * height); this.covered = 0;
     this.pointer = { x: Math.min(this.pointer.x, width - 1), y: Math.min(this.pointer.y, height - 1) };
   }
   private async authenticate(password: Buffer) {
@@ -140,7 +143,7 @@ export class VendorConsoleRfb {
   async frame(): Promise<Buffer | undefined> {
     await this.authority.assertLive();
     const request = Buffer.alloc(10); request[0] = 3; request.writeUInt16BE(this.width, 6); request.writeUInt16BE(this.height, 8); await this.write(request);
-    let coverage = new Uint8Array(this.width * this.height), covered = 0, consumed = 0;
+    let consumed = 0;
     for (let message = 0; message < 32; message++) {
       const type = (await this.reader.read(1))[0];
       if (type === 2) continue; // Bell has no payload.
@@ -154,7 +157,7 @@ export class VendorConsoleRfb {
       for (let rectangle = 0; rectangle < rectangles; rectangle++) {
         const rect = await this.reader.read(12), x = rect.readUInt16BE(0), y = rect.readUInt16BE(2), width = rect.readUInt16BE(4), height = rect.readUInt16BE(6), encoding = rect.readInt32BE(8);
         if (encoding === -223) {
-          if (x || y) throw unavailable(); this.dimensions(width, height); coverage = new Uint8Array(width * height); covered = 0; continue;
+          if (x || y) throw unavailable(); this.dimensions(width, height); continue;
         }
         if (encoding !== 0 || !width || !height || x + width > this.width || y + height > this.height) throw unavailable();
         consumed += width * height * 4; if (consumed > MAX_BYTES * 2) throw unavailable();
@@ -164,12 +167,14 @@ export class VendorConsoleRfb {
             const start = (y + row) * this.width + x;
             raw.copy(this.pixels, start * 4, row * width * 4, (row + 1) * width * 4);
             for (let pixel = start; pixel < start + width; pixel++) {
-              if (!coverage[pixel]) { coverage[pixel] = 1; covered++; } this.pixels[pixel * 4 + 3] = 255;
+              if (!this.coverage[pixel]) { this.coverage[pixel] = 1; this.covered++; } this.pixels[pixel * 4 + 3] = 255;
             }
           }
         } finally { raw.fill(0); }
       }
-      await this.authority.assertLive(); return covered === this.width * this.height ? this.pixels : undefined;
+      // RFB updates may cover only changed rectangles after the first frame.
+      // Keep the initialized framebuffer; a resize must establish full coverage again.
+      await this.authority.assertLive(); return this.covered === this.width * this.height ? this.pixels : undefined;
     }
     throw unavailable();
   }
