@@ -77,6 +77,8 @@ def verified_customer_password(core, expected):
     if os.getuid() != 0 or os.geteuid() != 0 or os.stat('/dev/console').st_uid != 501:
         raise RuntimeError('Original customer GUI account required')
     owner = customer_owner(expected)
+    account = pwd.getpwuid(501)
+    keychain_path = Path(account.pw_dir) / 'Library' / 'Keychains' / 'login.keychain-db'
     def read_owned(path, uid, maximum, private=False, metadata_only=False):
         file = Path(path)
         if file.resolve() != file:
@@ -157,7 +159,7 @@ def verified_customer_password(core, expected):
         checked(lambda error: directory.ODRecordAuthenticationAllowed(record, error))
         # Verify the existing keychain with the same credential; never lock,
         # reset, rotate it or alter its access controls.
-        read_owned('/Users/admin/Library/Keychains/login.keychain-db', 501, 64 * 1024 * 1024, private=True, metadata_only=True)
+        read_owned(keychain_path, account.pw_uid, 64 * 1024 * 1024, private=True, metadata_only=True)
         security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
         security.SecKeychainOpen.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         security.SecKeychainOpen.restype = ctypes.c_int32
@@ -167,7 +169,7 @@ def verified_customer_password(core, expected):
         if security.SecKeychainSetUserInteractionAllowed(False):
             raise RuntimeError('Noninteractive keychain verification required')
         keychain = ctypes.c_void_p()
-        if (security.SecKeychainOpen(b'/Users/admin/Library/Keychains/login.keychain-db', ctypes.byref(keychain)) or
+        if (security.SecKeychainOpen(os.fsencode(keychain_path), ctypes.byref(keychain)) or
                 security.SecKeychainUnlock(keychain, length, buffer, True)):
             raise RuntimeError('Existing customer keychain verification failed')
         if customer_owner(expected) != owner:
