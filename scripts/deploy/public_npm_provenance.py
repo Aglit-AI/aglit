@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
@@ -198,19 +199,36 @@ class Provenance:
                 pass
             raise
 
+    def _open(self, request):
+        """Retry only opening the fixed registry request, never response bytes."""
+        for attempt in range(3):
+            remaining = self.deadline - time.monotonic()
+            require(self.fetches < self.MAX_SOURCES and remaining > 0)
+            self.fetches += 1
+            try:
+                return self.opener.open(request, timeout=min(30, remaining))
+            except (urllib.error.URLError, ConnectionResetError,
+                    ConnectionAbortedError, TimeoutError) as error:
+                reason = error.reason if type(error) is urllib.error.URLError else error
+                delay = attempt + 1
+                if (type(reason) not in (ConnectionResetError, ConnectionAbortedError, TimeoutError) or
+                        attempt == 2 or self.fetches >= self.MAX_SOURCES or
+                        time.monotonic() + delay >= self.deadline):
+                    raise
+                time.sleep(delay)
+
     def _load_inventory(self, package, version):
         key = package, version
         if key in self.cache:
             return self.cache[key]
         require(key in self.sources and self.fetches < self.MAX_SOURCES and
                 time.monotonic() < self.deadline)
-        self.fetches += 1
         url = 'https://registry.npmjs.org/' + package + '/-/' + package.split('/')[-1] + '-' + version + '.tgz'
         request = urllib.request.Request(url, headers={'User-Agent': 'aglit-release-public-npm-inspector'})
         with tempfile.TemporaryFile() as saved:
             digest, archive_sha256, size = hashlib.sha512(), hashlib.sha256(), 0
             # No credentials or arbitrary artifact-supplied URLs enter this request.
-            with self.opener.open(request, timeout=30) as response:
+            with self._open(request) as response:
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
                     self.fetched += len(chunk)
