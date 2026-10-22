@@ -182,7 +182,7 @@ export class CustomerWindowsGuestCustody {
     if (facts.whpState !== 1 || !facts.hypervisorPresent || !facts.whpUsable) throw new Error('Enable Windows Hypervisor Platform and restart Windows before setup');
     return facts;
   }
-  private async run(args: string[], timeout = 30000, input?:Buffer, signal?:AbortSignal): Promise<string> {
+  private async run(args: string[], timeout: number | null = 30000, input?:Buffer, signal?:AbortSignal): Promise<string> {
     const facts = await this.ready();
     const executable = await runCustomerWindowsVerification(executableScript);
     if (executable.toLowerCase() !== path.win32.join(facts.programFiles, 'Oracle','VirtualBox','VBoxManage.exe').toLowerCase())
@@ -193,7 +193,7 @@ export class CustomerWindowsGuestCustody {
     env.PATH = path.win32.dirname(executable) + ';' + path.win32.join(process.env.SystemRoot!, 'System32');
     env.VBOX_USER_HOME = path.win32.join(this.root, 'engine');
     return new Promise((resolve, reject) => {
-      const child=execFile(executable, args, { timeout, maxBuffer: 65536, windowsHide: true, env, signal }, (error, stdout) => error
+      const child=execFile(executable, args, { timeout: timeout ?? undefined, maxBuffer: 65536, windowsHide: true, env, signal }, (error, stdout) => error
         ? reject(new Error('Mini computer operation failed; existing machines preserved')) : resolve(String(stdout).trim()));
       child.stdin?.on('error',()=>{});child.stdin?.end(input);
     });
@@ -418,7 +418,7 @@ export class CustomerWindowsGuestCustody {
       return Object.freeze({ ...record });
     } finally { this.busy = false; }
   }
-  async open(): Promise<void> {
+  private async admitStart(): Promise<{record:CustomerWindowsGuestRecord;state:string}> {
     const record = await this.record();
     if (record) { const journal = await this.resourceJournal(record);
       if (journal) { const actual = await this.resourceSnapshot(record);
@@ -431,6 +431,33 @@ export class CustomerWindowsGuestCustody {
     if (imageHash.digest('hex') !== record.imageSha256) throw new Error('Windows installation media changed');
     if (!fs.existsSync(path.win32.join(this.root,'machines','aglit-'+record.vmId,'native-auxiliary-media.json')))
       throw new Error('Finish automatic Windows installation preparation before starting the mini computer');
+    return {record,state};
+  }
+  /** The backend lifecycle never implies opening a native display window. */
+  async startHeadless(signal:AbortSignal):Promise<void>{
+    signal.throwIfAborted();const {record,state}=await this.admitStart();signal.throwIfAborted();
+    if(state!=='running')await this.run(['startvm',record.vmId,'--type','headless'],60000,undefined,signal);
+    if(await this.verifyVm(record)!=='running')throw Error('Original mini computer did not start');
+  }
+  /** Oracle's run-level wait is cancellable and has no installation deadline.
+   * It is readiness only; authenticated guest enrollment still follows. */
+  async waitForGuestDesktop(signal:AbortSignal):Promise<void>{
+    const original=await this.ownerRecord();signal.throwIfAborted();
+    const ownership=new AbortController(),combined=AbortSignal.any([signal,ownership.signal]);
+    let checking=false;
+    const timer=setInterval(()=>{
+      if(checking||combined.aborted)return;checking=true;
+      void this.ownerRecord().then(current=>{if(current.vmId!==original.vmId||current.installationId!==original.installationId||current.hostBinding!==original.hostBinding)throw Error('Original mini computer changed');})
+        .catch(()=>ownership.abort()).finally(()=>{checking=false;});
+    },1000);
+    try{
+      await this.run(['--nologo','guestcontrol',original.vmId,'waitrunlevel','desktop'],null,undefined,combined);
+      combined.throwIfAborted();const current=await this.ownerRecord();
+      if(current.vmId!==original.vmId||current.installationId!==original.installationId)throw Error('Original mini computer changed');
+    }finally{clearInterval(timer);}
+  }
+  async open(): Promise<void> {
+    const {record,state}=await this.admitStart();
     await this.deps.assertConsent('open-mini-computer', record.vmId);
     if(state!=='running'){
       await this.run(['startvm',record.vmId,'--type','separate'],60000);

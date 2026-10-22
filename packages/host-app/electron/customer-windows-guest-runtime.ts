@@ -242,6 +242,16 @@ export class CustomerWindowsGuestRuntime {
   try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestProgram,'utf16le').toString('base64')],input,timeout+5000,signal));}
   finally{input.fill(0);}
  }
+ /** Resume only this existing protected installation; never prepare credentials again. */
+ async enrollWhenReady(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
+  const original=await this.load();if(!original)throw Error('Original Windows installation required');
+  await this.deps.custody.startHeadless(signal);
+  await this.deps.custody.waitForGuestDesktop(signal);
+  const current=await this.load();
+  if(!current||current.vmId!==original.vmId||current.installationId!==original.installationId||current.hostBinding!==original.hostBinding)throw Error('Original Windows installation changed');
+  if(current.state==='enrolled'&&current.enrollment){await this.assertEnrolledVm(current.vmId);return Object.freeze({...current.enrollment});}
+  return this.enroll(signal);
+ }
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   const v=await this.load();if(!v)throw new Error('Private Windows installation must finish first');
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId},signal)) as {guestSid:string;guestHardwareId:string;localAppData:string;home:string};

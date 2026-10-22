@@ -33,6 +33,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const actionCancelled = useRef(false);
   const automaticPreparation = useRef(false);
   const automaticActivation = useRef(false);
+  const automaticEnrollment = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
@@ -135,6 +136,14 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
     void run('Preparing your mini computer…', () => bridge.createVm());
   }, [embedded, initializing, bridge, state]);
 
+  useEffect(() => {
+    if (embedded || initializing || !bridge || automaticEnrollment.current || pending || stopping || error ||
+        actionBusy.current || actionCancelled.current || !state?.platform.supported || state.platform.os !== 'windows' ||
+        state.vm.state !== 'setup' || state.vm.phase !== 'installing-windows') return;
+    automaticEnrollment.current = true;
+    void run('Preparing your mini computer…', () => bridge.enrollWindowsVm());
+  }, [embedded, initializing, bridge, pending, stopping, error, state]);
+
   const busy = Boolean(pending || stopping || initializing || state?.vm.configuration?.state === 'bootstrapping' ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? ''));
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
@@ -165,7 +174,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
   const steps = ['Set up your mini computer', 'Name your AI', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', ''];
   const centeredProgress=!embedded&&(progressing||step===2&&!error)&&(step===0||step===2);
-  const progressLabel=stopping?'Stopping setup…':state?.vm.phase||pending||'Preparing your mini computer…';
+  const progressLabel=stopping?'Stopping setup…':state?.vm.phase==='installing-windows'?'Installing Windows…':state?.vm.phase||pending||'Preparing your mini computer…';
   if (!embedded && state?.vm.pauseReason === 'host-memory') return <main className="flex min-h-screen items-center justify-center bg-white p-6 text-center text-neutral-950"><div className="space-y-4">
     <h1 className="text-2xl font-semibold">Mini computer paused</h1>
     <p className="text-sm text-neutral-500">Free some memory on your Mac to continue.</p>

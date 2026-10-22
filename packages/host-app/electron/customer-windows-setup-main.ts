@@ -235,7 +235,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return result;
     }
     if (fields.action === 'stop-vm') {
-      signIn?.abort();activation?.abort();
+      signIn?.abort();activation?.abort();await setup.cancelAndWait();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       const state = await setup.getState();
       if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
