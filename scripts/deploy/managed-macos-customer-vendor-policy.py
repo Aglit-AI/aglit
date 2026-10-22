@@ -107,7 +107,7 @@ def main():
     elif not sys.argv[1:] and os.getuid() == os.geteuid() == 501:
         source = Path(__file__).read_text()
         completed = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-c', source, '--root'],
-                                   input=request, capture_output=True, check=True, timeout=30)
+                                   input=request, capture_output=True, check=True)
         if customer_owner(expected) != before:
             raise RuntimeError('Customer enrollment changed')
         sys.stdout.buffer.write(completed.stdout)
