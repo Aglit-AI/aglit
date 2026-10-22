@@ -9,6 +9,7 @@ const bindingSchema=require('./package-publication-windows-retirement.schema.jso
 const ROOT=path.resolve(__dirname,'../..'),HEX=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const OWN=['retire-closed-package-publication.cjs','retire-closed-windows-package-publication.cjs','retire-closed-windows-package-publication.ps1','retire-closed-windows-package-publication.schema.json','package-publication-windows-retirement.cjs','package-publication-windows-retirement.ps1','README-package-publication-windows-retirement.md','package-receipt-files.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-publication-windows-retirement.schema.json'];
 const json=value=>Buffer.from(JSON.stringify(value)+'\n'),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const MISSING_STATE='reservation-reconciled',MISSING_POLICY=schema.$defs.reconciliation.properties.policy.const;
 const need=(ok,code='windows-closed-copy-retirement-unavailable')=>{if(!ok)throw Error(code);};
 function keys(value,required,optional=[]){need(value&&typeof value==='object'&&!Array.isArray(value)&&required.every(k=>Object.hasOwn(value,k))&&Object.keys(value).every(k=>required.includes(k)||optional.includes(k)));}
 function canonical(file){files.canonical(file);need(typeof file==='string'&&file.length<=4096&&path.isAbsolute(file)&&path.normalize(file)===file&&!/[\x00-\x1f\x7f]/.test(file));return file;}
@@ -49,6 +50,24 @@ function mutex(root){
  const file=path.join(lock,'owner.json');files.exclusive(file,json({kind:'aglit-publication-admission-v1',pid:process.pid}));const original=files.read(file),s=fs.lstatSync(lock,{bigint:true}),identity=[s.dev,s.ino,s.birthtimeNs].map(String);
  return ()=>{files.unchanged(file,original);const now=fs.lstatSync(lock,{bigint:true});need(same([now.dev,now.ino,now.birthtimeNs].map(String),identity)&&fs.readdirSync(lock).join(',')==='owner.json');fs.unlinkSync(file);fs.rmdirSync(lock);files.syncDirectory(root);};
 }
+function reconciliation(originalBytes,currentBytes,receiptBytes,id){
+ const before=JSON.parse(originalBytes),current=JSON.parse(currentBytes),receipt=JSON.parse(receiptBytes);admitRecord(before,id);
+ need(['attention','cleanup-deferred'].includes(before.state)&&!before.completionSha256&&fields(receipt,schema.$defs.reconciliation));
+ keys(receipt.paths,['sourceRoot','workspace','output','originalDirectory']);keys(receipt.host,['sid','hardwareUuid']);need(fields(receipt.host,schema.$defs.host));
+ for(const key of Object.keys(receipt.paths))need(receipt.paths[key]===before[key]);
+ need(receipt.id===id&&receipt.originalOperationSha256===files.hash(originalBytes)&&receipt.reservationReleasedBytes===before.reservedBytes&&Number.isFinite(Date.parse(receipt.completedAt)));
+ need(receipt.ancestors.length>=1&&receipt.ancestors.length<=4);const seen=new Set();
+ for(const row of receipt.ancestors){keys(row,['path','identity','securitySha256']);canonical(row.path);need(!seen.has(row.path)&&typeof row.identity==='string'&&/^[a-f0-9]{8}:[0-9]+:[0-9]+$/.test(row.identity)&&HEX.test(row.securitySha256));seen.add(row.path);}
+ need(json(before).equals(originalBytes)&&json(receipt).equals(receiptBytes)&&json({...before,state:MISSING_STATE,reconciliationSha256:files.hash(receiptBytes)}).equals(currentBytes));
+ return {before,receipt};
+}
+function verifyReconciliation(originalBytes,currentBytes,receiptBytes,id){
+ const {before,receipt}=reconciliation(originalBytes,currentBytes,receiptBytes,id),owned=sources();
+ const operation=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',id,'operation.json');
+ const result=native('recheck-missing',id,operation,{sha256:files.hash(currentBytes)},owned,receipt.host);
+ need(result.registeredNamespaceAbsent===true&&result.logicalBytesUnlinked===0&&sources().head===owned.head);
+ return before.reservedBytes;
+}
 function native(mode,id,operation,original,owned,expectedHost){
  const provider=fs.readFileSync(path.join(__dirname,'package-publication-windows-retirement.ps1'),'utf8'),start=provider.indexOf('using System;'),end=provider.indexOf("\n'@",start);need(start>=0&&end>start&&provider.indexOf('using System;',start+1)===-1);
  let type=provider.slice(start,end);need(type.split('(directory?0x20080u:').length===2);type=type.replace('(directory?0x20080u:','(directory?0x20081u:');
@@ -60,15 +79,24 @@ function native(mode,id,operation,original,owned,expectedHost){
  const result=JSON.parse(child.stdout);need(result.nativePid===child.pid&&result.handlesClosed===true&&result.stageId===id&&result.operationSha256===original.sha256);
  return result;
 }
-async function perform(id,expectedSha,apply,fresh,expectedHost){
+async function perform(id,expectedSha,apply,fresh,expectedHost,missing=false){
  const owned=sources(),root=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging'),operation=path.join(root,id,'operation.json');
  const unlock=mutex(root);
  try{
   const original=files.read(operation);need(original&&original.sha256===expectedSha,'windows-closed-copy-operation-changed');const r=JSON.parse(original.bytes);need(json(r).equals(original.bytes));admitRecord(r,id);
+  if(missing)need(['attention','cleanup-deferred'].includes(r.state));
   if(fresh)need(r.owner.pid===process.pid&&r.sourceRoot===ROOT&&r.state==='attention');
   for(const [leaf,sha]of Object.entries(r.tooling))need(files.hash(Buffer.from(git(['show',r.sourceRevision+':scripts/deploy/'+leaf])))===sha,'windows-closed-copy-original-tooling-changed');
-  const result=native(fresh?'fresh':apply?'apply':'inspect',id,operation,original,owned,expectedHost);
+  const result=native(missing?(apply?'reconcile-missing':'inspect-missing'):fresh?'fresh':apply?'apply':'inspect',id,operation,original,owned,expectedHost);
   need(sources().head===owned.head);files.unchanged(operation,original);
+  if(missing){
+   need(result.registeredNamespaceAbsent===true&&result.logicalBytesUnlinked===0);
+   if(apply){
+    const receipt=files.read(path.join(root,id,'reconciliation.json')),before=files.read(path.join(root,id,'operation-before-reconciliation.json'));need(before?.bytes.equals(original.bytes)&&receipt?.sha256===result.reconciliationSha256);
+    const next=json({...r,state:MISSING_STATE,reconciliationSha256:receipt.sha256});reconciliation(before.bytes,next,receipt.bytes,id);files.replace(operation,next,original,()=>{const checked=native('recheck-missing',id,operation,original,owned,expectedHost);need(checked.registeredNamespaceAbsent===true&&checked.logicalBytesUnlinked===0);});
+   }
+   return {...result,inspectionSource:owned.head,disposition:apply?'reservation-reconciled':'registered-namespace-absent',originalObjectsVerified:false,globalObjectAbsenceVerified:false,historicalDescendantClosureVerified:false,publicationClaimed:false};
+  }
   if(apply||fresh){
    need(result.removed===true&&HEX.test(result.completionSha256));
    const completion=files.read(path.join(root,id,'completion.json'));need(completion?.sha256===result.completionSha256);
@@ -78,15 +106,15 @@ async function perform(id,expectedSha,apply,fresh,expectedHost){
   return {...result,inspectionSource:owned.head,disposition:apply||fresh?'removed':'eligible',originalBuildMutationPerformed:false,publicationClaimed:false,historicalDescendantClosureVerified:false};
  }finally{unlock();}
 }
-async function retire(options){
+async function retire(options,missing=false){
  need(process.platform==='win32'&&process.arch==='x64'&&fields(options,{...schema.$defs.options,properties:{...schema.$defs.options.properties,expectedHost:schema.$defs.host}}),'windows-closed-copy-options-required');canonical(options.configPath);
  const configSnapshot=files.read(options.configPath);need(configSnapshot?.sha256===options.configSha256);const config=JSON.parse(configSnapshot.bytes);
  need(config.stateDirectory===path.join(path.dirname(options.configPath),'state')&&Array.isArray(config.targets)&&config.targets.length>=1&&config.targets.length<=6);files.directory(config.stateDirectory,true);
  const lock=path.join(config.stateDirectory,'runner-lock.sqlite'),s=fs.lstatSync(lock);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size===0&&fs.realpathSync(lock)===lock,'windows-closed-copy-original-queue-required');
  const queueStamp=value=>[value.dev,value.ino,value.birthtimeMs,value.mode,value.nlink,value.size].join(':');const queueBefore=queueStamp(s);
  const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(lock);let acquired=false;
- try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost);need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
+ try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost,missing);need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
  finally{if(acquired)db.exec('ROLLBACK');db.close();}
 }
 async function fresh(token,record,expectedOperation){const expectedHost=require('./package-publication-windows-retirement.cjs').consumeFailure(token,record,expectedOperation);return perform(record.id,expectedOperation.sha256,true,true,expectedHost);}
-module.exports={retire,fresh,admitRecord};
+module.exports={retire:options=>retire(options),reconcileMissing:options=>retire(options,true),fresh,admitRecord,verifyReconciliation};
