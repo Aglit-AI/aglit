@@ -7,6 +7,7 @@ import { isIP } from 'node:net';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
+import { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerMacVendorZipInspection} from './customer-mac-vendor-zip';
 import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
@@ -35,7 +36,16 @@ process.stdin.on('end',()=>{try{
  const uid=process.getuid();const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Guest');
  const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63))throw Error('Private guest installation required');
  const profile=path.join(root,'profile'),pst=fs.lstatSync(profile);if(!pst.isDirectory()||pst.isSymbolicLink()||pst.uid!==uid||(pst.mode&63)||fs.realpathSync(profile)!==profile)throw Error('Private enrolled guest profile required');
- const expected=JSON.parse(input);if(!expected||Object.keys(expected).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,kind,vmId'||expected.kind!=='customer-local-guest-owner-v1')throw Error('Native guest enrollment required');
+ const request=JSON.parse(input);if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Native guest enrollment required');
+ const {nativeBaseline,...expected}=request;
+ ${permissions ? `if(!nativeBaseline)throw Error('Reviewed packaged guest baseline required');` : ''}
+ if(nativeBaseline!==undefined){
+  if(!nativeBaseline||typeof nativeBaseline!=='object'||Array.isArray(nativeBaseline))throw Error('Closed packaged guest baseline required');
+  const legacy=Object.hasOwn(nativeBaseline,'runtimeReleaseKeyId');
+  const keys='baselineFingerprint,bundleId,publisherTeamId,sourceCommit,version'+(legacy?',runtimeReleaseFeedUrl,runtimeReleaseKeyId':'');
+  if(!nativeBaseline||typeof nativeBaseline!=='object'||Array.isArray(nativeBaseline)||Object.keys(nativeBaseline).sort().join(',')!==keys.split(',').sort().join(',')||nativeBaseline.bundleId!=='ai.aglit.desktop'||nativeBaseline.publisherTeamId!=='8DVJD3J343'||!/^[a-f0-9]{40}$/.test(nativeBaseline.sourceCommit)||!/^[a-f0-9]{64}$/.test(nativeBaseline.baselineFingerprint)||!/^\d+\.\d+\.\d+$/.test(nativeBaseline.version)||legacy&&(!/^[a-f0-9]{64}$/.test(nativeBaseline.runtimeReleaseKeyId)||!/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.git#runtime-production\/darwin\/arm64\/[A-Za-z0-9_-]+$/.test(nativeBaseline.runtimeReleaseFeedUrl)))throw Error('Closed packaged guest baseline required');
+ }
+ if(!expected||Object.keys(expected).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,kind,vmId'||expected.kind!=='customer-local-guest-owner-v1')throw Error('Native guest enrollment required');
  const ownerFile=path.join(profile,'native-local-owner.json');
  const readOwner=()=>{const fd=fs.openSync(ownerFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==uid||st.nlink!==1||(st.mode&511)!==384||st.size<1||st.size>4096)throw Error('Private native enrollment required');const value=fs.readFileSync(fd,'utf8'),after=fs.fstatSync(fd),current=fs.lstatSync(ownerFile);if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs||current.dev!==st.dev||current.ino!==st.ino)throw Error('Native guest enrollment changed');return JSON.parse(value);}finally{fs.closeSync(fd)}};
  const owner=readOwner();
@@ -99,7 +109,7 @@ process.stdin.on('end',()=>{try{
  progress('vendor-policy');
  const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
  const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
- const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify(expected)));
+ const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline})})));
  if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
@@ -135,6 +145,12 @@ export async function bootstrapCustomerGuestNative(deps: {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
+  const baseline = parseCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
+  const nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
+    publisherTeamId: baseline.publisherTeamId, bundleId: baseline.bundleId, baselineFingerprint: baseline.baselineFingerprint,
+    ...(baseline.kind === 'aglit-customer-native-guest-baseline-v1' ? {
+      runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl,
+    } : {}) };
   await deps.assertLive(); await deps.assertConsent(); await deps.assertLive();
   if (deps.signal.aborted) throw new Error('Guest native installation cancelled');
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
@@ -163,7 +179,7 @@ export async function bootstrapCustomerGuestNative(deps: {
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
       : 'Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
-      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision}));
+      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
   });
   await deps.assertLive();
   return parseCustomerGuestNativeInstalledReceipt(output);
