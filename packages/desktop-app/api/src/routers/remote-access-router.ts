@@ -1,4 +1,5 @@
 import { createNativePipelinesRouter } from './native-pipelines-router';
+import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import { createRemotePipelinesRouter } from './remote-pipelines-router';
 import { createRemoteAccessBootstrapRouter } from './remote-access-bootstrap-router';
 import { createPrivateSitesRouter } from './private-sites-router';
@@ -1139,6 +1140,9 @@ const createSurfaceApiRouter = (): Router => {
     await updateSessionVoiceMode(sessionPath, voiceMode);
     return res.json({ success: true, voiceMode, ...(agentId ? { agentId } : {}) });
   });
+  const deviceSettings = createAgentDeviceSettingsHandlers(() => container.resolve<FileStorageManager>('StorageManager'));
+  router.get('/agents/:agentId/devices', deviceSettings.get);
+  router.post('/agents/:agentId/devices', deviceSettings.attach);
   router.get('/agents', async (req, res) => {
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
