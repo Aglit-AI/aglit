@@ -274,11 +274,10 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your Codex account and model, then choose Continue to update your saved setup.</p>}
         {codexDetection?.status !== 'available' && <div className="space-y-2 text-sm text-neutral-600" role="status">
           <p>{codexDetection?.status === 'unavailable' ? 'Aglit couldn’t use the default Codex login on this computer.' : 'No Codex login was detected on this computer.'}</p>
-          {state?.platform.os !== 'mac' && <p>Open Codex on this computer and sign in with ChatGPT, then return here and choose Detect Codex again.</p>}
 
         </div>}
         <details open={codexDetection?.status !== 'available'} className="text-sm text-neutral-600"><summary className="cursor-pointer">{codexDetection?.status === 'available' ? 'Sign-in options' : 'Connect your account'}</summary>
-        {state?.platform.os === 'mac' && bridge?.connectProvider && <div className="mt-3 space-y-3">
+        {bridge?.connectProvider && <div className="mt-3 space-y-3">
           {guestCodexPreserved && <p role="status">Your mini computer keeps its original Codex login. Its account copy has already started, so signing in here is unavailable.</p>}
           <button className={primaryButton} disabled={busy || !editable || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
             await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });

@@ -13,13 +13,13 @@ import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
-import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { parseCustomerNativeValidation, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-baseline-install';
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
 const actions = ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
-  'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
+  'open-windows-download', 'connect-provider', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
 export function mountCustomerWindowsFirstPartySetup(deps: {
@@ -35,6 +35,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
   let validationEpoch = 0;
+  let signIn:AbortController|undefined,activation:AbortController|undefined;
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
@@ -150,8 +151,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Native setup requires its own main frame');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
-        !actions.some(action => action === fields.action) || (!['save', 'save-resources'].includes(fields.action as string) && fields.input !== undefined))
+        !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
+    if(fields.action==='connect-provider'&&(!fields.input||typeof fields.input!=='object'||Array.isArray(fields.input)||
+      Object.keys(fields.input).sort().join(',')!==customerLocalProviderConnectionSchema.required.join(',')||
+      (fields.input as Record<string,unknown>).provider!=='codex'||(fields.input as Record<string,unknown>).source!=='new-login'))throw Error('Invalid Codex sign-in request');
+    if((signIn||activation)&&!['state','read-vm-control','read-resources','detect-accounts','stop-vm'].includes(fields.action as string))throw Error('Finish or cancel the current setup step first');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
@@ -192,6 +197,16 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       await readValidation('start', current.vm.vmId);
       return { success: true };
     }
+    if(fields.action==='connect-provider'){
+      if(signIn)throw Error('Codex sign-in already pending');
+      const controller=new AbortController();signIn=controller;
+      const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
+      try{
+        const connection=await setup.getConnection(),id=connection.enrollment.guestHardwareId;
+        await accounts.signInCodex(id,controller.signal,async()=>{assertWindow();await setup.assertEnrolledVm(id);});
+        detectedAccounts=await setup.detectAccounts();assertWindow();return{success:true};
+      }finally{window.webContents.removeListener('destroyed',abort);if(signIn===controller)signIn=undefined;}
+    }
     if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
     if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
@@ -203,7 +218,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'activate-vm') {
       await choices.readReady();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
-      const controller=new AbortController(),abort=()=>{controller.abort();setup.cancel();};
+      const controller=new AbortController(),abort=()=>{controller.abort();setup.cancel();};activation=controller;
       const window=assertWindow();window.webContents.once('destroyed',abort);
       let result:Awaited<ReturnType<typeof setup.activateVm>>;
       try{
@@ -211,15 +226,16 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         const assertComputer=async(id:string)=>{assertWindow();controller.signal.throwIfAborted();await setup.assertEnrolledVm(id);};
         result=await bootstrapCustomerHostComputer({
           hasCodexLogin:async id=>{await assertComputer(id);return accounts.hasCodexLogin(id);},
-          signInCodex:async id=>{await assertComputer(id);throw Error('Codex sign-in is not available in this Windows Host yet. Sign in to Codex on this computer, then retry setup.');},
+          signInCodex:async(id,signal)=>{await assertComputer(id);await accounts.signInCodex(id,signal,()=>assertComputer(id));detectedAccounts=await setup.detectAccounts();},
           bootstrapComputer:async id=>{await assertComputer(id);return setup.activateVm();},
         },computerId,controller.signal);
-      }finally{window.webContents.removeListener('destroyed',abort);}
+      }finally{window.webContents.removeListener('destroyed',abort);if(activation===controller)activation=undefined;}
       const state=await setup.getState();assertWindow();
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
       return result;
     }
     if (fields.action === 'stop-vm') {
+      signIn?.abort();activation?.abort();
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       const state = await setup.getState();
       if (state.vm.state === 'enrolled' && ['installed', 'ready'].includes(state.vm.configuration?.state ?? ''))
@@ -241,7 +257,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  const dispose = () => { closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, vmControls: setup.vmControls, dispose,
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{

@@ -1,7 +1,8 @@
+import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from './customer-windows-guest-custody';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createHash } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export type CustomerCodexCommand = { command: string; args: readonly string[] };
@@ -293,15 +294,21 @@ export async function loginCustomerCodex(options: {
   await options.assertOwner();
   if (options.signal.aborted || !path.isAbsolute(options.command.command))
     throw new Error('Provider login unavailable');
-  const directory = fs.mkdtempSync(path.join(options.root, 'codex-login-'));
-  fs.chmodSync(directory, 0o700);
+  const windows=process.platform==='win32';
+  if(!windows&&process.platform!=='darwin')throw Error('Native Codex sign-in required');
+  const systemRoot=process.env.SystemRoot;
+  if(windows&&(!systemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(systemRoot)))throw Error('Native Windows runtime required');
+  const directory = windows ? path.join(options.root,'codex-login-'+randomUUID()) : fs.mkdtempSync(path.join(options.root, 'codex-login-'));
+  if(windows)await ensureCustomerWindowsPrivateDirectory(directory,true);else fs.chmodSync(directory, 0o700);
   const home = path.join(directory, 'home');
   const codex = path.join(home, '.codex');
-  fs.mkdirSync(codex, { recursive: true, mode: 0o700 });
+  if(windows){await ensureCustomerWindowsPrivateDirectory(home,true);await ensureCustomerWindowsPrivateDirectory(codex,true);}
+  else fs.mkdirSync(codex, { recursive: true, mode: 0o700 });
   const cancellation = new AbortController();
   const abort = () => cancellation.abort();
   options.signal.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(abort, 4 * 60 * 1000);
+  if(options.signal.aborted)abort();
+  const timeout = windows ? undefined : setTimeout(abort, 4 * 60 * 1000);
   let checking = false;
   const ownerTimer = setInterval(() => {
     if (checking) return;
@@ -315,10 +322,15 @@ export async function loginCustomerCodex(options: {
     TMPDIR: directory, PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
     LANG: 'en_US.UTF-8', ELECTRON_RUN_AS_NODE: '1',
   };
+  if(windows){
+    Object.assign(env,{USERPROFILE:home,APPDATA:path.join(home,'AppData','Roaming'),LOCALAPPDATA:path.join(home,'AppData','Local'),
+      SystemRoot:systemRoot,WINDIR:systemRoot,COMSPEC:path.join(systemRoot!,'System32','cmd.exe'),
+      TEMP:directory,TMP:directory,PATH:path.join(systemRoot!,'System32')+';'+systemRoot});
+  }
   const run = (args: string[]) => new Promise<void>((resolve, reject) => {
     if (cancellation.signal.aborted) return reject(new Error('Provider login cancelled'));
     const child = spawn(options.command.command, [...options.command.args, ...args], {
-      cwd: home, env, stdio: 'ignore', shell: false, signal: cancellation.signal,
+      cwd: home, env, stdio: 'ignore', shell: false, windowsHide: true, signal: cancellation.signal,
     });
     let kill: ReturnType<typeof setTimeout> | undefined;
     const stop = () => { kill = setTimeout(() => child.kill('SIGKILL'), 2000); };
@@ -340,13 +352,30 @@ export async function loginCustomerCodex(options: {
     await run([...loginConfig, 'login', 'status']);
     await options.assertOwner();
     if (cancellation.signal.aborted) throw new Error('Provider login cancelled');
-    const handle = fs.openSync(path.join(codex, 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const file=path.join(codex,'auth.json');
+    const assertPrivateWindowsFile=async()=>{
+      if(!windows)return;
+      const proof=await runCustomerWindowsVerification(String.raw`
+$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$item=Get-Item -LiteralPath $r.file -Force;$acl=Get-Acl -LiteralPath $r.file
+if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Private OAuth file required'}
+foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private OAuth file required'}}
+[Console]::Write('private')`,{file});
+      if(proof!=='private')throw Error('Private OAuth file required');
+    };
+    await assertPrivateWindowsFile();
+    const handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let credential: Buffer | undefined;
     try {
       const stat = fs.fstatSync(handle);
-      if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 || (stat.mode & 0o077) || stat.size < 1 || stat.size > 1024 * 1024)
+      if (!stat.isFile() || (!windows&&(stat.uid !== process.getuid?.() || (stat.mode & 0o077))) || stat.nlink !== 1 || stat.size < 1 || stat.size > 1024 * 1024)
         throw new Error('Provider login unavailable');
       credential = fs.readFileSync(handle);
+      const after=fs.fstatSync(handle),leaf=fs.lstatSync(file);
+      if([after,leaf].some(value=>value.ino!==stat.ino||value.dev!==stat.dev||value.size!==stat.size||value.mtimeMs!==stat.mtimeMs||value.ctimeMs!==stat.ctimeMs)||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Provider login changed');
+      await assertPrivateWindowsFile();await options.assertOwner();
+      if(cancellation.signal.aborted)throw Error('Provider login cancelled');
       return normalizeCustomerCodexCredential(credential);
     } catch {
       credential?.fill(0);
