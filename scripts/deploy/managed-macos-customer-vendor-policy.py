@@ -13,6 +13,9 @@ import stat
 import subprocess
 import sys
 
+PHASE = 'preflight'
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-set', 'readback'}
+
 
 def customer_owner(expected):
     if sys.platform != 'darwin' or subprocess.check_output(
@@ -54,6 +57,8 @@ def customer_owner(expected):
 
 
 def restore_identified_developers():
+    global PHASE
+    PHASE = 'native-read'
     security = ctypes.CDLL('/System/Library/Frameworks/Security.framework/Security')
     core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
     core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
@@ -84,7 +89,9 @@ def restore_identified_developers():
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
     if changed:
+        PHASE = 'native-set'
         control('ui-enable-devid')
+    PHASE = 'readback'
     if not all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')):
         raise RuntimeError('Native policy readback failed')
     return {'kind': 'aglit-customer-vendor-policy-v1', 'assessmentsEnabled': True,
@@ -92,12 +99,14 @@ def restore_identified_developers():
 
 
 def main():
+    global PHASE
     request = sys.stdin.buffer.read(4097)
     expected = json.loads(request)
     if (len(request) > 4096 or not isinstance(expected, dict) or
             set(expected) != {'kind', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision'} or
             any(not isinstance(value, str) or not 0 < len(value) <= 256 for value in expected.values())):
         raise RuntimeError('Exact customer enrollment required')
+    PHASE = 'enrollment'
     before = customer_owner(expected)
     if sys.argv[1:] == ['--root'] and os.getuid() == os.geteuid() == 0:
         result = restore_identified_developers()
@@ -106,8 +115,23 @@ def main():
         print(json.dumps(result))
     elif not sys.argv[1:] and os.getuid() == os.geteuid() == 501:
         source = Path(__file__).read_text()
+        PHASE = 'sudo'
         completed = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-c', source, '--root'],
-                                   input=request, capture_output=True, check=True)
+                                   input=request, capture_output=True)
+        if completed.returncode:
+            # Forward only the child's closed stage; native errors and owner
+            # data never leave this helper through diagnostics.
+            for line in completed.stderr[:4096].splitlines():
+                try:
+                    failure = json.loads(line)
+                    if (set(failure) == {'kind', 'phase'} and
+                            failure['kind'] == 'aglit-customer-vendor-policy-failed-v1' and
+                            failure['phase'] in PHASES):
+                        PHASE = failure['phase']
+                except (ValueError, TypeError):
+                    pass
+            raise RuntimeError('Native policy bootstrap failed')
+        PHASE = 'enrollment'
         if customer_owner(expected) != before:
             raise RuntimeError('Customer enrollment changed')
         sys.stdout.buffer.write(completed.stdout)
@@ -119,5 +143,5 @@ if __name__ == '__main__':
     try:
         main()
     except Exception:
-        print('Customer vendor policy restoration failed; setup denied.', file=sys.stderr)
+        print(json.dumps({'kind': 'aglit-customer-vendor-policy-failed-v1', 'phase': PHASE}), file=sys.stderr)
         sys.exit(1)

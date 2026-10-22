@@ -82,12 +82,13 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
               ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
               [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
-              [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode)) {
+              [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
+              [null,'preflight','enrollment','sudo','native-read','native-set','readback'].includes(value.vendorPolicyPhase)) {
             phase = value.phase; nativeFailure = value;
           }
         } catch { /* Only a closed public phase can leave the guest. */ }
