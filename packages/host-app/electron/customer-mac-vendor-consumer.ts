@@ -279,8 +279,28 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     await this.command(process.execPath,['-e',source],record,{timeout:5000,maximum:4096,socketRecovery:true});
     await this.scope(record);await this.configuration(record);
   }
+  private async availableMemory() {
+    const output = (await this.command('/usr/bin/memory_pressure', ['-Q'])).stdout.toString('utf8');
+    const values = [...output.matchAll(/^System-wide memory free percentage: (\d+)%$/gm)];
+    if (values.length !== 1 || Number(values[0][1]) > 100) throw Error('Unable to check mini computer memory use');
+    return os.totalmem() * Number(values[0][1]) / 100;
+  }
+  private memoryReserve() {
+    return Math.max(2 * 1024 ** 3, Math.min(4 * 1024 ** 3, os.totalmem() * 0.125));
+  }
+  async hasMemoryHeadroom() {
+    return await this.availableMemory() >= this.memoryReserve();
+  }
+  private async assertMemoryCapacity(record: VendorRecord) {
+    const requested = (await this.configuration(record)).value.memorySize as number;
+    if (!Number.isSafeInteger(requested) || requested < 1 ||
+        await this.availableMemory() < requested + this.memoryReserve())
+      throw Error('Not enough memory to start this mini computer. Shut down or reduce another mini computer first.');
+    await this.scope(record);
+  }
   private async launch(record: VendorRecord) {
     if (await this.runningPid(record)) return;
+    await this.assertMemoryCapacity(record);
     this.launches.delete(record.restoreId);
     const metadata = JSON.parse((await this.command(record.tart,['list','--source','local','--format','json'],record)).stdout.toString('utf8'));
     const rows = metadata.filter((x: {Name?: unknown}) => x.Name === record.vmId);
@@ -563,7 +583,11 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Original mini computer display endpoint required');
       const pid=await this.runningPid(record);
       const listeners=pid?await this.socketNames(pid,port,'LISTEN'):[];
-      if(!pid||listeners.length!==1||listeners[0]!=='127.0.0.1:'+port)throw Error('Original loopback mini computer display required');
+      // Tart's native VNC listener reports a wildcard bind. The client still
+      // connects only to 127.0.0.1; assertConnected proves both socket endpoints
+      // belong to this exact admitted Tart process and the native Host process.
+      if(!pid||listeners.length!==1||!['127.0.0.1:'+port,'*:'+port].includes(listeners[0]))
+        throw Error('Original loopback mini computer display required');
       password=Buffer.from(secret);await this.assertLive(record,session);
       const endpoint={host:'127.0.0.1' as const,port,password};password=undefined;return endpoint;
     } finally { password?.fill(0);output.fill(0); }

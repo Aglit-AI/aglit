@@ -1,5 +1,5 @@
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
-import { captureDevelopmentSource } from './source-packet.cjs';
+import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
 
 const stageSource = String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
@@ -34,6 +34,17 @@ process.stdin.on('end',()=>{let incoming;try{
  for(const key of data.fleet.publicKeys)if(typeof key!=='string'||key.includes('PRIVATE KEY')||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error();
  write(path.join(workspace,'aglit-development-source.json'),Buffer.from(JSON.stringify(manifest)));
  write(path.join(workspace,'aglit-development-fleet-exclusions.json'),Buffer.from(JSON.stringify(data.fleet)));
+ const nativeNames=['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'];
+ if(!Array.isArray(data.nativeResources)||data.nativeResources.length!==nativeNames.length)throw Error('Development capture resources required');
+ for(const [i,row] of data.nativeResources.entries()){
+  if(row.name!==nativeNames[i]||typeof row.bytes!=='string'||row.bytes.length>24*1024**2)throw Error('Closed development capture resource required');
+  const bytes=Buffer.from(row.bytes,'base64');if(!bytes.length||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Development capture bytes changed');
+  const file=path.join(workspace,'packages/desktop-app/dist-dev-electron/desktop-app/bin',row.name);
+  write(file,bytes);fs.chmodSync(file,row.name.endsWith('.plist')||row.name.endsWith('/CodeResources')?384:448);
+ }
+ const helper=path.join(workspace,'packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app');
+ cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier \"ai.aglit.desktop.screen-capture-helper\" and anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"',helper]);
+ cp.execFileSync('/usr/bin/python3',[path.join(workspace,'scripts/deploy/managed-macos-tcc.py'),'--customer-guest-bootstrap'],{stdio:['ignore','ignore','pipe']});
  process.stdout.write('staged');
 }catch{process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
 `;
@@ -113,7 +124,7 @@ export async function startDevelopmentSourceRuntime(deps: {
 }) {
   const packet=captureDevelopmentSource();
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),Buffer.from(JSON.stringify({
-    ...packet,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
+    ...packet,nativeResources:captureDevelopmentNativeResources(),owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   })))!=='staged')throw Error('Development guest source preparation failed');
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:'codex',model:deps.model,

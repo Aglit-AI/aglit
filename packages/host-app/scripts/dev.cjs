@@ -12,7 +12,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
  const esbuild=require(resolve('esbuild'));
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts')};
- await esbuild.build({entryPoints:[path.join(root,'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling]});
+ await esbuild.build({entryPoints:[path.join(root,'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',loader:{'.py':'text'},target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling]});
  const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
  const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));

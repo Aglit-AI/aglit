@@ -1,3 +1,6 @@
+/// <reference path="./customer-python-source.d.ts" />
+import customerGuestPermissionProgram from '../../../scripts/deploy/managed-macos-tcc.py';
+import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
@@ -17,7 +20,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 
 // Fixed vendor installation program executed only inside the enrolled fresh VM.
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
-export const customerGuestNativeBootstrapProgram = customerNativePublicAssetsSource + String.raw`
+function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const run=(exe,args)=>{const r=cp.spawnSync(exe,args,{encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission';
@@ -93,14 +96,18 @@ process.stdin.on('end',()=>{try{
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
  prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
+ prepareCustomerGuestBrowser(chrome.app);
+ ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
- run('/usr/bin/open',[codex.app]);
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
 }catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
-`;
+`; }
+export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
+// Source setup installs and verifies its native helper before the same permission bootstrap.
+export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapProgram(false);
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
 export async function bootstrapCustomerGuestNative(deps: {
@@ -167,10 +174,5 @@ export function parseCustomerGuestNativeInstalledReceipt(output: string): Custom
     ...(cable.restartRequired ? [
       'Save your work, then restart your mini computer to activate its microphone cable.',
     ] : []),
-    'For remote calls, choose BlackHole 2ch as the microphone inside your mini computer.',
-    'Open Codex inside your mini computer and follow its Computer Use setup.',
-    'When asked, allow screen recording and computer control inside your mini computer.',
-    'Follow the Chrome extension setup in Codex and allow it to connect to your browser.',
-    'Start a chat with your AI in Aglit inside your mini computer, then select Check again.',
   ] };
 }

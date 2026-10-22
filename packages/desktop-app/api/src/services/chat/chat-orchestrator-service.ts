@@ -1,3 +1,4 @@
+import { usesCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import type { EventEmitter } from 'events';
 import { NATIVE_MAILBOX_RECOVERY_PROMPT } from './native-mailbox-continuation';
 import {
@@ -6380,7 +6381,9 @@ export class ChatOrchestratorService {
 
     const endBuildBaseEnv = timeStart('buildBaseEnv');
     const baseEnv = this.buildBaseEnv(sessionPath, sessionId, additionalEnv);
-    if (request.provider === 'codex') {
+    if (request.provider === 'codex' && usesCustomerDevelopmentCodexAccount()) {
+      removeDevelopmentCodexProxyEnvironment(baseEnv);
+    } else if (request.provider === 'codex') {
       if (
         !baseEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim() &&
         !baseEnv.AGLIT_PROXY_DUMMY_TOKEN?.trim()

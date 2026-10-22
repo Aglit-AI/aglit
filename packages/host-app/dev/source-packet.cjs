@@ -1,4 +1,18 @@
 const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
+function captureDevelopmentNativeResources(){
+ const root=path.resolve(__dirname,'../../..');
+ // Source development builds the same helper as packaging on the developer Mac;
+ // a fresh guest must not require Xcode or silently omit native capture support.
+ cp.execFileSync(process.execPath,[path.join(root,'packages/desktop-app/scripts/build-screen-capture-helper.js'),'--dev'],
+  {cwd:root,env:{...process.env,CSC_NAME:'Aglit AI, Inc. (8DVJD3J343)'},stdio:['ignore','ignore','inherit']});
+ const bin=path.join(root,'packages/desktop-app/dist-dev-electron/desktop-app/bin');
+ return ['screen-capture-helper','screen-capture-helper.app/Contents/Info.plist','screen-capture-helper.app/Contents/_CodeSignature/CodeResources','screen-capture-helper.app/Contents/MacOS/screen-capture-helper'].map(name=>{
+  const file=path.join(bin,name),st=fs.lstatSync(file);
+  if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.size>16*1024**2)throw Error('Owned development capture helper required');
+  const bytes=fs.readFileSync(file);
+  return {name,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.toString('base64')};
+ });
+}
 function captureDevelopmentSource(){
 const root=path.resolve(__dirname,'../../..');
 const exact=new Set(['packages/desktop-app/resources/python-venvs/darwin/manifest.json','packages/host-app/src/managed-viewer-route-policy.ts','scripts/vm/mac/customer-vendor-consumer.schema.json','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','nx.json','.npmrc','api.openapi.yaml','runtime-api.openapi.yaml','remote-api.openapi.yaml','packages/desktop-app/package.json','packages/desktop-app/tsconfig.json','packages/desktop-app/tsconfig.electron.json','packages/desktop-app/vite.config.ts','packages/desktop-app/index.html','packages/model-proxy-service/package.json','packages/model-proxy-service/tsconfig.json','packages/pipeline-app/package.json','packages/public-api-client/package.json','assets/icons/icon.icns','assets/icons/icon.png']);
@@ -8,4 +22,4 @@ const missing=selected.filter(file=>!fs.existsSync(path.join(root,file)));if(mis
 const entries=selected.map(file=>{const p=path.join(root,file),s=fs.lstatSync(p);if(!s.isFile()||s.isSymbolicLink())throw Error('Source-only regular files required');const bytes=fs.readFileSync(p);return{path:file,bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};});
 const manifest={kind:'aglit-local-development-source-v1',baseCommit:cp.execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),files:entries};const raw=Buffer.from(JSON.stringify(manifest)),id=crypto.createHash('sha256').update(raw).digest('hex');const out=path.join(root,'packages/host-app/.dev','guest-source-'+id);fs.mkdirSync(out,{recursive:true,mode:0o700});const manifestFile=path.join(out,'manifest.json'),archiveFile=path.join(out,'source.tar.gz');if(fs.existsSync(manifestFile)){if(!fs.readFileSync(manifestFile).equals(raw))throw Error('Original source snapshot changed');}else fs.writeFileSync(manifestFile,raw,{flag:'wx',mode:0o600});const list=path.join(out,'files');if(!fs.existsSync(list))fs.writeFileSync(list,selected.join('\n')+'\n',{flag:'wx',mode:0o600});if(!fs.existsSync(archiveFile))cp.execFileSync('/usr/bin/tar',['-czf',archiveFile,'-C',root,'-T',list],{env:{...process.env,COPYFILE_DISABLE:'1'}});const archive=fs.readFileSync(archiveFile),registry=cp.execFileSync('git',['show','HEAD:packages/pipeline-app/data/managed-device-registry.json'],{cwd:root,maxBuffer:1048576});let fleet;try{fleet=JSON.parse(require(path.join(root,'scripts/deploy/customer-guest-public-fleet.cjs')).derivePublicFleetExclusions(registry));}finally{registry.fill(0)}return{manifest,archive:archive.toString('base64'),archiveSha256:crypto.createHash('sha256').update(archive).digest('hex'),fleet};
 }
-module.exports={captureDevelopmentSource};
+module.exports={captureDevelopmentSource,captureDevelopmentNativeResources};

@@ -1,6 +1,7 @@
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import {isManagedMacGuestActivation} from './customer-managed-mac-adoption';
 import { spawn } from 'node:child_process';
+import { app } from 'electron';
 import type { IncomingHttpHeaders } from 'node:http';
 import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
 import type { CustomerGuestActivation } from './customer-mac-guest-provisioning';
@@ -25,14 +26,20 @@ export async function openCustomerViewerAuthorization(activation: CustomerGuestA
   // macOS stat(1) on /dev/fd/N describes its devfs entry (including mode 0400),
   // not the opened credential inode. Use the system Perl's actual fstat instead.
   const factory=isNativeCustomerFactoryActivation(activation);
-  if(activation.ownedVm&&!factory&&!isManagedMacGuestActivation(activation))
+  const source=activation.sourceDevelopment;
+  if(source){
+    if(app.isPackaged||process.env.NODE_ENV!=='development'||!activation.ownedVm)
+      throw Error('Original unpackaged source guest required');
+    await source.assertOriginal();
+  }
+  if(activation.ownedVm&&!factory&&!source&&!isManagedMacGuestActivation(activation))
     throw Error('Original native guest capability required');
   await activation.assertLive();
   const command = String.raw`/usr/bin/perl -e '
 use strict; use warnings;
 use Fcntl qw(O_RDONLY O_NOFOLLOW S_ISREG);
 use Time::HiRes qw(stat lstat);
-my $file = "$ENV{HOME}/Library/Application Support/${factory?'Aglit Customer Guest/profile':'Aglit AI'}/ipc/sdk-ipc.json";
+my $file = "$ENV{HOME}/Library/Application Support/${factory||source?'Aglit Customer Guest/profile':'Aglit AI'}/ipc/sdk-ipc.json";
 sub stamp { return join(":", @_[0,1,2,3,4,5,7], sprintf("%.9f:%.9f", $_[9], $_[10])); }
 sub admitted {
   return @_ == 13 && S_ISREG($_[2]) && ($_[2] & 07777) == 0600 &&
@@ -74,6 +81,7 @@ close($held) or die "Credential close failed";
     });
   });
   try {
+    await source?.assertOriginal();
     await activation.assertLive(); if (signal.aborted) throw new Error('Managed view cancelled');
     closeManagedViewerAuthorization(activation);
     grants.set(activation, { token, expiresAt: Date.now() + 15 * 60 * 1000 });

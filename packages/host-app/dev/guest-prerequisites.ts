@@ -1,3 +1,4 @@
+import { customerMacGuestAwakeCommand } from '../electron/customer-mac-guest-awake';
 // Development-only composition. Production bootstrap still uses its signed
 // installed runtime; development provisions an official standalone Node first.
 import { app } from 'electron';
@@ -6,14 +7,14 @@ import { spawn } from 'node:child_process';
 import type { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
 import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { customerGuestLocalOwnerProgram } from '../electron/customer-guest-local-owner';
-import { customerGuestNativeBootstrapProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
+import { customerGuestDevelopmentNativeBootstrapProgram as customerGuestNativeBootstrapProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
 import { customerGuestAccountCopyProgram } from '../electron/customer-guest-account-copy';
 import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import type { CustomerControllerStorage } from '../electron/customer-controller-storage';
 import type { mountCustomerControllerAccounts } from '../electron/customer-controller-accounts';
 
 const node = '"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
-const prepareNode = String.raw`set -eu
+const prepareNode = customerMacGuestAwakeCommand + String.raw`set -eu
 umask 077
 test "$(/usr/bin/uname -m)" = arm64
 /usr/sbin/sysctl -n hw.model | /usr/bin/grep -Eq '^VirtualMac[0-9,]+$'

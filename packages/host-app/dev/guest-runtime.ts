@@ -1,7 +1,7 @@
 // Source development uses the existing guest supervisor and SDK, with the same
 // native VM owner and account custody as setup. Public packaging is independent.
 import { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
-import type { CustomerGuestAuthority } from '../electron/customer-mac-guest-provisioning';
+import type { CustomerGuestAuthority, CustomerGuestActivation } from '../electron/customer-mac-guest-provisioning';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { configureCustomerGuest, guestPrelude, guestEnd } from '../electron/customer-guest-configuration';
 import { parseCustomerNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -16,6 +16,7 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
  owner:ReturnType<typeof createCustomerLocalOsOwner>;configuration:ReturnType<typeof customerLocalSetupStorage>;
  signal:AbortSignal;assertDevelopment():void}){
  let prepared:Prerequisites|undefined,closed=false;
+ let selectedActivation:CustomerGuestActivation|undefined;
  let configuration:{state:'bootstrapping'|'installed'|'ready'|'error';agentId?:string}|undefined;
  let validation:CustomerLocalNativeValidation|undefined;
  let connection:{rpc(command:string,input?:Buffer):Promise<string>;node:string;installationId:string}|undefined;
@@ -24,7 +25,9 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
  const authority:CustomerGuestAuthority={async resolve(options){
   await live();const current=prepared!;
   if(JSON.stringify(options)!==JSON.stringify(deps.consumer.options(current.record)))throw Error('Original development VM required');
-  return{options,assertLive:live,onRevoked:()=>()=>{},
+  const assertOriginal=async()=>{deps.assertDevelopment();if(selectedActivation!==activation||closed)throw Error('Original development activation required');await live();};
+  const activation:CustomerGuestActivation={options,assertLive:assertOriginal,onRevoked:()=>()=>{},
+   sourceDevelopment:{assertOriginal},
    ownedVm:{privateAddress:signal=>deps.consumer.privateAddress(current.record,signal),stopOriginal:()=>deps.consumer.stopOriginal(current.record)},
    async install(_ssh,_destination,signal){
     configuration={state:'bootstrapping'};closed=false;
@@ -41,6 +44,7 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
     }catch(error){configuration={state:'error'};throw error;}
    },async close(){closed=true;connection=undefined;},
   };
+  selectedActivation=activation;closed=false;return activation;
  }};
  async function check(action:'start'|'status'){
   await live();if(!connection)throw Error('Finish connecting the development runtime first');

@@ -57,6 +57,7 @@ import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-s
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../user/customer-guest-local-owner';
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
@@ -3007,6 +3008,11 @@ export class RuntimeGenerationSupervisor {
     // connector, or replace it after the new connector has verified public health.
     if (!this.options.developmentEntryPath) await this.reapUntrackedAglitAppRoots('startup');
 
+    const pendingDevelopment = this.getActiveGeneration();
+    if (this.options.developmentEntryPath && pendingDevelopment?.initialSetup?.state === 'pending' &&
+        pendingDevelopment.developmentEntryPath !== this.options.developmentEntryPath) {
+      await this.startInitialCustomerDevelopmentSetup(pendingDevelopment);
+    }
     if (this.options.autostartGeneration !== false && !this.getActiveGeneration()) {
       if (this.options.developmentEntryPath) {
         // The launcher owns the current immutable build. A retired checkout can
@@ -3511,7 +3517,7 @@ export class RuntimeGenerationSupervisor {
             stored.generations && typeof stored.generations === 'object' ? stored.generations : {},
           lastPromotedGeneration:
             stored.lastPromotedGeneration ??
-            (stored.activeGenerationId
+            (stored.activeGenerationId && stored.generations?.[stored.activeGenerationId]?.initialSetup?.state !== 'pending'
               ? stored.generations?.[stored.activeGenerationId]
               : undefined),
           sessionPins:
@@ -3565,7 +3571,8 @@ export class RuntimeGenerationSupervisor {
           parsed.generations && typeof parsed.generations === 'object' ? parsed.generations : {},
         lastPromotedGeneration:
           parsed.lastPromotedGeneration ??
-          (parsed.activeGenerationId ? parsed.generations?.[parsed.activeGenerationId] : undefined),
+          (parsed.activeGenerationId && parsed.generations?.[parsed.activeGenerationId]?.initialSetup?.state !== 'pending'
+            ? parsed.generations?.[parsed.activeGenerationId] : undefined),
         sessionPins:
           parsed.sessionPins && typeof parsed.sessionPins === 'object' ? parsed.sessionPins : {},
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : now(),
@@ -3618,6 +3625,12 @@ export class RuntimeGenerationSupervisor {
 
   private normalizeLoadedGenerationState(): boolean {
     let changed = false;
+    // Older restoration inferred promotion from the active pointer, including
+    // first-run setup. Pending setup has never earned a promotion/rollback slot.
+    if (this.state.lastPromotedGeneration?.initialSetup?.state === 'pending') {
+      this.state.lastPromotedGeneration = undefined;
+      changed = true;
+    }
     for (const generation of Object.values(this.state.generations)) {
       if (typeof (generation as any).desktopCaptureReady !== 'boolean') {
         (generation as any).desktopCaptureReady = false;
@@ -4330,32 +4343,55 @@ export class RuntimeGenerationSupervisor {
     }
   }
 
-  private async startInitialCustomerDevelopmentSetup(): Promise<boolean> {
+  private async startInitialCustomerDevelopmentSetup(previous?: RuntimeGeneration,
+    entryPath = this.options.developmentEntryPath): Promise<boolean> {
     if (!this.options.developmentEntryPath || !this.options.customerGuestServiceFactory ||
-        this.getActiveGeneration() || this.state.lastPromotedGeneration || this.state.rollbackGenerationId ||
-        this.promotionInFlightGenerationId || this.activeRecoveryPromise ||
-        await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) return false;
-    const held = holdDevelopmentCustomerWorker(this.options.developmentEntryPath);
+        !entryPath || this.getActiveGeneration() !== (previous ?? null) ||
+        previous && (!previous.developmentEntryPath || previous.initialSetup?.state !== 'pending') ||
+        this.state.lastPromotedGeneration || this.state.rollbackGenerationId ||
+        this.promotionInFlightGenerationId || this.activeRecoveryPromise) return false;
+    const owner = readCustomerGuestLocalOwner(PathManager.getUserDataPath());
+    if (!owner || owner.kind !== 'customer-local-guest-owner-v1') return false;
+    const receipt = await this.storageManager.get('customer-local-guest-configuration-v1', 'agent');
+    if (receipt && !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner))
+      throw new Error('Original development setup configuration required');
+    const held = holdDevelopmentCustomerWorker(entryPath);
+    const id = `dev-${crypto.randomBytes(6).toString('hex')}`;
+    this.promotionInFlightGenerationId = id;
     try {
+      for (const candidate of Object.values(this.state.generations)) {
+        if (candidate === previous || candidate.promotedAt || candidate.status !== 'starting') continue;
+        // Abandoned first-start candidates must enter the ordinary idle/lease
+        // reaper before another build takes a slot. Active work still retains them.
+        candidate.status = 'draining'; candidate.drainingSince = candidate.startedAt;
+        candidate.retirementPending = true;
+        candidate.requiresReplacementWebRtcPeer = (candidate.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
+      }
       const generation = await this.spawnGeneration({
-        id: `dev-setup-${crypto.randomBytes(16).toString('hex')}`,
-        appPath: this.appPath, developmentEntryPath: this.options.developmentEntryPath,
+        // The enrolled macOS profile leaves 20 bytes for a Unix socket's ID.
+        id, appPath: this.appPath, developmentEntryPath: entryPath,
       });
       await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
       held.assertCurrent();
-      if (generation.lastHealth?.localGuestSafe !== true || this.getActiveGeneration() ||
-          this.state.lastPromotedGeneration || await this.storageManager.get('customer-local-guest-configuration-v1', 'agent'))
-        throw new Error('Original unconfigured development guest required');
+      if (generation.lastHealth?.localGuestSafe !== true || this.getActiveGeneration() !== (previous ?? null) ||
+          this.state.lastPromotedGeneration ||
+          JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath())) !== JSON.stringify(owner) ||
+          JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(receipt))
+        throw new Error('Original development setup owner required');
       // Route first-run configuration to the real isolated guest. This pending
       // setup is not a serving receipt or a qualified update; normal native,
       // inference and capture qualification follows after the agent is created.
       generation.initialSetup = {state:'pending', sourceCommit:held.source, fingerprint:held.sourceSha256};
       generation.status = 'starting';
+      if (previous) {
+        previous.status = 'draining'; previous.drainingSince = now(); previous.retirementPending = true;
+        previous.requiresReplacementWebRtcPeer = (previous.connectedWebRtcPeerSessionIds?.length ?? 0) > 0;
+      }
       this.state.activeGenerationId = generation.id;
       await this.persistStateDurably();
       this.publishActiveGenerationSdkConfig(generation, 'initial customer development setup');
       return true;
-    } finally { held.close(); }
+    } finally { held.close(); this.promotionInFlightGenerationId = null; }
   }
 
   private async startInitialOrdinaryDesktopSetup(): Promise<boolean> {
@@ -5292,6 +5328,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('A runtime transition started while validating the build');
     }
     const previous = this.getActiveGeneration();
+    if (previous?.initialSetup?.state === 'pending' &&
+        await this.startInitialCustomerDevelopmentSetup(previous, resolvedEntry)) return;
     const id = `dev-${now().toString(36)}`;
     this.promotionInFlightGenerationId = id;
     try {

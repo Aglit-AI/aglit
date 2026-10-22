@@ -29,10 +29,20 @@ export const isMcpHttpHealthReady = (status: number | undefined, health: unknown
     mcpServer?: unknown;
     mode?: unknown;
     services?: unknown;
+    localGuestSafe?: unknown;
+    activeGenerationId?: unknown;
+    generationHealth?: { mainOk?: unknown; mainGenerationId?: unknown };
   };
   if (record.server === 'deploy-supervisor' || record.server === 'deploy-supervisor-canary') {
     // A degraded active generation remains routable through the stable supervisor.
-    return record.status === 'ok' || record.status === 'degraded';
+    // Fresh enrolled guests must run their real provider/tool checks before
+    // setup can be qualified. The supervisor independently binds this safe
+    // local API to the selected generation; release readiness stays pending.
+    const pendingLocalSetup = record.status === 'starting' && record.localGuestSafe === true &&
+      typeof record.activeGenerationId === 'string' && record.activeGenerationId.trim().length > 0 &&
+      record.generationHealth?.mainOk === true &&
+      record.generationHealth.mainGenerationId === record.activeGenerationId;
+    return record.status === 'ok' || record.status === 'degraded' || pendingLocalSetup;
   }
   const services = Array.isArray(record.services) ? record.services : [];
   const standaloneSdkReady =
