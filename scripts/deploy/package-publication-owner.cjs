@@ -8,17 +8,18 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),json=value=>Buffer.from(
 const need=(value,code='package-publication-owner-denied')=>{if(!value)throw Error(code);};
 const closed=(value,keys)=>need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(','));
 function canonical(file){files.canonical(file);need(typeof file==='string'&&file.length<=4096&&!/[\x00-\x1f\x7f]/.test(file));return file;}
-function held(file){
- canonical(file);files.directory(path.dirname(file),true);const before=fs.lstatSync(file,{bigint:true}),stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
+function held(file,configuration=false){
+ const protectedConfiguration=process.platform==='win32'&&configuration===true;
+ canonical(file);files.directory(path.dirname(file),!protectedConfiguration);const before=fs.lstatSync(file,{bigint:true}),stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
  need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1n&&before.size>0n&&before.size<=65536n&&(process.platform==='win32'||before.uid===BigInt(process.getuid())&&!(before.mode&0o077n)));
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
  try{need(stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before));let bytes;
-  if(process.platform==='win32')bytes=require('./pipeline-windows-private.cjs').heldPrivateBytes(file,65536);
+  if(process.platform==='win32')bytes=protectedConfiguration?require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(file,65536):require('./pipeline-windows-private.cjs').heldPrivateBytes(file,65536);
   else{const value=Buffer.alloc(Number(before.size)+1);let at=0;while(at<value.length){const n=fs.readSync(fd,value,at,value.length-at,at);if(!n)break;at+=n;}need(BigInt(at)===before.size);bytes=value.subarray(0,at);}
   need(BigInt(bytes.length)===before.size&&stamp(fs.fstatSync(fd,{bigint:true}))===stamp(before)&&stamp(fs.lstatSync(file,{bigint:true}))===stamp(before));return{bytes,sha256:files.hash(bytes),stamp:stamp(before)};
  }finally{fs.closeSync(fd);}
 }
-function unchanged(file,expected){const actual=held(file);need(actual.stamp===expected.stamp&&actual.bytes.equals(expected.bytes));}
+function unchanged(file,expected,configuration=false){const actual=held(file,configuration);need(actual.stamp===expected.stamp&&actual.bytes.equals(expected.bytes));}
 function nativeWindowsEnvironment(){
  const system='C:\\Windows',env={SystemRoot:system,WINDIR:system,PATH:system+'\\System32',PSModulePath:system+'\\System32\\WindowsPowerShell\\v1.0\\Modules'};
  need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase());
@@ -81,14 +82,14 @@ function response(value,owner){
  closed(value,['version','state','binding','expiresAt','authorized']);need(value.version===1&&LIVE.has(value.state)&&same(value.binding,owner.binding)&&Number.isSafeInteger(value.expiresAt)&&value.expiresAt>=0&&typeof value.authorized==='boolean');return value;
 }
 function client(owner){
- const configFile=held(owner.configPath),config=JSON.parse(configFile.bytes);
+ const configFile=held(owner.configPath,true),config=JSON.parse(configFile.bytes);
  need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
  // This NEW metadata-only mutex is central across Mac and Windows. Select its
  // fixed authority upfront; native job execution retains its existing transport.
  // The retired device-local runtime cannot own a distributed publication mutex.
  const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
  return async(action,settlement)=>{
-  unchanged(owner.configPath,configFile);
+  unchanged(owner.configPath,configFile,true);
   const role=held(config.commandCredentialPath),ingress=held(config.ingressCredentialPath),token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
   const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
@@ -96,7 +97,7 @@ function client(owner){
   let remote;
   try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}
-  unchanged(owner.configPath,configFile);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
+  unchanged(owner.configPath,configFile,true);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
   need(remote.ok,'package-publication-coordinator-http-'+remote.status);
   need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
   need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
