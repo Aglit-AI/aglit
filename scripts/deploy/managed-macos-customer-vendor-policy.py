@@ -1,7 +1,7 @@
 """Restore identified-developer policy only inside an enrolled customer VM.
 
-Uses Apple's versioned native UI control behavior, not a documented silent
-configuration setter. Missing controls, native errors or failed readback deny
+Uses Apple's native policy engine and standard UI authority selection, not a
+documented silent configuration setter. Missing APIs, native errors or failed readback deny
 setup. This never creates app exceptions or changes assessment requirements.
 """
 import ctypes
@@ -15,7 +15,7 @@ import sys
 
 PHASE = 'preflight'
 NATIVE_ERROR_CODE = None
-PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-set', 'readback'}
+PHASES = {'preflight', 'enrollment', 'sudo', 'native-read', 'native-authorize', 'native-set', 'readback'}
 
 
 def customer_owner(expected):
@@ -57,6 +57,103 @@ def customer_owner(expected):
     return raw
 
 
+def enable_standard_developer_policy(security, core):
+    """Use the existing root authorization right, without interactive fallback.
+
+    Context keys/signature follow Apple's SecAssessment.cpp in
+    apple-oss-distributions/Security/OSX/libsecurity_codesigning/lib; these are exactly
+    the three standard authority labels used by its ui-enable-devid control.
+    """
+    global PHASE, NATIVE_ERROR_CODE
+    PHASE = 'native-authorize'
+    if os.getuid() != 0 or os.geteuid() != 0:
+        raise RuntimeError('Root customer bootstrap required')
+
+    class Item(ctypes.Structure):
+        _fields_ = [('name', ctypes.c_char_p), ('length', ctypes.c_size_t),
+                    ('value', ctypes.c_void_p), ('flags', ctypes.c_uint32)]
+
+    class Rights(ctypes.Structure):
+        _fields_ = [('count', ctypes.c_uint32), ('items', ctypes.POINTER(Item))]
+
+    security.AuthorizationCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    security.AuthorizationCreate.restype = ctypes.c_int32
+    security.AuthorizationCopyRights.argtypes = [ctypes.c_void_p, ctypes.POINTER(Rights), ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    security.AuthorizationCopyRights.restype = ctypes.c_int32
+    security.AuthorizationMakeExternalForm.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    security.AuthorizationMakeExternalForm.restype = ctypes.c_int32
+    security.AuthorizationFree.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    security.AuthorizationFree.restype = ctypes.c_int32
+    security.SecAssessmentCopyUpdate.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    security.SecAssessmentCopyUpdate.restype = ctypes.c_void_p
+    core.CFDataCreateMutable.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    core.CFDataCreateMutable.restype = ctypes.c_void_p
+    core.CFDataAppendBytes.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
+    core.CFDataGetMutableBytePtr.argtypes = [ctypes.c_void_p]
+    core.CFDataGetMutableBytePtr.restype = ctypes.c_void_p
+    core.CFDictionaryCreate.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
+    core.CFDictionaryCreate.restype = ctypes.c_void_p
+    authorization, external = ctypes.c_void_p(), (ctypes.c_ubyte * 32)()
+    data = None
+    strings = []
+
+    def authorized(status):
+        global NATIVE_ERROR_CODE
+        if status:
+            NATIVE_ERROR_CODE = status
+            raise RuntimeError('Native policy authorization failed')
+
+    def string(value):
+        result = core.CFStringCreateWithCString(None, value.encode('ascii'), 0x08000100)
+        if not result:
+            raise RuntimeError('Native policy context unavailable')
+        strings.append(result)
+        return result
+
+    try:
+        authorized(security.AuthorizationCreate(None, None, 0, ctypes.byref(authorization)))
+        item = Item(b'com.apple.security.assessment.update', 0, None, 0)
+        rights = Rights(1, ctypes.pointer(item))
+        # ExtendRights only. InteractionAllowed is deliberately absent.
+        authorized(security.AuthorizationCopyRights(authorization, ctypes.byref(rights), None, 2, None))
+        authorized(security.AuthorizationMakeExternalForm(authorization, external))
+        data = core.CFDataCreateMutable(None, 32)
+        if not data:
+            raise RuntimeError('Native policy authorization unavailable')
+        core.CFDataAppendBytes(data, external, 32)
+        ctypes.memset(external, 0, 32)
+        keys = (ctypes.c_void_p * 3)(string('update'), string('update:label'), string('update:authorization'))
+        operation = string('update:enable')
+        PHASE = 'native-set'
+        for label in ('Developer ID', 'Notarized Developer ID', 'Testflight'):
+            values = (ctypes.c_void_p * 3)(operation, string(label), data)
+            context = core.CFDictionaryCreate(None, keys, values, 3, None, None)
+            if not context:
+                raise RuntimeError('Native policy context unavailable')
+            error, result = ctypes.c_void_p(), None
+            try:
+                result = security.SecAssessmentCopyUpdate(None, 0, context, ctypes.byref(error))
+                if error.value:
+                    NATIVE_ERROR_CODE = core.CFErrorGetCode(error)
+                if not result or error.value:
+                    raise RuntimeError('Authorized native policy update failed')
+            finally:
+                if result:
+                    core.CFRelease(result)
+                if error.value:
+                    core.CFRelease(error)
+                core.CFRelease(context)
+    finally:
+        ctypes.memset(external, 0, 32)
+        if data:
+            ctypes.memset(core.CFDataGetMutableBytePtr(data), 0, 32)
+            core.CFRelease(data)
+        for value in reversed(strings):
+            core.CFRelease(value)
+        if authorization.value:
+            security.AuthorizationFree(authorization, 0)
+
+
 def restore_identified_developers():
     global PHASE
     PHASE = 'native-read'
@@ -95,8 +192,7 @@ def restore_identified_developers():
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
     if changed:
-        PHASE = 'native-set'
-        control('ui-enable-devid')
+        enable_standard_developer_policy(security, core)
     PHASE = 'readback'
     if not all(control(name, True) for name in ('ui-status', 'ui-get-devid', 'ui-get-notarized')):
         raise RuntimeError('Native policy readback failed')

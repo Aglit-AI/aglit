@@ -88,7 +88,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
-              [null,'preflight','enrollment','sudo','native-read','native-set','readback'].includes(value.vendorPolicyPhase) &&
+              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback'].includes(value.vendorPolicyPhase) &&
               (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode))) {
             phase = value.phase; nativeFailure = value;
           }
