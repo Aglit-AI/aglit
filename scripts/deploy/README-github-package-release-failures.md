@@ -57,6 +57,14 @@ and guardian launch/execution failures use the same bounded protocol, so a sourc
 custody recheck failure is distinguishable from a Python exception. Unknown
 classes become "Other"; messages, traces, filenames, paths and artifact data are
 never emitted. These records diagnose a failure and supply no inspection receipt.
+Source-close failures identify the fixed Git, source-byte, runtime-proof,
+descriptor/path-stamp or descriptor-close substep. A closed native code/stage and
+an independently parsed primary scanner failure may accompany that record; the
+whole failure remains bounded to 4096 bytes. A custody rejection still fails the
+inspection. Keep runtime and authored-source ctime checks: an owned running Node
+image allowed rename-away, temporary path replacement and restoration while its
+final identity and bytes matched. Neither a current hash nor metadata-only drift
+proves what happened during an earlier inspection.
 
 Official npm proof acquisition permits at most three attempts to open the same
 fixed registry request, with one- and two-second backoff, only for exact reset,
