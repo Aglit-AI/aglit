@@ -5,10 +5,18 @@ export const getExplicitMessageId = (message: SessionMessage): string =>
     ? ((message as { id?: string }).id ?? '').trim()
     : '';
 
+/** Queued user sends persist their original composer identity in metadata. */
+export const getSessionMessageClientId = (message: SessionMessage): string => {
+  const direct = message.clientMessageId?.trim();
+  if (direct) return direct;
+  const persisted = message.role === 'user' ? message.metadata?.clientMessageId : undefined;
+  return typeof persisted === 'string' ? persisted.trim() : '';
+};
+
 export const getMessageIdentityKeys = (message: SessionMessage): string[] => {
   const keys: string[] = [];
   const explicitId = getExplicitMessageId(message);
-  const clientMessageId = message.clientMessageId?.trim() ?? '';
+  const clientMessageId = getSessionMessageClientId(message);
   const toolUseId = message.toolUseId?.trim() ?? '';
   if (explicitId) keys.push(`id:${explicitId}`);
   const persistedId = message.metadata?.messageId;
