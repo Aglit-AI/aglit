@@ -11,7 +11,7 @@ Import-Module (Join-Path $env:PSModulePath 'CimCmdlets\CimCmdlets.psd1') -Global
 $raw=[Console]::In.ReadToEnd();if($raw.Length-lt1-or$raw.Length-gt131072){throw 'request'}
 $r=$raw|ConvertFrom-Json
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',')-cne'expectedHost,mode,node,operation,operationSha256,requesterPid,sourceFiles,stageId,toolingRoot,typeSource'){throw 'request'}
-if($r.mode-cnotin@('inspect','apply','fresh')-or$r.requesterPid-isnot[int]-or$r.requesterPid-le1-or$r.stageId-cnotmatch'^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'-or$r.operationSha256-cnotmatch'^[a-f0-9]{64}$'){throw 'request'}
+if($r.mode-cnotin@('inspect','apply','fresh','inspect-missing','reconcile-missing','recheck-missing')-or$r.requesterPid-isnot[int]-or$r.requesterPid-le1-or$r.stageId-cnotmatch'^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'-or$r.operationSha256-cnotmatch'^[a-f0-9]{64}$'){throw 'request'}
 $script:phase='compilation'
 $type=[Convert]::FromBase64String($r.typeSource);if($type.Length-lt1-or$type.Length-gt32768){throw 'type'}
 Add-Type -TypeDefinition ([Text.UTF8Encoding]::new($false,$true).GetString($type))
@@ -26,6 +26,18 @@ function Json-Bytes($v){return [Text.UTF8Encoding]::new($false,$true).GetBytes((
 function Absent([string]$p){try{$null=[IO.File]::GetAttributes($p);return $false}catch [IO.FileNotFoundException]{return $true}catch [IO.DirectoryNotFoundException]{return $true}}
 function Write-New([string]$p,[byte[]]$b){Need ($b.Length-gt0-and$b.Length-le65536);$s=[IO.FileStream]::new($p,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough);try{$s.Write($b,0,$b.Length);$s.Flush($true)}finally{$s.Dispose()};Need ([AglitPublicationRetirement]::Hash((Read-Bounded $p))-ceq[AglitPublicationRetirement]::Hash($b))}
 function Current {foreach($h in $held){if(!$h.Handle.IsClosed){$h.Current()}};Need ([AglitPublicationRetirement]::Process($r.requesterPid).birth-ceq$owner.birth)}
+function Missing-Paths($paths){
+ $ancestors=@();$seen=@{}
+ foreach($p in $paths){
+  [AglitPublicationRetirement]::Canonical($p);Need (Absent $p)
+  $parent=[IO.Path]::GetDirectoryName($p)
+  while(Absent $parent){$parent=[IO.Path]::GetDirectoryName($parent);Need (![string]::IsNullOrEmpty($parent))}
+  Need ($parent-ine[IO.Path]::GetPathRoot($parent))
+  if(!$seen.ContainsKey($parent)){Parents $parent;$h=Hold $parent $true $false $false;$seen[$parent]=$true;$ancestors+=@([ordered]@{path=$parent;identity=$h.Identity;securitySha256=$h.SecuritySha256})}
+ }
+ foreach($p in $paths){Need (Absent $p)};Current
+ return ,$ancestors
+}
 function Census {
  $session=[AglitPublicationRetirement]::Session($r.requesterPid);$scope='sid-identified-all-sessions'
  try{$observed=[AglitPublicationRetirement]::SidRows($true,$session)}catch{if($_.Exception.InnerException-isnot[ComponentModel.Win32Exception]-or$_.Exception.InnerException.NativeErrorCode-ne5){throw};$observed=[AglitPublicationRetirement]::SidRows($false,$session);$scope='current-original-session'}
@@ -54,6 +66,28 @@ try {
  Need ($op.kind-ceq'aglit-package-publication-stage-v1'-and$op.id-ceq$r.stageId-and$op.platform-ceq'win'-and$op.nativeDescendantClosureVerified-eq$false)
  Need ($op.workspace-ieq(Join-Path $op.sourceRoot ('release\github-stage-'+$r.stageId))-and$op.output-ieq(Join-Path $op.workspace 'artifacts')-and$op.originalDirectory-ine$op.output)
  foreach($leaf in @('delete-intent.json','deletion.jsonl','completion.json')){Need (![IO.File]::Exists((Join-Path $capsule $leaf)))}
+ if($r.mode-cin@('inspect-missing','reconcile-missing','recheck-missing')){
+  $script:phase='identity';Need ($op.state-cin$(if($r.mode-ceq'recheck-missing'){@('attention','cleanup-deferred','reservation-reconciled')}else{@('attention','cleanup-deferred')}))
+  $paths=[ordered]@{sourceRoot=$op.sourceRoot;workspace=$op.workspace;output=$op.output;originalDirectory=$op.originalDirectory}
+  $ancestors=Missing-Paths @($paths.Values)
+  $script:phase='owner'
+  if($op.windowsRetirement){$old=$op.windowsRetirement.profile;Need ($old.ownerSid-ceq$sid-and$old.hardwareUuid-ieq$hardware-and$old.volume-ceq$toolRoot.Volume);Need ([AglitPublicationRetirement]::Closed([int]$op.owner.pid,[long]$old.ownerBirth))}else{Need ([AglitPublicationRetirement]::ExitedOrAbsent([int]$op.owner.pid))}
+  foreach($child in $op.nativeChildren){Need ([AglitPublicationRetirement]::ExitedOrAbsent([int]$child.pid))}
+  foreach($p in $paths.Values){Need (Absent $p)};Current
+  $answer=[ordered]@{nativePid=$PID;handlesClosed=$true;stageId=$r.stageId;operationSha256=$r.operationSha256;registeredNamespaceAbsent=$true;logicalBytesUnlinked=0}
+  if($r.mode-cne'recheck-missing'){
+   foreach($leaf in @('operation-before-reconciliation.json','reconciliation-intent.json','reconciliation.json')){Need (Absent (Join-Path $capsule $leaf))}
+  }
+  if($r.mode-ceq'reconcile-missing'){
+   $script:phase='intent';Write-New (Join-Path $capsule 'operation-before-reconciliation.json') $opBytes
+   Write-New (Join-Path $capsule 'reconciliation-intent.json') (Json-Bytes ([ordered]@{kind='aglit-windows-stage-reconciliation-intent-v1';id=$r.stageId;operationSha256=$r.operationSha256;paths=$paths}))
+   foreach($p in $paths.Values){Need (Absent $p)};Current
+   $script:phase='completion';$receipt=[ordered]@{kind='aglit-windows-stage-reservation-reconciled-v1';id=$r.stageId;policy='registered-windows-stage-paths-absent-v1';originalOperationSha256=$r.operationSha256;paths=$paths;ancestors=@($ancestors);host=[ordered]@{sid=$sid;hardwareUuid=$hardware};reservationReleasedBytes=$op.reservedBytes;registeredNamespaceAbsent=$true;logicalBytesUnlinked=0;uniqueReclaimedBytes=$null;originalObjectsVerified=$false;globalObjectAbsenceVerified=$false;historicalDescendantClosureVerified=$false;publicationClaimed=$false;completedAt=[DateTimeOffset]::UtcNow.ToString('o')}
+   $b=Json-Bytes $receipt;Write-New (Join-Path $capsule 'reconciliation.json') $b
+   foreach($p in $paths.Values){Need (Absent $p)};Current
+   $answer.reconciliationSha256=[AglitPublicationRetirement]::Hash($b)
+  }
+ }else{
  $script:phase='identity';Parents $op.sourceRoot;$source=Hold $op.sourceRoot $true $false $false;Parents $op.originalDirectory;$original=Hold $op.originalDirectory $true $false $false
  Need ($source.Volume-ceq$toolRoot.Volume-and$original.Volume-ceq$source.Volume)
  Need ($source.Ino-ceq$op.sourceIdentity[1]-and$source.BirthNs-ceq$op.sourceIdentity[5])
@@ -87,6 +121,7 @@ try {
   Need (Absent $op.output)
   $script:phase='completion';$completion=[ordered]@{kind='aglit-package-publication-stage-complete-v1';id=$r.stageId;policy='closed-original-windows-copy-v1';originalOperationSha256=$r.operationSha256;terminalCopyRetirement=$true;deletedNames=$deleted;logicalBytesUnlinked=$total;uniqueReclaimedBytes=$null;originalFilesVerified=3;originalBuildRetained=$true;nativeStageReferenceClosureVerified=$true;nativeDescendantClosureVerified=$false;processObservation=$script:observation;completedAt=[DateTimeOffset]::UtcNow.ToString('o')}
   $b=Json-Bytes $completion;Write-New (Join-Path $capsule 'completion.json') $b;$answer.removed=$true;$answer.completionSha256=[AglitPublicationRetirement]::Hash($b)
+ }
  }
 }finally{foreach($h in $held){$h.Dispose()}}
 [Console]::WriteLine(($answer|ConvertTo-Json -Depth 20 -Compress))
