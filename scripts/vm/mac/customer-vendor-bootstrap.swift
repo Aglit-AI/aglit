@@ -102,6 +102,27 @@ func nativeAutoLogin(_ password: String = "admin") throws -> Stamp {
     try require(decoded == Data(password.utf8))
     return try metadata("/private/etc/kcpassword", owner: 0, maximum: 1024)
 }
+// The vendor's auto-login user is retained with its freshly rotated credential.
+// A saved screen-lock bit would otherwise cold-boot this headless guest to a
+// locked loginwindow even though the auto-login credential passed readback.
+func prepareHeadlessAutoLogin() throws {
+    let file = "/Library/Preferences/com.apple.loginwindow.plist"
+    let before = try metadata(file, owner: 0, maximum: 16384)
+    let data = try readFile(file)
+    guard var value = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+          value["autoLoginUser"] as? String == "admin" else { throw EnrollmentRejected.guardFailed }
+    if let locked = value["autoLoginUserScreenLocked"] {
+        try require(locked is NSNumber)
+        if (locked as? NSNumber)?.boolValue == true {
+            value["autoLoginUserScreenLocked"] = false
+            let next = try PropertyListSerialization.data(fromPropertyList: value, format: .xml, options: 0)
+            try writeFile(file, bytes: next, mode: before.mode & 0o777, replace: before)
+        }
+    }
+    let verified = try PropertyListSerialization.propertyList(from: readFile(file), options: [], format: nil) as? [String: Any]
+    try require(verified?["autoLoginUser"] as? String == "admin" &&
+        (verified?["autoLoginUserScreenLocked"] as? NSNumber)?.boolValue != true)
+}
 func rotateAutoLogin(_ password: String, before: Stamp) throws {
     var plain = Array(password.utf8); plain.append(0)
     while plain.count % 12 != 0 { plain.append(0) }
@@ -187,6 +208,7 @@ func verifyRotatedCredentials(_ record: ODRecord, _ hostPublicKey: String) throw
     try require(matches(password, "^[A-Za-z0-9_-]{43}$"))
     try record.verifyPassword(password); try record.authenticationAllowed()
     _ = try loginKeychain(password); _ = try nativeAutoLogin(password)
+    try prepareHeadlessAutoLogin()
     try require(try readFile(accountHome + "/.ssh/authorized_keys", owner: 501) == Data((hostPublicKey + "\n").utf8))
     try require(try command("/usr/sbin/spctl", ["--status"]).1 == "assessments enabled")
     let disabled = try command("/bin/launchctl", ["print-disabled", "system"]).1
@@ -271,6 +293,7 @@ func publishReceipt(_ pending: [String: String], _ identity: (mac: String, seria
             try keychain(fresh.withUnsafeBytes { SecKeychainUnlock(login, UInt32(fresh.count), $0.baseAddress, true) })
             try record.changePassword("admin", toPassword: password); try record.synchronize(); try record.verifyPassword(password); try record.authenticationAllowed()
             try rotateAutoLogin(password, before: autoLoginBefore)
+            try prepareHeadlessAutoLogin()
             let (afterRecord, afterGuid) = try admin(); try require(afterGuid == guid); try afterRecord.verifyPassword(password); try volumeOwner(guid)
             phase = "ssh-trust"; let (hostKey, fingerprint) = try privateSsh(input["hostPublicKey"]!)
             try publishReceipt(pending, identity, guid, (hostKey, fingerprint))

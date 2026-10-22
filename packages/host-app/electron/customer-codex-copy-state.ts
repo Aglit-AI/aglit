@@ -25,6 +25,12 @@ export function customerCodexCopyState(storage: Pick<FileStorageManager, 'get' |
   };
   return {
     async state(owner: CustomerLocalOsPrincipal, vmId?: string): Promise<'not-copied' | CopyRecord['state']> { return vmId ? (await read(owner, vmId))?.state ?? 'not-copied' : 'not-copied'; },
+    /** Correlation only; the native guest still verifies its own copy receipt and login. */
+    async readyAccountId(owner: CustomerLocalOsPrincipal, vmId: string): Promise<string | null> {
+      const previous = await read(owner, vmId);
+      if (previous?.state === 'copying') throw new Error('The original Codex account copy is uncertain; its guest login was preserved');
+      return previous?.accountId ?? null;
+    },
     async record(owner: CustomerLocalOsPrincipal, vmId: string, accountId: string, state: CopyRecord['state']) {
       if (!uuid.test(accountId)) throw new Error('Original Codex account required');
       const previous = await read(owner, vmId);

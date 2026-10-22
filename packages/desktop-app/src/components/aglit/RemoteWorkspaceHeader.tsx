@@ -1,3 +1,4 @@
+import { customerHostEnvironmentLabel } from '@/api/customer-host-transport';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
@@ -55,6 +56,7 @@ export function RemoteWorkspaceHeader({
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
+  const environmentLabel=customerHostEnvironmentLabel();
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
@@ -95,6 +97,7 @@ export function RemoteWorkspaceHeader({
         >
           Aglit
         </a>
+        {environmentLabel ? <span className="rounded border border-neutral-200 px-2 py-0.5 text-[11px] font-medium text-neutral-600">{environmentLabel}</span> : null}
         <div className="hidden h-9 w-px bg-neutral-200 sm:block" />
         <div className="aglit-remote-workspace-selector min-w-0 flex-1 lg:w-[220px] lg:flex-none">
           {selector}

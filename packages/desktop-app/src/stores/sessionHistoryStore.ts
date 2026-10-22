@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import {
   P1ChatConversation,
   P1ChatConversationSummary,
@@ -149,7 +150,7 @@ type RemoteSummaryLike = {
 };
 
 const isRemoteChatMode = (): boolean => {
-  return typeof window !== 'undefined' && getRemoteRuntime().enabled;
+  return typeof window !== 'undefined' && getRemoteRuntime().enabled && !isCustomerHostGuestView();
 };
 
 const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
@@ -161,7 +162,7 @@ const hasUsableRemoteWorkspaceAuth = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
-  if (!getRemoteRuntime().enabled) {
+  if (!isRemoteChatMode()) {
     return true;
   }
   const remoteScopeAuthReady = useRemoteScopeStore.getState().authReady;
@@ -687,7 +688,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     offset?: number,
     options?: LoadRecentConversationsOptions
   ) => {
-    const isWorkspaceRemote = getRemoteRuntime().enabled;
+    const isWorkspaceRemote = isRemoteChatMode();
     if (isWorkspaceRemote && !hasUsableRemoteWorkspaceAuth()) {
       recentConversationPages.clear();
       recentConversationCacheEpoch++;

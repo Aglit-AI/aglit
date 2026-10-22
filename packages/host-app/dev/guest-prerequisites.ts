@@ -81,13 +81,17 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         let phase: string | undefined, nativeFailure: object | undefined;
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
-              ['source', 'dependencies', 'build', 'start'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
-              ['admission','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
-              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open'].includes(value.command) &&
+              ['source', 'dependencies', 'build', 'start', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
+          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+              ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
+              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
-              [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode)) {
+              [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
+              [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(value.vendorPolicyPhase) &&
+              (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode)) &&
+              Array.isArray(value.vendorPolicyControls) && value.vendorPolicyControls.length <= 8 && value.vendorPolicyControls.every((row: Record<string, unknown>) =>
+                row && Object.keys(row).sort().join(',') === 'label,role,value' && Object.values(row).every(v => typeof v === 'string' && v.length <= 120 && !/[\x00-\x1f]/.test(v)))) {
             phase = value.phase; nativeFailure = value;
           }
         } catch { /* Only a closed public phase can leave the guest. */ }
@@ -112,8 +116,16 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
     throw Error('Development guest owner unavailable');
   // Account import uses the existing protected vault and the same guest-side
   // custody/first-copy program. No credential is printed or persisted in logs.
-  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, async current => {
+  const assertAccountOwner = async (current: CustomerLocalOsPrincipal) => {
     await live(); if (current.installationId !== owner.installationId || current.nativeSessionId !== owner.nativeSessionId) throw Error('Original development owner required');
+  };
+  const account = await deps.accounts.enrollLocalProvider(owner, 'codex', deps.signal, assertAccountOwner).catch(async error => {
+    // Only an absent standard login starts OAuth. Invalid or inaccessible stores,
+    // cancellation and ownership changes retain their original failure.
+    if (!(error instanceof Error) || error.message !== 'Existing Codex login unavailable') throw error;
+    await assertAccountOwner(owner);
+    const existing = deps.accounts.listExisting(owner.installationId).find(account => account.provider === 'codex');
+    return existing ?? deps.accounts.signInCodex(owner, deps.signal, assertAccountOwner);
   });
   prerequisiteStep = 'account';
   const credential = deps.accounts.credential(owner.installationId, account.id, 'codex');
@@ -127,6 +139,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
-  deps.progress('Development guest prerequisites are installed.');
+  console.info(JSON.stringify({kind:'aglit-development-native-prerequisites-ready-v1'}));
+  deps.progress('Preparing your mini computer…');
   return { revision, native, accountId: account.id, record, destination, ssh, node, rpc };
 }

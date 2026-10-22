@@ -2,7 +2,7 @@ import {matchRoute,RUNTIME_API_ROUTE_DEFS,privateAssetRequest} from '@aglit-ai/t
 import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-type HostBridge={supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+type HostBridge={environment?:'development'|'canary'|'production';supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
 let configuredLocalAgent:string|null=null;
 let observedBridge:HostBridge|null=null;
@@ -128,4 +128,9 @@ export async function customerHostConfiguredAgent():Promise<string>{
  if(!Array.isArray(data.agents)||data.agents.length!==1||typeof data.agents[0]?.id!=='string'||!data.agents[0].id||data.agents[0].id.length>256)throw Error('One original mini computer agent is required');
  configuredLocalAgent=data.agents[0].id;
  return configuredLocalAgent;
+}
+
+export function customerHostEnvironmentLabel(): 'Local Dev' | 'Canary' | null {
+ const environment=customerHostBridge()?.environment;
+ return environment==='development'?'Local Dev':environment==='canary'?'Canary':null;
 }
