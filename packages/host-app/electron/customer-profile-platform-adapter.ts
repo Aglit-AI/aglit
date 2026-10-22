@@ -18,6 +18,7 @@ export function customerProfilePlatformAdapter(deps: {
   controls: Pick<CustomerNativeVmControls, 'state' | 'execute'>;
   invoke(action: string, input?: unknown): Promise<unknown>;
   create(signal: AbortSignal): Promise<unknown>;
+  canResumeCreation?(): Promise<boolean>;
   hasCodexLogin(signal: AbortSignal): Promise<boolean>;
   signInCodex(signal: AbortSignal): Promise<void>;
   select(signal: AbortSignal): Promise<void>;
@@ -70,7 +71,8 @@ export function customerProfilePlatformAdapter(deps: {
     async createComputer(signal) {
       const id = resolve().id;
       return run(id, signal, async () => {
-        if ((await read()).vm.state !== 'new') throw Error('Allocate a separate native profile for a new employee');
+        const state=(await read()).vm.state;
+        if(state!=='new'&&!((state==='creating'||state==='setup')&&await deps.canResumeCreation?.()))throw Error('Allocate a separate native profile for a new employee');
         signal.throwIfAborted();
         await deps.create(signal);
         if ((await read()).vm.state === 'new') throw Error('Native computer creation did not finish');

@@ -1,3 +1,4 @@
+import {windowsProfileAcl} from './customer-windows-profile-acl';
 import fs from 'node:fs';
 import {spawn} from 'node:child_process';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
@@ -25,7 +26,7 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
 `;
 export async function runCustomerWindowsVerification(script: string, input?: unknown): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    const child = spawn(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
       { windowsHide: true, env: customerWindowsPowerShellEnvironment(), stdio: ['pipe','pipe','pipe'] });
     let output = ''; let bytes = 0; let failed = false;
     const timeout = setTimeout(() => { failed = true; child.kill(); }, 10000);
@@ -47,5 +48,6 @@ export async function ensureCustomerWindowsPrivateDirectory(directory: string, r
     const st = await fs.promises.lstat(directory);
     if (!st.isDirectory() || st.isSymbolicLink() || (await fs.promises.realpath(directory)).toLowerCase() !== directory.toLowerCase())
       throw new Error('Canonical private Windows directory required');
-    if (await runCustomerWindowsVerification(privateDirectoryScript, { path: directory, created }) !== 'private') throw new Error('Private custody directory required');
+    if(!created){if(!windowsProfileAcl(directory,false))throw new Error('Private custody directory required');}
+    else if (await runCustomerWindowsVerification(privateDirectoryScript, { path: directory, created }) !== 'private') throw new Error('Private custody directory required');
 }

@@ -11,6 +11,8 @@ const inspectAt=args.indexOf('--inspect-setup'),inspectSetup=inspectAt>=0;
 if(inspectSetup)args.splice(inspectAt,1);
 const backgroundAt=args.indexOf('--background'),background=backgroundAt>=0;
 if(background)args.splice(backgroundAt,1);
+const showAt=args.indexOf('--show-host'),showHost=showAt>=0;
+if(showHost){args.splice(showAt,1);if(!background)throw Error('Use --show-host with background VM development');}
 const captureAt=args.indexOf('--capture-setup'),capture=captureAt>=0;
 if(capture)args.splice(captureAt,1);
 let duration=60000;
@@ -20,8 +22,14 @@ if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&
 let setupArgument;
 const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
 if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
+let accountCopyArgument;
+const accountCopyAt=args.findIndex(argument=>argument.startsWith('--allow-test-account-copy='));
+if(accountCopyAt>=0){accountCopyArgument=args.splice(accountCopyAt,1)[0];if(process.platform!=='win32'||!background||!/^--allow-test-account-copy=[a-f0-9-]{36}$/.test(accountCopyArgument))throw Error('Scoped background test consent required');}
+const newAt=args.indexOf('--new-mini-computer'),newComputer=newAt>=0;
+if(newComputer){args.splice(newAt,1);if(process.platform!=='win32'||!background)throw Error('New Windows test computers require background development');}
 let miniComputer;
 for(let i=0;i<args.length;i++){if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
+if(newComputer&&miniComputer)throw Error('Choose a new computer or an existing profile');
 if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
 if(background&&!fresh)throw Error('Background development never opens a managed employee');
 fs.mkdirSync(output,{recursive:true,mode:0o700});
@@ -34,7 +42,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
- await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,loader:{'.ps1':'text'},platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
+ await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,loader:{'.ps1':'text','.cs':'text'},platform:'node',format:'cjs',target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
  const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
  const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
@@ -45,7 +53,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(setupArgument?[setupArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});});
  child.once('exit',code=>{process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

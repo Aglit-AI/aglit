@@ -1,4 +1,7 @@
-import {customerWindowsHyperVUiCommand} from './customer-windows-hyperv-ui-program';
+import {windowsBootRepairIso} from './customer-windows-boot-media';
+import completeGuestBootScript from '../../../scripts/vm/windows/complete-new-windows-guest-boot.ps1';
+import {customerWindowsGuestUiProgram} from './customer-windows-guest-ui-program';
+import {customerWindowsHyperVUiProgram,customerWindowsHyperVUiRemoteProgram} from './customer-windows-hyperv-ui-program';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -10,6 +13,7 @@ import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} fr
 import type {CustomerWindowsGuestRecord,CustomerWindowsGuestDependencies,CustomerWindowsCustody} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerVmResourceLimits,parseCustomerVmResources,type CustomerVmResourceState} from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import repairBootScript from '../../../scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1';
 import provisionScript from '../../../scripts/vm/windows/provision-windows-virtual-disk.ps1';
 
 type Record=CustomerWindowsGuestRecord&{hypervId:string|null};
@@ -34,7 +38,10 @@ export class CustomerWindowsHyperVCustody {
   return facts;
  }
  private async record():Promise<Record|null>{
-  const facts=await this.native();const file=path.win32.join(this.root,'current.json');
+  // This is metadata, not an authorization. Each native effect/VM inspection
+  // independently verifies the live Windows identity, physical host and ACL.
+  this.deps.assertRuntime();
+  const facts=this.binding??await this.native();const file=path.win32.join(this.root,'current.json');
   const stat=await fs.promises.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});if(!stat)return null;
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>4096)throw Error('Private Hyper-V record required');
   const v=JSON.parse(await fs.promises.readFile(file,'utf8')) as Record;
@@ -44,37 +51,60 @@ export class CustomerWindowsHyperVCustody {
  private async write(record:Record){
   const file=path.win32.join(this.root,randomUUID()+'.tmp');await fs.promises.writeFile(file,JSON.stringify(record),{flag:'wx',mode:0o600});await fs.promises.rename(file,path.win32.join(this.root,'current.json'));
  }
+ /** Fixed, readable resources only. Request stdin carries data, never host code. */
+ private async scripts(){
+  const sources={'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
+  const sha=createHash('sha256').update(JSON.stringify(sources)).digest('hex');
+  const folder=path.win32.join(this.root,'scripts-'+sha);
+  await ensureCustomerWindowsPrivateDirectory(folder);
+  for(const [name,source] of Object.entries(sources)){
+   const file=path.win32.join(folder,name),bytes=Buffer.from('\ufeff'+source);
+   try{await fs.promises.writeFile(file,bytes,{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+   const st=await fs.promises.lstat(file);
+   if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||!(await fs.promises.readFile(file)).equals(bytes))throw Error('Original fixed Hyper-V helper required');
+  }
+  return folder;
+ }
  private async execute(action:string,record:Record,options:object={kind:'native'},timeout=30000,signal?:AbortSignal):Promise<string>{
-  await this.native();signal?.throwIfAborted();
+  // The fixed native helper independently admits the live host, user, ACL and VM.
+  this.deps.assertRuntime();signal?.throwIfAborted();
+  const scripts=await this.scripts();
   const result=await new Promise<string>((resolve,reject)=>{
-   const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',customerWindowsHyperVProgram],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
+   const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.win32.join(scripts,'hyperv.ps1')],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
    let output='';let bytes=0;let failed=false;
    const timer=setTimeout(()=>{failed=true;child.kill();},timeout);
    child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024**2){failed=true;child.kill();}else output+=chunk.toString();});
    let diagnostic='';child.stderr.on('data',chunk=>{if(diagnostic.length<16384)diagnostic+=chunk.toString();});child.stdin.on('error',()=>{});
    child.once('error',()=>{clearTimeout(timer);reject(Error('Native Hyper-V operation unavailable'));});
-   child.once('close',code=>{clearTimeout(timer);if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error('Mini computer operation failed; existing machines preserved'));});
+   child.once('close',code=>{clearTimeout(timer);if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
    child.stdin.end(JSON.stringify({action,root:this.root,record,options}));
   });
   signal?.throwIfAborted();return result;
  }
+ async canResumeCreation(){const record=await this.record();if(!record)return false;if(record.phase==='setup')return true;if(record.phase!=='creating'||record.hypervId!==null)return false;const folder=path.win32.join(this.root,'machines',record.installationId);await ensureCustomerWindowsPrivateDirectory(folder);return (await fs.promises.readdir(folder)).length===0;}
  async create():Promise<CustomerWindowsGuestRecord|null>{
   if(this.busy)throw Error('Mini computer setup is already active');this.busy=true;
   try{
-   const facts=await this.native();if(await this.record())throw Error('Existing mini computer preserved');
+   const facts=await this.native();const existing=await this.record();
+   if(existing&&(existing.phase!=='creating'||existing.hypervId!==null))throw Error('Existing mini computer preserved');
    const elevated=await runCustomerWindowsVerification(String.raw`$p=New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent());[Console]::Write($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))`);
    if(elevated!=='True')throw Error('Windows administrator approval is required for Hyper-V setup');
    if(!facts.hypervisorPresent||facts.hypervState!==1)throw Error('Enable Hyper-V and restart Windows before setup');
    const media=await this.deps.selectWindowsImage();if(!media)return null;
    const source=await fs.promises.lstat(media.path);if(!source.isFile()||source.isSymbolicLink()||source.nlink!==1||source.size<1024**3||source.size>16*1024**3||!path.win32.isAbsolute(media.path)||!/^[a-f0-9]{64}$/.test(media.sha256))throw Error('Verified Windows installation image required');
    const hash=createHash('sha256');for await(const bytes of fs.createReadStream(media.path,{highWaterMark:4*1024**2}))hash.update(bytes);if(hash.digest('hex')!==media.sha256)throw Error('Windows image changed');
-   const record:Record={kind:'customer-windows-guest-v1',sid:facts.sid,hostBinding:facts.hostBinding,installationId:randomUUID(),vmId:randomUUID(),hypervId:null,phase:'creating',imageSha256:media.sha256};
+   const record:Record=existing??{kind:'customer-windows-guest-v1',sid:facts.sid,hostBinding:facts.hostBinding,installationId:randomUUID(),vmId:randomUUID(),hypervId:null,phase:'creating',imageSha256:media.sha256};
+   if(record.imageSha256!==media.sha256)throw Error('Original Windows image required for interrupted setup');
    await this.deps.assertConsent('create-mini-computer',record.vmId);
    const capacity=await fs.promises.statfs(this.root);if(capacity.bavail*capacity.bsize<source.size+64*1024**3)throw Error('Free more space before mini computer setup');
-   await this.write(record);
-   const target=path.win32.join(this.root,'installation.iso');await fs.promises.copyFile(media.path,target,fs.constants.COPYFILE_EXCL);
+   if(!existing)await this.write(record);
+   const target=path.win32.join(this.root,'installation.iso');
+   if(!existing)await fs.promises.copyFile(media.path,target,fs.constants.COPYFILE_EXCL);
+   const imageStat=await fs.promises.lstat(target);if(!imageStat.isFile()||imageStat.isSymbolicLink()||imageStat.nlink!==1||imageStat.size!==source.size)throw Error('Original private installation image required');
    const copied=createHash('sha256');for await(const bytes of fs.createReadStream(target,{highWaterMark:4*1024**2}))copied.update(bytes);if(copied.digest('hex')!==record.imageSha256)throw Error('Copied Windows image changed');
-   await ensureCustomerWindowsPrivateDirectory(path.win32.join(this.root,'machines',record.installationId),true);
+   const machine=path.win32.join(this.root,'machines',record.installationId);
+   await ensureCustomerWindowsPrivateDirectory(machine,!existing);
+   if((await fs.promises.readdir(machine)).length!==0)throw Error('Interrupted native creation needs recovery; existing files preserved');
    const created=JSON.parse(await this.execute('create',record,{cpuCount:Math.min(4,os.cpus().length),memoryMiB:os.freemem()>=12*1024**3?8192:4096},120000));
    if(!uuid.test(created.hypervId)||!uuid.test(created.vmId))throw Error('Actual Hyper-V creation identity required');
    record.hypervId=created.hypervId;record.vmId=created.vmId;record.phase='setup';await this.write(record);
@@ -82,36 +112,56 @@ export class CustomerWindowsHyperVCustody {
   }finally{this.busy=false;}
  }
  async ownerRecord():Promise<Readonly<CustomerWindowsGuestRecord>>{const record=await this.record();if(!record||record.phase!=='setup')throw Error('Owned Windows mini computer required');await this.execute('inspect',record);return Object.freeze({...record});}
- async ownedPaths(){const record=await this.ownerRecord();return{root:this.root,machine:path.win32.join(this.root,'machines',record.installationId),image:path.win32.join(this.root,'installation.iso')};}
+ /** Private journal metadata never grants access to a VM; native effects admit it live. */
+ async ownerMetadata(){const record=await this.record();if(!record||record.phase!=='setup')throw Error('Original local mini computer journal required');await ensureCustomerWindowsPrivateDirectory(this.root);return Object.freeze({...record});}
+ async ownedPaths(){const record=await this.ownerMetadata();return{root:this.root,machine:path.win32.join(this.root,'machines',record.installationId),image:path.win32.join(this.root,'installation.iso')};}
  async savedState(){const record=await this.record();return record?{state:record.phase,vmId:record.vmId}:{state:'new' as const};}
  async inspect():Promise<{state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'}>{const record=await this.record();if(!record)return{state:'new'};if(record.phase==='creating')return{state:'creating',vmId:record.vmId};const result=JSON.parse(await this.execute('inspect',record));return{state:'setup',vmId:record.vmId,runtime:result.state==='Running'?'running':'stopped'};}
  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false){
   const record=await this.record();if(!record||record.phase!=='setup')throw Error('New Hyper-V computer required');
   if(path.win32.dirname(passwordFile).toLowerCase()!==this.root.toLowerCase()||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.win32.basename(passwordFile)))throw Error('Private generated guest password required');
   const st=await fs.promises.lstat(passwordFile);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<6||st.size>256)throw Error('Private guest password file required');
-  await this.execute('prepare',record,{passwordFile,user,provisionScript},25*60*1000,signal);
+  const layout=JSON.parse(await this.execute('prepare',record,{passwordFile,user,retry},25*60*1000,signal));
+  if(Object.keys(layout).sort().join(',')!=='efiPartition,windowsPartition'||![1,2].includes(layout.efiPartition)||![3,4].includes(layout.windowsPartition))throw Error('Observed new Windows disk layout required');
+  const nonce=randomUUID(),bytes=windowsBootRepairIso(nonce,layout.efiPartition,layout.windowsPartition);
+  const answer=path.win32.join(this.root,'machines',record.installationId,'boot-repair-'+nonce+'.iso');
+  await fs.promises.writeFile(answer,bytes,{flag:'wx'});
+  await this.execute('prepare-pe',record,{nonce,answerSha256:createHash('sha256').update(bytes).digest('hex'),windowsPartition:layout.windowsPartition},5*60*1000,signal);
  }
- async recordUnattendedPreparation(){const paths=await this.ownedPaths();const p=JSON.parse(await fs.promises.readFile(path.win32.join(paths.machine,'native-preparation.json'),'utf8'));if(p.state!=='prepared')throw Error('Completed native Hyper-V preparation required');}
+ async hasPreparedInstallation(){
+  const record=await this.ownerMetadata(),file=path.win32.join(this.root,'machines',record.installationId,'native-preparation.json');
+  const stat=await fs.promises.lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});if(!stat)return false;
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>4096)throw Error('Original native preparation receipt required');
+  const p=JSON.parse(await fs.promises.readFile(file,'utf8'));
+  if(Object.keys(p).sort().join(',')!=='hypervId,state,vmId'||p.state!=='prepared'||p.hypervId!==record.hypervId||p.vmId!==record.vmId)throw Error('Original native preparation receipt required');
+  return true;
+ }
+ async recordUnattendedPreparation(){if(!await this.hasPreparedInstallation())throw Error('Completed native Hyper-V preparation required');}
  async retireAnswerMedia(_signal?:AbortSignal){await this.recordUnattendedPreparation();}
  async open(display:'separate'|'headless'='separate'){
   if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
  }
  async stop(beforeStop?:()=>Promise<unknown>){const record=await this.record();if(!record)return;await this.deps.assertConsent('stop-mini-computer',record.vmId);await beforeStop?.();await this.execute('stop',record,undefined,90000);}
- async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record)return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}
+ async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}
  async readResources():Promise<CustomerVmResourceState>{const record=await this.record();if(!record)throw Error('Owned Hyper-V computer required');const result=JSON.parse(await this.execute('inspect',record));return{values:{cpuCount:result.cpuCount,memoryMiB:result.memoryMiB,display:null},limits:{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096},stopped:result.state==='Off',editable:false,revision:0,changeUnavailableReason:'native-restart-recovery-unavailable'};}
  async saveResources(value:unknown):Promise<CustomerVmResourceState>{parseCustomerVmResources(value,{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096});throw Error('Hyper-V resource editing requires native transaction recovery');}
  async readUpdatePreservation():Promise<Awaited<ReturnType<CustomerWindowsCustody['readUpdatePreservation']>>>{throw Error('Hyper-V updates require a native preservation contract');}
  async openUiRelay(user:CustomerWindowsGuestUser,passwordFile:string){
   const record=await this.record();if(!record)throw Error('Original enrolled Hyper-V computer required');
-  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',customerWindowsHyperVUiCommand],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']});
+  const scripts=await this.scripts();
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.win32.join(scripts,'hyperv-ui.ps1')],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']});
   const packet=Buffer.from(JSON.stringify({action:'ui',root:this.root,record,options:{user,passwordFile}})+'\n');child.stdin.on('error',()=>{});child.stdin.write(packet,()=>packet.fill(0));
   return child;
+ }
+ async runGuestProgram(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal){
+  const record=await this.record();if(!record||scope.guestHardwareId!==record.vmId||source.length<1||source.length>131072||JSON.stringify(data).length>4*1024**2)throw Error('Bounded original guest operation required');
+  return this.execute('run',record,{user,passwordFile,source,data,scope,timeoutMs:Math.min(timeout,1500000)},timeout+5000,signal);
  }
  async guestControl(args:readonly string[],input?:Buffer,timeout=30000,signal?:AbortSignal):Promise<string>{
   const record=await this.record();if(!record)throw Error('Owned Hyper-V guest required');
   const value=(name:string)=>{const at=args.indexOf(name);if(at<0||at+1>=args.length)throw Error('Fixed native guest operation required');return args[at+1];};
   const user=value('--username'),passwordFile=value('--passwordfile');
-  if(args[0]==='run')return this.execute('run',record,{user,passwordFile,encoded:value('-EncodedCommand'),input:(input??Buffer.alloc(0)).toString('base64')},timeout,signal);
+
   if(args[0]==='copyto'&&args.includes('--no-replace')&&args.length===8)return this.execute('copy',record,{user,passwordFile,source:args[6],destination:args[7]},timeout,signal);
   throw Error('Known native Hyper-V guest operation required');
  }

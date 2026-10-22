@@ -76,8 +76,8 @@ try{
   if($status -in @(301,302,303,307,308)){$next=$response.Headers['Location'];$response.Dispose();$response=$null;if(!$next -or $redirect -eq 4){throw 'Pinned archive redirect unavailable'};$url=([Uri]::new($uri,$next)).AbsoluteUri;continue};break
  }
  if(!$response -or [int]$response.StatusCode -ne 200 -or $response.ContentEncoding -and $response.ContentEncoding -cne 'identity' -or $response.ContentLength -ge 0 -and $response.ContentLength -ne $b.bytes){throw 'Actual pinned archive download required'}
- $input=$response.GetResponseStream();$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20)
- try{while(($count=$input.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$input.Dispose();$response.Dispose()}
+ $downloadStream=$response.GetResponseStream();$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20)
+ try{while(($count=$downloadStream.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$downloadStream.Dispose();$response.Dispose()}
  if($size -ne $b.bytes){throw 'Actual baseline archive size differs'};$output.Flush($true)
 }finally{$output.Dispose()}
 }

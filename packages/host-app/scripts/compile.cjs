@@ -14,7 +14,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
- if(relative==='scripts/vm/windows/provision-windows-virtual-disk.ps1')return true;
+ if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
  if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;

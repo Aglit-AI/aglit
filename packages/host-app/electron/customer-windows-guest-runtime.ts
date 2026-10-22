@@ -90,6 +90,12 @@ if(Test-Path -LiteralPath $file){
 const guestOwnerAssertion=guestOwnerWriter
  .replace('New-Item -ItemType Directory -Path $p|Out-Null;PrivateAcl $p $true',"throw 'Existing native guest profile required'")
  .replace("New-Item -ItemType File -Path $file|Out-Null;PrivateAcl $file $false;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))","throw 'Existing native guest enrollment required'");
+// Same live OS/TPM/Secure Boot, SID, hardware and private enrollment checks in
+// one guest invocation. No permission or identity result is cached.
+const guestEnrollmentAssertion=guestIdentityScript
+ .replace('$r.hardwareId','$r.guestHardwareId')
+ .replace("[pscustomobject]@{guestSid=$sid;guestHardwareId=$hardware;localAppData=[Environment]::GetFolderPath('LocalApplicationData');home=[Environment]::GetFolderPath('UserProfile')}|ConvertTo-Json -Compress",'')+
+ guestOwnerAssertion.replace('$r=[Console]::In.ReadToEnd()|ConvertFrom-Json','');
 const guestProvisioningCleanup=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -105,7 +111,31 @@ foreach($relative in @('Panther\unattend.xml','Panther\Unattend\unattend.xml','S
  $item=Get-Item -LiteralPath $file -Force
  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536){throw 'Foreign cached answer preserved'}
  $text=[IO.File]::ReadAllText($file)
- if($text -notmatch "Aglit's Windows guest answer template" -or $text -notmatch 'Aglit Mini Computer'){throw 'Foreign cached answer preserved'}
+ $legacy=$text -match "Aglit's Windows guest answer template" -and $text -match 'Aglit Mini Computer'
+ $native=$false
+ if(!$legacy){
+  $settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing='Prohibit';$settings.XmlResolver=$null
+  $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($text),$settings)
+  try{$xml=New-Object Xml.XmlDocument;$xml.XmlResolver=$null;$xml.Load($reader)}finally{$reader.Dispose()}
+  $ns=New-Object Xml.XmlNamespaceManager($xml.NameTable);$ns.AddNamespace('u','urn:schemas-microsoft-com:unattend')
+  $components=@($xml.SelectNodes('/u:unattend/u:settings/u:component',$ns))
+  $computer=$xml.SelectSingleNode('/u:unattend/u:settings[@pass="specialize"]/u:component[@name="Microsoft-Windows-Shell-Setup"]/u:ComputerName',$ns)
+  $shell=$xml.SelectSingleNode('/u:unattend/u:settings[@pass="oobeSystem"]/u:component[@name="Microsoft-Windows-Shell-Setup"]',$ns)
+  if($shell){
+   $accounts=@($shell.SelectNodes('u:UserAccounts/u:LocalAccounts/u:LocalAccount',$ns))
+   $commands=@($shell.SelectNodes('u:FirstLogonCommands/u:SynchronousCommand/u:CommandLine',$ns)|ForEach-Object {$_.InnerText})
+   $expected=@('reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /t REG_DWORD /d 0 /f','reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f','reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f')
+   # Recognize the first local-dev bootstrap's retired command as inert data.
+   # It is compared by its reviewed digest and is never executed again.
+   $oldCommand=$false
+   if($commands.Count -eq 1 -and $r.developmentCleanupSha256 -ceq '91ab8f911343c4b829bc4b0363909b21f50f9099b8c34440997011b05e5d38cb'){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{$oldCommand=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($commands[0])))).Replace('-','').ToLowerInvariant() -ceq $r.developmentCleanupSha256}finally{$sha.Dispose()}
+   }
+   $native=$components.Count -eq 3 -and $computer.InnerText -ceq ('aglit-'+$r.guestHardwareId.Substring(0,8)) -and $accounts.Count -eq 1 -and $accounts[0].Name -ceq $r.user -and $accounts[0].Group -ceq 'Administrators' -and $shell.AutoLogon.Username -ceq $r.user -and (($commands.Count -eq 3 -and ($commands -join [char]0) -ceq ($expected -join [char]0)) -or $oldCommand)
+  }
+ }
+ if(!$legacy -and !$native){throw 'Foreign cached answer preserved'}
  Remove-Item -LiteralPath $file -Force
 }
 [Console]::Write('retired')
@@ -152,7 +182,7 @@ export class CustomerWindowsGuestRuntime {
   let stat:fs.Stats;try{stat=await fs.promises.lstat(file)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
   if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>16384||(await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw new Error('Private guest provisioning record required');
   const encrypted=await fs.promises.readFile(file);try{
-   const v=JSON.parse(this.storage.decodeString(encrypted)) as SecretRecord;const owner=await this.deps.custody.ownerRecord();
+   const v=JSON.parse(this.storage.decodeString(encrypted)) as SecretRecord;const owner=await (this.deps.custody.ownerMetadata?.()??this.deps.custody.ownerRecord());
    if(!v||v.kind!=='customer-windows-provisioning-v1'||v.sid!==owner.sid||v.hostBinding!==owner.hostBinding||v.installationId!==owner.installationId||v.vmId!==owner.vmId||!validCustomerWindowsGuestCredential(v)||!['prepared','enrolled'].includes(v.state))throw new Error('Original protected guest provisioning required');
    const allowed=new Set(['kind','sid','hostBinding','installationId','vmId','user','password','credentialPolicy','state','enrollment','signInMode','pendingPassword','activationTracking','activation']);
    if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
@@ -246,6 +276,7 @@ export class CustomerWindowsGuestRuntime {
   return this.runRecord(v,source,data,signal,timeout);
  }
  private async runRecord(v:SecretRecord,source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
+  if(this.deps.custody.runGuestProgram)return this.password(v,file=>this.deps.custody.runGuestProgram!(v.user,file,source,data,{guestHardwareId:v.vmId,guestSid:v.enrollment?.guestSid??null},timeout+5000,signal));
   const record=Buffer.from(JSON.stringify(data)),code=Buffer.from(source,'utf16le');
   if(record.length<2||record.length>4*1024**2||code.length<2||code.length>262144){record.fill(0);code.fill(0);throw new Error('Bounded private guest program required');}
   const input=Buffer.from(JSON.stringify({code:code.toString('base64'),data:record.toString('base64'),scope:{guestHardwareId:v.vmId,guestSid:v.enrollment?.guestSid??null}}));
@@ -262,8 +293,10 @@ export class CustomerWindowsGuestRuntime {
   // Persist the exact proposed revision before writing it, so an interrupted
   // cleanup retries this enrollment rather than proposing/adopting a new one.
   v.enrollment=owner;await this.save(v);
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: guest identity verified');
   if(await this.run(guestOwnerWriter,owner,signal)!=='enrolled')throw new Error('Native Windows guest enrollment unavailable');
-  if(await this.run(guestProvisioningCleanup,owner,signal)!=='retired')throw new Error('Private answer cleanup required');
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: retiring original answer');
+  if(await this.run(guestProvisioningCleanup,{...owner,user:v.user,...(this.deps.developmentApplication?{developmentCleanupSha256:'91ab8f911343c4b829bc4b0363909b21f50f9099b8c34440997011b05e5d38cb'}:{})},signal)!=='retired')throw new Error('Private answer cleanup required');
   await this.deps.custody.retireAnswerMedia(signal);
   v.state='enrolled';v.enrollment=owner;await this.save(v);return Object.freeze({...owner});
  }
@@ -272,11 +305,10 @@ export class CustomerWindowsGuestRuntime {
   */
  async waitForEnrollment(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
   signal.throwIfAborted();const existing=await this.load();
-  if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}
   const deadline=Date.now()+60*60*1000;
   for(;;){
    signal.throwIfAborted();
-   try{return await this.enroll(signal);}
+   try{if(existing?.state==='enrolled'&&existing.enrollment){await this.assertEnrolledVm(existing.vmId);return Object.freeze({...existing.enrollment});}return await this.enroll(signal);}
    catch(error){signal.throwIfAborted();if(!(error instanceof Error)||error.message!=='Mini computer operation failed; existing machines preserved'||Date.now()>=deadline)throw error;}
    await new Promise<void>((resolve,reject)=>{
     const finish=()=>{signal.removeEventListener('abort',abort);resolve();};
@@ -288,6 +320,9 @@ export class CustomerWindowsGuestRuntime {
  }
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
+  if(this.deps.custody.runGuestProgram){
+   if(await this.run(guestEnrollmentAssertion,v.enrollment)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
+  }
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
   if(result.guestSid!==v.enrollment.guestSid||result.guestHardwareId!==v.enrollment.guestHardwareId)throw new Error('Native enrolled Windows guest changed');
   if(await this.run(guestOwnerAssertion,v.enrollment)!=='enrolled')throw new Error('Existing private native guest enrollment required');
@@ -314,6 +349,23 @@ export class CustomerWindowsGuestRuntime {
    if(v.pendingPassword)v.password=v.pendingPassword;
    delete v.pendingPassword;v.signInMode=mode;await this.save(v);await this.assertEnrolledVm(v.vmId);
   }finally{if(choice?.mode==='password')choice.password.fill(0);}
+ }
+ /** A restarted, newly enrolled Hyper-V guest can be at the sign-in screen.
+  * Establish its already-approved automatic session before Limited interactive
+  * Desktop tasks. Never reboot a computer with an activation checkpoint. */
+ async ensureFirstDesktopSession(signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!this.deps.custody.runGuestProgram||!v?.enrollment||v.signInMode!=='automatic'||v.activation)return;
+  await this.assertEnrolledVm(v.vmId);
+  const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$name=(Get-CimInstance Win32_ComputerSystem).UserName;if($name -ceq ($env:COMPUTERNAME+'\'+$r.user)){[Console]::Write('interactive')}elseif(!$name){[Console]::Write('signed-out')}else{throw 'Existing interactive guest account preserved'}`;
+  if(await this.run(script,{user:v.user},signal)==='interactive')return;
+  if(process.env.NODE_ENV==='development')console.log('Host computer setup: starting first automatic Desktop session');
+  await this.deps.custody.stop();const stopping=Date.now()+75000;
+  while((await this.deps.custody.inspect()).runtime!=='stopped'){
+   signal.throwIfAborted();if(Date.now()>=stopping)throw Error('Original graceful guest shutdown remains unconfirmed');await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  await this.deps.custody.open('headless');await this.waitForEnrollment(signal);
+  const deadline=Date.now()+90000;
+  for(;;){signal.throwIfAborted();if(await this.run(script,{user:v.user},signal)==='interactive')return;if(Date.now()>=deadline)throw Error('Automatic guest Desktop session unavailable');await new Promise(resolve=>setTimeout(resolve,2000));}
  }
  /** Copy the exact immutable baseline without creating a launcher or starting an app. */
  private applicationSource(){

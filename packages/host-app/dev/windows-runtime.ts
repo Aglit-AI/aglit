@@ -1,3 +1,4 @@
+import {configureDevelopmentWindowsAcl} from './windows-profile-acl';
 // Substituted ONLY by scripts/dev.cjs's development bundle. The production
 // frozen compiler rejects this directory; installed admission is unchanged.
 import { app } from 'electron';
@@ -16,10 +17,14 @@ export async function configureWindowsDevelopment() {
     throw Error('Unpackaged Windows development required');
   const root = hostDevelopmentRoot();
   console.log('Host development: checkout profile selected');
-  const id = customerMiniComputerArgument(process.argv);
+  let id = customerMiniComputerArgument(process.argv);
+  const create=process.argv.filter(value=>value==='--new-mini-computer');
+  if(create.length>1||create.length&&(id||!process.argv.includes('--background')))throw Error('One new background development computer required');
   if (id && !isPrivateCustomerProfile(root)) throw Error('Original development collection required');
   if (!id) await ensureCustomerWindowsPrivateDirectory(root);
   console.log('Host development: private directory verified');
+  await configureDevelopmentWindowsAcl(root);
+  if(create.length)id=(await customerMiniComputers(root,()=>{if(app.isPackaged||process.env.NODE_ENV!=='development')throw Error('Native development allocation required');}).create()).id;
   selected = id ? customerMiniComputers(root, () => {
     if (app.isPackaged || process.env.NODE_ENV !== 'development') throw Error('Unpackaged development owner required');
   }).read(id).profile : root;

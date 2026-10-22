@@ -8,7 +8,8 @@ param(
   [Parameter(Mandatory = $true)][ValidateRange(1, 20)][int]$ImageIndex,
   [Parameter(Mandatory = $true,ParameterSetName='Guest')][ValidatePattern('^[A-Za-z][A-Za-z0-9-]{0,14}$')][string]$GuestComputerName,
   [Parameter(Mandatory = $true,ParameterSetName='Guest')][pscredential]$GuestCredential,
-  [Parameter(Mandatory = $true,ParameterSetName='Base')][switch]$GeneralizedBase
+  [Parameter(Mandatory = $true,ParameterSetName='Base')][switch]$GeneralizedBase,
+  [switch]$DeferBootFiles
 )
 
 # Apply a verified OS image only to an existing, empty, dedicated VM disk.
@@ -50,7 +51,9 @@ try {
   $disk | Initialize-Disk -PartitionStyle GPT
   $efi = New-Partition -DiskNumber $disk.Number -Size 260MB -GptType '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' -DriveLetter S
   $efi | Format-Volume -FileSystem FAT32 -NewFileSystemLabel 'System' -Confirm:$false | Out-Null
-  New-Partition -DiskNumber $disk.Number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null
+  $reserved=@(Get-Partition -DiskNumber $disk.Number | Where-Object {$_.GptType -ieq '{e3c9e316-0b5c-4db8-817d-f92df00215ae}'})
+  if($reserved.Count -eq 0){New-Partition -DiskNumber $disk.Number -Size 16MB -GptType '{e3c9e316-0b5c-4db8-817d-f92df00215ae}' | Out-Null}
+  elseif($reserved.Count -ne 1 -or $reserved[0].Offset -ne 17408 -or $reserved[0].Size -ne (16MB-17408)){throw 'Unexpected automatic reserved partition; preserve the new virtual disk'}
   $windows = New-Partition -DiskNumber $disk.Number -UseMaximumSize -DriveLetter W
   $windows | Format-Volume -FileSystem NTFS -NewFileSystemLabel 'Windows' -Confirm:$false | Out-Null
   & dism.exe /Apply-Image ("/ImageFile:$image") ("/Index:$ImageIndex") /ApplyDir:W:\ /CheckIntegrity /Verify
@@ -61,10 +64,9 @@ try {
   if (!$GeneralizedBase) {
   $user = [Security.SecurityElement]::Escape($GuestCredential.UserName)
   $password = [Security.SecurityElement]::Escape($GuestCredential.GetNetworkCredential().Password)
-  $cleanup="`$ErrorActionPreference='Stop';`$key='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';Set-ItemProperty -LiteralPath `$key -Name AutoLogonCount -Value 0;Set-ItemProperty -LiteralPath `$key -Name AutoAdminLogon -Value '0';Remove-ItemProperty -LiteralPath `$key -Name DefaultPassword -ErrorAction SilentlyContinue"
-  $cleanupCommand='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cleanup))
   $answer = @"
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Aglit's Windows guest answer template. Native Hyper-V customer installation. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
  <settings pass="specialize">
   <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -77,8 +79,12 @@ try {
   </component>
   <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
    <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>
-   <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>$user</Name><DisplayName>$user</DisplayName><Group>Administrators</Group><Password><Value>$password</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
-   <FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Complete private sign-in setup</Description><CommandLine>$cleanupCommand</CommandLine></SynchronousCommand></FirstLogonCommands>
+   <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>$user</Name><DisplayName>Aglit Mini Computer</DisplayName><Group>Administrators</Group><Password><Value>$password</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+   <FirstLogonCommands>
+    <SynchronousCommand wcm:action="add"><Order>1</Order><Description>Complete one-time sign-in</Description><CommandLine>reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /t REG_DWORD /d 0 /f</CommandLine></SynchronousCommand>
+    <SynchronousCommand wcm:action="add"><Order>2</Order><Description>Disable temporary automatic sign-in</Description><CommandLine>reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f</CommandLine></SynchronousCommand>
+    <SynchronousCommand wcm:action="add"><Order>3</Order><Description>Remove temporary sign-in password</Description><CommandLine>reg.exe delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f</CommandLine></SynchronousCommand>
+   </FirstLogonCommands>
    <AutoLogon><Enabled>true</Enabled><LogonCount>1</LogonCount><Username>$user</Username><Password><Value>$password</Value><PlainText>true</PlainText></Password></AutoLogon>
   </component>
  </settings>
@@ -94,9 +100,14 @@ try {
   $answer | Set-Content -LiteralPath $answerPath -Encoding UTF8
   $answer = $null; $password = $null
   }
-  & (Join-Path $env:SystemRoot 'System32\bcdboot.exe') 'W:\Windows' /s S: /f UEFI /v
+  if(!$DeferBootFiles){
+  $bootTool=Join-Path $env:SystemRoot 'System32\bcdboot.exe'
+  $bootArguments=@('W:\Windows','/s','S:','/f','UEFI','/c','/v','/vbcd')
+  if((& $bootTool /? | Out-String).Contains('/offline')){$bootArguments+='/offline'}
+  & $bootTool @bootArguments
   if ($LASTEXITCODE -ne 0) { throw 'Guest-only UEFI boot configuration failed' }
-  Write-Output 'VM_OS_APPLIED_BOOT_CONFIGURATION_READY'
+  }
+  if($DeferBootFiles){Write-Output 'VM_OS_APPLIED'}else{Write-Output 'VM_OS_APPLIED_BOOT_CONFIGURATION_READY'}
 } finally {
   if ($diskMounted) { Dismount-VHD -Path $VhdPath }
   if ($isoMounted) { Dismount-DiskImage -ImagePath $IsoPath | Out-Null }

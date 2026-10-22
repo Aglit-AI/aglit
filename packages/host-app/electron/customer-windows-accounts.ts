@@ -1,7 +1,8 @@
+import {loginCustomerWindowsCodex} from './customer-windows-codex-login';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {readCustomerWindowsNativeFacts} from './customer-windows-native';
+import {readCustomerWindowsNativeOwner} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {isPrivateCustomerProfile} from './customer-host-package';
 import {normalizeCustomerGeminiCredential} from './customer-codex-login';
@@ -27,9 +28,14 @@ foreach($p in @($r.directory,$r.file)){
  $item=Get-Item -LiteralPath $p -Force
  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Default account path required'}
  $acl=Get-Acl -LiteralPath $p
- if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw 'Native account owner required'}
+ # An elevated Codex install may own its directory as Administrators. The
+ # credential leaf must still belong to this actual Windows user.
+ $owners=if($p -ceq $r.directory){@($sid,'S-1-5-18','S-1-5-32-544')}else{@($sid)}
+ if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $owners){throw 'Native account owner required'}
+ $writes=[Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-  if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Account must belong to this Windows user'}
+  # Codex grants its sandbox read-only access; that cannot replace the login.
+  if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544') -and ($rule.FileSystemRights -band $writes)){throw 'Account must belong to this Windows user'}
  }
 }
 [Console]::Write('owned')
@@ -74,7 +80,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
   const live=async()=>{
     deps.assertRuntime();
     if(process.platform!=='win32'||!isPrivateCustomerProfile(deps.profile)||!storage.isAvailable())throw new Error('Windows protected accounts unavailable');
-    const facts=await readCustomerWindowsNativeFacts();
+    const facts=await readCustomerWindowsNativeOwner();
     if(adopted&&(adopted.sid!==facts.sid||adopted.hostBinding!==facts.hostBinding))throw new Error('Native account owner changed');
     adopted??={sid:facts.sid,hostBinding:facts.hostBinding};
     return adopted;
@@ -105,10 +111,33 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     const target=path.win32.join(directory,'index-'+index.vmId+'.dpapi');const temp=path.win32.join(directory,'index-'+randomUUID()+'.tmp');const bytes=storage.encodeString(JSON.stringify(index));
     try{await fs.promises.writeFile(temp,bytes,{flag:'wx'});await fs.promises.rename(temp,target);}finally{bytes.fill(0);const st=await fs.promises.lstat(temp).catch(()=>null);if(st?.isFile()&&!st.isSymbolicLink()&&st.nlink===1)await fs.promises.unlink(temp);}
   };
+  const readLogin=async():Promise<Buffer|null>=>{
+    const owner=await live(),target=path.win32.join(directory,'codex-login.dpapi');
+    const st=await fs.promises.lstat(target).catch(error=>{if(error.code==='ENOENT')return null;throw error;});if(!st)return null;
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>256*1024||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw Error('Private Codex login required');
+    let bytes:Buffer|undefined,credential:Buffer|undefined;
+    try{bytes=await fs.promises.readFile(target);const value=JSON.parse(storage.decodeString(bytes));
+      if(!value||Object.keys(value).sort().join(',')!=='credential,hostBinding,kind,sid'||value.kind!=='customer-windows-codex-login-v1'||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||typeof value.credential!=='string')throw Error('Original Codex login required');
+      credential=Buffer.from(value.credential,'base64');return normalize('codex',credential);
+    }finally{bytes?.fill(0);credential?.fill(0);}
+  };
   const api={
+    async signIn(signal:AbortSignal){
+      await live();if(importing)throw Error('Provider import already pending');importing=true;
+      let credential:Buffer|undefined,normalized:Buffer|undefined,encoded:Buffer|undefined;
+      const temporary=path.win32.join(directory,'login-'+randomUUID()+'.tmp');
+      try{await ensureCustomerWindowsPrivateDirectory(directory);
+        credential=await loginCustomerWindowsCodex({profile:directory,assertOwner:live,signal});normalized=normalize('codex',credential);
+        const owner=await live();signal.throwIfAborted();encoded=storage.encodeString(JSON.stringify({kind:'customer-windows-codex-login-v1',...owner,credential:normalized.toString('base64')}));
+        await fs.promises.writeFile(temporary,encoded,{flag:'wx'});await fs.promises.rename(temporary,path.win32.join(directory,'codex-login.dpapi'));
+      }finally{credential?.fill(0);normalized?.fill(0);encoded?.fill(0);await fs.promises.unlink(temporary).catch(()=>{});importing=false;}
+    },
     async detect(){
       await live();
-      return Promise.all(customerLocalProviders.map(async provider=>{try{await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
+      return Promise.all(customerLocalProviders.map(async provider=>{try{const saved=await readLogin();if(saved){saved.fill(0);return{provider,status:'available' as const,source:'protected-local-login' as const};}
+        const target=await file(provider);let bytes:Buffer|undefined,normalized:Buffer|undefined;
+        try{bytes=await fs.promises.readFile(target);normalized=normalize(provider,bytes);await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
+        finally{bytes?.fill(0);normalized?.fill(0);}}
         catch(error){return{provider,status:(error as NodeJS.ErrnoException).code==='ENOENT'?'missing' as const:'unavailable' as const};}}));
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
@@ -126,6 +155,12 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       for(const provider of selected){
         if(signal?.aborted)throw new Error('Provider import cancelled');
         const existing=index.accounts[provider];if(existing){const reference={provider,accountId:existing,vmId};const verified=await api.credential(reference);verified.fill(0);result.push(reference);continue;}
+        const login=await readLogin();
+        if(login){try{const owner=await live();await deps.assertEnrolledVm(vmId);if(signal?.aborted)throw Error('Provider import cancelled');
+          const accountId=randomUUID(),encoded=storage.encodeString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider,accountId,vmId,credential:login.toString('base64')}));
+          try{await fs.promises.writeFile(path.win32.join(directory,accountId+'.dpapi'),encoded,{flag:'wx'});}finally{encoded.fill(0);}
+          index.accounts[provider]=accountId;await writeIndex(index);result.push({provider,accountId,vmId});continue;
+        }finally{login.fill(0);}}
         const target=await file(provider);const pathStat=await fs.promises.lstat(target);const handle=await fs.promises.open(target,'r');let input:Buffer|undefined;let normalized:Buffer|undefined;
         try{
           const before=await handle.stat();if(!before.isFile()||before.size>65536||before.nlink!==1||before.ino!==pathStat.ino||before.dev!==pathStat.dev)throw new Error('Provider account unavailable');

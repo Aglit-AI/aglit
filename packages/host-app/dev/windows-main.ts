@@ -52,7 +52,7 @@ async function start() {
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit Host Development', width: 1000, height: 800, show: !backgroundDevelopment,
+  const window = new BrowserWindow({ title: 'Aglit Host Development', width: 1000, height: 800, show: !backgroundDevelopment || process.argv.includes('--show-host'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -66,6 +66,15 @@ async function start() {
   });
   const setup = mountCustomerWindowsFirstPartySetup({developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
     ...(backgroundDevelopment ? { backgroundVm: true as const } : {}),
+    ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
+      developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
+        assertOwner();
+        const consent=process.argv.filter(value=>value.startsWith('--allow-test-account-copy='));
+        if(app.isPackaged || consent.length!==1 || consent[0]!=='--allow-test-account-copy='+vmId || providers.length!==1 || providers[0]!=='codex')throw Error('This test account copy was not approved');
+        // Accounts independently reprove live physical ownership and enrolled VM
+        // before and after this CLI consent; this value grants no guest access.
+      },
+    }:{}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
     onGuestReady: async connection => { assertOwner(); product = connection; await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); },
     onGuestDisconnected: async () => { product = undefined; },
@@ -77,7 +86,7 @@ async function start() {
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Mini computers', submenu: customerMiniComputerMenu({ ...selected, current: selected.id, assertOwner,
-      developmentArgs: [path.join(__dirname, 'main.cjs'), '--resources', resources] }) },
+      developmentArgs: [path.join(__dirname, 'main.cjs'), '--resources', resources, ...(backgroundDevelopment ? ['--background','--duration-ms','3600000'] : [])] }) },
     { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } }, { role: 'quit' }] },
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
@@ -95,13 +104,13 @@ async function start() {
   window.on('close', event => { if (!quitting) { event.preventDefault(); app.quit(); } });
   app.on('window-all-closed', () => app.quit());
   await window.loadURL(entry);
-  if (!backgroundDevelopment) { window.show(); window.focus(); }
+  if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
   boundBackgroundDevelopment(window, selected.profile, entry);
-  void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
+  if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
 }
 void start().catch(error => {
-  const known = ['Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];
+  const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];
   console.error(JSON.stringify({ kind: 'host-development-startup-failure', category: known.includes(error?.message) ? error.message : 'native-startup-unavailable', nativeCode: ['ENOENT','EPERM','EACCES','EINVAL'].includes(error?.code) ? error.code : null }));
   if (!backgroundDevelopment) dialog.showErrorBox('Local development unavailable', 'Windows Host development could not start. Existing mini computers are preserved.'); app.exit(1);
 });

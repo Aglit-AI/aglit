@@ -23,6 +23,7 @@ public static class AglitWHPProbe {
  $whpUsable=[AglitWHPProbe]::Available()
 }
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+if(!$identity.IsAuthenticated -or !$identity.User -or $identity.IsSystem){throw 'Authenticated Windows user required'}
 $machine=(Get-CimInstance Win32_ComputerSystemProduct).UUID
 if (!$machine -or $machine -eq '00000000-0000-0000-0000-000000000000') { throw 'Machine identity unavailable' }
 $sha=[Security.Cryptography.SHA256]::Create()
@@ -54,7 +55,7 @@ export function readCustomerWindowsNativeFacts():Promise<CustomerWindowsNativeFa
 }
 async function queryCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeFacts> {
   const raw = await new Promise<string>((resolve, reject) => {
-    execFile(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', customerWindowsNativeProbe],
+    execFile(customerWindowsPowerShell(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', customerWindowsNativeProbe],
       { timeout: 10000, maxBuffer: 4096, windowsHide: true, env: customerWindowsPowerShellEnvironment() }, (error, stdout) => error
         ? reject(new Error('Windows capability verification unavailable')) : resolve(String(stdout)));
   });
@@ -62,7 +63,7 @@ async function queryCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeF
   if (!v || Object.keys(v).sort().join(',') !== 'build,client,firmwareVirtualization,hostBinding,hypervState,hypervisorPresent,osSku,programFiles,sid,whpState,whpUsable' ||
       !Number.isSafeInteger(v.osSku) || !Number.isSafeInteger(v.hypervState) || ![0,1,2,3,4].includes(v.hypervState) || !Number.isSafeInteger(v.build) || !Number.isSafeInteger(v.whpState) || ![0,1,2,3,4].includes(v.whpState) ||
       typeof v.whpUsable !== 'boolean' || typeof v.client !== 'boolean' || typeof v.hypervisorPresent !== 'boolean' || typeof v.firmwareVirtualization !== 'boolean' ||
-      !/^S-1-5-21-(\d+-){3}\d+$/.test(v.sid) || !/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding) ||
+      (typeof v.sid!=='string'||!/^S-1-(?:\d+-){1,14}\d+$/.test(v.sid)) || !/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding) ||
       !path.win32.isAbsolute(v.programFiles) || /[\r\n]/.test(v.programFiles)) throw new Error('Invalid native Windows capability result');
   return Object.freeze(v);
 }
@@ -92,4 +93,24 @@ export function customerWindowsExecutionEngine(facts: CustomerWindowsNativeFacts
 /** Native edition facts only; browser user agents cannot prove Windows edition. */
 export function customerWindowsProSupported(facts:Pick<CustomerWindowsNativeFacts,'client'|'build'|'osSku'>):boolean {
  return facts.client&&facts.build>=22000&&[48,49,161,162,164,165].includes(facts.osSku);
+}
+
+/** Live identity only. Account custody does not need to compile a WHP capability
+ * probe on every read; VM effects separately admit the full native platform. */
+let pendingNativeOwner:Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>|undefined;
+export function readCustomerWindowsNativeOwner():Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>{
+ return pendingNativeOwner??=(queryNativeOwner().finally(()=>{pendingNativeOwner=undefined;}));
+}
+async function queryNativeOwner():Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>{
+ const script=String.raw`$ErrorActionPreference='Stop'
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+if(!$identity.IsAuthenticated -or !$identity.User -or $identity.IsSystem){throw 'Authenticated Windows user required'}
+$machine=(Get-CimInstance Win32_ComputerSystemProduct).UUID
+if(!$machine -or $machine -eq '00000000-0000-0000-0000-000000000000'){throw 'Machine identity unavailable'}
+$sha=[Security.Cryptography.SHA256]::Create()
+try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($machine.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+@{sid=$identity.User.Value;hostBinding=$binding}|ConvertTo-Json -Compress`;
+ const raw=await new Promise<string>((resolve,reject)=>execFile(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{timeout:10000,maxBuffer:4096,windowsHide:true,env:customerWindowsPowerShellEnvironment()},(error,stdout)=>error?reject(Error('Native Windows owner unavailable')):resolve(String(stdout))));
+ const v=JSON.parse(raw);
+ if(!v||Object.keys(v).sort().join(',')!=='hostBinding,sid'||typeof v.sid!=='string'||!/^S-1-(?:\d+-){1,14}\d+$/.test(v.sid)||typeof v.hostBinding!=='string'||!/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding))throw Error('Invalid native Windows owner');return Object.freeze(v);
 }

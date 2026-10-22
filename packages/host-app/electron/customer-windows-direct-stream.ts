@@ -32,7 +32,7 @@ end{
  }finally{if(!$child.HasExited){$child.Kill();$child.WaitForExit(5000)|Out-Null};$child.Dispose()}}
 }
 `.replace('__ADMISSION__',()=>admission);}
-export function windowsDirectPipeline(remote:string,scope:string):string {return String.raw` Add-Type -TypeDefinition @'
+export function windowsDirectPipeline(remote:string,scope:string,remoteFile?:string):string {return String.raw` Add-Type -TypeDefinition @'
 using System;
 using System.Management.Automation;
 public static class AglitDirectPipeline {
@@ -40,7 +40,7 @@ public static class AglitDirectPipeline {
 }
 '@
  $ps=[PowerShell]::Create()
- [void]$ps.AddCommand('Invoke-Command').AddParameter('Session',$session).AddParameter('ScriptBlock',[ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__REMOTE__'))))
+ [void]$ps.AddCommand('Invoke-Command').AddParameter('Session',$session).AddParameter('ScriptBlock',__REMOTE_SCRIPT__)
  $incoming=[Management.Automation.PSDataCollection[Management.Automation.PSObject]]::new();$outgoing=[Management.Automation.PSDataCollection[Management.Automation.PSObject]]::new()
 __SCOPE__
  $incoming.Add([Management.Automation.PSObject]::AsPSObject($scope))
@@ -54,4 +54,4 @@ __SCOPE__
  $ps.EndInvoke($operation)|Out-Null
  foreach($out in $outgoing.ReadAll()){$line=[string]$out.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};[Console]::Out.WriteLine($line)};[Console]::Out.Flush()
  if($ps.HadErrors){throw 'Original guest relay failed'}
-`.replace('__REMOTE__',()=>Buffer.from(remote).toString('base64')).replace('__SCOPE__',()=>scope);}
+`.replace('__REMOTE_SCRIPT__',()=>remoteFile?"[ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $PSScriptRoot '"+remoteFile+"')))":"[ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(remote).toString('base64')+"')))").replace('__SCOPE__',()=>scope);}

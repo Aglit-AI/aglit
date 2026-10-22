@@ -142,8 +142,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const saved = await custody.savedState();
       // Creation cannot boot until custody reaches setup. A new, interrupted,
       // or already stopped VM needs no ACPI request during ordinary app quit.
-      if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running')
-        await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));
+      if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running'){
+        nativeVmControl=true;
+        try{await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));}
+        finally{nativeVmControl=false;}
+      }
   })().finally(() => { stopping = undefined; });
   return {
     vmControls,
@@ -198,22 +201,37 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       return {started:true};
     }),
     openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
+    canResumeCreation:()=>custody.canResumeCreation(),
     createVm:(media: 'automatic' | 'downloaded' = 'automatic') => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
       if (!customerWindowsProSupported(await live())) throw new Error('Windows 11 Pro is required for mini computer setup');
+      const progress=(message:string)=>{if(process.env.NODE_ENV==='development')console.log('Host computer setup: '+message);};
+      progress('checking original computer');
       imageSource = media;
       if(await engineState()!=='ready')throw new Error('Install the verified mini computer engine first');
       downloadingWindows = media === 'automatic'; downloadedBytes = 0;
       let created;
-      try { created=await custody.create(); }
+      try {
+        const saved=await custody.savedState();
+        if(saved.state==='setup'){
+          if(!await custody.canResumeCreation())throw Error('Existing mini computer preserved');
+          await deps.assertConsent('create-mini-computer',saved.vmId);created={vmId:saved.vmId};
+        }else created=await custody.create();
+      }
       finally { downloadingWindows = false; }
       if(!created)return null;
       await deps.assertConsent('install-windows-in-mini-computer',created.vmId);
-      await runtime.prepare(signal);await custody.open(deps.backgroundVm?'headless':'separate');
+      progress('preparing Windows');
+      const guestState=await runtime.state(),prepared=await custody.hasPreparedInstallation();
+      if(guestState==='unprepared'){if(prepared)throw Error('Original installation credentials required');await runtime.prepare(signal);}
+      else if(!prepared)await runtime.resumeUnattendedPreparation(signal);
+      progress('starting Hyper-V computer');await custody.open(deps.backgroundVm?'headless':'separate');
       // The create action owns installation through real guest integration and
       // enrollment. The renderer shows progress and can cancel this operation;
       // users do not need to guess when Windows is ready and click Connect.
+      progress('waiting for Windows guest enrollment');
       await runtime.waitForEnrollment(signal);
+      progress('Windows guest enrolled');
       return {vmId:created.vmId,state:'enrolled' as const};
     }),
     enrollVm:() => exclusive(async signal => {await runtime.enroll(signal);return {state:'enrolled' as const};}),
@@ -227,7 +245,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     readNativeReadiness:(action:'start'|'status') => exclusive(signal => runtime.readNativeReadiness(action,signal)),
     activateVm:() => exclusive(async signal => {
       if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
-      try{const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);const bootstrap=await runtime.installSharedApplication(signal);
+      try{const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
           await runtime.recordActivation('waiting-for-codex-installation');configuration={state:'waiting-for-codex-installation'};
           return {state:'waiting-for-codex-installation' as const};
@@ -269,7 +287,11 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if(Date.now()>=deadline)throw new Error('Original graceful VM stop remains unconfirmed');
         await new Promise(resolve=>setTimeout(resolve,1000));}
     }),
-    openVm:() => exclusive(async () => custody.open(deps.backgroundVm?'headless':'separate')),
+    openVm:() => exclusive(async signal => {
+      if(!await custody.hasPreparedInstallation())await runtime.resumeUnattendedPreparation(signal);
+      await custody.open(deps.backgroundVm?'headless':'separate');
+      await runtime.waitForEnrollment(signal);
+    }),
     stopVm:() => exclusive(async () => custody.stop()),
     cancelAndStop,
     cancel:() => { operation?.abort(); },

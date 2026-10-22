@@ -586,4 +586,4 @@ export class CustomerWindowsGuestCustody {
 }
 
 /** Public native transport surface, shared by customer VM engines. */
-export type CustomerWindowsCustody=Pick<CustomerWindowsGuestCustody,keyof CustomerWindowsGuestCustody>&{openUiRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,null>>};
+export type CustomerWindowsCustody=Pick<CustomerWindowsGuestCustody,keyof CustomerWindowsGuestCustody>&{ownerMetadata?:()=>Promise<Readonly<CustomerWindowsGuestRecord>>;runGuestProgram?:(user:CustomerWindowsGuestUser,passwordFile:string,source:string,data:object,scope:{guestHardwareId:string;guestSid:string|null},timeout:number,signal?:AbortSignal)=>Promise<string>;openUiRelay?:(user:CustomerWindowsGuestUser,passwordFile:string)=>Promise<import('node:child_process').ChildProcessByStdio<import('node:stream').Writable,import('node:stream').Readable,null>>};

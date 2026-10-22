@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parseCustomerLocalDraft, recoverStoredCustomerLocalDraft } from './customer-local-setup-storage';
-import { readCustomerWindowsNativeFacts } from './customer-windows-native';
+import { readCustomerWindowsNativeOwner } from './customer-windows-native';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
@@ -23,7 +23,7 @@ export function createCustomerWindowsSetupStorage(deps: {
     deps.assertRuntime();
     if (process.platform !== 'win32' || !isPrivateCustomerProfile(deps.profile) || !storage.isAvailable())
       throw new Error('Private native Windows setup required');
-    const facts = await readCustomerWindowsNativeFacts();
+    const facts = await readCustomerWindowsNativeOwner();
     if (owner && (owner.sid !== facts.sid || owner.hostBinding !== facts.hostBinding)) throw new Error('Original Windows user and computer required');
     owner ??= { sid: facts.sid, hostBinding: facts.hostBinding };
     await ensureCustomerWindowsPrivateDirectory(directory);

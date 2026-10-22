@@ -23,11 +23,13 @@ export function windowsDevelopmentOperation(argv: readonly string[]): ComputerSe
  * VM identity, account, host path or native permission override.
  */
 export async function runWindowsDevelopmentOperation(window: BrowserWindow, profile: string, entry: string, input: ComputerSetupInput) {
-  if (app.isPackaged || !backgroundDevelopment || window.isVisible() || window.webContents.getURL() !== entry) throw Error('Original hidden development setup required');
+  if (app.isPackaged || !backgroundDevelopment || (window.isVisible() && !process.argv.includes('--show-host')) || window.webContents.getURL() !== entry) throw Error('Original bounded development setup required');
   const file = path.join(profile, 'development-operation-' + randomUUID() + '.json');
   const record = (phase: string, details: object = {}) => fs.writeFileSync(file, JSON.stringify({ kind: 'aglit-windows-development-operation-v1', phase, ...details }), { mode: 0o600 });
   record('creating');
   try {
+    const state=await window.webContents.executeJavaScript('window.electronAPI.customerSetup.getState()');
+    if(state?.vm?.state==='enrolled'){await window.webContents.executeJavaScript('window.electronAPI.customerSetup.openVmSetup()');record('existing-enrolled',{vmId:state.vm.vmId});return;}
     const result = await window.webContents.executeJavaScript('window.electronAPI.customerSetup.createVm(' + JSON.stringify(input) + ')');
     record('created', { vmId: result?.vmId });
   } catch (error) {

@@ -37,7 +37,7 @@ export function customerMiniComputerMenu(deps: {
       executable = installed[0];
     }
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(executable, args, { env, stdio: 'ignore', detached: true, windowsHide: false });
+      const child = spawn(executable, args, { env, stdio: 'ignore', detached: true, windowsHide: Boolean(deps.developmentArgs?.includes('--background')) });
       child.once('error', reject);
       child.once('spawn', () => { child.unref(); resolve(); });
     });

@@ -1,9 +1,8 @@
-import {customerWindowsGuestUiProgram} from './customer-windows-guest-ui-program';
-import {gzipSync} from 'node:zlib';
 import {windowsDirectRemoteProgram,windowsDirectPipeline} from './customer-windows-direct-stream';
-const remote=windowsDirectRemoteProgram(String.raw`$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-   $info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand __UI_PROGRAM__'
-   $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true`.replace('__UI_PROGRAM__',()=>Buffer.from(customerWindowsGuestUiProgram,'utf16le').toString('base64')));
+export const customerWindowsHyperVUiRemoteProgram=windowsDirectRemoteProgram(String.raw`$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+   if([IO.Path]::GetDirectoryName($scope.guestUiFile) -ine $env:TEMP -or [IO.Path]::GetFileName($scope.guestUiFile) -cnotmatch '^aglit-ui-[a-f0-9-]{36}\.ps1$'){throw 'Original temporary guest UI file required'}
+   $info.Arguments='-NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$scope.guestUiFile+'"'
+   $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true`);
 const admission=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.UTF8Encoding]::new($false,$true))
 $first=$reader.ReadLine();if(!$first -or $first.Length -gt 32768){throw 'Bounded native UI scope required'}
@@ -42,18 +41,20 @@ $secret=ConvertTo-SecureString $password -AsPlainText -Force;$password=$null
 $credential=New-Object Management.Automation.PSCredential($r.options.user,$secret)
 $session=New-PSSession -VMId $vm.Id -Credential $credential -ErrorAction Stop
 $credential=$null;$secret.Dispose();$secret=$null
+$guestUiFile=Invoke-Command -Session $session -ScriptBlock {
+ param($source)
+ $file=Join-Path $env:TEMP ('aglit-ui-'+[guid]::NewGuid().ToString()+'.ps1')
+ $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+ try{$bytes=[Text.UTF8Encoding]::new($false).GetBytes($source);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+ $file
+} -ArgumentList ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest-ui.ps1')))
 `;
-const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json)}|ConvertTo-Json -Compress -Depth 8`;
+const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json);guestUiFile=$guestUiFile}|ConvertTo-Json -Compress -Depth 8`;
 export const customerWindowsHyperVUiProgram=String.raw`
 $session=$null;$ps=$null;$credential=$null;$secret=$null
 try{
 ${admission}
-${windowsDirectPipeline(remote,scope)}
+${windowsDirectPipeline(customerWindowsHyperVUiRemoteProgram,scope,'hyperv-ui-remote.ps1')}
 }catch{[Console]::Error.WriteLine('Original Hyper-V guest UI transport unavailable');exit 1}
-finally{if($secret){$secret.Dispose()};$credential=$null;if($ps){$ps.Dispose()};if($session){Remove-PSSession -Session $session -ErrorAction SilentlyContinue}}
+finally{if($secret){$secret.Dispose()};$credential=$null;if($ps){$ps.Dispose()};if($session -and $guestUiFile){Invoke-Command -Session $session -ScriptBlock {param($file)Remove-Item -LiteralPath $file} -ArgumentList $guestUiFile -ErrorAction SilentlyContinue};if($session){Remove-PSSession -Session $session -ErrorAction SilentlyContinue}}
 `;
-
-// Windows limits process command lines to 32 KiB. Compress only this fixed
-// main-process program; scoped metadata and frames still travel over stdin.
-export const customerWindowsHyperVUiCommand=String.raw`$m=[IO.MemoryStream]::new([Convert]::FromBase64String('__PROGRAM__'));$g=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$p=[IO.StreamReader]::new($g,[Text.Encoding]::UTF8);try{$s=$p.ReadToEnd()}finally{$p.Dispose();$g.Dispose();$m.Dispose()};& ([ScriptBlock]::Create($s))`.replace('__PROGRAM__',()=>gzipSync(Buffer.from(customerWindowsHyperVUiProgram)).toString('base64'));
-if(customerWindowsHyperVUiCommand.length>30000)throw Error('Bounded Windows UI process command required');
