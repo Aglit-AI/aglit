@@ -52,7 +52,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const owner = await deps.owner(), record = await deps.consumer.activate(owner), options = deps.consumer.options(record);
   const live = async () => { deps.assertDevelopment(); deps.signal.throwIfAborted(); await deps.consumer.assertLive(record, owner); };
   const destination = options.sshUser + '@' + await deps.consumer.privateAddress(record, deps.signal);
-  const ssh = customerGuestSshOptions(options);
+  const ssh = customerGuestSshOptions(options, 'bootstrap');
   let prerequisiteStep = 'node';
   async function rpc(command: string, input?: Buffer, requestSignal: AbortSignal = deps.signal): Promise<string> {
     await live();

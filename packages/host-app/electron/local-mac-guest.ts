@@ -383,7 +383,7 @@ export class LocalMacGuestController {
       );
     }
     await this.assertActivation(generation);
-    await this.activation!.install(sshOptions, `${options.sshUser}@${guestIp}`, this.cancellation!.signal);
+    await this.activation!.install(customerGuestSshOptions(options, 'bootstrap'), `${options.sshUser}@${guestIp}`, this.cancellation!.signal);
     await this.assertActivation(generation);
     this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
     fs.chmodSync(this.socketDirectory, 0o700);
