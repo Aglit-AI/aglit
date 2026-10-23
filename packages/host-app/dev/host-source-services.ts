@@ -38,7 +38,7 @@ export async function startHostSourceServices(options:{root:string;ssh:readonly 
   const packageDir=path.join(options.root,'packages/desktop-app');
   const vite=path.join(path.dirname(require.resolve('vite/package.json',{paths:[packageDir]})),'bin/vite.js');
   const frontend=spawn(process.execPath,[vite,'--host','127.0.0.1','--port',String(uiPort),'--strictPort'],{cwd:packageDir,
-   env:{...process.env,ELECTRON_RUN_AS_NODE:'1',NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_DEV_SERVER_PORT:String(apiPort),VITE_DESKTOP_APP_PORT:String(uiPort)},stdio:['ignore',fd,fd]});children.push(frontend);
+   env:{...process.env,ELECTRON_RUN_AS_NODE:'1',NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_SOURCE_HOST_UI:'1',AGLIT_DEV_SERVER_PORT:String(apiPort),VITE_DESKTOP_APP_PORT:String(uiPort)},stdio:['ignore',fd,fd]});children.push(frontend);
   frontend.once('error',()=>{failed=true;});
   for(;;){
    options.signal.throwIfAborted();await options.assertLive();
