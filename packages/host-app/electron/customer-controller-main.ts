@@ -526,10 +526,14 @@ async function startController() {
     if(qualification){
       if(adopted||standby||!setup)throw Error('Fresh original customer qualification required');
       const qualifiedSetup=setup;
-      await runCustomerPublicQualification({qualification,window:()=>window,invoke:async(request:unknown)=>{
-        await qualification.assert();
+      const qualificationWindow=()=>{
         if(updating||closing||quitting||computers&&computers.current().setup!==qualifiedSetup)throw Error('Original public qualification setup changed');
-        return qualifiedSetup.invokeQualification(request);
+        return window;
+      };
+      await runCustomerPublicQualification({qualification,window:qualificationWindow,invoke:async(request:unknown)=>{
+        await qualification.assert();qualificationWindow();
+        const result=await qualifiedSetup.invokeQualification(request);
+        await qualification.assert();qualificationWindow();return result;
       }});
     }
     if(process.platform==='win32'&&managedVBox&&managedVBoxRuntime){
