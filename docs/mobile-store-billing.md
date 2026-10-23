@@ -40,7 +40,7 @@ Required Worker bindings and secrets:
 
 - Existing USER_REGISTRY, EMAIL_TO_USER_ID, USER_TUNNELS, SUBDOMAIN_REGISTRY and TEAM_ACCESS_STATE.
 - MOBILE_SUBSCRIPTION_EXPIRY, class `MobileSubscriptionExpiryState`, with the checked-in migration in both Worker configurations.
-- APP_STORE_SERVER_ISSUER_ID, APP_STORE_SERVER_KEY_ID and APP_STORE_SERVER_PRIVATE_KEY. APP_STORE_SERVER_ENVIRONMENT defaults to Production; use Sandbox only in the sandbox validation environment. Sign In with Apple keys are separate from store-server purchase keys.
+- APP_STORE_SERVER_ISSUER_ID, APP_STORE_SERVER_KEY_ID and APP_STORE_SERVER_PRIVATE_KEY. Verification starts in Production and retries Sandbox only when Apple returns transaction-not-found code 4040010, supporting TestFlight purchases. APP_STORE_SERVER_ENVIRONMENT=Sandbox selects Sandbox directly for isolated validation. Sign In with Apple keys are separate from store-server purchase keys.
 - GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, authorized for purchase verification for `ai.aglit.mobile`.
 - Existing CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN for exact owned-tunnel cleanup.
 
