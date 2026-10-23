@@ -124,8 +124,10 @@ export class CustomerMacVendorConsumer {
       throw Error('Original signed VM engine changed');
   }
   private async command(executable: string, args: readonly string[], record?: VendorRecord,
-    options: {input?: Buffer; timeout?: number | null; maximum?: number; allowFailure?: boolean; cleanup?: boolean; socketRecovery?: true} = {}): Promise<{status: number; stdout: Buffer}> {
+    options: {input?: Buffer; timeout?: number | null; maximum?: number; allowFailure?: boolean; cleanup?: boolean; socketRecovery?: true; downloadProgress?: true} = {}): Promise<{status: number; stdout: Buffer}> {
     if (this.signal.aborted && !options.cleanup) throw Error('Mini computer setup cancelled');
+    if(options.downloadProgress&&(!record||executable!==record.tart||!isDeepStrictEqual(args,['pull',customerMacVendorReference])))
+      throw Error('Original vendor download required for progress');
     return new Promise((resolve, reject) => {
       // Tart 2.32.1 percent-encodes spaces in its chdir attempt. Start exec in
       // the real VM directory so its relative control socket remains correct.
@@ -134,6 +136,7 @@ export class CustomerMacVendorConsumer {
       const env={...this.environment(record),...(options.socketRecovery?{ELECTRON_RUN_AS_NODE:'1'}:{})};
       const child = spawn(executable, [...args], {cwd,env, stdio: ['pipe','pipe','pipe']});
       this.children.add(child); let output = Buffer.alloc(0); let diagnostics = Buffer.alloc(0); let failed = false; let kill: ReturnType<typeof setTimeout> | undefined;
+      let progressOffset=0,lastDownloadPercent=-1;
       const stop = () => { failed = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
         kill ??= setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 1500); };
       const timer = options.timeout === null ? undefined : setTimeout(stop, options.timeout ?? 30000);
@@ -142,7 +145,20 @@ export class CustomerMacVendorConsumer {
       child.stderr.on('data', (chunk: Buffer) => {if(diagnostics.length+chunk.length<=16384)diagnostics=Buffer.concat([diagnostics,chunk]);chunk.fill(0);});
       child.stdout.on('data', (chunk: Buffer) => {
         if (output.length + chunk.length > (options.maximum ?? 65536)) stop();
-        else output = Buffer.concat([output, chunk]);
+        else {
+          output = Buffer.concat([output, chunk]);
+          // The pinned engine's CI logger emits complete integer percentage
+          // lines. Forward only those measurements, never arbitrary output.
+          if(options.downloadProgress&&record){
+            for(let end;(end=output.indexOf(10,progressOffset))!==-1;){
+              const line=output.toString('utf8',progressOffset,end);progressOffset=end+1;
+              if(!/^(100|[1-9]?[0-9])%\r?$/.test(line))continue;
+              const percent=parseInt(line,10);
+              if(percent<=lastDownloadPercent)continue;lastDownloadPercent=percent;
+              this.deps.progress({vmId:record.vmId,phase:`Downloading macOS disk image… ${percent}%`});
+            }
+          }
+        }
       });
       child.once('close', status => {
         clearTimeout(timer); if (kill) clearTimeout(kill); this.signal.removeEventListener('abort', stop); this.children.delete(child);
@@ -567,7 +583,7 @@ export class CustomerMacVendorConsumer {
       if(checking)return;checking=true;
       void this.rawCapacity(this.directory(record)).catch(error=>{capacityFailure=error;for(const child of this.children)if(child.spawnfile===record.tart&&child.spawnargs[1]==='pull')child.kill('SIGTERM');}).finally(()=>{checking=false;});
     },2000);
-    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:null,maximum:4*1024**2});if(capacityFailure)throw capacityFailure;}
+    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:null,maximum:4*1024**2,downloadProgress:true});if(capacityFailure)throw capacityFailure;}
     catch(error){if(capacityFailure)throw capacityFailure;if(this.signal.aborted)throw error;throw Error('The macOS download was interrupted. Retry setup to resume.');}
     finally{clearInterval(watch);}
   }
