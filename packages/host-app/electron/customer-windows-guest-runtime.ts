@@ -319,6 +319,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $root 'profile';$sdkFile=Join-Path $profile 'ipc\\sdk-ipc.json'
 $installation=@{applicationPresent=(Test-Path -LiteralPath (Join-Path $root 'application\Aglit AI.exe') -PathType Leaf);archiveBytes=0;expectedArchiveBytes=$r.expectedArchiveBytes;copySource=$null}
+$installation.driveFreeBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))).AvailableFreeSpace
 if($r.expectedArchiveSha -cmatch '^[a-f0-9]{64}$'){$archive=Join-Path $root ('native-baseline-'+$r.expectedArchiveSha+'.zip');if(Test-Path -LiteralPath $archive -PathType Leaf){$archiveItem=Get-Item -LiteralPath $archive -Force;if(!($archiveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){$installation.archiveBytes=$archiveItem.Length;$installation.archiveWrittenAt=$archiveItem.LastWriteTimeUtc.ToString('o')}}}
 $copyFile=Join-Path $profile 'application-copy.json';if(Test-Path -LiteralPath $copyFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($copyFile,$sid,$true);$copy=Get-Content -LiteralPath $copyFile -Raw|ConvertFrom-Json;if($copy.sourceCommit -cmatch '^[a-f0-9]{40}$'){$installation.copySource=$copy.sourceCommit}}
 $applicationPrefix=(Join-Path $root 'application')+'\'
