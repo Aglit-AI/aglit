@@ -1,3 +1,4 @@
+import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
@@ -158,7 +159,7 @@ export function mountCustomerSetup(deps: {
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
-        progress: phase => { bootstrapPhase = phase === 'computer-tools' ? 'Connecting computer tools…' : phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…'; },
+        progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
         // The saved first-party setup chooses this fixed guest bootstrap. Genuine
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });

@@ -655,7 +655,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
         tartSha256:await this.digest(tart,128*1024**2)};
       record.owner=owner;record.state='downloading';
       await this.privateDirectory(this.directory(record)); await this.privateDirectory(this.home(record));
-      await this.save(record); this.deps.progress({vmId,phase:'Downloading macOS…'});
+      await this.save(record); this.deps.progress({vmId,phase:'Downloading macOS disk image…'});
       await this.download(record);
       const cache=path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest);
       admitCustomerVendorManifest(await this.bytes(path.join(cache,'manifest.json'),65536,false));

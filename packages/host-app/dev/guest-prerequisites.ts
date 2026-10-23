@@ -1,3 +1,4 @@
+import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import { customerMacGuestAwakeCommand } from '../electron/customer-mac-guest-awake';
 // Development-only composition. Production bootstrap still uses its signed
 // installed runtime; development provisions an official standalone Node first.
@@ -75,7 +76,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
               deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':'Connecting your AI…');
             if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
                 ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase))
-              deps.progress(value.phase === 'vendor-policy' ? 'Preparing app security…' : value.phase === 'computer-tools' ? 'Connecting computer tools…' : value.phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…');
+              deps.progress(customerNativeBootstrapPhaseLabel(value.phase));
           } catch { /* Never expose vendor output. */ }
         }
       }); child.stdin.on('error', () => child.kill());
