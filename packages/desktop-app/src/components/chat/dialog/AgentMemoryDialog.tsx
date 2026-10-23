@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 
 import { getApiUrl } from '../../../config/api';
+import { runtimeAPI } from '../../../api/runtime-api';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
@@ -330,7 +331,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   );
   const [loadedSettings, setLoadedSettings] = useState<{ key: string; generation: number } | null>(null);
   const settingsReady = settingsIdentity.ready && loadedSettings?.key === skillsScope && loadedSettings.generation === renderGeneration;
-  const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
+  const [activeTab, setActiveTab] = useState<AgentMemoryTab>(() => isCustomerHostGuestView() ? 'equipment' : 'overview');
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [skills, setSkills] = useState<AgentSkillsOverview | null>(null);
@@ -448,6 +449,16 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
       setTeamEnergy(null);
       setTeamEnergyError(null);
       try {
+        if (isCustomerHostGuestView()) {
+          // Settings opened by the owner are not a model invocation. Use the
+          // canonical scoped metadata API; never manufacture a tool/chat scope.
+          const agent = await withAgentSettingsTimeout(runtimeAPI.getAgent(agentId), 'Agent config');
+          if (!isCurrent()) return;
+          if (!agent || agent.id !== agentId) throw new Error('Original mini computer employee unavailable');
+          setAgentConfig(agent);
+          setLoadedSettings({ key: skillsScope, generation });
+          return;
+        }
         const [
           agentResult,
           memoriesResult,
@@ -629,6 +640,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     };
 
     const fetchTeamEnergy = async () => {
+      if (isCustomerHostGuestView()) return;
       let timer: ReturnType<typeof setTimeout> | null = null;
       try {
         const result = await Promise.race([
@@ -1188,7 +1200,7 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     ]
   );
 
-  const tabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
+  const allTabs: { id: AgentMemoryTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'System Prompt', icon: <Bot className="h-3.5 w-3.5" /> },
     { id: 'security', label: 'Permissions', icon: <Shield className="h-3.5 w-3.5" /> },
     { id: 'access', label: 'Access', icon: <UserPlus className="h-3.5 w-3.5" /> },
@@ -1200,6 +1212,12 @@ const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
     { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
   ];
+
+  // The native customer surface has scoped device/VM settings. Optional
+  // model-only settings must not render defaults from metadata-only responses.
+  const tabs = isCustomerHostGuestView()
+    ? allTabs.filter(tab => tab.id === 'equipment' || tab.id === 'virtual-machine')
+    : allTabs;
 
   const renderOverviewTab = () => (
     <div className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5">
