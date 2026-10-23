@@ -341,8 +341,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         // never turn a caller-selected raw filesystem path into public evidence.
         if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
         const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
-        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined&&
-          (typeof proof[key]!=='string'||!proof[key].startsWith(prefix)))throw Error('Scoped native completion evidence required');
+        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined){
+          if(typeof proof[key]!=='string'||!proof[key].startsWith(prefix))throw Error('Scoped native completion evidence required');
+          try{
+            const asset=parseSessionAssetReference(proof[key]);
+            if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||asset.query.path!==undefined)
+              throw Error('Scoped native completion evidence required');
+          }catch{throw Error('Scoped native completion evidence required');}
+        }
       }
     }
 
