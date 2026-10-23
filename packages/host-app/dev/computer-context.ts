@@ -107,7 +107,7 @@ async function shutdown(){
  try{const record=await consumer.current();if(!record||record.state!=='enrolled')throw Error('Finish the original computer setup before shutting it down');await controller.stop();await consumer.shutdownOriginal(record);product=undefined;deps.changed();}
  finally{busy=false;}
 }
-async function assertCloseReady(){if(closed)return;assertIdle();const record=await consumer.current();if(record&&record.state!=='enrolled')throw Error('Finish the original mini computer setup before closing');}
+async function assertCloseReady(){if(closed)return;assertIdle();const record=await consumer.current();if(record&&record.state!=='enrolled')await consumer.assertCancelledSetupQuiescent();}
 async function freeze(){
  if(closed)return;await assertCloseReady();busy=true;
  try{const record=await consumer.current();await guestRuntime.dispose();if(record?.state==='enrolled'){const state=await consumer.readResources();if(!state.stopped)await consumer.suspendOriginal(record);}await controller.stop();product=undefined;deps.changed();}
@@ -162,7 +162,7 @@ async function request(request:unknown){
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
 }
-return{storage,consumer,connection:()=>product,assertOwner:async()=>{await owner();},request,assertSelectionIdle:assertIdle,assertCloseReady,freeze,
+return{storage,consumer,connection:()=>product,assertOwner:async()=>{await owner();},request,assertSelectionIdle:assertCloseReady,assertCloseReady,freeze,
  async describe(){assertDevelopment();const draft=await configuration.read();return{name:draft?.employeeName||customerDefaultEmployeeName,controls:await control()};},
  show:()=>deps.show(!product?.isLive?.()),shutdown,
  async dispose(){if(closed)return;await freeze();await consumer.dispose();accounts.dispose();cancellation.abort();closed=true;},

@@ -6,7 +6,7 @@ import type { CustomerHostComputerOption } from '../../host-setup-shared/src/con
 import type { CustomerControllerStorage } from './customer-controller-storage';
 
 export interface CustomerHostComputerContext {
-  assertSelectionIdle?(): void;
+  assertSelectionIdle?(): void | Promise<void>;
   describe(): Promise<Omit<CustomerHostComputerOption, 'id' | 'selected'>>;
   show(): Promise<void>;
   shutdown(): Promise<void>;
@@ -60,7 +60,7 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       return options;
     },
     create: () => exclusive(async () => {
-      contexts.get(selectedId)!.assertSelectionIdle?.();
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
       const ids = await catalog();
       try { await privateDirectory(root); } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -73,7 +73,7 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
     }),
     select: (id: string) => exclusive(async () => {
-      contexts.get(selectedId)!.assertSelectionIdle?.();
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
       const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
     }),
     shutdown: (id: string) => exclusive(async () => { await (await resolve(id)).shutdown(); }),

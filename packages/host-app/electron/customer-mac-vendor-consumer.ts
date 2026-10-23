@@ -51,6 +51,7 @@ export class CustomerMacVendorConsumer {
   private readonly shutdowns = new Map<string,Promise<void>>();
   private busy = false;
   private cancelling = false;
+  private cancelledRestoreId?: string;
   private closed = false;
   private consoleOpening = false;
   private cpuChange?: Promise<VendorRecord>;
@@ -600,7 +601,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
       await this.scope(record);
     }
-    this.busy=true;
+    this.busy=true;this.cancelledRestoreId=undefined;
     try {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.owner()); const material = await this.resources();
       if(resume&&record){
@@ -991,8 +992,23 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const record=this.active;
     if(!this.busy||record?.state==='enrolled')return false;
     this.cancelling=true;
-    try{this.cancellation.abort();if(record?.plistSha256)await this.stopOriginal(record);return true;}
+    try{this.cancellation.abort();await this.console?.close();this.console=undefined;if(record?.plistSha256)await this.stopOriginal(record);this.cancelledRestoreId=record?.restoreId;return true;}
     finally{this.cancelling=false;}
+  }
+  /** Same-session cancellation proof only; an interrupted disk alone never grants closure. */
+  async assertCancelledSetupQuiescent():Promise<void>{
+    const record=await this.current();
+    const idle=()=>!this.closed&&!this.busy&&!this.cancelling&&!this.consoleOpening&&!this.console&&
+      !this.children.size&&!this.launchCommands.size&&!this.launches.size&&!this.pendingLaunches.size&&!this.shutdowns.size&&!this.suspending;
+    if(!record||record.state!=='interrupted'||record.restoreId!==this.cancelledRestoreId||!this.cancellation.signal.aborted||!idle())
+      throw Error('Finish cancelling the original mini computer setup first');
+    await this.deps.assertPublisher();
+    const run=(exe:string,args:string[])=>this.command(exe,args,undefined,{cleanup:true,allowFailure:true,timeout:10000});
+    const job=await run('/bin/launchctl',['print',this.domain(record)]);
+    if(job.status!==113)throw Error('Original mini computer launcher closure is unavailable');
+    const handles=await run('/usr/sbin/lsof',['-t','--',...['config.json','disk.img','nvram.bin','state.vzvmsave'].map(name=>path.join(this.vmDirectory(record),name))]);
+    if(handles.status!==1||handles.stdout.length||!idle()||record.restoreId!==this.cancelledRestoreId||
+      !sameLocalOsIdentity(record.owner,await this.deps.owner()))throw Error('Original mini computer setup is still stopping');
   }
   async dispose(){
     if(this.closed)return;const record=this.active;
