@@ -68,6 +68,10 @@ small exact-answer request, then an owned screenshot, then a bounded guest actio
 Measure latency and record timeouts per model. A single successful screenshot
 answer is not sufficient evidence for a universal computer-use default.
 
+Use the helper's standard Models API together with its per-account registry;
+neither a global route nor a bundled model definition alone establishes account
+access. Keep model discovery separate from qualified-default preferences.
+
 Refresh the catalog on the actual settings path. Verify an unavailable account
 clears choices and blocks dispatch. For expiry/revocation checks, use a disposable,
 explicitly authorized QA connection and the supported credential lifecycle; do
@@ -87,6 +91,28 @@ can reject nested action unions even when arithmetic and image-only probes pass.
 Keep action constraints intact in transport compatibility changes and retain
 backend validation. A source development guest must route by its selected
 account, rather than infer the upstream provider from its Codex harness.
+
+Inspect the actual Responses tool envelope from Codex. MCP functions can live
+inside `namespace.tools`; projecting only top-level function parameters missed
+all 30 registered tools in the observed request. Preserve namespace names and
+tool/action constraints while applying compatibility within each namespace. A
+catalog-loaded arithmetic pass proves schema admission, not tool execution.
+
+Use Aglit Host for all visible guest interaction. If its console blocks input,
+diagnose that path without opening Tart viewers or Screen Sharing. In the
+observed macOS guest, remote typing lost Shift while the guest's Accessibility
+Keyboard accepted uppercase and symbols through pointer clicks in Host. Keep
+credentials out of captures and logs; verify the original guest login before
+using it, and clear temporary credential material afterward.
+
+For Gemini screenshot grounding, distinguish original pixels from its native
+0–1000 normalized coordinates. Request an explicit coordinate convention and
+retain the screenshot width and height. For a normalized box in
+`[ymin, xmin, ymax, xmax]` order, compute its pixel center deterministically as
+`[(xmin+xmax)*width/2000, (ymin+ymax)*height/2000]`. Never silently scale arbitrary
+computer-tool arguments or apply the conversion to already-pixel coordinates.
+The observed model returned a correct native box but still returned normalized
+values when asked for pixels; a prompt reminder alone was not a validated fix.
 
 ## Report and close
 
