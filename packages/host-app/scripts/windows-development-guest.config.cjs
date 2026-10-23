@@ -15,7 +15,9 @@ const stage=fs.mkdtempSync(path.join(repo,'packages/host-app/.dev/windows-public
 const file=path.join(stage,'customer-fleet-public-keys.json');fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
 const verify=()=>{if(git(['rev-parse','HEAD']).toString().trim()!==source||git(['status','--porcelain','--untracked-files=no']).toString().trim()||!git(['show',source+':'+registryRelative]).equals(registry)||!fs.readFileSync(file).equals(bytes))throw Error('Frozen local public inventory changed');};
 verify();
-const config=require('../../desktop-app/electron-builder.config.cjs'),before=config.beforePack,after=config.afterPack;
+const config=require('../../desktop-app/electron-builder.config.cjs');
+const hook=value=>{const loaded=typeof value==='string'?require(path.resolve(desktop,value)):value;const fn=loaded?.default??loaded;if(typeof fn!=='function')throw Error('Canonical Desktop packaging hook required');return fn;};
+const before=hook(config.beforePack),after=hook(config.afterPack);
 if((config.extraResources||[]).some(row=>row?.to==='customer-fleet-public-keys.json'))throw Error('One development public inventory required');
 module.exports={...config,directories:{...config.directories,output},
  extraResources:[...(config.extraResources||[]),{from:file,to:'customer-fleet-public-keys.json'}],
