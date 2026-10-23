@@ -175,7 +175,13 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       try { await handle.worker.handle(request, response); }
       catch { throw new Error('Original guest dispatch unavailable'); }
       finally { settledResponse(); }
-    })().catch(() => { console.warn('[CustomerGuestModelService] Request unavailable at '+phase);if (!response.headersSent) response.writeHead(503); response.end(); });
+    })().catch(() => {
+      console.warn('[CustomerGuestModelService] Request unavailable at '+phase);
+      if (!response.headersSent) {
+        response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ error: { code: 'guest_model_unavailable', message: 'Guest model service unavailable at '+phase } }));
+      } else response.end();
+    });
   });
   server.headersTimeout = 10000; server.requestTimeout = 15000; server.keepAliveTimeout = 5000;
   const bounded = async (work: Promise<unknown>, milliseconds: number) => { let timer: ReturnType<typeof setTimeout> | undefined; try { await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Original guest broker did not settle')), milliseconds); })]); } finally { if (timer) clearTimeout(timer); } };

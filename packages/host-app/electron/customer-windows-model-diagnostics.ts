@@ -37,6 +37,8 @@ $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
 if($sdk.token -isnot [string] -or !$sdk.token -or $sdk.token.Length -gt 16384 -or $sdk.token -match '[\r\n]'){throw 'Original private diagnostic SDK required'}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/chats');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 $response=$request.GetResponse();try{$chats=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json}finally{$response.Dispose()}
+$request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/__aglit/deploy/status');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
+$response=$request.GetResponse();try{$state=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$result.runtime=@{selected=$state.supervisor.activeGenerationId;generations=@($state.supervisor.generations.PSObject.Properties.Value|Select-Object -Last 8|ForEach-Object{@{id=$_.id;pid=$_.pid;state=$_.status}})}}finally{$response.Dispose()}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/agents/'+$r.agentId);$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 $response=$request.GetResponse();try{$agentResult=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$agent=$agentResult.agent;$result.agent=@{provider=$agent.providerSettings.chatProvider;model=$agent.providerSettings.chatModel;remoteMcpEnabled=$agent.remoteMcpEnabled;remotePublicChatEnabled=$agent.remotePublicChatEnabled}}finally{$response.Dispose()}
 $active=@($chats.summaries|Where-Object{$_.agentId -ceq $r.agentId -and $_.status -ceq 'active'}|Select-Object -First 1)
@@ -60,8 +62,24 @@ if($active.Count -eq 1 -and $active[0].id -cmatch '^[a-f0-9-]{36}$'){
  $bytes=[Text.Encoding]::UTF8.GetBytes((@{sessionId=$active[0].id}|ConvertTo-Json -Compress));$request.ContentLength=$bytes.Length;$stream=$request.GetRequestStream();try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
  $response=$null;try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response}
  if($response){try{$result.sessionAuthorityStatus=[int]$response.StatusCode;$body=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;if($body.error -cmatch '^[a-z_]{1,100}$'){$result.sessionAuthorityError=$body.error}}finally{$response.Dispose()}}
+ $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/customer-guest/session-job-state');$request.Timeout=10000;$request.Method='POST';$request.ContentType='application/json';$request.Headers['x-aglit-sdk-authorization']=$sdk.token
+ $request.ContentLength=$bytes.Length;$stream=$request.GetRequestStream();try{$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+ $response=$null;try{$response=$request.GetResponse()}catch [Net.WebException]{$response=$_.Exception.Response}
+ if($response){try{$result.sessionJobStatus=[int]$response.StatusCode;if([int]$response.StatusCode -eq 200){$scope=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$result.sessionJob=@{keys=@($scope.PSObject.Properties.Name);state=$scope.state;kind=$scope.kind;sessionMatches=($scope.sessionId -ceq $active[0].id);installationMatches=($scope.local_installation_id -ceq $r.owner.installationId)}}}finally{$response.Dispose()}}
 }
-$result.requestFailures=@();$logs=@(Join-Path $profile 'desktop-startup.log')
+$result.requestFailures=@();$logs=@((Join-Path $profile 'desktop-startup.log'),(Join-Path $profile 'logs\main.log'))
+$runtimeNode=Join-Path (Split-Path $profile -Parent) 'application\resources\app.asar.unpacked\dist-electron\runtime\node.exe'
+if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
+ try{
+ [AglitPrivateGuestFile]::Verify($runtimeNode,$sid,$true)
+ $probe=@'
+const path=require('node:path');const {DatabaseSync}=require('node:sqlite');const profile=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest','profile');let db;try{db=new DatabaseSync(path.join(profile,'storage-v2.sqlite'),{readOnly:true});db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN');const q=db.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 AND length(value)<=?');const receipt=JSON.parse(q.get('customer-local-guest-configuration-v1','agent',4096).value);const agents=JSON.parse(q.get('agents','list',4194304).value);const actual=agents.filter(a=>a.id===receipt.agentId&&!a.deletedAt);console.log(JSON.stringify({receiptPresent:!!receipt,matchingAgents:actual.length,provider:actual[0]?.providerSettings?.chatProvider,model:actual[0]?.providerSettings?.chatModel,remoteMcpEnabled:actual[0]?.remoteMcpEnabled,remotePublicChatEnabled:actual[0]?.remotePublicChatEnabled}));db.exec('COMMIT')}catch{console.log(JSON.stringify({unavailable:true}))}finally{db?.close()}
+'@
+ $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$runtimeNode;$info.Arguments='-e "'+$probe.Replace('"','\"')+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+ $process=[Diagnostics.Process]::Start($info)
+ try{if(!$process.WaitForExit(10000)){$process.Kill();throw 'Bounded model database diagnostic timed out'};$output=$process.StandardOutput.ReadToEnd();if($output.Length -le 4096 -and $process.ExitCode -eq 0){$result.databaseAgent=$output|ConvertFrom-Json}}finally{$process.Dispose()}
+ }catch{$result.databaseAgent=@{unavailable=$true}}
+}
 $generationLogs=Join-Path $profile 'logs\deploy-generations'
 if(Test-Path -LiteralPath $generationLogs -PathType Container){$logs+=@(Get-ChildItem -LiteralPath $generationLogs -File|Where-Object{$_.Name -cmatch '^[A-Za-z0-9_.-]{1,240}\.(out|err)\.log$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 4|ForEach-Object{$_.FullName})}
 foreach($file in $logs){if(Test-Path -LiteralPath $file -PathType Leaf){
