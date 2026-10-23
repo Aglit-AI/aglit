@@ -33,6 +33,11 @@ function write(file,value){
  try{fs.writeFileSync(fd,canonical(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
 function context(args,physical=false){
+ if(args?.family==='original-package-cd'){
+  closed(args,['family','reference']);need(physical,'Original PackageCD qualification requires the original physical host');
+  closed(args.reference,['operationPath','operationSha256']);
+  return require('./original-package-qualification.cjs').read(args.reference);
+ }
  closed(args,['config','job','qualificationDirectory','producer','inputSha256','releaseDirectory','inspectionReceipt']);
  const {config,job,producer,qualificationDirectory,inputSha256,releaseDirectory,inspectionReceipt}=args;
  need(['darwin','win32'].includes(process.platform)&&process.arch===(process.platform==='darwin'?'arm64':'x64'));
@@ -69,7 +74,7 @@ function context(args,physical=false){
 function activeScope(ctx){
  const active=readMaintenance(),scope=active.receipt,c=scope.candidate;
  need(scope.phase==='active'&&c.jobId===ctx.job.id&&c.resourceId===ctx.job.resourceId&&c.sourceCommit===ctx.job.sha&&c.sourceTree===ctx.sourceTree&&c.versionString===ctx.candidate.versionString&&c.inputSha256===ctx.inputSha256&&c.installerSha256===ctx.candidate.installerSha256,'Exact original administrative candidate window required');
- const worker=processIdentity(process.pid);closed(ctx.candidate.worker,['nativePid','nativeBirthDigest','executableSha256']);
+ const worker=processIdentity(process.pid);if(!ctx.physical)closed(ctx.candidate.worker,['nativePid','nativeBirthDigest','executableSha256']);
  need(scope.coordinator.pid===process.pid&&scope.coordinator.birthDigest===worker.birthDigest&&scope.coordinator.executableSha256===hashFile(worker.executable)&&(ctx.physical||ctx.candidate.worker.nativePid===process.pid&&ctx.candidate.worker.nativeBirthDigest===worker.birthDigest&&ctx.candidate.worker.executableSha256===scope.coordinator.executableSha256),'Actual native coordinator must retain qualification custody');
  const helper=path.join(ctx.root,'scripts/deploy/customer-qualification-maintenance-'+(ctx.platform==='mac'?'mac.py':'windows.ps1'));
  need(scope.helperSourceSha256===hashFile(helper),'Reviewed administrative helper source changed');return active;
@@ -184,23 +189,27 @@ async function collect(args,physical=false,publicChannel){
  // An uncertain original intent is never deleted, refreshed or automatically replayed.
  const active=activeScope(ctx),scope=active.receipt;
  write(path.join(ctx.recordRoot,'intent.json'),{kind:'aglit-native-final-installer-acceptance-intent-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,startedAt:Date.now()});
+ const hostArguments=publicChannel?['--aglit-public-qualification']:[];
+ // Intent is inherited by NSIS's first Host child. The installed Host admits
+ // it only through its original native maintenance/package/profile capability.
+ const launchOptions=publicChannel?{env:{...process.env,AGLIT_CUSTOMER_PUBLIC_QUALIFICATION:'1'}}:{};
  let trace,installerLaunch,firstLauncher,installerObservation=null;
  if(ctx.platform==='mac'){
   await installMac(ctx,active);activeScope(ctx);
-  firstLauncher=await launch('/usr/bin/open',['-W','-n',scope.appPath]);
+  firstLauncher=await launch('/usr/bin/open',['-W','-n',scope.appPath,...(publicChannel?['--args',...hostArguments]:[])],launchOptions);
  }else{
   need(!fs.existsSync(scope.appPath)&&!fs.existsSync(scope.profilePath),'Original Windows app/profile must be checkpointed first');
   need(ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted'?ctx.config.allowUnsignedWindows===true:Boolean(ctx.receipt.publisher),'Existing explicit Windows signing policy required');
   require('./customer-windows-signature.cjs').admitWindowsSignature(ctx.installer,ctx.receipt.publisher,ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted');
   trace=await require('./customer-download-windows-process-trace.cjs').start();
-  installerLaunch=await launch(ctx.installer,[]);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
+  installerLaunch=await launch(ctx.installer,[],launchOptions);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
  }
  let first,traceReceipt;
  try{first=await observeRun(ctx,scope,'first',firstLauncher,trace);}finally{if(trace)traceReceipt=await trace.close();}
  if(installerLaunch){const exit=await settled(installerLaunch);need(exit.code===0&&!exit.signal,'Original NSIS installer closure unconfirmed');const roots=traceReceipt.rows.filter(row=>row.pid===installerLaunch.identity.pid);need(roots.length===1,'Actual original NSIS kernel start required');installerObservation={kind:'aglit-native-final-installer-launch-v1',identity:installerLaunch.identity,installerSha256:ctx.candidate.installerSha256,launchedAt:installerLaunch.started,rootStart:roots[0],closedAt:exit.closedAt,exitCode:exit.code};}
  else{const exit=await settled(firstLauncher);need(exit.code===0&&!exit.signal,'Original LaunchServices open did not settle');}
  activeScope(ctx);installed(scope,ctx.receipt);
- const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath]):await launch(path.join(scope.appPath,'Aglit AI.exe'),[]);
+ const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath,...(publicChannel?['--args',...hostArguments]:[])],launchOptions):await launch(path.join(scope.appPath,'Aglit AI.exe'),hostArguments,launchOptions);
  const second=await observeRun(ctx,scope,'reopen',secondLauncher);const exit=await settled(secondLauncher);need(exit.code===0&&!exit.signal,'Ordinary original host reopen closure unconfirmed');
  contract.complete(second.journal.rows);const guestRows=second.journal.rows.filter(e=>e.event==='guest'),vendor=guestRows[0].kind==='aglit-customer-native-product-event-v2';
  need(guestRows.every(row=>(row.kind==='aglit-customer-native-product-event-v2')===vendor)&&(!vendor||ctx.platform==='mac'),'Native guest acceptance families differ');
