@@ -1,0 +1,12 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Original PackageCD public Host qualification request; no native producer job claim",
+  "type":"object","additionalProperties":false,
+  "required":["channel","employeeId","publicationEvidencePath","receipt"],
+  "properties":{
+    "channel":{"enum":["canary","stable"]},
+    "employeeId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
+    "publicationEvidencePath":{"type":"string","minLength":1,"maxLength":4096},
+    "receipt":{"type":"object"}
+  }
+}
