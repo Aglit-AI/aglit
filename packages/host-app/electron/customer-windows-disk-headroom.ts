@@ -20,5 +20,6 @@ if($r.expand){
  if($size.SizeMax -gt $partition.Size+1MB){Resize-Partition -DriveLetter C -Size $size.SizeMax|Out-Null}
 }
 $volume=[IO.DriveInfo]::new('C:\')
-@{freeBytes=$volume.AvailableFreeSpace;totalBytes=$volume.TotalSize;expandable=[bool]$expandable;layout=@{boot=[bool]$disk.IsBoot;bus=$disk.BusType.ToString();style=$disk.PartitionStyle.ToString();windowsLast=($parts[-1].PartitionNumber -eq $partition.PartitionNumber)}}|ConvertTo-Json -Compress
+$archives=@(Get-ChildItem -LiteralPath (Split-Path -Parent $profile) -Filter 'native-baseline-*.zip' -File|Where-Object{$_.Name -cmatch '^native-baseline-[a-f0-9]{64}\.zip$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}|Select-Object -First 8|ForEach-Object{@{bytes=$_.Length;written=$_.LastWriteTimeUtc.ToString('o')}})
+@{freeBytes=$volume.AvailableFreeSpace;totalBytes=$volume.TotalSize;expandable=[bool]$expandable;layout=@{boot=[bool]$disk.IsBoot;bus=$disk.BusType.ToString();style=$disk.PartitionStyle.ToString();windowsLast=($parts[-1].PartitionNumber -eq $partition.PartitionNumber);archives=$archives}}|ConvertTo-Json -Compress -Depth 4
 `;

@@ -316,7 +316,7 @@ export class CustomerWindowsGuestRuntime {
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
-  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',chatIdentity:await this.readChatIdentity(),disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000))};
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
