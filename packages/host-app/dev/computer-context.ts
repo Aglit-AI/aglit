@@ -51,6 +51,7 @@ const accounts=mountCustomerControllerAccounts(assertDevelopment,{profile,oauthL
 const assertOwner=async(expected:Awaited<ReturnType<typeof owner>>)=>{assertDevelopment();if(!sameLocalOsSession(expected,await owner()))throw Error('Development owner changed');};
 let detectedAccounts:CustomerAccountDetection[]=[],phase:string|undefined,modelAccounts:CustomerOAuthAccountView[]=[];
 let busy=false,closed=false,product:CustomerHostProductConnection|undefined;
+let activationWork:{stage:'prerequisites'|'runtime';settled:Promise<void>}|undefined;
 const invalidations=new Set<()=>void>();
 const recordModelAccount=(view:CustomerOAuthAccountView)=>{modelAccounts=[...modelAccounts.filter(account=>account.provider!==view.provider),view];detectedAccounts=[...detectedAccounts.filter(account=>account.provider!==view.provider),{provider:view.provider,status:view.status==='connected'&&view.models.length?'available':view.status==='sign-in-required'?'missing':'unavailable',source:'protected-local-login'}];};
 const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellation.signal,developmentCpuChanges:true,
@@ -128,8 +129,10 @@ async function request(request:unknown){
  assertDevelopment();if(closed)throw Error('Development computer has closed');
  if(action==='state'){
   const record=await consumer.current(),runtime=controller.getStatus();
-  const failed=record&&!busy&&runtime.state!=='ready'&&(await activationState(record.vmId))?.state==='failed';
-  const native=failed?{}:await guestRuntime.state();
+  const activation=record&&!busy?await activationState(record.vmId):undefined;
+  const failed=record&&!busy&&runtime.state!=='ready'&&activation?.state==='failed';
+  const stopped=!busy&&runtime.state==='stopped'&&activation?.state==='cleared';
+  const native=failed||stopped?{}:await guestRuntime.state();
   return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,modelAccounts,draft:await configuration.read(),vm:{state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,...(failed?{configuration:{state:'error'}}:{}),runtime}};
  }
  if(action==='read-vm-control')return control();
@@ -140,7 +143,22 @@ async function request(request:unknown){
   if(record?.state!=='enrolled')throw Error('Finish enrolling the original mini computer before opening it');
   return consumer.openSetup(cancellation.signal);
  }
- if(action==='stop-vm'&&busy){let stopped=await consumer.cancelOwnedSetup();if(!stopped){await controller.stop();const record=await consumer.current();if(record?.state==='enrolled'){await consumer.shutdownOriginal(record);stopped=true;}}if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
+ if(action==='stop-vm'&&busy){
+  const attempt=activationWork;
+  if(attempt?.stage==='prerequisites')throw Error('Finish the current setup prerequisite before stopping. Your mini computer is preserved.');
+  let stopped=await consumer.cancelOwnedSetup();
+  if(!stopped){
+   await controller.stop();await attempt?.settled;
+   const record=await consumer.current();
+   if(record?.state==='enrolled'){
+    await consumer.shutdownOriginal(record);
+    await saveActivationState(record.vmId,'cleared',null);
+    product=undefined;deps.changed();stopped=true;
+   }
+  }
+  if(stopped)phase='Setup stopped. Your mini computer is preserved.';
+  return{stopped};
+ }
  assertIdle();busy=true;
  try{
   if(action==='detect-accounts'){const principal=await owner();detectedAccounts=await detectCustomerAccounts({principal,assertLive:assertOwner,signal:cancellation.signal});modelAccounts=[];for(const provider of customerOAuthProviders){if(!accounts.listExisting(principal.installationId).some(account=>account.provider===provider))continue;recordModelAccount({provider,status:'unavailable',models:[]});try{recordModelAccount(await accounts.oauthAccount(principal,provider,'refresh',cancellation.signal,assertOwner));}catch{await assertOwner(principal);cancellation.signal.throwIfAborted();}}return{success:true};}
@@ -157,11 +175,14 @@ async function request(request:unknown){
   if(action==='open-vm-setup')return await consumer.openSetup();
   if(action==='activate-vm'){
    const selection=await configuration.readReady();await saveActivationState(record.vmId,'cleared',null);phase='Starting your mini computer…';
-   let stage:'prerequisites'|'runtime'='prerequisites';
+   let complete!:()=>void;
+   const attempt:{stage:'prerequisites'|'runtime';settled:Promise<void>}={stage:'prerequisites',settled:new Promise<void>(resolve=>{complete=resolve;})};
+   activationWork=attempt;
    try{
     if(!guestRuntime.hasPrerequisites())guestRuntime.setPrerequisites(await prepareDevelopmentGuestPrerequisites({consumer,storage,owner,accounts,selection,signal:cancellation.signal,assertDevelopment,progress:value=>{phase=value;console.log(JSON.stringify({development:true,phase:value}));}}));
-    stage='runtime';const active=await controller.start(consumer.options(record));publish(active);await deps.show(false);return{started:record.vmId};
-   }catch(error){await saveActivationState(record.vmId,'failed',stage);phase='Setup couldn’t finish. Try again.';throw error;}
+    attempt.stage='runtime';const active=await controller.start(consumer.options(record));publish(active);await deps.show(false);return{started:record.vmId};
+   }catch(error){await saveActivationState(record.vmId,'failed',attempt.stage);phase='Setup couldn’t finish. Try again.';throw error;}
+   finally{if(activationWork===attempt)activationWork=undefined;complete();}
   }
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm'){await controller.stop();await consumer.shutdownOriginal(record)}await consumer.activate(await owner());return{started:record.vmId};}
   if(action==='stop-vm'){await controller.stop();await consumer.shutdownOriginal(record);product=undefined;deps.changed();return{stopped:record.vmId};}
