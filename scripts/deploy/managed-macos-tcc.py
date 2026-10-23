@@ -827,14 +827,21 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             focused = copy(application, 'AXFocusedWindow') if settle_first_login else None
             matches = []
             held = []
-            inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
+            # A focused confirmation sheet is not necessarily an AXWindows entry.
+            # Keep the exact original application's focus, including its sheet,
+            # rather than waiting forever for equality with a background window.
+            if settle_first_login:
+                candidates = [focused] if focused and text(focused, 'AXRole') in ('AXWindow', 'AXSheet') else []
+                inspection_complete = bool(candidates)
+            else:
+                candidates = ([core.CFArrayGetValueAtIndex(windows, index)
+                               for index in range(min(8, core.CFArrayGetCount(windows)))]
+                              if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() else [])
+                inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
             observed_texts = set()
             try:
-                if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
-                    for index in range(min(8, core.CFArrayGetCount(windows))):
-                        window = core.CFArrayGetValueAtIndex(windows, index)
-                        if settle_first_login and (not focused or not core.CFEqual(window, focused)):
-                            continue
+                if candidates:
+                    for window in candidates:
                         pending = [(core.CFRetain(window), 0)]; texts = set(); buttons = []; continues = []; by_label = {}; menu_labels = {}; secure = False; input_present = False; menu_open = False; visited = 0
                         try:
                             while pending and visited < 250:
