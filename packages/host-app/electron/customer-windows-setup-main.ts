@@ -165,12 +165,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     } finally { window.webContents.removeListener('destroyed', abort); }
   };
   const handleRequest = async (event: IpcMainInvokeEvent, request: unknown) => {
-    if(qualificationOperation)throw Error('Original public qualification owns setup');
     const window = assertWindow(false);
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
         !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action))
       throw new Error('Native setup requires its own main frame');
+    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     return executeRequest(request);
   };
   const executeRequest=async(request:unknown)=>{

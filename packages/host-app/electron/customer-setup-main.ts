@@ -234,13 +234,13 @@ export function mountCustomerSetup(deps: {
     },
   };
   const handleRequest = async (event: Electron.IpcMainInvokeEvent, request: unknown) => {
-    if(qualificationOperation)throw Error('Original public qualification owns setup');
     const window = deps.window();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
         event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
         !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
       throw new Error('Customer setup requires its own local window');
+    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     return executeRequest(request);
   };
   // Source-held native composition shares the exact validated action branches;

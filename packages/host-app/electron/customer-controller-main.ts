@@ -445,6 +445,7 @@ async function startController() {
       if (!allowed() || updating || closing || quitting || standby&&!standby.active()) throw Error('Original Host window required');
       await assertHostOwner(); if (!allowed()) throw Error('Original Host window changed');
       const request = parseCustomerHostComputersRequest(input);
+      if(request.action!=='list'&&await downloadObserver.qualification())throw Error('Original public qualification owns the selected computer');
       if (request.action === 'list') return computers!.list();
       if (request.action === 'create') return computers!.create();
       if (request.action === 'select') return computers!.select(request.computerId);
