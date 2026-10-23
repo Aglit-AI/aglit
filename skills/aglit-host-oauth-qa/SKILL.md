@@ -29,10 +29,16 @@ startup/runtime results; host free-memory estimates are not a bootstrap gate.
 
 - **Name:** Show only the AI-name entry on this step. Check blank/whitespace-only
   names disable Continue. Enter an ordinary QA name and advance.
-- **Provider:** Show the provider-logo row and model selector on the next step.
+- **Provider:** Show the provider-logo row on the next step. Usable detected
+  accounts have an Enabled badge; OpenAI also has a Recommended badge. Show the
+  model selector only after the selected account is connected and has models.
   Back must restore the name; returning to Provider must preserve the in-memory
   provider/model choice. Do not save over an existing configured AI merely to
   obtain screenshots.
+- Choosing a disconnected supported provider starts its existing native OAuth
+  flow immediately. Verify pending and canceled flows hide the model selector,
+  cancellation permits retry, and success reveals only the returned models.
+  Arrow-key focus alone must not start OAuth; Enter/Space activates the provider.
 - Prioritize accounts with usable credentials. Selecting a disconnected,
   expired, setup-required, or unsupported provider must not retain another
   provider's selectable model or enabled Continue/Save action.
