@@ -35,7 +35,12 @@ export async function runCustomerPublicQualification(deps:{
   const model=getDefaultModel('codex')?.id;if(!model)throw Error('Supported Codex model required');
   await invoke('save',{employeeName:'Lucas',providers:['codex'],primaryProvider:'codex',model,systemPrompt:''});
   await invoke('activate-vm');
+ }else{
+  const state=await invoke('state');
+  if(!state.draft||!state.vm?.configuration?.agentId)throw Error('Original cold-reopen configuration required');
+  if(state.vm?.runtime?.state!=='ready')await invoke('activate-vm');
  }
+ await wait(async()=>new URL((await assert()).webContents.getURL()).origin===CUSTOMER_HOST_CONSOLE_ORIGIN?true:undefined);
  // The ordinary setup activation (and cold start recovery on reopen) owns
  // Console handoff. Native UI readiness, never a fixed delay, gates the chat.
  const prompt='Verify this freshly installed mini computer with actual tools. Capture a real nonblank app screenshot using the native computer tool. Aglit will queue the canonical native browser verification into this same running conversation. Follow that queued verification exactly, including its terminal marker. Keep the same conversation and do not change files, settings, accounts, or credentials.';
@@ -61,4 +66,7 @@ export async function runCustomerPublicQualification(deps:{
  // Observer independently verifies changing decoded/nonblank frames and the
  // guest's original WebRTC input ledger; the driver cannot assert either.
  await wait(async()=>{await qualification.observe();return Object.values(qualification.progress()).every(Boolean)?true:undefined;});
+ // Exercise ordinary close/join. The collector verifies native process closure
+ // before LaunchServices/the installed executable performs the cold reopen.
+ (await assert()).close();
 }
