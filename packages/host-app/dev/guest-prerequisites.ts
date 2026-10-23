@@ -73,8 +73,8 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         while ((end = progressBuffer.indexOf('\n')) >= 0) {
           const line = progressBuffer.slice(0,end); progressBuffer = progressBuffer.slice(end+1);
           try { const value = JSON.parse(line);
-            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start','first-login-assistant'].includes(value.phase))
-              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':value.phase==='first-login-assistant'?'Finishing macOS setup…':'Connecting your AI…');
+            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start','first-login-assistant','browser-first-launch'].includes(value.phase))
+              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':value.phase==='first-login-assistant'?'Finishing macOS setup…':value.phase==='browser-first-launch'?'Starting your browser…':'Connecting your AI…');
             if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
                 ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase))
               deps.progress(customerNativeBootstrapPhaseLabel(value.phase));
@@ -86,7 +86,10 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         let phase: string | undefined, nativeFailure: object | undefined;
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
-              ['resume-owner','resume-plist','resume-manifest','resume-files','resume-selection','resume-account','resume-credential','resume-vendor','resume-capture','resume-container','resume-listener','resume-image','resume-ancestry','resume-health','resume-continuity','source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
+              ['resume-owner','resume-plist','resume-manifest','resume-files','resume-selection','resume-account','resume-credential','resume-vendor','resume-capture','resume-container','resume-listener','resume-image','resume-ancestry','resume-health','resume-continuity','source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'browser-first-launch', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
+          if(Object.keys(value).sort().join(',')==='kind,phase,policyPhase,reason,status'&&value.kind==='aglit-development-browser-failed-v1'&&
+             customerGuestBrowserPhases.includes(value.phase)&&(value.policyPhase===null||customerGuestBrowserPolicyPhases.includes(value.policyPhase))&&
+             (value.reason===null||customerGuestBrowserPolicyReasons.includes(value.reason))&&(value.status===null||Number.isSafeInteger(value.status)))nativeFailure=value;
           if (Object.keys(value).sort().join(',') === 'browserPhase,browserPolicyPhase,browserPolicyReason,command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
               [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','bash','open','python3'].includes(value.command) &&

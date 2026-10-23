@@ -182,16 +182,23 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                       for key in ("ExtensionInstallForcelist", "ExtensionSettings")}}
         if actual != expected_domain:
             raise RuntimeError("Native Codex Chrome managed-source readback failed")
+        # First-login setup can discard effective MCX state without changing
+        # its persisted source. Refresh before Chrome opens in that case.
         # Do not invalidate an unchanged source underneath a running Chrome.
         # Its long-lived CFPreferences view can lose the forced values while
         # caches restart, causing Chrome to remove a policy-installed extension.
-        if mcx_source_changed:
+        chrome = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "Google Chrome"],
+                                capture_output=True)
+        if chrome.returncode not in (0, 1):
+            raise RuntimeError("Native Chrome process observation unavailable")
+        refresh_before_launch = chrome.returncode == 1
+        if mcx_source_changed or refresh_before_launch:
             policy_phase = "managed-refresh"
             subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
                            capture_output=True, check=True)
     # MCX owns the effective source on VirtualMac. macOS can remove/rebuild its
     # derived global plist, so repairing that cache is not a source transition.
-    effective_source_changed = mcx_source_changed if mcx is not None else changed
+    effective_source_changed = (mcx_source_changed or refresh_before_launch) if mcx is not None else changed
     policy_phase = "preference-refresh"
     if effective_source_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],

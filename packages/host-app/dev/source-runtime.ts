@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
-import { customerGuestBrowserBootstrapSource } from '../electron/customer-guest-browser-bootstrap';
+import { customerGuestBrowserBootstrapSource, customerGuestBrowserPhases, customerGuestBrowserPolicyPhases, customerGuestBrowserPolicyReasons } from '../electron/customer-guest-browser-bootstrap';
 import { probeDevelopmentSourceRuntime, developmentSourceIdleSource } from './source-resume';
 import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 
@@ -150,6 +150,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
    fs.symlinkSync('Aglit AI (Dev).app',alias);
    notify('first-login-assistant');
    run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
+   notify('browser-first-launch');
    const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
    if(!chrome)throw Error('Original canonical guest browser required');
    if(prepareCustomerGuestBrowser(chrome).launch!=='requested')throw Error('Native first-login setup unavailable');
@@ -210,7 +211,12 @@ process.stdin.on('end',async()=>{let phase='source';try{
   assertLauncher();
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
-}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
+}catch(error){
+ if(${JSON.stringify(customerGuestBrowserPhases)}.includes(error?.browserPhase))process.stderr.write(JSON.stringify({kind:'aglit-development-browser-failed-v1',
+  phase:error.browserPhase,policyPhase:${JSON.stringify(customerGuestBrowserPolicyPhases)}.includes(error?.browserPolicyPhase)?error.browserPolicyPhase:null,
+  reason:${JSON.stringify(customerGuestBrowserPolicyReasons)}.includes(error?.browserPolicyReason)?error.browserPolicyReason:null,
+  status:Number.isSafeInteger(error?.nativeStatus)?error.nativeStatus:null})+'\n');
+ process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
 `;
 
 // The lease is the active original development renderer/capture session. EOF
