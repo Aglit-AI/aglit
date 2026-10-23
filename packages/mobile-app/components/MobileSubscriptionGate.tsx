@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, deepLinkToSubscriptions, type Purchase } from 'expo-iap';
-import type { components } from '@aglit-ai/types/generated/public-api-types';
+import type { PublicApiSchema } from '@aglit-ai/types';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 
-type Status = components['schemas']['MobileSubscriptionStatus'];
+type Status = PublicApiSchema.components['schemas']['MobileSubscriptionStatus'];
 type Props = { client: ReturnType<typeof createMobilePublicApiClient>; onSignOut: () => void; children: React.ReactNode };
 const PRODUCT_ID = 'ai.aglit.anywhere.monthly';
 
