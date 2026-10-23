@@ -488,15 +488,21 @@ function createDevicePipelineService(options = {}) {
     if(closed)return;
     if(options.admissionPolicy){const decision=await options.admissionPolicy(safePublicPipeline(pipeline(run.pipelineId)),run.sourceCommit);if(!decision?.allowed){command.waitReason=decision?.reason||'Package admission custody is not ready';return;}}
     if(state.controllerDrain)return;
-    if(node.platform && node.platform!==process.platform && !options.executionAdapter){command.waitReason='Required '+node.platform+' runner unavailable';return;}
-    if(node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
-    const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:node.platform&&node.platform!==process.platform?'remote':node.agent?'agent':'command'};
+    let remote=!!node.platform&&node.platform!==process.platform;
+    if(node.employeeId){
+      if(!options.executionAdapter?.requiresRemote){command.waitReason='Registered employee runner resolution unavailable';return;}
+      try { remote=await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)})||remote; }
+      catch { command.waitReason='Original registered employee runner unavailable';return; }
+    }
+    if(remote && !options.executionAdapter){command.waitReason='Required native runner unavailable';return;}
+    if(!remote && node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
+    const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
     command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
     let buildDirectory=run.buildDirectory;
     // Platform branches keep their native outputs and dependencies isolated.
     // The shared source worktree remains available to common/join stages.
-    if(node.branch && (!node.platform || node.platform===process.platform)){
+    if(node.branch && !remote){
       buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
       privateMkdir(path.dirname(buildDirectory));
       const previous=run.previousRunId?getRunRecord(run.pipelineId,run.previousRunId):null;
@@ -516,6 +522,7 @@ function createDevicePipelineService(options = {}) {
         if(node.command){const manifest=JSON.parse(fs.readFileSync(path.join(context.cwd,'package.json'),'utf8'));
           if(manifest.scripts?.[node.command]!==run.scriptDefinitions[node.command])throw Error('Admitted package script changed; select the new repository commit in a new run');}
       }
+      if(node.employeeId&&!remote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered employee changed before execution');
       if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
       if (attempt.kind==='agent') {
         admissionStarted=true;
@@ -532,7 +539,8 @@ function createDevicePipelineService(options = {}) {
         if(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(nativeEnvironment.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native state context requires an absolute owning directory');
         const commandContext=options.commandContext?await options.commandContext({pipeline:safePublicPipeline(pipeline(run.pipelineId)),run:publicRun(run),node:clone(node)}):null;
         const executionContext=resolveCommandContext(commandContext,nativeEnvironment);
-        if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
+        if(node.employeeId&&!remote&&await options.executionAdapter.requiresRemote({pipelineId:run.pipelineId,node:clone(node)}))throw Error('Original registered employee changed before execution');
+      if(state.controllerDrain){command.attempts.pop();command.status='pending';command.waitReason='Pipeline controller is updating';saveRun(run);return;}
         attempt.token=crypto.randomUUID();
         const launchPath=path.join(directory,'launch.json');
         atomic(launchPath,{token:attempt.token,script:node.command,cwd:context.cwd,cacheDirectory:context.cacheDirectory,

@@ -62,6 +62,9 @@ function targetPipeline(directory,target,sourceCommit,parserDirectories=[]){
   if(branch===undefined||!branches.includes(branch))throw Error('Select an explicit pipelineBranch for '+target.id);
   const nodes=plan.nodes.filter(node=>node.branch===branch);
   if(!nodes.length||nodes[0].workflow||nodes[0].stageId!=='build')throw Error('The installed package runner requires a leading build stage');
+  // The original command-only runner has no registered employee task adapter.
+  // Dropping this selector would execute on the wrong employee's physical host.
+  if(nodes.some(node=>node.employeeId))throw Error('Employee-selected pipeline execution requires the registered device task runtime; original package runner preserved');
   const steps=nodes.map(node=>({id:node.key.split('/').at(-1),name:node.name,...(node.command?{script:node.command}:{agent:node.agent})}));
   const stages=[];
   function sequence(items,scope){for(const item of items){if(item.parallel){for(const [name,children]of Object.entries(item.parallel))sequence(children,scope?scope+'/'+name:name);}else if(scope===branch)stages.push({...item,workflows:item.workflows||[]});}}
