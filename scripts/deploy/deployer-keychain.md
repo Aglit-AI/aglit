@@ -82,3 +82,21 @@ local OS-user protection, not an independent vault or fleet authorization system
 This migration does not delete cloud resources or revoke existing credentials.
 Cloud retirement requires verifying every authorized deployer's required entries,
 including separately scoped device backups, before deleting the originals.
+
+## Binary backup integrity before cloud deletion
+
+Google's `gcloud secrets versions access` normal stdout path formats payloads
+as UTF-8 and can irreversibly replace bytes in a binary keystore. Capturing its
+stdout into a Buffer does not fix that conversion. Export binary secrets with
+`--out-file` into an owner-only private file, or use the API's base64 payload and
+verify its checksum. See [Google's binary-secret instructions](https://docs.cloud.google.com/secret-manager/docs/access-secret-version#access_a_binary_secret_version).
+
+Hash equality between a downloaded file, Keychain and Passwords proves only that
+the copies match; all can contain the same damaged export. Before deleting the
+source, validate the actual format and open a signing keystore with its existing
+password. Confirm the private key matches its certificate without printing key
+material or placing passwords in arguments. Keep the original until that succeeds.
+If an upload-keystore copy is damaged, recover the exact existing signing key
+from an authorized original instead of generating a replacement. Preserve the
+damaged evidence and annotate receipts. Verify the public upload certificate
+against Play Console before any publication; no upload-key rotation is implied.
