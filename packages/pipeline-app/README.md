@@ -57,10 +57,15 @@ including when both employees use the same platform. Unknown assignments or a
 different bound destination are held. A workflow inherits its enclosing stage's
 runner; specifying a new runner replaces that employee selection.
 
-The original command-only PackageCD runner cannot execute employee-selected steps
-or agent workflows. It rejects these definitions instead of dropping the selector
-and running them on another employee. Qualify the registered device task runtime
-before enabling such workflows; existing frozen command runs remain unchanged.
+The original command-only PackageCD runner retains employee selectors in reports
+and rejects unsupported selections when that step is reached. Ordinary Build and
+publication steps proceed independently. Its sole employee-selected command
+exception is Host `deploy:verify-canary`/`deploy:verify-production` on the matching
+platform: these invoke the fixed physical public-installer qualifier, which must
+verify the selected employee's original host, native owner and hardware. The
+selector reaches that collector as `AGLIT_PACKAGE_CD_EMPLOYEE_ID`; it grants no
+guest SDK or generic VM command. Agent workflows still require the registered
+device task runtime; existing frozen command runs remain unchanged.
 
 ## Dashboard reads
 

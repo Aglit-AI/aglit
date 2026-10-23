@@ -243,11 +243,13 @@ function parsePipelineExecution(value) {
     Array.isArray(value.attempts)&&value.attempts.length<=128,'Invalid pipeline execution');
   const run=parsePipelineRun(value.run),steps=new Set(),ids=new Set(),numbers=new Set();
   for(const step of value.steps){
-    requirePipeline(closed(step,['id','script','agent','name'])&&Object.hasOwn(step,'id')&&name.test(step.id||'')&&!steps.has(step.id)&&
+    requirePipeline(closed(step,['id','script','agent','name','employeeId','platform'])&&Object.hasOwn(step,'id')&&name.test(step.id||'')&&!steps.has(step.id)&&
       Number(Object.hasOwn(step,'script'))+Number(Object.hasOwn(step,'agent'))===1&&
       (step.script===undefined||typeof step.script==='string'&&step.script.length<=4096&&/^[a-z0-9][a-z0-9:-]*$/.test(step.script))&&
       (step.agent===undefined||typeof step.agent==='string'&&step.agent.trim().length>0&&step.agent.length<=16000&&!step.agent.includes('\0'))&&
-      (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160),'Invalid pipeline step definition');
+      (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160)&&
+      (step.employeeId===undefined||typeof step.employeeId==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(step.employeeId))&&
+      (step.platform===undefined||['darwin','win32','linux'].includes(step.platform)),'Invalid pipeline step definition');
     steps.add(step.id);
   }
   if(value.config!==undefined)requirePipeline(exact(value.config,['file','sourceCommit','sha256','branch'])&&
