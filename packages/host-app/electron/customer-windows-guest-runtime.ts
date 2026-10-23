@@ -320,7 +320,7 @@ export class CustomerWindowsGuestRuntime {
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
   if(inspectSdkDenials){
-   const probe=String.raw`
+   const probe=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -cne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId){throw 'Original enrolled guest required'}
 $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile\logs\deploy-generations';$codes=@();$read=0;$markers=0
@@ -358,7 +358,11 @@ foreach($sample in @(@{kind='target';path=$target},@{kind='current-stage';path=(
  try{[void][IO.Path]::GetFullPath($sample.path);$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$true}}catch{$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$false;nativeClass=$_.Exception.GetType().Name;innerClass=$_.Exception.InnerException.GetType().Name}}
 }
 
-@{kind='aglit-development-sdk-denials-v1';pathProbe=$pathProbe;chromePreferences=$chromePreferences;configuredAgent=$r.agentId;directories=$directories;receipts=$receipts;filesRead=$read;markers=$markers;codes=@($codes|Select-Object -Unique)}|ConvertTo-Json -Compress -Depth 5
+$nativeAssetFailures=@(Get-ChildItem -LiteralPath $profile -File -Filter 'native-assets-failure-*.json'|Where-Object{$_.Name -cmatch '^native-assets-failure-[a-f0-9-]{36}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 2|ForEach-Object{
+ [AglitPrivateGuestFile]::Verify($_.FullName,$sid,$false);if($_.Length -gt 256){throw 'Bounded native asset failure required'};$v=Get-Content -LiteralPath $_.FullName -Raw|ConvertFrom-Json
+ if($v.kind -cne 'aglit-native-assets-failure-v1' -or $v.stage -lt 0 -or $v.stage -gt 14 -or $v.guard -lt -1 -or $v.guard -gt 200){throw 'Closed native asset failure required'};@{stage=$v.stage;guard=$v.guard}
+})
+@{kind='aglit-development-sdk-denials-v1';nativeAssetFailures=$nativeAssetFailures;pathProbe=$pathProbe;chromePreferences=$chromePreferences;configuredAgent=$r.agentId;directories=$directories;receipts=$receipts;filesRead=$read;markers=$markers;codes=@($codes|Select-Object -Unique)}|ConvertTo-Json -Compress -Depth 5
 `;
    return JSON.parse(await this.run(probe,{owner:v.enrollment,agentId:checkpoint.agentId},undefined,45000));
   }

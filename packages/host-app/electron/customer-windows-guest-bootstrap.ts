@@ -73,7 +73,7 @@ New-Item -Path $nativeChromePolicyPath -Force|Out-Null
 Set-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -Type String -Value ($nativeChromeSettings|ConvertTo-Json -Depth 20 -Compress)
 & {
 ${windowsNativeChromeProfileSource}
-} -ChromePath $chrome
+} -ChromePath $chrome -EnsureRunning
 $vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
 $vendorApps=@($vendorManifest.Package.Applications.Application)
 if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}
@@ -166,6 +166,15 @@ try{
  if(!$nativeProcess.WaitForExit(180000)){throw 'Native asset preparation timed out'}
  $nativeResult=$out.GetAwaiter().GetResult()
  if($nativeProcess.ExitCode -ne 0 -or $nativeResult -cne 'prepared'){
+  if(${development ? '$true' : '$false'} -and $nativeResult -cmatch '^failed:([0-9]{1,2}):guard(-?[0-9]{1,3})$'){
+   $failureFile=Join-Path $profile ('native-assets-failure-'+[guid]::NewGuid().ToString()+'.json')
+   $failureValue=@{kind='aglit-native-assets-failure-v1';stage=[int]$Matches[1];guard=[int]$Matches[2]}|ConvertTo-Json -Compress
+   $stream=[IO.File]::Open($failureFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+   try{$bytes=[Text.Encoding]::UTF8.GetBytes($failureValue);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
+   $acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
+   foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
+   Set-Acl -LiteralPath $failureFile -AclObject $acl
+  }
   if($nativeResult -match '^failed:([0-9]+):guard(-?[0-9]+)$'){
    $nativeResult='failed:'+$Matches[1]
    switch -Exact ($Matches[2]){

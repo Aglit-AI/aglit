@@ -35,16 +35,17 @@ const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm'
 export function mountCustomerWindowsFirstPartySetup(deps: {
   backgroundVm?: true;
   developmentArgs?:readonly string[];
+  developmentRenewalCheck?:boolean;
   developmentImportConsent?:(providers:readonly string[],vmId:string)=>Promise<void>;
   developmentWindowsIso?: string;
   developmentApplication?:CustomerWindowsDevelopmentApplication;
   window(): BrowserWindow | null;
   origin: string;
   active?:()=>boolean;
-  onGuestReady?:(connection:CustomerHostProductConnection,reconnecting?:true)=>Promise<void>;
+  onGuestReady?:(connection:CustomerHostProductConnection,reconnecting?:true)=>Promise<CustomerHostProductConnection|void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
-  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
+  if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent || deps.developmentRenewalCheck) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
@@ -63,6 +64,42 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
       throw new Error('Open local setup to continue');
     return window;
+  };
+  let publishedUi:CustomerHostProductConnection|undefined,uiEpoch=0,renewalCheckPending=deps.developmentRenewalCheck===true;
+  let uiRenewal:ReturnType<typeof setTimeout>|undefined,uiRenewing=false;
+  const clearUiRenewal=()=>{if(uiRenewal)clearTimeout(uiRenewal);uiRenewal=undefined;};
+  const publishGuest=async(connection:CustomerHostProductConnection,reconnecting?:true)=>{
+    assertRuntime();const epoch=++uiEpoch;clearUiRenewal();
+    const previous=publishedUi;
+    const actual=await deps.onGuestReady?.(connection,reconnecting)??connection;
+    if(closed||epoch!==uiEpoch){await actual.detach?.();return;}
+    publishedUi=actual;
+    const renew=async()=>{
+      if(closed||epoch!==uiEpoch||publishedUi!==actual||uiRenewing)return;
+      uiRenewing=true;
+      try{
+        // Reauthorize the same running native VM before its bounded relay expires.
+        // This does not start a stopped VM, install software, or copy accounts.
+        if((await setup.vmControls.state()).state!=='running')return;
+        const next=await (await setup.getConnection()).openProductUi();
+        if(closed||epoch!==uiEpoch){await next.detach?.();return;}
+        const previousLive=actual.isLive?.()===true;
+        if(JSON.stringify(next.nativeIdentity)!==JSON.stringify(actual.nativeIdentity)){await next.detach?.();throw Error('Original native viewer identity changed');}
+        await publishGuest(next,true);
+        if(deps.developmentRenewalCheck&&!app.isPackaged)fs.writeFileSync(path.join(app.getPath('userData'),'development-viewer-renewal-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-viewer-renewal-v1',previousLive,newLive:next.isLive?.()===true,sameIdentity:true}),{flag:'wx',mode:0o600});
+      }catch{
+        if(!closed&&epoch===uiEpoch&&actual.isLive?.()){
+          uiRenewal=setTimeout(()=>void renew(),30000);uiRenewal.unref();
+        }
+      }finally{uiRenewing=false;}
+    };
+    const renewalDelay=renewalCheckPending?30000:12*60*1000;renewalCheckPending=false;
+    uiRenewal=setTimeout(()=>void renew(),renewalDelay);uiRenewal.unref();
+    if(previous&&previous!==actual)await previous.detach?.().catch(()=>{});
+  };
+  const disconnectGuest=async()=>{
+    ++uiEpoch;clearUiRenewal();const previous=publishedUi;publishedUi=undefined;
+    await deps.onGuestDisconnected?.();await previous?.detach?.().catch(()=>{});
   };
   const localStorage = createCustomerWindowsRecordStorage({ profile: app.getPath('userData'), assertRuntime, encryption: safeStorage });
   const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage });
@@ -94,8 +131,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     ...(deps.backgroundVm ? { backgroundVm: true as const } : {}),
     profile: app.getPath('userData'), assertRuntime, protectedStorage: localStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
-    connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi(),true); },
-    disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
+    connectGuest: async connection => { assertRuntime(); await publishGuest(await connection.openProductUi(),true); },
+    disconnectGuest: async () => { assertRuntime(); await disconnectGuest(); },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.readReady();
       assertWindow();
@@ -327,7 +364,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     // Preserve the existing native account-import/bootstrap transaction. It
     // refuses a missing login instead of claiming that OAuth has completed.
     signInCodex: async () => { await setup.prepareCodexLogin(); },
-    select: async () => { assertWindow(); await deps.onGuestReady?.(await (await setup.getConnection()).openProductUi()); },
+    select: async () => { assertWindow(); await publishGuest(await (await setup.getConnection()).openProductUi()); },
     cancel: () => setup.cancelAndStop(),
   });
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
@@ -381,7 +418,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
+  const dispose = () => { ++uiEpoch;clearUiRenewal();creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, stopOriginalVm: () => setup.cancelAndStop(),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
