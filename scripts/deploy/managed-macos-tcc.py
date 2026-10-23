@@ -942,7 +942,14 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     if settle_first_login:
                         if uncertain_first_login_action:
                             raise RuntimeError('Native initial assistant outcome uncertain')
-                        if first_login_actions and (not focused or not observed_texts or
+                        # The final Welcome animation first exposes only its
+                        # keyboard selector. Wait for the admitted Get Started
+                        # button; this placeholder is not an unsupported pane.
+                        welcome_loading = (focused and text(focused, 'AXRole') == 'AXWindow' and
+                                           text(focused, 'AXTitle') == '' and inspection_complete and
+                                           not secure and not input_present and not menu_open and
+                                           set(by_label) == {'U.S.'} and visited <= 8)
+                        if first_login_actions and (not focused or not observed_texts or welcome_loading or
                                 ('apple-account-skip' in first_login_actions and 'Sign In to Your Apple Account' in observed_texts)):
                             time.sleep(0.2)
                             continue
