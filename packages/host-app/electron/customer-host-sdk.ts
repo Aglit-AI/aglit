@@ -179,7 +179,9 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
           if(streaming && !(nativeVideo
             ? String(response.headers['content-type']??'').toLowerCase()==='application/octet-stream'
             : String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream')))throw new Error('Declared native stream content required');
-          if(streaming){send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
+          // Keep the header deadline, then let admitted streams remain idle.
+          // The native five-second custody check still revokes changed peers.
+          if(streaming){request.setTimeout(0);send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
           response.on('data',(chunk:Buffer)=>{
             total+=chunk.length;
             if(total>(streaming?67108864:8388608)||!streaming&&chunk.length>8388608){request.destroy();fail('response-limit');return;}
