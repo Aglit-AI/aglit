@@ -124,7 +124,11 @@ process.stdin.on('end',()=>{try{
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
  prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
  prepareCustomerGuestBrowser(chrome.app);
- ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);` : ''}
+ ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);
+ // This program already runs beneath the original installed signed Node. Reuse
+ // its existing AX custody only during setup; never add this to capture watches.
+ const firstLogin=JSON.parse(run('/usr/bin/python3',[permissions,'--settle-customer-first-login-only']));
+ if(firstLogin.success!==true||![0,1].includes(firstLogin.settledFirstLoginAssistants))throw Error('Native first-login setup unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
