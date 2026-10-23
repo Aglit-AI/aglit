@@ -118,3 +118,37 @@ async function finish(reference){
  return completion;
 }
 module.exports={begin,read,finish};
+
+/** Locate only this producer's private publication capsules, then compare the
+ * exact public platform receipt. No asset from this namespace is installed. */
+async function publishedRequest(channel,employeeId){
+ need(['canary','stable'].includes(channel)&&typeof employeeId==='string');
+ const selected=evidence(path.join(root,'.deploy-state/host-app-package.json')),built=selected.value;
+ builds.validateBuild(built,'host-app',platform());
+ const repository='https://github.com/Aglit-AI/host-app-release'+(channel==='canary'?'-canary':'');
+ const response=await fetch(repository+'/releases/download/v'+built.version+'/github-release-'+platform()+'.json',{redirect:'follow',signal:AbortSignal.timeout(30000)});
+ need(response.ok&&response.body,'Exact published Host receipt unavailable');
+ const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public Host receipt required');chunks.push(Buffer.from(chunk));}
+ const receipt=require('./github-package-contract.cjs').parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+ need(receipt.sourceCommit===built.source&&receipt.version===built.version&&receipt.platform===built.platform&&same(receipt.assets,built.assets),'Published Host bytes differ from selected original build');
+ const namespace=path.join(os.homedir(),'.aglit-ai/release-artifacts/.package-publication-staging');files.directory(namespace,true);
+ const names=fs.readdirSync(namespace);need(names.length<=256,'Use the exact retained publication operation; capsule lookup bound reached');
+ const candidates=[];
+ for(const name of names){if(!uuid.test(name))continue;const file=path.join(namespace,name,'operation.json'),row=evidence(file).value;
+  if(row.packageName==='host-app'&&row.platform===built.platform&&row.requestedSource===built.source&&row.releaseVersion===built.version&&row.originalDirectory===built.directory&&row.publication?.repository==='Aglit-AI/host-app-release'+(channel==='canary'?'-canary':'')&&row.publication?.published===true)candidates.push(file);
+ }
+ need(candidates.length>0,'Completed original Host publication capsule required');
+ // Equivalent repeated publications still undergo sourceEvidence's exact byte
+ // and native seal checks. No time-based or filename-based custody inference.
+ const request={channel,employeeId,publicationEvidencePath:candidates.sort()[0],receipt};
+ sourceEvidence(request);files.unchanged(selected.file,selected.original);return request;
+}
+async function verifyPublished(channel,employeeId){
+ const reference=await begin(await publishedRequest(channel,employeeId));
+ // The collector retains this actual process occurrence throughout genuine
+ // public download/install, automatic setup, native tools and ordinary reopen.
+ await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
+ return finish(reference);
+}
+module.exports.publishedRequest=publishedRequest;
+module.exports.verifyPublished=verifyPublished;
