@@ -1,3 +1,4 @@
+import { customerGuestBrowserPhases, customerGuestBrowserPolicyPhases, customerGuestBrowserPolicyReasons } from '../electron/customer-guest-browser-bootstrap';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import { customerMacGuestAwakeCommand } from '../electron/customer-mac-guest-awake';
 // Development-only composition. Production bootstrap still uses its signed
@@ -86,12 +87,15 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
               ['resume-owner','resume-plist','resume-manifest','resume-files','resume-selection','resume-account','resume-credential','resume-vendor','resume-capture','resume-container','resume-listener','resume-image','resume-ancestry','resume-health','resume-continuity','source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+          if (Object.keys(value).sort().join(',') === 'browserPhase,browserPolicyPhase,browserPolicyReason,command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
-              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
+              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','bash','open','python3'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
+              (value.browserPhase === null || customerGuestBrowserPhases.includes(value.browserPhase)) &&
+              (value.browserPolicyPhase === null || customerGuestBrowserPolicyPhases.includes(value.browserPolicyPhase)) &&
+              (value.browserPolicyReason === null || customerGuestBrowserPolicyReasons.includes(value.browserPolicyReason)) &&
               [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(value.vendorPolicyPhase) &&
               (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode)) &&
               Array.isArray(value.vendorPolicyControls) && value.vendorPolicyControls.length <= 8 && value.vendorPolicyControls.every((row: Record<string, unknown>) =>
