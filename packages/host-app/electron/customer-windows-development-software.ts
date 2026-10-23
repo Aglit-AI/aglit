@@ -55,7 +55,9 @@ if(!(Test-Path -LiteralPath $preserved)){
    if($handle.HasExited){continue}
    if(!$current -or $current.CreationDate -ne $process.CreationDate -or $current.ExecutablePath -cne $process.ExecutablePath){throw 'Development application process changed'}
    $owned=Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid;if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){throw 'Foreign application process preserved'}
-   $handle.Kill()
+   # Stopping the supervisor can close a child after the identity readback.
+   # Accept only that held process's confirmed exit; preserve a live failure.
+   try{$handle.Kill()}catch{if(!$handle.HasExited){throw 'Development application stop remains unconfirmed'}}
   }finally{if($handle){$handle.Dispose()}}
  }
  $deadline=[DateTime]::UtcNow.AddSeconds(10)
