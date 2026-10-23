@@ -8,6 +8,7 @@ import {
   isRemoteChatPagePath,
 } from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { buildRemoteDeviceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
@@ -456,7 +457,9 @@ export function useTerminalStream({
           const pathWithQuery =
             query.size > 0 ? `${terminalStreamPath}?${query.toString()}` : terminalStreamPath;
           const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
-          const response = await runtimeAPI.fetchRaw('POST', pathWithQuery, {}, {
+          const streamBody =
+            runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView() ? undefined : {};
+          const response = await runtimeAPI.fetchRaw('POST', pathWithQuery, streamBody, {
             sessionId,
             headers: { Accept: 'text/event-stream' },
             signal: controller.signal,
