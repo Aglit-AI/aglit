@@ -2,13 +2,16 @@ import { customerGuestBrowserBootstrapSource } from '../../../../../../host-app/
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { container } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
 import { FileStorageManager } from '../file-storage-manager';
 import { getLocalSessionDeviceId } from '../../chat/session-config-utils';
 import { resolveKeyBoundEmployeeScope } from '../../devices/employee-device-scope';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../../user/customer-guest-local-owner';
+
+const execute = promisify(execFile);
 
 const EXTENSION = 'hehggadaopoacecdllhhajmbjkdcmajg';
 const UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
@@ -35,13 +38,15 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
   let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean };
   try {
-    const text = execFileSync(PathManager.getNodeExecutablePath(), [diagnostic, '--browser', 'chrome', '--json'],
+    const inspection = execute(PathManager.getNodeExecutablePath(), [diagnostic, '--browser', 'chrome', '--json'],
       { encoding: 'utf8', timeout: 10000, maxBuffer: 65536, windowsHide: true,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    status = JSON.parse(text);
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    inspection.child.stdin?.end();
+    const { stdout } = await inspection;
+    status = JSON.parse(stdout);
   } catch (error) {
-    const failure = error as { status?: number; stdout?: string | Buffer };
-    if (![1, 2].includes(failure.status ?? -1) || !failure.stdout) throw new Error('Native browser extension inspection failed.');
+    const failure = error as { code?: number | string; stdout?: string | Buffer };
+    if (![1, 2].includes(typeof failure.code === 'number' ? failure.code : -1) || !failure.stdout) throw new Error('Native browser extension inspection failed.');
     status = JSON.parse(String(failure.stdout));
   }
   if (status.browserFamily !== 'chrome' || status.extensionId !== EXTENSION ||
@@ -95,21 +100,27 @@ for target in ['/Library/Managed Preferences/com.google.Chrome.plist','/Library/
 if changed:
  for account in [user,'root']: subprocess.run(['/usr/bin/killall','-u',account,'cfprefsd'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5)
 print(json.dumps({'installationRequested':True,'changed':changed}))`;
-    execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/python3', '-c', script, String(os.userInfo().uid)],
-      { timeout: 25000, maxBuffer: 4096, stdio: ['ignore', 'pipe', 'pipe'] });
+    const policy = execute('/usr/bin/sudo', ['-n', '/usr/bin/python3', '-c', script, String(os.userInfo().uid)],
+      { timeout: 25000, maxBuffer: 4096 });
+    policy.child.stdin?.end();
+    await policy;
   } else if (process.platform === 'darwin') {
     // The enrolled customer VM uses the same automatic bootstrap as Host setup.
     // No browser-profile edits or manual extension installation handoff.
     const chrome = [path.join(os.userInfo().homedir, 'Applications/Google Chrome.app'), '/Applications/Google Chrome.app']
       .find(candidate => fs.existsSync(candidate));
     if (!chrome) throw new Error('Guest Chrome installation is unavailable.');
-    execFileSync(PathManager.getNodeExecutablePath(), ['-e', customerGuestBrowserBootstrapSource +
+    const bootstrap = execute(PathManager.getNodeExecutablePath(), ['-e', customerGuestBrowserBootstrapSource +
       '\nprepareCustomerGuestBrowser(' + JSON.stringify(chrome) + ');'],
-      { maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      { maxBuffer: 4096, windowsHide: true });
+    bootstrap.child.stdin?.end();
+    await bootstrap;
   } else if (process.platform === 'win32' && (managed || owner)) {
     const script = `$ErrorActionPreference='Stop';$p='HKCU:\\Software\\Policies\\Google\\Chrome';$s=@{};if(Test-Path $p){$v=(Get-ItemProperty -Path $p -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings;if($v){$o=ConvertFrom-Json $v;foreach($k in $o.PSObject.Properties){$s[$k.Name]=$k.Value}}};$r=$s['${EXTENSION}'];if($r -and $r.installation_mode -in @('blocked','removed')){throw 'Explicit extension restriction preserved'};if(!$r -and $s['*'].installation_mode -eq 'blocked'){throw 'Explicit extension restriction preserved'};if(!$r){$r=[pscustomobject]@{}};Add-Member -InputObject $r -NotePropertyName installation_mode -NotePropertyValue force_installed -Force;Add-Member -InputObject $r -NotePropertyName update_url -NotePropertyValue '${UPDATE_URL}' -Force;$s['${EXTENSION}']=$r;New-Item -Path $p -Force|Out-Null;Set-ItemProperty -Path $p -Name ExtensionSettings -Type String -Value ($s|ConvertTo-Json -Depth 20 -Compress)`;
-    execFileSync(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const policy = execute(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, maxBuffer: 4096, windowsHide: true });
+    policy.child.stdin?.end();
+    await policy;
   } else throw new Error('Automatic native extension setup is unavailable on this platform.');
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');
 }

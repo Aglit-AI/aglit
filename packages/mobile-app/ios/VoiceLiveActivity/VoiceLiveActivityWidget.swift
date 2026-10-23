@@ -109,7 +109,7 @@ private struct VoiceDesktopPreview: View {
     var body: some View {
         if let name = context.state.previewFileName,
            name.hasPrefix("voice-preview-"), !name.contains("/"),
-           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared"),
            let image = UIImage(contentsOfFile: directory.appendingPathComponent(name).path) {
             VStack(alignment: .leading, spacing: 3) {
                 Image(uiImage: image).resizable().scaledToFit()

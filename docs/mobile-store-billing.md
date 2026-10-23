@@ -1,0 +1,66 @@
+# Anywhere Access subscriptions
+
+Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $7.99 per month, localized by each store. Apple offers one calendar month free; Google Play offers 30 days. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
+
+## Ownership and access
+
+The existing USER_REGISTRY user object owns billing state. `mobileSubscriptions.apple` and `.google` contain the store, purchase identifier, product, expiry, active state and verification timestamp. `hasSubscription` is a server-maintained snapshot. Public profile updates accept only the existing name fields; neither profile requests nor a client receipt can set subscription state. Public subscription responses omit purchase identifiers and tokens.
+
+Apple's Server API verifies transactions for the app bundle and product and the signed-in user's `appAccountToken`. Google Play's Developer API verifies product, state, expiry and `obfuscatedExternalAccountId`. Account identifiers derive from the immutable internal user ID. Server requests go directly to the fixed store API origins; client-supplied URLs and decoded client JWS are never trusted. Apple JWS is decoded only after fetching it directly from Apple's authenticated Server API over TLS.
+
+Accepted team membership is the subscription exemption. It is read from the same TEAM_ACCESS_STATE records used by Teams, including revocation and legacy-grant retirement. Pending invitations and user-supplied emails/roles grant no exemption. This exemption supplies billing eligibility only; existing device and workspace authorization remains required.
+
+```mermaid
+flowchart LR
+  Mobile --> Store[App Store or Google Play]
+  Store --> Verification[Server verifies purchase ownership]
+  Verification --> User[Existing user object]
+  Teams[Existing Teams membership records] --> Entitlement[Subscription or accepted team membership]
+  User --> Entitlement
+  Entitlement --> Remote[Existing remote authorization boundary]
+  User --> Expiry[Per-user expiry alarm]
+  Expiry --> Cleanup[Revoke user tunnels and retire owned connector]
+```
+
+`GET /api/subscriptions/mobile` resolves current eligibility. `POST /api/subscriptions/mobile/verify` accepts only `store` and `purchaseId`. Store state is refreshed at most once per minute, and expiry is enforced on every access check. Missing store or team verification fails closed. Team members retain their exemption during a store outage.
+
+The native gate supports purchasing, restoring, managing the store subscription, foreground refresh and expiry. It shows trial copy only when the store reports an eligible trial offer, and shows the localized renewal price. A transaction is finished only after server verification succeeds. A pending purchase, cancellation or unverified transaction cannot unlock access.
+
+## Tunnel expiry
+
+MOBILE_SUBSCRIPTION_EXPIRY stores scheduling metadata, not the subscription record. Each account is scheduled at its verified store expiry, with hourly renewal/refund checks and hourly team-exemption checks. An alarm re-verifies renewal and team access before revoking an expired account. It disables user tunnel registration and the user's Anywhere Access toggle, then retires exact per-device Cloudflare named tunnels. The public-key device binding is preserved. Fleet/employee connectors from the managed team catalog are excluded.
+
+The desktop checks eligibility before creating a personal tunnel and during its existing heartbeat. It stops and forgets its connector when eligibility is denied or cannot be verified. The public remote authorization boundary checks eligibility after resolving and authorizing the actual personal target, before dispatching the request. Pipeline catalog management retains its existing authorization.
+
+Provider cleanup failures retain a five-minute retry alarm. Requests remain denied while cleanup retries. Apple uses its store-defined calendar-month expiry, which can differ from 30 days. Renewed subscriptions and accepted team members keep access.
+
+## Configuration and release gates
+
+Required Worker bindings and secrets:
+
+- Existing USER_REGISTRY, EMAIL_TO_USER_ID, USER_TUNNELS, SUBDOMAIN_REGISTRY and TEAM_ACCESS_STATE.
+- MOBILE_SUBSCRIPTION_EXPIRY, class `MobileSubscriptionExpiryState`, with the checked-in migration in both Worker configurations.
+- APP_STORE_SERVER_ISSUER_ID, APP_STORE_SERVER_KEY_ID and APP_STORE_SERVER_PRIVATE_KEY. Verification starts in Production and retries Sandbox only when Apple returns transaction-not-found code 4040010, supporting TestFlight purchases. APP_STORE_SERVER_ENVIRONMENT=Sandbox selects Sandbox directly for isolated validation. Sign In with Apple keys are separate from store-server purchase keys.
+- GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, authorized for purchase verification for `ai.aglit.mobile`.
+- Existing CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN for exact owned-tunnel cleanup.
+
+Store resources:
+
+- App Store app `6754395814`, group `22505646`, subscription `6826048181`, product `ai.aglit.anywhere.monthly`. A $7.99 US monthly price and one-month introductory offer have been saved as a draft. Apple requires the first subscription to accompany a new app version and a real review screenshot.
+- Google Play app `4974019664912457771`, package `ai.aglit.mobile`. Create the same product ID, auto-renewing base plan `monthly`, P1M billing period, $7.99 US price, and new-customer offer `trial-30-days` with a P30D free phase. The console currently requires a new APK/AAB with Play Billing before it permits subscription creation.
+
+Native projects use expo-iap. Update and review CocoaPods resolution for ExpoIap/openiap before archiving iOS: release tooling intentionally rejects an unreviewed Podfile.lock change. Android consumes the library's BILLING permission through manifest merging. Rebuild both native applications; a JavaScript-only release cannot add billing.
+
+Before activation, validate a purchase/trial, restoration on the same app account, wrong-account rejection, user cancellation, renewal, expiration/refund, team acceptance/revocation, account switching and personal connector retirement on authorized physical devices and local development services. Automated test runners and simulators are prohibited by the repository instructions. Source/contract checks do not replace this product proof.
+
+## Stripe retirement
+
+Stripe checkout, upgrade, cancellation, receipts and webhook routes return 410 with store-billing guidance. The Stripe runtime service and dependency are removed. Existing `plan`, `subscriptionID` and Stripe expiration fields do not authorize Anywhere Access. Account deletion tells users to cancel their store subscriptions separately; deleting an Aglit account cannot cancel an Apple or Google subscription.
+
+Source retirement does not cancel already-running Stripe subscriptions, close the Stripe account, remove payment links, or revoke external credentials. Inspect the merchant account and retire its existing recurring billing before activating this change, to prevent continued Stripe charges alongside store billing. Stripe is currently signed out on this source machine. Preserve historical billing records. Do not claim customer migration, deployment or store approval from this source change.
+
+## Store API references
+
+- [Apple Server API](https://developer.apple.com/documentation/appstoreserverapi) and [Apple's maintained server client](https://github.com/apple/app-store-server-library-node) define the current production/sandbox hosts and subscription-status response.
+- [Google Play subscription state and account identifiers](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2).
+- [Apple introductory offers](https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-up-introductory-offers-for-auto-renewable-subscriptions).

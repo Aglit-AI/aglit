@@ -178,6 +178,8 @@ if ${verifyProductionOnly ? 'True' : 'False'} and manifest.get('releaseId')!=${J
 for name,digest in expected['files'].items():
  if name.startswith('shared-native/'):
   name='node_modules/@aglit-ai/host-setup-shared/dist/native/'+name[len('shared-native/'):]
+ elif name.startswith('shared-contracts/'):
+  name='node_modules/@aglit-ai/host-setup-shared/src/contracts/'+name[len('shared-contracts/'):]
  with open(os.path.join(root,name),'rb') as f: actual=hashlib.sha256(f.read()).hexdigest()
  if actual!=digest: raise RuntimeError('Candidate compiled runtime differs')
 `,

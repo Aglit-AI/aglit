@@ -30,6 +30,14 @@ build-info commit, installed workspace agent version/prompt and development
 checkout separately. A public deploy or successful target does not prove
 fleet completion. Keep failed targets open.
 
+For authorized binary credential recovery, preserve bytes through every transfer.
+Google Cloud CLI secret access formats stdout as UTF-8 and can corrupt a keystore;
+use `--out-file` or decode `payload.data` from base64. Validate the restored key
+with its native consumer (for example, Java `keytool` for Android), then verify
+the Keychain backup by readback. Matching copies alone do not prove usability.
+Keep the original recovery source until native validation succeeds; deleting
+cloud credentials requires its own explicit authorization.
+
 ## Setup Contract
 
 - Treat `deviceId` as the stable managed desktop identity.

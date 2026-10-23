@@ -1164,6 +1164,9 @@ importers:
       expo-font:
         specifier: ~14.0.9
         version: 14.0.11(expo@54.0.34(@babel/core@7.29.0)(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
+      expo-iap:
+        specifier: 6.1.1
+        version: 6.1.1(expo@54.0.34(@babel/core@7.29.0)(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
       expo-json-utils:
         specifier: ~0.15.0
         version: 0.15.0
@@ -1379,9 +1382,6 @@ importers:
       hono:
         specifier: 4.12.34
         version: 4.12.34
-      stripe:
-        specifier: ^17.5.0
-        version: 17.7.0
     devDependencies:
       '@babel/core':
         specifier: ^7.28.5
@@ -8966,6 +8966,20 @@ packages:
       expo: '*'
       react: '*'
       react-native: '*'
+
+  expo-iap@6.1.1:
+    resolution: {integrity: sha512-iy/ZKMXnHTKGNCHlBoryaVGZSbOBvEIqdG3V1sRqsJcVLT+1tTc12RbUt7wb1V3HC7sCD5LBth3ui5AKFvU2Qw==}
+    peerDependencies:
+      '@amazon-devices/keplerscript-appstore-iap-lib': ~2.13.0
+      '@amazon-devices/package-manager-lib': ~1.0.1767254401
+      expo: '*'
+      react: '*'
+      react-native: '*'
+    peerDependenciesMeta:
+      '@amazon-devices/keplerscript-appstore-iap-lib':
+        optional: true
+      '@amazon-devices/package-manager-lib':
+        optional: true
 
   expo-json-utils@0.15.0:
     resolution: {integrity: sha512-duRT6oGl80IDzH2LD2yEFWNwGIC2WkozsB6HF3cDYNoNNdUvFk6uN3YiwsTsqVM/D0z6LEAQ01/SlYvN+Fw0JQ==}
@@ -22618,6 +22632,12 @@ snapshots:
       fontfaceobserver: 2.3.0
       react: 19.2.8
       react-native: 0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.2.6)(react@19.2.8)
+
+  expo-iap@6.1.1(expo@54.0.34(@babel/core@7.29.0)(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0):
+    dependencies:
+      expo: 54.0.34(@babel/core@7.29.0)(react-native-webview@13.15.0(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0))(react-native@0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3)
+      react: 19.1.0
+      react-native: 0.81.5(patch_hash=752c288651fa98dabb090447ca486fee3d4b749d6cd7ea51fe8ff1546d220c25)(@babel/core@7.29.0)(@react-native-community/cli@18.0.1(typescript@5.9.3))(@types/react@19.1.17)(react@19.1.0)
 
   expo-json-utils@0.15.0: {}
 

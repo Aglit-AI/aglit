@@ -131,6 +131,24 @@ Remote-desktop security-key forwarding on iOS uses NFC FIDO2 keys on an NFC-capa
 
 The iOS provider does not open Lightning accessory connections or declare UISupportedExternalAccessoryProtocols. Keep the NFC reader usage description, FIDO application identifier, and NFC tag-reading entitlement when building or regenerating native configuration. NFC-only support does not require Yubico MFi product-plan registration.
 
+### Transferred iOS signing account
+
+Aglit AI keeps bundle ID `ai.aglit.mobile` under receiving team `JXF6MR68Q8`.
+The extensions use `ai.aglit.mobile.NotificationServiceV2` and
+`ai.aglit.mobile.VoiceLiveActivityV2`; all three targets share
+`group.ai.aglit.mobile.shared`. Their App Store profiles must bind the same
+receiving-team distribution identity. The previous shared container and
+team-prefixed Keychain groups are separate; this configuration does not migrate
+their contents, and users may need to sign in again.
+
+Provision the API key, encrypted distribution identity and profiles from the
+operator OS Keychain. The mobile operator `.env.local` overrides the shared Mac
+signing team with `APPLE_TEAM_ID=JXF6MR68Q8`. Keep desktop/Host Developer ID and
+notarization settings on their existing publisher team. Check receiving-team
+APNs credentials and Sign in with Apple migration before an iOS release; an
+App Store Connect API key does not authenticate those services. Validate the
+new signed build on an authorized physical phone before promotion.
+
 ### Package TestFlight retries
 
 `pnpm run deploy:testflight` distributes only to selected actual ASC internal groups and requires the exact build to be `IN_BETA_TESTING` and linked to those groups. Configured external groups do not trigger beta review from this package stage. Explicit manual external TestFlight and App Store review commands retain their existing behavior.
@@ -138,3 +156,8 @@ The iOS provider does not open Lightning accessory connections or declare UISupp
 Package uploads bind the saved `.deploy-state/mobile-app-ios-package.json` source, IPA SHA256 and native version/build to a private output-local checkpoint. An uploaded checkpoint resumes distribution without uploading again. An interrupted/unknown upload or a changed checkpoint/source/artifact holds for inspection; it is never automatically replayed.
 
 For an upload proven successful before this checkpoint existed, an operator may explicitly run the reviewed `deploy-ios.js --submit-only --skip-git --no-submit-for-review --testflight --testflight-internal-only --package-build-receipt <absolute-original-saved-receipt> --output-dir <original-artifact-directory>`. This validates the private original receipt and clean frozen Git source, reads original auth and requested entitlements in place, and runs full IPA APNs/NFC/extension/signature checks. It reads the reserved native build from the admitted IPA, rather than tracked build metadata, and performs no upload. The reviewed tooling and lease helper stay in the newer tooling checkout; artifact-only recovery needs no workspace or compiler/signing-profile preflight there. Independently review the original exact successful upload and pre-upload security-scan evidence first; ASC version/build alone does not prove IPA bytes. This mode does not create a success checkpoint, cancel external beta review, or submit production review.
+
+CocoaPods 1.16.2 lockfile preparation uses Ruby JSON 2.7.2. Pin that gem before
+loading CocoaPods; newer JSON serializers change generated podspec checksums.
+Validate with `pod install --deployment` from `ios/` under the actual Podfile
+configuration, rather than computing checksums with standalone `pod ipc spec`.

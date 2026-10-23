@@ -48,7 +48,6 @@ import {
   redactDatadogText,
 } from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
-import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
 import {
   loadOptionalAuthUserProfile,
@@ -142,7 +141,6 @@ type AuthContext = {
 type Variables = {
   userService: UserInformationService;
   authService: AuthorizationService;
-  subscriptionService?: SubscriptionService;
   authenticatedUser?: AuthenticatedContextUser;
   authenticatedActor?: AuthenticatedContextUser;
   authContext?: AuthContext;
@@ -212,11 +210,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   APPLE_KEY_ID: string;
   APPLE_PRIVATE_KEY: string; // Set as Cloudflare secret
   DOMAIN_NAME: string;
-  STRIPE_SECRET_KEY: string;
-  STRIPE_PRO_PRICE_ID: string;
-  STRIPE_BUSINESS_PRICE_ID: string;
-  STRIPE_ENTERPRISE_PRICE_ID: string;
-  STRIPE_WEBHOOK_SECRET: string;
   // APNs Push Notification configuration
   APNS_KEY: string;
   APNS_KEY_ID: string;
@@ -2738,34 +2731,8 @@ const initializeUserManagementAuthServices: MiddlewareHandler<{
   await next();
 };
 
-// Route services remain mounted-worker scoped. In particular, the parent auth
-// gate never constructs SubscriptionService for protected or public exceptions.
-export const initializeUserManagementServices: MiddlewareHandler<{
-  Bindings: Env;
-  Variables: Variables;
-}> = async (c, next) => {
-  await initializeUserManagementAuthServices(c, async () => {
-    let subscriptionService: SubscriptionService | undefined;
-
-    try {
-      subscriptionService = new SubscriptionService(
-        c.env.SUBSCRIPTION_REGISTRY,
-        c.env.STRIPE_SECRET_KEY,
-        c.env,
-        c.env.USER_REGISTRY,
-        c.env.ENTERPRISE_SEATS,
-        c.env.EMAIL_TO_USER_ID
-      );
-    } catch (error) {
-      console.error('[UserManagement] Failed to initialize SubscriptionService:', error);
-    }
-
-    if (subscriptionService) {
-      c.set('subscriptionService', subscriptionService);
-    }
-    await next();
-  });
-};
+// Billing is verified by the native stores; auth setup does not construct Stripe services.
+export const initializeUserManagementServices = initializeUserManagementAuthServices;
 
 app.use('*', initializeUserManagementServices);
 
@@ -6196,13 +6163,10 @@ const handleAccountDeletion = async (c: WorkerContext) => {
 
     const userService = c.get('userService') as UserInformationService;
     const authService = c.get('authService') as AuthorizationService;
-    const subscriptionService = c.get('subscriptionService') as SubscriptionService | undefined;
     const sessionId = c.get('sessionId') as string | null;
 
-    let userRecord: User | null = null;
     try {
-      const response = await userService.getUser(authenticatedUser.id);
-      userRecord = response.user;
+      await userService.getUser(authenticatedUser.id);
     } catch (error) {
       if (error instanceof Error && error.message.includes('not found')) {
         return c.json(
@@ -6214,24 +6178,6 @@ const handleAccountDeletion = async (c: WorkerContext) => {
         );
       }
       throw error;
-    }
-
-    let subscriptionCancellationScheduled = false;
-    let subscriptionCancellationError: string | undefined;
-    if (userRecord?.subscriptionID) {
-      if (subscriptionService) {
-        try {
-          await subscriptionService.cancelMembershipAtEndOfPeriodForUser(authenticatedUser.id);
-          subscriptionCancellationScheduled = true;
-        } catch (error) {
-          console.error('Account deletion subscription cancellation error:', error);
-          subscriptionCancellationError =
-            error instanceof Error ? error.message : 'Unknown subscription cancellation error';
-        }
-      } else {
-        subscriptionCancellationError = 'Subscription service unavailable';
-        console.error('[UserManagement] Subscription service is unavailable during deletion flow.');
-      }
     }
 
     let remoteAccessRevoked = false;
@@ -6253,10 +6199,9 @@ const handleAccountDeletion = async (c: WorkerContext) => {
     return c.json({
       success: true,
       message:
-        'Your account has been deleted. If you had an active subscription, it has been cancelled and will remain active until the end of the current billing period (end of month).',
+        'Your account has been deleted. Cancel any subscription separately in the App Store or Google Play to stop future billing.',
       deletedUserId: deletionResult.deletedUserId,
-      subscriptionCancellationScheduled,
-      subscriptionCancellationError,
+      subscriptionCancellationScheduled: false,
       remoteAccessRevoked,
     });
   } catch (error) {

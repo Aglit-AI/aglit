@@ -1,13 +1,19 @@
 const PREVIOUS_APP_PURPOSE_REVIEW_NOTE =
   'Aglit is not monetizing access. The app lets people turn their own computers into devices they can remotely control.';
-const APP_PURPOSE_REVIEW_NOTE = `${PREVIOUS_APP_PURPOSE_REVIEW_NOTE} We plan to soon open this up to anyone, allowing them to turn their own computer into a remote employee for free. Monetization will be added at a later time.`;
+const RETIRED_PURPOSE_NOTES = [
+  `${PREVIOUS_APP_PURPOSE_REVIEW_NOTE} We plan to soon open this up to anyone, allowing them to turn their own computer into a remote employee for free. Monetization will be added at a later time.`,
+  PREVIOUS_APP_PURPOSE_REVIEW_NOTE,
+  'Aglit is not monetizing access at this time. People install Aglit on their own computers so they can remotely control those computers with AI. We plan to open this up to anyone for free, with monetization added at a later time.',
+  'Aglit is currently free and does not monetize access. We plan to soon open it up to anyone so they can turn their own computer into a remote employee for free. Monetization will be added at a later time.',
+];
+const APP_PURPOSE_REVIEW_NOTE =
+  'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$7.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.';
 
 function mergeAppReviewNotes(existingNotes, additionalNotes = '') {
   const existing = typeof existingNotes === 'string' ? existingNotes.trim() : '';
-  const notes = existing
-    .replace(APP_PURPOSE_REVIEW_NOTE, '')
-    .replace(PREVIOUS_APP_PURPOSE_REVIEW_NOTE, '')
-    .trim();
+  let notes = existing.replace(APP_PURPOSE_REVIEW_NOTE, '');
+  for (const retired of RETIRED_PURPOSE_NOTES) notes = notes.split(retired).join('');
+  notes = notes.trim();
   const addition = typeof additionalNotes === 'string' ? additionalNotes.trim() : '';
   const merged = [
     APP_PURPOSE_REVIEW_NOTE,

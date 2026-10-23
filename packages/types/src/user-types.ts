@@ -12,6 +12,16 @@ export type AnywhereAccessSharePlatform =
   | 'instagram'
   | 'share_link';
 
+/** Store-verified billing state. Only trusted purchase verification writes these fields. */
+export type MobileStoreSubscription = {
+  store: 'apple' | 'google';
+  purchaseId: string;
+  productId: string;
+  expiresAt: number;
+  active: boolean;
+  verifiedAt: number;
+};
+
 export type User = {
   /**
    * Internal ID (format: `{provider}_{externalId}`, e.g., `google_123` or `apple_456`).
@@ -32,6 +42,8 @@ export type User = {
   provider: OAuthProvider;
   // Profile picture URL from OAuth provider
   picture?: string;
+  mobileSubscriptions?: Partial<Record<'apple' | 'google', MobileStoreSubscription>>;
+  hasSubscription?: boolean;
   // Subscription-related fields
   plan?: Plan;
   subscriptionID?: string;
@@ -77,6 +89,8 @@ export type UpdateUserRequest = {
   email?: string;
   firstName?: string;
   lastName?: string;
+  mobileSubscriptions?: Partial<Record<'apple' | 'google', MobileStoreSubscription>>;
+  hasSubscription?: boolean;
   // Subscription-related updates
   plan?: Plan;
   subscriptionID?: string;

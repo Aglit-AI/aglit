@@ -4,6 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
+import { customerGuestBrowserBootstrapSource } from '../electron/customer-guest-browser-bootstrap';
+import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 
 const stageSource = String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
@@ -79,9 +81,9 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
 
 /** Development starts the repository's real watcher/supervisor in the enrolled
  * guest. No public-release manifest, signed app stand-in or synthetic health. */
-const startSource = String.raw`
+const startSource = customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');
-let input='';process.stdin.on('data',b=>{input+=b;if(input.length>8192)process.exit(1)});
+let input='';process.stdin.on('data',b=>{input+=b;if(input.length>8*1024**2)process.exit(1)});
 process.stdin.on('end',async()=>{let phase='source';try{
  const data=JSON.parse(input),home=os.homedir(),uid=process.getuid(),root=path.join(home,'Library/Application Support/Aglit Host Development');
  const profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');
@@ -109,10 +111,10 @@ process.stdin.on('end',async()=>{let phase='source';try{
  const oauthDirectory=path.join(runtime,'oauth-proxy-'+oauthVersion);
  const env={HOME:home,USER:os.userInfo().username,LOGNAME:os.userInfo().username,PATH:path.dirname(node)+':'+tools+':/usr/bin:/bin:/usr/sbin:/sbin',
   AGLIT_DEV_PREBUILT_ENTRY:path.join(source,data.compiledRuntime,'desktop-app/electron/main.js'),AGLIT_DEV_AUTO_RESTART:'0',
-  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',...(data.provider!=='codex'?{AGLIT_DEV_OAUTH_PROXY_DIRECTORY:oauthDirectory}:{}),CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
+  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER:'1',...(data.provider!=='codex'?{AGLIT_DEV_OAUTH_PROXY_DIRECTORY:oauthDirectory}:{}),CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
   AGLIT_DEV_SERVER_PORT:'49117',AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:'49118',AGLIT_DEV_REMOTE_CHAT_PORT:'49119',AGLIT_DEV_REMOTE_WEBHOOK_PORT:'49120',AGLIT_DEV_ELECTRON_BRIDGE_PORT:'49121',
   ...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{}),
-  AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',
+  AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',
   NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),npm_config_manage_package_manager_versions:'false',
   XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state')};
  const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&typeof entry==='object'&&!Array.isArray(entry)?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
@@ -131,6 +133,28 @@ process.stdin.on('end',async()=>{let phase='source';try{
   run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
  }
+ phase='prepare-electron';
+ const signing=require(path.join(packageDir,'scripts/customer-development-electron.cjs'));
+ const app=path.join(packageDir,'.cache/dev-electron-dist/Aglit AI (Dev).app');
+ if(data.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
+ if(data.prepareOnly===true){
+  if(loaded)signing.verifySignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime});
+  else{
+   fs.mkdirSync(path.dirname(app),{recursive:true,mode:448});
+   signing.prepareUnsignedContainer({destination:app,workspace:source,compiledRuntime:data.compiledRuntime,fleet:privateJson(path.join(source,'aglit-development-fleet-exclusions.json')),sourceRoot:source});
+   const alias=path.join(path.dirname(app),'Electron.app');try{if(!fs.lstatSync(alias).isSymbolicLink())throw Error('Original development executable alias required');fs.unlinkSync(alias)}catch(error){if(error.code!=='ENOENT')throw error;}
+   fs.symlinkSync('Aglit AI (Dev).app',alias);
+   phase='first-login-assistant';
+   run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
+   const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
+   if(!chrome)throw Error('Original canonical guest browser required');
+   if(prepareCustomerGuestBrowser(chrome).launch!=='requested')throw Error('Native first-login setup unavailable');
+  }
+  process.stdout.write(JSON.stringify({state:'prepared',vmId:owner.vmId}));return;
+ }
+ phase='stage-electron-signature';
+ if(loaded)signing.verifySignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime});
+ else signing.stageSignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime,closure:data.signedContainer});
  const rendererJob=job+'.renderer';
  if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status===0)throw Error('Stop and reopen the development VM before adopting physical-host UI');
  notify('start');
@@ -151,7 +175,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!loaded){
   const spec={Label:job,ProgramArguments:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
    RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'runtime.stdout'),StandardErrorPath:path.join(stage,'runtime.stderr')};
-  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
+  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
   else{const json=plist+'.json';fs.writeFileSync(json,JSON.stringify(spec),{flag:'wx',mode:384});cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',plist,json]);fs.chmodSync(plist,384);fs.unlinkSync(json)}
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
@@ -256,6 +280,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
+  if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
   const packet=await captureDevelopmentSource(deps.signal);
   const nativeResources=await captureDevelopmentNativeResources();
   const stagedInput=Buffer.from(JSON.stringify({
@@ -263,12 +288,18 @@ export async function startDevelopmentSourceRuntime(deps: {
   }));
   if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
+  const preparation=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,model:deps.model,compiledRuntime:packet.compiledRuntime,prepareOnly:true,
+  }))));
+  if(preparation.state!=='prepared'||preparation.vmId!==deps.vmId)throw Error('Original guest Electron preparation unavailable');
+  await deps.assertLive();deps.signal.throwIfAborted();
+  const signedContainer=captureSignedContainer({root:path.resolve(__dirname,'../../..'),workspace:'/Users/admin/Library/Application Support/Aglit Host Development/sources/'+deps.vmId+'/workspace',compiledRuntime:packet.compiledRuntime,fleet:packet.fleet});
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
   let consent:Awaited<ReturnType<typeof startSourceCaptureConsent>>|undefined;
   try {
   consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
