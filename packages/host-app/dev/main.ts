@@ -96,7 +96,6 @@ app.on('before-quit',event=>{
    // Startup opens every persisted context without launching its VM. Check
    // every owner before saving any; incomplete setup keeps the app open.
    for(const context of ownedContexts)await context.assertCloseReady();
-   for(const context of ownedContexts)await context.freeze();
    for(const context of ownedContexts)await context.dispose();
   }
   nativeSdk?.dispose();ipcMain.removeHandler('customer-first-party-setup');ipcMain.removeHandler('customer-host-computers-v1');
@@ -137,9 +136,9 @@ void app.whenReady().then(async()=>{
   managedRecovery=createManagedViewerRecovery({blocked:()=>closing||quitting,assertOwner:async()=>assertDevelopment(),detach:async()=>{managedProduct=undefined;await managedController!.detachManagedForUpdate();},
    connect:()=>managedController!.start(managed.options),publish:publishManaged,failed:error=>console.error('Original managed development connection failed:',error instanceof Error?error.message:'Connection unavailable')});
  }
-  nativeSdk=mountCustomerHostSdk({profile,window:()=>window!,assertOwner:async()=>assertDevelopment(),
+  nativeSdk=mountCustomerHostSdk({profile,window:()=>window!,assertOwner:async()=>assertDevelopment(),active:()=>!closing&&!quitting&&!catalogPending,
    currentConnection:()=>selectedProduct()??null,connection:async()=>{const connection=selectedProduct();return connection?.isLive?.()?connection:null;},
-   state:()=>selectedProduct()?.isLive?.()?'ready':managed?'unavailable':'setup',recover:async()=>{managedRecovery?.retry();},
+   state:()=>selectedProduct()?.isLive?.()?'ready':selectedProduct()||managed?'unavailable':'setup',recover:async()=>{managedRecovery?.retry();},
    ...(managed?{identity:async(connection:object)=>{assertDevelopment();if(connection!==managedProduct||!managedProduct.isLive?.())throw Error('Original managed connection required');return managed.auditBinding();}}:{})});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
    const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];

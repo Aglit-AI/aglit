@@ -231,6 +231,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
         actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready' ||
+        state?.vm.runtime?.state === 'starting' || state?.vm.runtime?.state === 'recovering' ||
+        state?.vm.configuration?.state === 'bootstrapping' ||
         state?.vm.manuallyStopped === true || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
