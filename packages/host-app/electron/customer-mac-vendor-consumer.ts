@@ -56,6 +56,7 @@ export class CustomerMacVendorConsumer {
   private consoleOpening = false;
   private cpuChange?: Promise<VendorRecord>;
   private suspendModeChange?: Promise<VendorRecord>;
+  private schedulingChange?: Promise<VendorRecord>;
   private suspending = false;
   private console?: Awaited<ReturnType<typeof openCustomerVendorConsole>>;
   constructor(private readonly deps: CustomerMacVendorDependencies) {
@@ -180,7 +181,7 @@ export class CustomerMacVendorConsumer {
       validateCustomerMacFactorySourceValue(v.bootstrapReceipt,bootstrapSchema.$defs.receipt); this.provenance(v);
       if(!v.identitySha256||!v.knownHostsSha256||!v.plistSha256)throw Error('Original mini computer enrollment incomplete');
     }
-    return await this.recoverSuspendMode(await this.recoverCpuChange(v));
+    return await this.recoverLauncherScheduling(await this.recoverSuspendMode(await this.recoverCpuChange(v)));
   }
   /** Resume only an original, stopped VM's native CPU edit. The intent bridges
    * config and controller-record writes without replacing enrollment proofs. */
@@ -388,6 +389,66 @@ export class CustomerMacVendorConsumer {
     const pending=operation();this.suspendModeChange=pending;
     try{return await pending;}finally{if(this.suspendModeChange===pending)this.suspendModeChange=undefined;}
   }
+  /** Change scheduling only after the original worker and all VM handles close.
+   * The durable before-image recovers a crash between plist and record writes. */
+  private async recoverLauncherScheduling(record:VendorRecord,begin=false):Promise<VendorRecord> {
+    if(this.schedulingChange)return this.schedulingChange;
+    const operation=async()=>{
+      let intent=await this.deps.storage.get<{kind:string;vmId:string;recordSha256:string;before:string}>(namespace,'launcher-scheduling-change');
+      if(!intent&&!begin)return record;
+      for(const key of ['cpu-change','suspend-mode-change','pending-suspension','cancelled-setup'])
+        if(await this.deps.storage.get(namespace,key)!=null)throw Error('Finish the original mini computer operation before changing scheduling');
+      await this.scope(record);await this.configuration(record);
+      if(intent&&(Object.keys(intent).sort().join(',')!=='before,kind,recordSha256,vmId'||intent.kind!=='customer-vendor-launcher-scheduling-change-v1'||
+        intent.vmId!==record.vmId||typeof intent.before!=='string'||intent.before.length>24000))throw Error('Original launcher scheduling change required');
+      const original=intent?Buffer.from(intent.before,'base64'):(await this.launcher(record)).bytes;
+      if(intent&&vendorDigest(JSON.stringify({...record,plistSha256:vendorDigest(original)}))!==intent.recordSha256)throw Error('Original launcher scheduling binding changed');
+      const job=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:original})).stdout.toString('utf8'));
+      if(!intent&&job.ProcessType==='Interactive'&&!Object.hasOwn(job,'Nice'))return record;
+      const args=[record.tart,'run',record.vmId,...(job.ProgramArguments?.includes('--suspendable')?['--suspendable']:[]),
+        '--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${path.join(this.directory(record),'bootstrap')}:ro`];
+      const expected={Label:this.label(record),ProgramArguments:args,WorkingDirectory:this.vmDirectory(record),EnvironmentVariables:this.environment(record),
+        RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
+      if(!isDeepStrictEqual(job,expected))throw Error('Original customer launcher scheduling required');
+      const {Nice:_nice,...retained}=job;
+      const changed=(await this.command('/usr/bin/plutil',['-convert','xml1','-o','-','-'],undefined,{input:Buffer.from(JSON.stringify({...retained,ProcessType:'Interactive'}))})).stdout;
+      const actual=await this.bytes(this.plist(record),16384),actualHash=vendorDigest(actual),nextHash=vendorDigest(changed);
+      if(![vendorDigest(original),nextHash].includes(actualHash))throw Error('Concurrent launcher edit preserved');
+      const actualRecord={...record,plistSha256:actualHash};
+      const closed=async()=>{
+        for(const key of ['cpu-change','suspend-mode-change','pending-suspension','cancelled-setup'])
+          if(await this.deps.storage.get(namespace,key)!=null)throw Error('Original mini computer operation changed during scheduling');
+        await this.scope(actualRecord);await this.configuration(actualRecord);await this.launcher(actualRecord);
+        if(await this.runningPid(actualRecord))throw Error('Wait for the original mini computer to close before changing scheduling');
+        if(await this.savedState(actualRecord))await this.verifySavedState(actualRecord);
+        const held=await this.command('/usr/sbin/lsof',['-t','--',...['disk.img','config.json','nvram.bin','state.vzvmsave'].map(file=>path.join(this.vmDirectory(record),file))],undefined,{allowFailure:true});
+        if(held.status!==1||held.stdout.length)throw Error('Original mini computer files must close before changing scheduling');
+      };
+      await closed();
+      if(!intent){
+        intent={kind:'customer-vendor-launcher-scheduling-change-v1',vmId:record.vmId,recordSha256:vendorDigest(JSON.stringify(record)),before:original.toString('base64')};
+        await this.deps.storage.put(namespace,'launcher-scheduling-change',intent);
+      }
+      await closed();
+      const loaded=await this.command('/bin/launchctl',['print',this.domain(record)],undefined,{allowFailure:true});
+      if(loaded.status===0){
+        const text=loaded.stdout.toString('utf8');
+        if(!text.includes('path = '+this.plist(record))||/^\s*pid = /m.test(text))throw Error('Original closed launcher required');
+        await this.command('/bin/launchctl',['bootout',this.domain(record)]);
+      }else if(loaded.status!==113)throw Error('Original launcher closure unavailable');
+      await closed();
+      if(actualHash!==nextHash){
+        const temporary=this.plist(record)+'.'+randomUUID();
+        await fs.promises.writeFile(temporary,changed,{flag:'wx',mode:0o600});
+        if(!actual.equals(await this.bytes(this.plist(record),16384)))throw Error('Concurrent launcher edit preserved');
+        await fs.promises.rename(temporary,this.plist(record));
+      }
+      record.plistSha256=nextHash;await this.save(record);
+      await this.deps.storage.put(namespace,'launcher-scheduling-change',null);return record;
+    };
+    const pending=operation();this.schedulingChange=pending;
+    try{return await pending;}finally{if(this.schedulingChange===pending)this.schedulingChange=undefined;}
+  }
   /** Explicit opt-in only. Tart's saveable mode disables virtual audio. This
    * never stops an existing VM or rewrites its disk/configuration/credentials. */
   async prepareSuspendMode():Promise<CustomerHostVmLifecycleState> {
@@ -585,6 +646,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       await this.deps.storage.put(namespace,'suspend-mode-change',{kind:'customer-vendor-suspend-mode-change-v1',vmId:record.vmId,recordSha256:vendorDigest(JSON.stringify(record)),before:bytes.toString('base64')});
       await this.recoverSuspendMode(record);
     }
+    await this.recoverLauncherScheduling(record,true);
     await this.scope(record);
     this.launches.delete(record.restoreId);
     const metadata = JSON.parse((await this.command(record.tart,['list','--source','local','--format','json'],record)).stdout.toString('utf8'));
@@ -673,7 +735,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       await fs.promises.writeFile(path.join(publicDirectory,'customer-vendor-bootstrap'),material.bytes,{flag:'wx',mode:0o755});
       await this.command('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','', '-f',path.join(this.directory(record),'identity')]);
       const job={Label:this.label(record),ProgramArguments:[tart,'run',vmId,'--suspendable','--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${publicDirectory}:ro`],
-        WorkingDirectory:this.vmDirectory(record),EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,
+        WorkingDirectory:this.vmDirectory(record),EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Interactive',
         StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
       for(const leaf of ['vm.stdout','vm.stderr'])await fs.promises.writeFile(path.join(this.directory(record),leaf),'',{flag:'wx',mode:0o600});
       const plist=(await this.command('/usr/bin/plutil',['-convert','xml1','-o','-','-'],undefined,{input:Buffer.from(JSON.stringify(job))})).stdout;
@@ -688,7 +750,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     const job=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:original})).stdout.toString('utf8'));
     const legacyArguments=[record.tart,'run',record.vmId,'--no-graphics','--no-clipboard','--vnc-experimental',`--dir=aglit-bootstrap:${path.join(this.directory(record),'bootstrap')}:ro`];
     const saveArguments=[...legacyArguments.slice(0,3),'--suspendable',...legacyArguments.slice(3)];
-    const expected={Label:this.label(record),ProgramArguments:isDeepStrictEqual(job.ProgramArguments,saveArguments)?saveArguments:legacyArguments,EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
+    const expected={Label:this.label(record),ProgramArguments:isDeepStrictEqual(job.ProgramArguments,saveArguments)?saveArguments:legacyArguments,EnvironmentVariables:this.environment(record),RunAtLoad:true,KeepAlive:false,...(job.ProcessType==='Interactive'?{ProcessType:'Interactive'}:{ProcessType:'Background',Nice:19}),StandardOutPath:path.join(this.directory(record),'vm.stdout'),StandardErrorPath:path.join(this.directory(record),'vm.stderr')};
     if(job.WorkingDirectory===this.vmDirectory(record)){
       if(!isDeepStrictEqual(job,{...expected,WorkingDirectory:this.vmDirectory(record)}))throw Error('Original pre-bootstrap launcher differs');
       return;
