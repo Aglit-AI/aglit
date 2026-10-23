@@ -241,7 +241,8 @@ async function startSourceCaptureConsent(deps: {
   }catch{/* Only closed readiness metadata leaves this helper. */}}
  });
  child.stderr.resume();
- const close=async()=>{stopped=true;deps.signal.removeEventListener('abort',abort);child.stdin.end();await settled;if(exitCode!==0||!completed)throw Error('Original capture consent cleanup unavailable');};
+ let closing:Promise<void>|undefined;
+ const close=()=>closing??=(async()=>{stopped=true;deps.signal.removeEventListener('abort',abort);child.stdin.end();await settled;if(exitCode!==0||!completed)throw Error('Original capture consent cleanup unavailable');})();
  const abort=()=>{void close().catch(failed);};deps.signal.addEventListener('abort',abort,{once:true});
  child.stdin.on('error',()=>{/* Native close reports the failure without exposing guest output. */});
  child.stdin.write(JSON.stringify({...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision})+'\n');
