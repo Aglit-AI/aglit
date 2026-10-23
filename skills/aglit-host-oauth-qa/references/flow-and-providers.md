@@ -45,12 +45,52 @@ currently supports third-party use or offers a free tier.
   Codex harness arithmetic succeeded. Three Grok models passed single screenshot
   grounding checks; one timed out. This does not prove full computer use or the
   account's free-tier classification.
+- A later full-catalog Codex request reproduced the root-union rejection with
+  the 30 real tool definitions nested inside a Responses namespace. Normalizing
+  those nested function schemas resolved the HTTP 400. With that catalog loaded,
+  `grok-4.7-build-fast` completed arithmetic through Codex (HTTP 200, 6.1 seconds),
+  then called a harmless diagnostic MCP addition tool and returned its actual
+  result `42` (two HTTP 200 requests, 8.7 seconds). This proves tool transport and
+  result handling; it does not establish native computer-action acceptance.
 - A personal Google account passed Antigravity OAuth, returned seven chat models,
   and answered the arithmetic check through the OAuth Responses adapter using
   `gemini-3.8-flash-high` (HTTP 200). Actual Codex invocations also returned
   HTTP 200, but two screenshot checks missed the target button. Actual guest
   computer use remains unverified. A separate Berkeley Workspace attempt lacked project
   binding; do not generalize that result to all Workspace accounts.
+- Antigravity follow-up: `gemini-3.8-flash-high` completed a real Codex
+  diagnostic tool round trip with the 30 Aglit tool schemas loaded (two HTTP
+  200 requests, result `42`, 17.5 seconds). Screenshot bytes leaving Codex were
+  identical to the original PNG. A pixel-coordinate request returned the Continue
+  button near `[500, 296]` on a 1000 by 800 screenshot; a native normalized
+  bounding-box request correctly returned `[274, 454, 320, 546]` in
+  `[ymin, xmin, ymax, xmax]` order. Deterministic conversion yields a center
+  near `[500, 238]`, inside the actual button. Plain pixel conversion guidance
+  alone did not make the model reliably return pixels.
+- A fresh main Host screenshot received a correct normalized Employee picker
+  box `[68, 233, 125, 456]` through Codex. The operator converted that box to
+  `[345, 77]` and applied it through CUA; the actual Host picker opened and was
+  then restored. This validates that grounding and conversion on the visible
+  Host surface, not autonomous guest computer-tool execution. No general
+  computer-use pass or completed integration fix is claimed.
+- Additional Antigravity model check: `claude-sonnet-4-6` returned the correct
+  Continue center `[500, 237]` in original pixels (HTTP 200, 4.4 seconds), then
+  passed an actual Codex MCP diagnostic addition call with the complete Aglit
+  schema catalog loaded (two HTTP 200 responses, result `42`, 6.8 seconds).
+  This is indirect Claude access through Antigravity, not direct Claude OAuth.
+  A separate Gemini executable-coordinate diagnostic was inconclusive because
+  its MCP calls were cancelled under the diagnostic approval policy; do not
+  count it as a native computer failure or an accepted fix.
+- The compact Host Models panel's save/reopen persistence was verified for
+  Grok 4.7. The next-invocation model check and autonomous guest computer-action
+  acceptance remain open. The requester accepted the current integration scope
+  on October 22, 2026; this does not convert those open gates into passes.
+  Native Keychain access was restored and temporary credential material cleared.
+- Rechecked October 22, 2026: Google's published model table includes Gemini
+  3.8 Flash on Free/Plus, while Gemini 4 Argon requires non-trial paid Pro,
+  Ultra, or Enterprise. Argon was absent from this account's observed catalog.
+  Catalog entries and one successful model do not rank every free model's
+  computer-use quality. See [current model availability](https://antigravity.google/docs/models).
 - The tested Muse onboarding reached a subscription/payment requirement; no
   purchase or usable model token was completed. Other assigned accounts must be
   checked individually.
@@ -72,10 +112,10 @@ currently supports third-party use or offers a free tier.
   installed and verified in this original guest. Source runtime setup opened a
   real chat and desktop stream. Full agent inference exposed an incorrect
   ChatGPT route, then Grok rejected the todo tool's root union schema. Routing
-  was corrected; the final schema compatibility projection remains unverified
-  against the full tool set. A guest Keychain prompt blocked the next cold-start
-  check. Live model-settings persistence and actual guest computer actions also
-  remain unverified. The compact chat Models panel and local development Console
+  was corrected; the full-catalog namespace fix and diagnostic MCP round trip
+  subsequently passed as described above. The guest Keychain prompt was resolved
+  through Host using the original guest login and its on-screen keyboard. Actual guest computer actions still remain unverified; compact model-settings
+  save/reopen persistence subsequently passed as described above. The compact chat Models panel and local development Console
   frontend were updated after discovering that the earlier run used the published
   frontend; those paths still need behavioral acceptance. Preserve the original
   VM when retrying, and use Aglit Host for all visible guest interaction.

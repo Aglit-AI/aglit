@@ -43,6 +43,29 @@ function objectToolParameters(schema: unknown, depth = 0): unknown {
   }
   if (depth === 0) {
     const constraints = Array.isArray(result.allOf) ? [...result.allOf] : [];
+    const union = result.oneOf ?? result.anyOf;
+    if (Array.isArray(union) && union.length && union.every(branch =>
+      object(branch)?.additionalProperties === false && object(object(branch)?.properties))) {
+      const declared = object(result.properties) ?? {}, alternatives = new Map<string, unknown[]>();
+      for (const branch of union) for (const [name, property] of Object.entries(object(branch)!.properties as Record<string, unknown>)) {
+        const values = alternatives.get(name) ?? [];
+        if (!values.some(value => JSON.stringify(value) === JSON.stringify(property))) values.push(property);
+        alternatives.set(name, values);
+      }
+      // Some providers expose only root properties to their model. Keep the
+      // original action union as a constraint, and also describe its fields.
+      const properties: Record<string, unknown> = { ...declared };
+      for (const [name, values] of alternatives) if (!Object.hasOwn(properties, name)) {
+        properties[name] = values.length === 1 ? values[0] : values.every(value => typeof object(value)?.const === 'string')
+          ? { type: 'string', enum: values.map(value => object(value)!.const) } : { anyOf: values };
+      }
+      if (result.additionalProperties === false && Object.keys(properties).some(name => !Object.hasOwn(declared, name)))
+        constraints.push({ properties: declared, additionalProperties: false });
+      result.properties = properties;
+      const common = Array.isArray(object(union[0])?.required) ? (object(union[0])!.required as unknown[])
+        .filter(name => union.every(branch => Array.isArray(object(branch)?.required) && (object(branch)!.required as unknown[]).includes(name))) : [];
+      if (common.length) result.required = [...new Set([...(Array.isArray(result.required) ? result.required : []), ...common])];
+    }
     for (const key of ['oneOf', 'anyOf']) {
       if (result[key] === undefined) continue;
       constraints.push({ [key]: result[key] }); delete result[key];
@@ -375,11 +398,20 @@ export async function startOAuthProxyLibrary(deps: {
         const model = payload.model, account = await models();
         if (account.status !== 'connected' || !account.models.some(value => value.id === model)) throw failure();
         if (payload.tools !== undefined) {
-          if (!Array.isArray(payload.tools) || payload.tools.length > 512) throw failure();
-          payload.tools = payload.tools.map(tool => {
-            const value = object(tool);
-            return value?.type === 'function' ? { ...value, parameters: objectToolParameters(value.parameters) } : tool;
-          });
+          let toolCount = 0;
+          const normalizeTools = (tools: unknown, depth = 0): unknown[] => {
+            if (!Array.isArray(tools) || tools.length > 512 || depth > 8) throw failure();
+            return tools.map(tool => {
+              if (++toolCount > 512) throw failure();
+              const value = object(tool);
+              if (value?.type === 'function') return { ...value, parameters: objectToolParameters(value.parameters) };
+              // Codex groups MCP functions in Responses namespaces. Their
+              // parameters need the same projection as top-level functions.
+              if (value?.type === 'namespace') return { ...value, tools: normalizeTools(value.tools, depth + 1) };
+              return tool;
+            });
+          };
+          payload.tools = normalizeTools(payload.tools);
         }
         const forwarded = Buffer.from(JSON.stringify(payload));
         if (forwarded.length > 4 * 1048576) { forwarded.fill(0); throw failure(); }

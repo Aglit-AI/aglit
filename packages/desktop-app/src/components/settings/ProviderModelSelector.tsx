@@ -95,7 +95,7 @@ export function ProviderModelSelector({
           disabled={disabled || !loaded}
           ariaLabel="AI provider"
           placeholder="Select a provider"
-          buttonClassName={`w-full text-[12px] ${appearance === 'light' ? '!border-neutral-200 !bg-white !text-neutral-950' : ''}`}
+          buttonClassName={`w-full text-[12px] ${appearance === 'light' ? '!border-neutral-200 !bg-none !bg-white !text-neutral-950' : ''}`}
         />
       </label>
       <label className="block space-y-1.5">
@@ -107,7 +107,7 @@ export function ProviderModelSelector({
           disabled={disabled || !provider || modelOptions.length === 0}
           ariaLabel="AI model"
           placeholder={provider ? 'Select a model' : 'Select a provider first'}
-          buttonClassName={`w-full text-[12px] ${appearance === 'light' ? '!border-neutral-200 !bg-white !text-neutral-950' : ''}`}
+          buttonClassName={`w-full text-[12px] ${appearance === 'light' ? '!border-neutral-200 !bg-none !bg-white !text-neutral-950' : ''}`}
         />
       </label>
       {!loaded && failure !== scope && <p role="status" className="text-[12px] text-slate-400">Checking available models…</p>}
