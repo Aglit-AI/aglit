@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import type { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
 import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { customerGuestLocalOwnerProgram } from '../electron/customer-guest-local-owner';
-import { customerGuestDevelopmentNativeBootstrapProgram as customerGuestNativeBootstrapProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
+import { customerGuestDevelopmentNativeBootstrapLaunchProgram as customerGuestNativeBootstrapLaunchProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
 import { customerGuestAccountCopyProgram } from '../electron/customer-guest-account-copy';
 import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import type { CustomerControllerStorage } from '../electron/customer-controller-storage';
@@ -171,7 +171,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   copied.length = 0;
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
-  const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
+  const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram), Buffer.from(JSON.stringify(identity))));
   deps.progress('Preparing your mini computer…');
   if(primaryProvider==='codex'&&deps.selection.providers.length===1&&browserAccountId===accountId){
     const {state,chrome,codex,microphoneCable}=native;

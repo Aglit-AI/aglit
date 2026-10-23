@@ -4,6 +4,7 @@ import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-ma
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
@@ -141,6 +142,16 @@ export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
 export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapProgram(false);
 
+// OpenSSH bounds a command packet to 256 KiB. Keep reviewed public program bytes
+// compressed in argv; the original private identity continues to arrive on stdin.
+function compressedNativeBootstrap(program:string):string {
+  const bytes=Buffer.from(program,'utf8');
+  const compressed=gzipSync(bytes,{level:9}).toString('base64');
+  return `eval(require('node:zlib').gunzipSync(Buffer.from('${compressed}','base64'),{maxOutputLength:${bytes.length}}).toString('utf8'))`;
+}
+export const customerGuestNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestNativeBootstrapProgram);
+export const customerGuestDevelopmentNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestDevelopmentNativeBootstrapProgram);
+
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
 export async function bootstrapCustomerGuestNative(deps: {
   enrollment: NativeCustomerGuestEnrollment; privateIp: string;
@@ -163,7 +174,7 @@ export async function bootstrapCustomerGuestNative(deps: {
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options, 'bootstrap'),
-      `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram)],
+      `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram)],
       { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
     let output = ''; let exceeded = false;
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 4096) { exceeded = true; child.kill(); } });
