@@ -316,7 +316,7 @@ export class CustomerWindowsGuestRuntime {
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
-  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',chatIdentity:await this.readChatIdentity()};
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',chatIdentity:await this.readChatIdentity(),disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -548,23 +548,28 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
   const source=this.applicationSource(),baseline=source.baseline;
+  const trace=async(stage:string)=>{if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await fs.promises.writeFile(path.win32.join((await this.location()).root,'development-application-stage.json'),JSON.stringify({kind:'aglit-development-application-stage-v1',sourceCommit:baseline.sourceCommit,stage}),{mode:0o600});};
+  await trace('disk-inspection');
   if(this.deps.custody.growDisk){
    const inspect=async(expand:boolean)=>{
     const value=JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand},signal,45000));
-    if(!value||Object.keys(value).sort().join(',')!=='expandable,freeBytes,totalBytes'||!Number.isSafeInteger(value.freeBytes)||value.freeBytes<0||!Number.isSafeInteger(value.totalBytes)||value.totalBytes<=0||typeof value.expandable!=='boolean')throw Error('Original guest disk capacity required');
+    if(!value||Object.keys(value).sort().join(',')!=='expandable,freeBytes,layout,totalBytes'||!Number.isSafeInteger(value.freeBytes)||value.freeBytes<0||!Number.isSafeInteger(value.totalBytes)||value.totalBytes<=0||typeof value.expandable!=='boolean')throw Error('Original guest disk capacity required');
     return value as {freeBytes:number;totalBytes:number;expandable:boolean};
    };
    const required=baseline.bytes+baseline.files.reduce((sum,file)=>sum+file.bytes,0)+2*1024**3;
    const before=await inspect(false);
+   await trace('disk-inspected');
    if(before.freeBytes<required){
     if(!before.expandable)throw Error('Free space in the original mini computer before updating');
     const additional=Math.ceil((required-before.freeBytes)/(4*1024**3))*4*1024**3;
     if(additional>32*1024**3)throw Error('Mini computer update exceeds the native disk growth budget');
     await this.deps.custody.growDisk(additional,signal);
+    await trace('virtual-disk-expanded');
     const after=await inspect(true);if(after.freeBytes<required)throw Error('Mini computer disk expansion remains unconfirmed');
     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await fs.promises.writeFile(path.win32.join((await this.location()).root,'development-disk-headroom-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-disk-headroom-v1',sourceCommit:baseline.sourceCommit,before:before.freeBytes,after:after.freeBytes,additionalBytes:additional}),{flag:'wx',mode:0o600});
    }
   }
+  await trace('application-copy');
   if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication?.baselineForSource){
    const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:baseline.sourceCommit},signal));
    if(prior&&prior.sourceCommit!==baseline.sourceCommit){

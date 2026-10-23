@@ -13,12 +13,12 @@ if([IO.Path]::GetPathRoot($profile) -cne 'C:\' -or [IO.Path]::GetPathRoot($env:S
 Update-HostStorageCache
 $partition=Get-Partition -DriveLetter C;$disk=Get-Disk -Number $partition.DiskNumber
 $parts=@(Get-Partition -DiskNumber $disk.Number|Sort-Object Offset)
-$expandable=$disk.IsBoot -and $disk.PartitionStyle -eq 'GPT' -and $disk.BusType -eq 'SCSI' -and $parts[-1].PartitionNumber -eq $partition.PartitionNumber
+$expandable=$disk.IsBoot -and $disk.PartitionStyle -eq 'GPT' -and $parts[-1].PartitionNumber -eq $partition.PartitionNumber
 if($r.expand){
  if(!$expandable){throw 'Original final Windows partition required'}
  $size=Get-PartitionSupportedSize -DriveLetter C
  if($size.SizeMax -gt $partition.Size+1MB){Resize-Partition -DriveLetter C -Size $size.SizeMax|Out-Null}
 }
 $volume=[IO.DriveInfo]::new('C:\')
-@{freeBytes=$volume.AvailableFreeSpace;totalBytes=$volume.TotalSize;expandable=[bool]$expandable}|ConvertTo-Json -Compress
+@{freeBytes=$volume.AvailableFreeSpace;totalBytes=$volume.TotalSize;expandable=[bool]$expandable;layout=@{boot=[bool]$disk.IsBoot;bus=$disk.BusType.ToString();style=$disk.PartitionStyle.ToString();windowsLast=($parts[-1].PartitionNumber -eq $partition.PartitionNumber)}}|ConvertTo-Json -Compress
 `;
