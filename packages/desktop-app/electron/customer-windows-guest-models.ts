@@ -115,7 +115,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  };
  gemini=selection.provider==='gemini'?createCustomerWindowsGeminiInference({root:custody.directory(deps.profile,'windows-gemini-inference'),node:deps.nodePath,workerPath:deps.geminiWorkerPath,ownerId:owner.installationId,model:selection.model,custody,
   assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>currentAccount().credential,rotateCredential:rotate}):undefined;
- const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();res.once('close',()=>life.abort());return(async()=>{
+ const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();let phase='admission';res.once('close',()=>life.abort());return(async()=>{
   await deps.admitBrokerRequest(req);await assertOwner();const count=(name:string)=>req.rawHeaders.filter((_,i)=>i%2===0&&req.rawHeaders[i].toLowerCase()===name).length;
   if(req.method==='GET'&&req.url==='/health'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({kind:'customer-windows-guest-model-worker-v1',installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}));return;}
   if(req.method==='GET'&&(req.url??'').startsWith('/backend-api/aura/')){
@@ -129,22 +129,25 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   if(req.method==='POST'&&req.url==='/backend-api/codex/preflight'){res.writeHead(204);res.end();return;}
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
+  phase='session-authority';
   const sessionId=req.headers['x-aglit-session-id'];await authorize(sessionId);const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1048576){res.writeHead(413);res.end();return;}chunks.push(chunk);}
   const body=Buffer.concat(chunks);
   let releaseModel:(()=>void)|undefined;
   try{
-  releaseModel=await acquireModel(life.signal);
+  phase='model-account';releaseModel=await acquireModel(life.signal);
   if(JSON.parse(body.toString('utf8')).model!==selection.model)throw Error();await authorize(sessionId);
   const original=currentAccount();original.credential.fill(0);
   if(gemini){try{const result=await gemini.dispatch(sessionId,requestPath,body,life.signal);try{const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=result.response.headers.get(name);if(value)headers[name]=value;}res.writeHead(result.response.status,headers);if(result.response.body)await pipeline(Readable.fromWeb(result.response.body as any),res);else res.end();}finally{await result.release();}}finally{body.fill(0);}return;}
   const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:selection.model,expiresAt:Date.now()+240000});
   let prepared:Awaited<ReturnType<LocalInferenceDispatch['prepare']>>|undefined;
+  phase='signed-dispatch';
   try{prepared=await dispatch!.prepare({ownerId:owner.installationId,sessionId,grantId:id,path:requestPath,body});const address=inference!.address();if(!address||typeof address==='string')throw Error();
+   phase='model-transport';
    const response=await fetch('http://127.0.0.1:'+address.port+requestPath,{method:'POST',headers:{...prepared.headers,'content-type':'application/json'},body:new Uint8Array(prepared.body),signal:AbortSignal.any([prepared.signal,life.signal])});
    const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=response.headers.get(name);if(value)headers[name]=value;}res.writeHead(response.status,headers);if(response.body)await pipeline(Readable.fromWeb(response.body as any),res);else res.end();
   }finally{prepared?.release();dispatch!.revoke(id);grants.delete(id);if(accountHome){const updated=custody.read(path.win32.join(accountHome,'auth.json'),65536);try{rotate(updated);}finally{updated.fill(0);}}body.fill(0);}
   }finally{releaseModel?.();body.fill(0);}
- })().catch(()=>{if(!res.headersSent)res.writeHead(503);res.end();});};
+ })().catch(()=>{console.warn('[CustomerWindowsModelWorker] Request unavailable at '+phase);if(!res.headersSent)res.writeHead(503);res.end();});};
  let checking=false;recheck=setInterval(()=>{if(checking||closed||!grants.size)return;checking=true;void(async()=>{custody.assertOwner();for(const [id,grant]of grants){try{if(grant.expiresAt<=Date.now())throw Error();await authorize(grant.sessionId);}catch{dispatch!.revoke(id);grants.delete(id);}}})().catch(()=>close()).finally(()=>{checking=false;});},1000);recheck.unref();
  starting=(async()=>{if(inference)await new Promise<void>((resolve,reject)=>{inference!.once('error',()=>reject(new Error('Windows guest model transport unavailable')));inference!.listen(0,'127.0.0.1',resolve);});})();await starting;await assertOwner();
  return Object.freeze({kind:'customer-windows-guest-model-worker-v1' as const,handle,close,binding:Object.freeze({installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}),requestBodyDeadlineMs:15000,maxRequestBytes:1048576});
