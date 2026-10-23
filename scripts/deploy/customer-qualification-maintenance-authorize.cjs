@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
-// Operator entrypoint. Native macOS administrator authorization is the privilege
-// boundary; this has no password reader, sudo fallback or unattended grant.
+// Operator entrypoint. Existing native administrator authorization is the
+// privilege boundary; no password reader, self-elevation or task grants.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawnSync}=require('node:child_process');
 const contract=require('../../packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json');
@@ -75,8 +75,75 @@ function authorize(request){
  if(value.kind!=='aglit-customer-qualification-maintenance-receipt-v1')throw Error('Closed native maintenance receipt required');
  return{receipt:value,helperSourceSha256:crypto.createHash('sha256').update(source).digest('hex')};
 }
-module.exports={authorize};
+
+// Fixed original Windows transport. SSH supplies an existing elevated native
+// token; the Limited Pipeline coordinator remains separate and unchanged.
+const windowsBootstrap=String.raw`
+$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent();$sid=$identity.User.Value
+$principal=[Security.Principal.WindowsPrincipal]::new($identity)
+if($sid -cne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or !$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID -ine '89a8789a-a446-7914-ad3d-d843ae4e4089'){throw 'Original existing native administrator authorization required'}
+$compressed=[Convert]::FromBase64String($packet.helper);if($compressed.Length -lt 1 -or $compressed.Length -gt 65536){throw 'Bounded reviewed source required'}
+$memory=[IO.MemoryStream]::new($compressed);$gzip=[IO.Compression.GZipStream]::new($memory,[IO.Compression.CompressionMode]::Decompress);$out=[IO.MemoryStream]::new()
+try{$buffer=New-Object byte[] 4096;while(($n=$gzip.Read($buffer,0,$buffer.Length)) -gt 0){$out.Write($buffer,0,$n);if($out.Length -gt 262144){throw 'Bounded reviewed source required'}};$source=$out.ToArray()}finally{$gzip.Dispose();$memory.Dispose();$out.Dispose()}
+$request=[Convert]::FromBase64String($packet.request)
+if($source.Length -lt 1 -or $source.Length -gt 262144 -or $request.Length -lt 1 -or $request.Length -gt 16384){throw 'Bounded reviewed source and request required'}
+$sha=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($sha.ComputeHash($source))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+if($digest -cne $packet.sha256){throw 'Exact reviewed helper required'}
+$text=[Text.UTF8Encoding]::new($false,$true).GetString($source);$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'Exact native maintenance source required'}
+$types=@($ast.FindAll({param($a)$a -is [Management.Automation.Language.CommandAst] -and $a.GetCommandName() -ceq 'Add-Type' -and $a.CommandElements.Count -eq 3},$true))
+if($types.Count -ne 1){throw 'Exact native custody implementation required'}
+Add-Type -TypeDefinition $types[0].CommandElements[2].Value
+$base=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller'
+$root=Join-Path $base 'customer-qualification-maintenance';$helpers=Join-Path $root 'helpers'
+foreach($p in @($base,$root,$helpers)){
+ if(![IO.Directory]::Exists($p)){[AglitQualificationCustody]::NewAdminDirectory($p,$sid,($p -eq $root))}
+ $null=[AglitQualificationCustody]::Read($p,$true,$sid,([int](2+[int]($p -eq $root))),1)
+}
+$file=Join-Path $helpers ($digest+'.ps1')
+$parents=[AglitQualificationCustody+Chain]::new($file,$sid)
+try{
+ if(![IO.File]::Exists($file)){
+  [AglitQualificationCustody]::Absent($file,$sid)
+  $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try{$stream.Write($source,0,$source.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+  $acl=[Security.AccessControl.FileSecurity]::new();$acl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'));$acl.SetAccessRuleProtection($true,$false)
+  foreach($who in @('S-1-5-32-544','S-1-5-18')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($who),[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow))}
+  [IO.File]::SetAccessControl($file,$acl)
+ }
+ $held=[AglitQualificationCustody]::Read($file,$false,$sid,2,262144)
+ if($held.sha256 -cne $digest -or $held.bytes -ne $source.Length){throw 'Protected reviewed helper differs'};$parents.Current()
+ $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+ $start.Arguments='-NoLogo -NoProfile -NonInteractive -File "'+$file+'"';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+ $child=[Diagnostics.Process]::Start($start)
+ try{$child.StandardInput.BaseStream.Write($request,0,$request.Length);$child.StandardInput.Close();$output=$child.StandardOutput.ReadToEnd();$errorOutput=$child.StandardError.ReadToEnd();$child.WaitForExit();if($child.ExitCode -ne 0 -or $output.Length -gt 65536 -or $errorOutput.Length -gt 4096){throw 'Native fixed maintenance held; preserve original custody'};[Console]::Out.Write($output)}finally{$child.Dispose()}
+ $parents.Current()
+}finally{$parents.Dispose();[Array]::Clear($request,0,$request.Length)}
+`;
+function authorizeOriginalWindows(request){
+ if(process.platform!=='darwin'||!Buffer.isBuffer(request)||request.length<1||request.length>16384)throw Error('Original Windows operator request required');
+ const parsed=JSON.parse(request.toString('utf8'));validate(parsed,contract.$defs.request);
+ if(parsed.platform!=='win'||parsed.candidate.resourceId!=='customer-download-win'||parsed.original.deviceId!=='ecc0ab8810cb1ebf'||parsed.owner.sid!=='S-1-5-21-1778931381-4266543411-850914771-1001'||parsed.owner.hostBinding.toLowerCase()!=='89a8789a-a446-7914-ad3d-d843ae4e4089')throw Error('Original Windows native binding required');
+ const file=path.join(__dirname,'customer-qualification-maintenance-windows.ps1'),before=fs.lstatSync(file);
+ if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>262144||before.uid!==process.getuid()||before.mode&0o022||fs.realpathSync(file)!==file)throw Error('Reviewed private maintenance source required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let source;
+ try{source=fs.readFileSync(fd);const stamp=v=>[v.dev,v.ino,v.size,v.uid,v.mode,v.nlink,v.mtimeMs,v.ctimeMs].join(':');if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Reviewed source changed');}finally{fs.closeSync(fd);}
+ const sha256=crypto.createHash('sha256').update(source).digest('hex');if(sha256!==contract['x-aglit-maintenance-helper-sources'].win)throw Error('Reviewed native helper source pin differs');
+ const packet=JSON.stringify({program:windowsBootstrap,helper:require('node:zlib').gzipSync(source).toString('base64'),request:request.toString('base64'),sha256});
+ // Keep the Windows native command line below cmd.exe's limit. The fixed
+ // maintained operator program and source travel in one bounded stdin packet.
+ const reader=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$length=[int][Console]::In.ReadLine();if($length -lt 1 -or $length -gt 500000){throw 'Bounded fixed maintenance packet required'};$buffer=New-Object char[] $length;$at=0;while($at -lt $length){$n=[Console]::In.Read($buffer,$at,[Math]::Min(4096,$length-$at));if($n -lt 1){throw 'Complete fixed packet required'};$at+=$n};$packet=(-join $buffer)|ConvertFrom-Json;. ([ScriptBlock]::Create($packet.program))`;
+ const command='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(reader,'utf16le').toString('base64');
+ const result=spawnSync('/usr/bin/ssh',['-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','allen@aglit.ai',command],{input:Buffer.from(packet.length+'\n'+packet),maxBuffer:131072});
+ if(result.error||result.status!==0)throw Error('Original Windows native maintenance held; preserve existing state and inspect the owned operation');
+ const value=JSON.parse(result.stdout.toString('utf8'));validate(value,contract.$defs.receipt);
+ if(value.scopeId!==parsed.scopeId||value.platform!=='win'||value.owner.sid!==parsed.owner.sid||value.owner.hostBinding.toLowerCase()!==parsed.owner.hostBinding.toLowerCase()||value.helperSourceSha256!==sha256)throw Error('Original native maintenance response differs');
+ return{receipt:value,helperSourceSha256:sha256};
+}
+module.exports={authorize,authorizeOriginalWindows};
 if(require.main===module){
- try{const bytes=Buffer.alloc(16385);let count=0,n;while(count<bytes.length&&(n=fs.readSync(0,bytes,count,bytes.length-count,null))>0)count+=n;const value=authorize(bytes.subarray(0,count));console.log(JSON.stringify(value));}
+ try{const args=process.argv.slice(2);if(args.length>1||args.length===1&&args[0]!=='--original-windows')throw Error('Fixed operator mode required');const bytes=Buffer.alloc(16385);let count=0,n;while(count<bytes.length&&(n=fs.readSync(0,bytes,count,bytes.length-count,null))>0)count+=n;const value=(args.length?authorizeOriginalWindows:authorize)(bytes.subarray(0,count));console.log(JSON.stringify(value));}
  catch{console.error('Native administrative customer maintenance unavailable; original state preserved.');process.exitCode=1;}
 }
