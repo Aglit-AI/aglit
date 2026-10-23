@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
 import { customerGuestBrowserBootstrapSource } from '../electron/customer-guest-browser-bootstrap';
+import { probeDevelopmentSourceRuntime, developmentSourceIdleSource } from './source-resume';
 import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 
-const stageSource = String.raw`
+const stageSource = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>64*1024**2)process.exit(1)});
 process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
@@ -32,6 +33,9 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  }
  if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
 
+ const liveJob=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/ai.aglit.development.guest.'+owner.vmId],{encoding:'utf8',maxBuffer:65536});
+ if(liveJob.error||liveJob.signal||liveJob.status===0||!/Could not find service/.test(liveJob.stderr))throw Error('Stop the original development runtime before staging source');
+ assertDevelopmentSourceIdle(path.join(home,'Library/Application Support/Aglit Host Development/sources',owner.vmId,'workspace'));
  phase='stage-directory';let root=path.join(home,'Library/Application Support/Aglit Host Development');
  const directory=p=>{if(!fs.existsSync(p))fs.mkdirSync(p,{mode:448});const st=fs.lstatSync(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&18)||fs.realpathSync(p)!==p)throw Error();};
  directory(root);root=path.join(root,'sources');directory(root);root=path.join(root,owner.vmId);directory(root);
@@ -282,6 +286,10 @@ export async function startDevelopmentSourceRuntime(deps: {
 }) {
   if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
   const packet=await captureDevelopmentSource(deps.signal);
+  const resumed=await probeDevelopmentSourceRuntime({...deps,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},packet,
+    account:{accountId:deps.accountId,browserAccountId:deps.browserAccountId,model:deps.model}});
+  if(resumed.state==='loaded')throw Error('Original development resume proof unavailable');
+  if(resumed.state!=='ready'){
   const nativeResources=await captureDevelopmentNativeResources();
   const stagedInput=Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
@@ -293,12 +301,13 @@ export async function startDevelopmentSourceRuntime(deps: {
   }))));
   if(preparation.state!=='prepared'||preparation.vmId!==deps.vmId)throw Error('Original guest Electron preparation unavailable');
   await deps.assertLive();deps.signal.throwIfAborted();
-  const signedContainer=captureSignedContainer({root:path.resolve(__dirname,'../../..'),workspace:'/Users/admin/Library/Application Support/Aglit Host Development/sources/'+deps.vmId+'/workspace',compiledRuntime:packet.compiledRuntime,fleet:packet.fleet});
+  }
+  const signedContainer=resumed.state==='ready'?undefined:captureSignedContainer({root:path.resolve(__dirname,'../../..'),workspace:'/Users/admin/Library/Application Support/Aglit Host Development/sources/'+deps.vmId+'/workspace',compiledRuntime:packet.compiledRuntime,fleet:packet.fleet});
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
   let consent:Awaited<ReturnType<typeof startSourceCaptureConsent>>|undefined;
   try {
   consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
-  const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
+  const result=resumed.state==='ready'?resumed:JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));

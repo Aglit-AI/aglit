@@ -2,7 +2,9 @@ import { customerMacGuestAwakeCommand } from '../electron/customer-mac-guest-awa
 // Development-only composition. Production bootstrap still uses its signed
 // installed runtime; development provisions an official standalone Node first.
 import { app } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { captureDevelopmentSource } from './source-packet.cjs';
+import { probeDevelopmentSourceRuntime } from './source-resume';
 import { spawn } from 'node:child_process';
 import type { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
 import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
@@ -110,6 +112,25 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const revision = saved?.revision ?? randomUUID();
   if (!saved) await deps.storage.put('customer-development-runtime-v1', record.vmId, { installationId: owner.installationId, vmId: record.vmId, revision });
   const identity = { kind: 'customer-local-guest-owner-v1', installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, enrollmentRevision: revision };
+  const packet = await captureDevelopmentSource(deps.signal);
+  const sourceSha256 = createHash('sha256').update(JSON.stringify(packet.sourceManifest)).digest('hex');
+  const selectionSha256 = createHash('sha256').update(JSON.stringify(deps.selection)).digest('hex');
+  type Resume = {kind:'aglit-development-prerequisites-v1';identity:typeof identity;sourceSha256:string;selectionSha256:string;compiledRuntime:string;provider:'codex';accountId:string;browserAccountId:string;native:object};
+  const previous = await deps.storage.get<Resume>('customer-development-prerequisites-v1', record.vmId);
+  if(previous && (Object.keys(previous).sort().join(',')!=='accountId,browserAccountId,compiledRuntime,identity,kind,native,provider,selectionSha256,sourceSha256' ||
+      previous.kind!=='aglit-development-prerequisites-v1'||JSON.stringify(previous.identity)!==JSON.stringify(identity)||previous.provider!=='codex'||
+      !/^[a-f0-9-]{36}$/.test(previous.accountId)||previous.browserAccountId!==previous.accountId||
+      !/^[a-f0-9]{64}$/.test(previous.sourceSha256)||!/^[a-f0-9]{64}$/.test(previous.selectionSha256)))throw Error('Original development prerequisite receipt required');
+  const resume = previous && previous.sourceSha256===sourceSha256 && previous.selectionSha256===selectionSha256 && previous.compiledRuntime===packet.compiledRuntime ? previous : undefined;
+  const resumeNative=resume?parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native)):undefined;
+  const resumed = await probeDevelopmentSourceRuntime({rpc,node,owner:identity,packet,
+    ...(resume?{account:{accountId:resume.accountId,browserAccountId:resume.browserAccountId,model:deps.selection.model!,native:{chrome:resumeNative!.chrome.version,codex:resumeNative!.codex.version}}}:{})});
+  if(resumed.state==='ready' && resume){
+    const native=parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native));
+    deps.progress('Reconnecting your AI…');
+    return {revision,native,provider:resume.provider,accountId:resume.accountId,browserAccountId:resume.browserAccountId,record,destination,ssh,node,rpc};
+  }
+  if(resumed.state==='loaded')throw Error('Stop the original development runtime before changing its bootstrap or source');
   deps.progress('Preparing the development runtime…');
   if (await rpc('/bin/sh -c ' + shellQuote(prepareNode), undefined) !== 'ready') throw Error('Official development Node unavailable');
   prerequisiteStep = 'native-owner';
@@ -151,5 +172,11 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
   deps.progress('Preparing your mini computer…');
+  if(primaryProvider==='codex'&&deps.selection.providers.length===1&&browserAccountId===accountId){
+    const {state,chrome,codex,microphoneCable}=native;
+    await live();
+    await deps.storage.put('customer-development-prerequisites-v1',record.vmId,{kind:'aglit-development-prerequisites-v1',identity,sourceSha256,selectionSha256,compiledRuntime:packet.compiledRuntime,
+      provider:primaryProvider,accountId,browserAccountId,native:{state,chrome,codex,microphoneCable}});
+  }
   return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
 }
