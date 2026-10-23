@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
+import { customerGuestBrowserBootstrapSource } from '../electron/customer-guest-browser-bootstrap';
 import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 
 const stageSource = String.raw`
@@ -80,7 +81,7 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
 
 /** Development starts the repository's real watcher/supervisor in the enrolled
  * guest. No public-release manifest, signed app stand-in or synthetic health. */
-const startSource = String.raw`
+const startSource = customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>8*1024**2)process.exit(1)});
 process.stdin.on('end',async()=>{let phase='source';try{
@@ -145,6 +146,9 @@ process.stdin.on('end',async()=>{let phase='source';try{
    fs.symlinkSync('Aglit AI (Dev).app',alias);
    phase='first-login-assistant';
    run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
+   const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
+   if(!chrome)throw Error('Original canonical guest browser required');
+   if(prepareCustomerGuestBrowser(chrome).launch!=='requested')throw Error('Native first-login setup unavailable');
   }
   process.stdout.write(JSON.stringify({state:'prepared',vmId:owner.vmId}));return;
  }
