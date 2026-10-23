@@ -56,6 +56,10 @@ export function ProviderModelSelector({
     }).catch(() => { if (!cancelled) setFailure(scope); });
     return () => { cancelled = true; };
   }, [agentId, scope]);
+  useEffect(() => {
+    if (loaded && catalog && provider === 'codex' && model && !catalog.models.some(value => value.id === model))
+      onChange('codex', catalog.defaultModel ?? '');
+  }, [loaded, catalog, provider, model, onChange]);
   const providerOptions = useMemo(
     () => !loaded ? [] : catalog ? [{ value: 'codex' as Provider, label: ({ codex: 'ChatGPT / Codex',
       claude: 'Claude', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', gemini: 'Gemini' } as Record<string, string>)[catalog.models[0]?.provider ?? ''] ?? 'Connected account' }] :
@@ -115,6 +119,7 @@ export function ProviderModelSelector({
         Couldn’t check available models. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button>
       </div>}
       {loaded && catalog?.models.length === 0 && <p role="status" className="text-[12px] text-slate-400">No models are available. Reconnect your model account in host settings.</p>}
+      {loaded && catalog && <button type="button" disabled={disabled} className={`text-[12px] underline ${appearance === 'light' ? 'text-neutral-600' : 'text-slate-300'}`} onClick={() => setAttempt(value => value + 1)}>Refresh models</button>}
     </div>
   );
 }

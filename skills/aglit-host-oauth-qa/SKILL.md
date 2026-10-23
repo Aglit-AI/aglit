@@ -68,6 +68,10 @@ small exact-answer request, then an owned screenshot, then a bounded guest actio
 Measure latency and record timeouts per model. A single successful screenshot
 answer is not sufficient evidence for a universal computer-use default.
 
+Use the helper's standard Models API together with its per-account registry;
+neither a global route nor a bundled model definition alone establishes account
+access. Keep model discovery separate from qualified-default preferences.
+
 Refresh the catalog on the actual settings path. Verify an unavailable account
 clears choices and blocks dispatch. For expiry/revocation checks, use a disposable,
 explicitly authorized QA connection and the supported credential lifecycle; do

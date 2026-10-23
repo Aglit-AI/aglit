@@ -231,8 +231,8 @@ export async function startOAuthProxyLibrary(deps: {
       return { response, release };
     } catch { release(); throw failure(); }
   };
-  const json = async (route: string, init?: RequestInit): Promise<Record<string, unknown>> => {
-    const result = await request('/v0/management' + route, true, init);
+  const json = async (route: string, init?: RequestInit, management = true): Promise<Record<string, unknown>> => {
+    const result = await request(management ? '/v0/management' + route : route, management, init);
     try {
       if (!result.response.ok || Number(result.response.headers.get('content-length') ?? 0) > 1048576) throw failure();
       const reader = result.response.body?.getReader(); if (!reader) throw failure();
@@ -311,14 +311,28 @@ export async function startOAuthProxyLibrary(deps: {
     }
     const catalog = await json('/auth-files/models?' + new URLSearchParams({ name: account.name }));
     if (!Array.isArray(catalog.models) || catalog.models.length > 512) throw failure();
+    const registered = new Map<string, unknown>();
+    for (const value of catalog.models) {
+      const model = object(value);
+      if (!model || typeof model.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.id) || registered.has(model.id)) throw failure();
+      registered.set(model.id, model.display_name);
+    }
+    // This helper has exactly one protected account. Its standard Models API
+    // reports currently offered routes; intersect with that account's registry
+    // so a global/plugin route cannot become an account entitlement.
+    const offered = await json('/v1/models', undefined, false);
+    if (!Array.isArray(offered.data) || offered.data.length > 512) throw failure();
     const allowed = ['grok', 'muse', 'antigravity', 'claude'].includes(deps.provider) ? await supportedTextModels() : null;
     const accountModels = deps.provider === 'grok' ? await grokAccountModels(account) : null;
-    const values = catalog.models.map(value => {
+    const seen = new Set<string>();
+    const values = offered.data.map(value => {
       const item = object(value);
-      if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(item.id)) throw failure();
-      const name = typeof item.display_name === 'string' && item.display_name.trim() && item.display_name.length <= 200 ? item.display_name : item.id;
+      if (!item || typeof item.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(item.id) || seen.has(item.id)) throw failure();
+      seen.add(item.id);
+      const label = item.display_name ?? item.name ?? registered.get(item.id);
+      const name = typeof label === 'string' && label.trim() && label.length <= 200 ? label : item.id;
       return { id: item.id, name };
-    }).filter(model => (!allowed || allowed.has(model.id)) && (!accountModels || accountModels.has(model.id)));
+    }).filter(model => registered.has(model.id) && (!allowed || allowed.has(model.id)) && (!accountModels || accountModels.has(model.id)));
     await live();
     // Initial Responses-harness screenshot checks passed these models. Prefer
     // the faster passing model, only when the live account catalog admits it.

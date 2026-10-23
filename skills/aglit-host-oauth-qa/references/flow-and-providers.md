@@ -82,10 +82,25 @@ currently supports third-party use or offers a free tier.
   its MCP calls were cancelled under the diagnostic approval policy; do not
   count it as a native computer failure or an accepted fix.
 - The compact Host Models panel's save/reopen persistence was verified for
-  Grok 4.7. The next-invocation model check and autonomous guest computer-action
-  acceptance remain open. The requester accepted the current integration scope
+  Grok 4.7. The subsequent next-invocation check passed as recorded below;
+  autonomous guest computer-action acceptance remains open. The requester accepted the current integration scope
   on October 22, 2026; this does not convert those open gates into passes.
   Native Keychain access was restored and temporary credential material cleared.
+- Model discovery integration now intersects the helper's standard `GET
+  /v1/models` response with its single protected account registry and supported
+  chat modalities. Grok additionally intersects its authenticated upstream
+  catalog. Model IDs are discovered through those APIs; qualified default
+  preferences remain separate policy. CLIProxyAPI still bounds the models it
+  can route, so this is not proof of every upstream model or plan entitlement.
+- Final local checks: the new discovery path passed full-catalog Codex diagnostic
+  tool round trips for Grok (9.9 seconds) and Antigravity Gemini (8.4 seconds).
+  The actual compact Host Models panel refreshed its four Grok choices,
+  preserved its valid selection, and saved Grok 4.7 Fast with visible success.
+  A subsequent real Host chat recorded `chatModel: grok-4.7-build-fast`, completed
+  through Codex, and displayed `42` after a history retry. The initial chat load
+  briefly reported unavailable; do not claim that loading race was fixed.
+  Focused model-proxy TypeScript checking passed. Full Agent Settings remained
+  unavailable in this development guest; only the compact Models panel passed.
 - Rechecked October 22, 2026: Google's published model table includes Gemini
   3.8 Flash on Free/Plus, while Gemini 4 Argon requires non-trial paid Pro,
   Ultra, or Enterprise. Argon was absent from this account's observed catalog.
