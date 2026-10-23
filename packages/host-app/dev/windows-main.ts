@@ -1,3 +1,4 @@
+import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
 import {CustomerWindowsHyperVCustody} from '../electron/customer-windows-hyperv-custody';
 import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-record-storage';
@@ -37,7 +38,7 @@ async function start() {
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
   let exerciseViewerRenewal=false;
-  let command:'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|'resize-memory-four'|undefined;
+  let command:'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|'resize-memory-four'|'purge-merged-worktrees'|undefined;
   let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
@@ -46,7 +47,7 @@ async function start() {
     if(value?.action==='restart-host'&&Object.keys(value).sort().join(',')==='action,checkViewerRenewal'&&value.checkViewerRenewal===true){exerciseViewerRenewal=true;}else if(value?.action==='retire-development-packaging'){
       if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
       retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
-    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop','resize-memory-four'].includes(value.action))throw Error('Closed development command required');
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop','resize-memory-four','purge-merged-worktrees'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   if(command&&command!=='restart-host'){
@@ -74,6 +75,10 @@ async function start() {
       const custody=new CustomerWindowsHyperVCustody({profile:selected.profile,assertRuntime:assertOwner,assertConsent:async()=>{throw Error('No VM lifecycle mutation permitted');},selectWindowsImage:async()=>null});
       const result=await custody.retireDevelopmentInstallationMedia(command==='retire-installation-media').catch(error=>({state:'preserved',reason:error instanceof Error?error.message:'native-retirement-unavailable'}));
       fs.writeFileSync(path.join(selected.profile,'development-installer-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }else if(command==='purge-merged-worktrees'){
+      await app.whenReady();let result:object;let phase='admission';
+      try{result=purgeMergedWindowsWorktrees(assertOwner,value=>{phase=value;});}catch(error){const value=error as {code?:string;message?:string};result={kind:'aglit-windows-merged-worktree-purge-v1',state:'deferred',phase,category:['ENOENT','EACCES','EPERM'].includes(value.code??'')?value.code:['Original primary repository required','Existing deploy owner preserved','Native development maintenance required'].includes(value.message??'')?value.message:'native-maintenance-unavailable'};}
+      fs.writeFileSync(path.join(selected.profile,'development-worktree-purge-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }else if(command==='retire-development-packaging'&&retirement){
       await app.whenReady();
       let result:object;

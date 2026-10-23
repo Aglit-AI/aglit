@@ -1,5 +1,5 @@
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('inventory','validate','launcher','development-package')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('inventory','validate','launcher','development-package','worktree','worktree-inventory')][string]$Action,
   [string]$Candidate,
   [int]$ProcessId
 )
@@ -113,6 +113,26 @@ namespace Aglit {
         else files.Add(LongPath(entry.FullName.Substring(4)));
       }
     }
+    private static void WalkWorktree(DirectoryInfo dir, ref int count, List<string> files) {
+      AssertAvailable(dir);
+      foreach (var entry in dir.EnumerateFileSystemInfos()) {
+        if (++count > 100000) throw new IOException("Worktree native inventory budget exhausted.");
+        AssertAvailable(entry);
+        var child = entry as DirectoryInfo;
+        if (child != null) WalkWorktree(child, ref count, files);
+        else files.Add(LongPath(entry.FullName.Substring(4)));
+      }
+    }
+    public static void ValidateWorktree(string candidate) {
+      AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+      AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+      string full=Path.GetFullPath(candidate);
+      var marker=new FileInfo(Path.Combine(full,".git"));
+      if(!marker.Exists || (marker.Attributes & FileAttributes.ReparsePoint)!=0)
+        throw new IOException("Original registered worktree marker required.");
+      var dir=new DirectoryInfo(@"\\?\"+full); int count=0;var files=new List<string>();
+      WalkWorktree(dir,ref count,files);AssertNoMappedOwners(files);
+    }
     public static void Validate(string candidate) {
       AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
       AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
@@ -160,7 +180,7 @@ if ($Action -eq 'launcher') {
   }
   [pscustomobject]@{complete=$true;references=@();launcher=$launcher} | ConvertTo-Json -Depth 3 -Compress
   exit 0
-} elseif ($Action -eq 'inventory') {
+} elseif ($Action -in @('inventory','worktree-inventory')) {
   $rows = @(Get-CimInstance Win32_Process -ErrorAction Stop)
   if (-not $rows.Count) { throw 'Process inventory unavailable; cleanup deferred.' }
   foreach ($row in $rows) {
@@ -197,9 +217,13 @@ if ($Action -eq 'launcher') {
       }
     }
   }
+  if($Action -eq 'worktree-inventory') {
+    foreach($service in @(Get-CimInstance Win32_Service -ErrorAction Stop)) {if($service.PathName){$references += [string]$service.PathName}}
+    foreach($task in @(Get-ScheduledTask -ErrorAction Stop)) {foreach($entry in $task.Actions){foreach($field in @('Execute','Arguments','WorkingDirectory')){if($entry.$field){$references += [string]$entry.$field}}}}
+  }
 } else {
   if ([string]::IsNullOrWhiteSpace($Candidate)) { throw 'Candidate is required.' }
-  if($Action -eq 'development-package'){[Aglit.DevGenerationInspectionV1]::ValidateDevelopmentPackage($Candidate)}else{[Aglit.DevGenerationInspectionV1]::Validate($Candidate)}
+  if($Action -eq 'worktree'){[Aglit.DevGenerationInspectionV1]::ValidateWorktree($Candidate)}elseif($Action -eq 'development-package'){[Aglit.DevGenerationInspectionV1]::ValidateDevelopmentPackage($Candidate)}else{[Aglit.DevGenerationInspectionV1]::Validate($Candidate)}
 }
 # Only the Node collector consumes inventory strings. Never log command lines in proof.
 [pscustomobject]@{complete=$true;references=@($references)} | ConvertTo-Json -Depth 3 -Compress

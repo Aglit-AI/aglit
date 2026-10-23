@@ -12,6 +12,7 @@ foreach($key in @('kind','installationId','hostBinding','vmId','guestSid','guest
 $selectionFile=Join-Path $profile 'windows-model-selection.json';[AglitPrivateGuestFile]::Verify($selectionFile,$sid,$true)
 $selection=Get-Content -LiteralPath $selectionFile -Raw|ConvertFrom-Json
 $result=@{provider=$selection.provider;model=$selection.model;credentialMatchesReceipt=$null;brokerStatus=$null;modelStatus=$null;models=@()}
+$result.ownerPathPermissions=@($parent=(Split-Path $profile -Parent);$parent,$profile,$ownerFile|ForEach-Object{$acl=Get-Acl -LiteralPath $_;@{leaf=Split-Path $_ -Leaf;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;foreignReadOnly=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object{$_.IdentityReference.Value -notin @($sid,'S-1-5-18')}|ForEach-Object{@{type=$_.AccessControlType.ToString();rights=[int64]$_.FileSystemRights}})}})
 $result.archives=@(Get-ChildItem -LiteralPath (Split-Path $profile -Parent) -File -Filter 'native-baseline-*.zip'|Where-Object{$_.Name -cmatch '^native-baseline-[a-f0-9]{64}\.zip$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 4|ForEach-Object{@{bytes=$_.Length;modified=$_.LastWriteTimeUtc.ToString('o')}})
 if($selection.provider -ceq 'codex'){
  $receiptFile=Join-Path $profile 'provider-account-copies\codex.json';[AglitPrivateGuestFile]::Verify($receiptFile,$sid,$true)
@@ -22,6 +23,8 @@ if($selection.provider -ceq 'codex'){
  $credentialInfo=Get-Item -LiteralPath $credential -Force;if($credentialInfo.Length -lt 1 -or $credentialInfo.Length -gt 65536){throw 'Bounded credential shape observation required'}
  $credentialValue=Get-Content -LiteralPath $credential -Raw|ConvertFrom-Json
  $result.credentialShape=@{modeAbsent=($null -eq $credentialValue.auth_mode);chatgptMode=($credentialValue.auth_mode -ceq 'chatgpt');apiKeyAbsent=(!$credentialValue.OPENAI_API_KEY);accessToken=($credentialValue.tokens.access_token -is [string] -and $credentialValue.tokens.access_token.Length -gt 0 -and $credentialValue.tokens.access_token.Length -le 32768);refreshToken=($credentialValue.tokens.refresh_token -is [string] -and $credentialValue.tokens.refresh_token.Length -gt 0 -and $credentialValue.tokens.refresh_token.Length -le 32768);idToken=($credentialValue.tokens.id_token -is [string] -and $credentialValue.tokens.id_token.Length -gt 0 -and $credentialValue.tokens.id_token.Length -le 32768)}
+ $result.credentialPermissions=@('.codex','.codex\auth.json'|ForEach-Object{$file=Join-Path ([Environment]::GetFolderPath('UserProfile')) $_;$acl=Get-Acl -LiteralPath $file;@{file=$_;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=(!@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object{$_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Value -notin @($sid,'S-1-5-18')}).Count)}})
+ $result.codexDirectoryRules=@((Get-Acl -LiteralPath (Split-Path $credential -Parent)).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|ForEach-Object{@{type=$_.AccessControlType.ToString();sid=$_.IdentityReference.Value;rights=[int64]$_.FileSystemRights;inherited=$_.IsInherited;inheritance=$_.InheritanceFlags.ToString();propagation=$_.PropagationFlags.ToString()}})
  $credentialValue=$null
 
  $signer=Join-Path $profile 'windows-model-signer\inference-rsa.dpapi'
@@ -93,9 +96,13 @@ $result.requestFailures=@();$logs=@((Join-Path $profile 'desktop-startup.log'),(
 $runtimeNode=Join-Path (Split-Path $profile -Parent) 'application\resources\app.asar.unpacked\dist-electron\runtime\node.exe'
 if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
  try{
+ $result.canaryAdmission='node-file'
  [AglitPrivateGuestFile]::Verify($runtimeNode,$sid,$true)
+ $result.canaryAdmission='node-hash'
  if($r.nodeSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $runtimeNode -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Pinned native diagnostic runtime required'}
+ $result.canaryAdmission='source'
  if($r.canaryProbe -is [string] -and $r.canaryProbe.Length -gt 0 -and $r.canaryProbe.Length -le 131072){
+  $result.canaryAdmission='native-start'
   $canaryInfo=[Diagnostics.ProcessStartInfo]::new();$canaryInfo.FileName=$runtimeNode;$canaryInfo.Arguments='-';$canaryInfo.UseShellExecute=$false;$canaryInfo.CreateNoWindow=$true;$canaryInfo.RedirectStandardInput=$true;$canaryInfo.RedirectStandardOutput=$true;$canaryInfo.RedirectStandardError=$true;$canaryInfo.EnvironmentVariables['AGLIT_LOCAL_GUEST']='1'
   if($r.inspectObserver -eq $true){$canaryInfo.EnvironmentVariables['AGLIT_DIAGNOSTIC_INSPECTOR']='1'}
   $canary=[Diagnostics.Process]::Start($canaryInfo)
@@ -103,7 +110,7 @@ if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
    $canaryOut=$canary.StandardOutput.ReadToEndAsync();$canaryErr=$canary.StandardError.ReadToEndAsync();$canary.StandardInput.Write($r.canaryProbe);$canary.StandardInput.Close()
    if(!$canary.WaitForExit(65000)){$canary.Kill();throw 'Bounded native canary diagnostic timed out'}
    $text=$canaryOut.GetAwaiter().GetResult();$null=$canaryErr.GetAwaiter().GetResult()
-   if($canary.ExitCode -eq 0 -and $text.Length -le 4096){$result.canary=$text|ConvertFrom-Json}
+   $result.canaryOutput=@{exitCode=$canary.ExitCode;stdoutBytes=$text.Length};if($canary.ExitCode -eq 0 -and $text.Length -le 4096){$result.canary=$text|ConvertFrom-Json}
   }finally{$canary.Dispose()}
   if($r.inspectObserver -ne $true){
   # Match the real Desktop task's limited interactive token. PowerShell Direct

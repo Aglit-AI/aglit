@@ -17,7 +17,7 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
     case 'checking': return 'Checking download availability…';
     case 'unavailable': return 'Download is not available yet. Please check again soon.';
     case 'error': return 'Download is temporarily unavailable. Please try again later.';
-    case 'ready': return null;
+    case 'ready': return state.platform === 'windows' ? 'Requires Windows 11 Pro.' : null;
   }
 }
 

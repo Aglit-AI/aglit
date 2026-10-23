@@ -1,3 +1,6 @@
+import os from 'node:os';
+import {readCustomerWindowsGuestLocalOwner} from '../../desktop-app/api/src/services/user/customer-windows-guest-local-owner';
+import {validateCustomerWindowsCodexCredential} from '../../host-setup-shared/src/contracts/customer-windows-codex-import';
 import {replaceJsonFileDurably} from '../../desktop-app/api/src/services/agent/native-mcp-durable-json';
 import {writeSessionConfigFile} from '../../desktop-app/api/src/services/chat/session-config-utils';
 import {writeLocalSdkJson} from '../../desktop-app/api/src/services/sdk/local-sdk-json';
@@ -15,6 +18,17 @@ import {readProcessList,listProcessTreePids,isPidAlive} from 'aglit-windows-proc
 // Instrumentation adds phase labels; every product custody check remains intact.
 void (async()=>{
  const started=Date.now();let canary=false,phase='canary';
+  let modelAccount:{passed:boolean;phase:string;error?:string}={passed:false,phase:'owner'};
+  try{
+   modelAccount.phase="native-owner";const modelOwner=readCustomerWindowsGuestLocalOwner();if(!modelOwner)throw Error();
+   const modelProfile=path.join(os.homedir(),'AppData','Local','Aglit Customer Guest','profile');
+   modelAccount.phase="custody";const workerCustody=new CustomerWindowsInferenceCustody(modelProfile,modelOwner);
+   modelAccount.phase='home';const home=workerCustody.nativeUserHome();
+   modelAccount.phase='receipt';const audit=workerCustody.read(path.join(modelProfile,'provider-account-copies','codex.json'),4096);audit.fill(0);
+   modelAccount.phase='credential';const auth=workerCustody.read(path.join(home,'.codex','auth.json'),65536);
+   try{modelAccount.phase='shape';validateCustomerWindowsCodexCredential(auth);}finally{auth.fill(0);}
+   modelAccount={passed:true,phase:'ready'};
+  }catch(error){const message=(error as Error)?.message;modelAccount.error=["Private native Windows guest ownership unavailable","Invalid native Windows guest facts","Private native Windows model ownership unavailable","Canonical Windows guest model path required"].includes(message)?message:"native-account-denied";}
  try{
   const custody=customerGuestServiceCustody(new AbortController().signal);
   const agentId=await custody.resolveCanaryAgent();canary=true;phase='process-list';
@@ -50,12 +64,12 @@ void (async()=>{
    const scope=scopeResponse.ok?await scopeResponse.json():null;
    observations.push({state:observed.state,scopeStatus:scopeResponse.status,scopeState:(scope as any)?.state});
   }
-  console.log(JSON.stringify({canary,processes:processes.length,generations:generations.length,matchingInvocations:own.length,observations,sdkCustody,durableJsonProbes,sdkPublication:process.env.AGLIT_DIAGNOSTIC_SDK_PUBLICATION==='1',elapsedMs:Date.now()-started}));
+  console.log(JSON.stringify({canary,processes:processes.length,generations:generations.length,matchingInvocations:own.length,observations,sdkCustody,modelAccount,durableJsonProbes,sdkPublication:process.env.AGLIT_DIAGNOSTIC_SDK_PUBLICATION==='1',elapsedMs:Date.now()-started}));
  }catch(error){
   const nativePhase=(globalThis as any)[Symbol.for('aglit.native-canary-diagnostic-stage')];
   const failure=(globalThis as any)[Symbol.for('aglit.native-process-diagnostic-failure')];
   const nativeError=error as NodeJS.ErrnoException;
   const reason=['live-inspector','sdk-publication'].includes(phase)&&typeof nativeError?.message==='string'?nativeError.message.replace(/(?:https?|wss?):\/\/\S+/g,'[endpoint]').slice(0,180):undefined;
-  console.log(JSON.stringify({canary,phase:canary?phase:typeof nativePhase==='string'&&/^[a-z-]{1,40}$/.test(nativePhase)?nativePhase:'owner',failure,errorClass:nativeError?.name,errorCode:typeof nativeError?.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(nativeError.code)?nativeError.code:undefined,reason,elapsedMs:Date.now()-started}));
+  console.log(JSON.stringify({canary,modelAccount,phase:canary?phase:typeof nativePhase==='string'&&/^[a-z-]{1,40}$/.test(nativePhase)?nativePhase:'owner',failure,errorClass:nativeError?.name,errorCode:typeof nativeError?.code==='string'&&/^[A-Z0-9_]{1,60}$/.test(nativeError.code)?nativeError.code:undefined,reason,elapsedMs:Date.now()-started}));
  }finally{process.exit(0);}
 })();
