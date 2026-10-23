@@ -149,9 +149,38 @@ async function observeRun(ctx,scope,phase,launcher,trace){
  }
  throw Error('Normal customer setup/acceptance window expired; preserve the original scope and children');
 }
-async function collect(args,physical=false){
+async function publicInstaller(ctx,channel,download=false){
+ need(['canary','stable'].includes(channel),'Exact public Host channel required');
+ const repository='https://github.com/Aglit-AI/host-app-release'+(channel==='canary'?'-canary':'');
+ const receiptUrl=repository+'/releases/latest/download/github-release-'+ctx.platform+'.json';
+ const response=await fetch(receiptUrl,{signal:AbortSignal.timeout(30000)});
+ need(response.ok,'Latest public Host installer is not available; qualification is held');
+ const chunks=[];let count=0;for await(const chunk of response.body){count+=chunk.length;need(count<=65536,'Bounded latest public receipt required');chunks.push(Buffer.from(chunk));}
+ const receipt=require('./github-package-contract.cjs').parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+ need(canonical(receipt)===canonical(ctx.receipt)&&receipt.package==='host-app'&&receipt.platform===ctx.platform&&receipt.sourceCommit===ctx.job.sha&&receipt.version===ctx.candidate.versionString,'Latest public Host source differs; publish the current qualified source before fresh verification');
+ const asset=receipt.assets[0],url=repository+'/releases/download/v'+receipt.version+'/'+encodeURIComponent(asset.name);
+ need(asset.sha256===ctx.candidate.installerSha256&&asset.size===ctx.candidate.installerBytes,'Latest public installer differs from original native candidate');
+ const file=path.join(ctx.recordRoot,'public-installer.'+(ctx.platform==='mac'?'dmg':'exe')),proofFile=path.join(ctx.recordRoot,'public-download.json');
+ if(download){
+  need(!fs.existsSync(file)&&!fs.existsSync(proofFile),'Original public installer download is preserved; inspect it before retrying');
+  const incoming=await fetch(url);need(incoming.ok&&incoming.body,'Genuine public installer download unavailable');
+  const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+  const digest=require('node:crypto').createHash('sha256');let bytes=0;
+  try{for await(const chunk of incoming.body){bytes+=chunk.length;need(bytes<=asset.size,'Public installer exceeds published size');digest.update(chunk);fs.writeSync(fd,chunk);}fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  need(bytes===asset.size&&digest.digest('hex')===asset.sha256,'Public installer download differs from published bytes; preserve the failed occurrence');
+  const owner=processIdentity(process.pid);
+  write(proofFile,{kind:'aglit-native-public-host-installer-download-v1',channel,repository,receiptSha256:hash(canonical(receipt)),url,file,sha256:asset.sha256,bytes,downloadedAt:Date.now(),collectorPid:owner.pid,collectorBirthDigest:owner.birthDigest});
+ }
+ const proof=JSON.parse(privateBytes(proofFile));
+ closed(proof,['kind','channel','repository','receiptSha256','url','file','sha256','bytes','downloadedAt','collectorPid','collectorBirthDigest']);
+ need(proof.kind==='aglit-native-public-host-installer-download-v1'&&proof.channel===channel&&proof.repository===repository&&proof.receiptSha256===hash(canonical(receipt))&&proof.url===url&&proof.file===file&&proof.sha256===asset.sha256&&proof.bytes===asset.size&&Number.isSafeInteger(proof.downloadedAt)&&proof.downloadedAt>0&&proof.downloadedAt<=Date.now()&&Number.isSafeInteger(proof.collectorPid)&&proof.collectorPid>1&&/^[a-f0-9]{64}$/.test(proof.collectorBirthDigest));
+ const stat=fs.lstatSync(file);need(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&stat.size===asset.size&&fs.realpathSync(file)===file&&hashFile(file)===asset.sha256,'Original downloaded public installer changed');
+ ctx.installer=file;ctx.publicDownload={...proof,sha256:hash(privateBytes(proofFile))};return ctx;
+}
+async function collect(args,physical=false,publicChannel){
  const ctx=context(args,physical);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
- if(fs.existsSync(path.join(ctx.recordRoot,'receipt.json'))){await admit(args,physical);return;}
+ if(fs.existsSync(path.join(ctx.recordRoot,'receipt.json'))){await admit(args,physical,publicChannel);return;}
+ if(publicChannel){activeScope(ctx);await publicInstaller(ctx,publicChannel,true);}
  // An uncertain original intent is never deleted, refreshed or automatically replayed.
  const active=activeScope(ctx),scope=active.receipt;
  write(path.join(ctx.recordRoot,'intent.json'),{kind:'aglit-native-final-installer-acceptance-intent-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,startedAt:Date.now()});
@@ -180,7 +209,7 @@ async function collect(args,physical=false){
  const checkedAt=second.closedAt;
  write(path.join(ctx.recordRoot,'events.json'),second.journal.rows);
  const processRows=[first,second].map(({journal,...native})=>native);
- write(path.join(ctx.recordRoot,'native-observation.json'),{kind:vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,...dependency,checkedAt});
+ write(path.join(ctx.recordRoot,'native-observation.json'),{kind:vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,...dependency,...(publicChannel?{publicDownloadSha256:ctx.publicDownload.sha256}:{}),checkedAt});
  // The root maintenance owner, not this producer, restores the original profile,
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
  const deadline=Date.now()+30*60000;let restored;
@@ -189,7 +218,7 @@ async function collect(args,physical=false){
  need(canonical(restored.receipt.candidate)===canonical(scope.candidate)&&restored.receipt.checkpointSha256===scope.checkpointSha256&&restored.receipt.helperSourceSha256===scope.helperSourceSha256);
  const worker=processIdentity(process.pid);
  write(path.join(ctx.recordRoot,'receipt.json'),{version:vendor?2:1,kind:vendor?'aglit-native-final-installer-acceptance-v2':'aglit-native-final-installer-acceptance-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,observationSha256:hash(privateBytes(path.join(ctx.recordRoot,'native-observation.json'))),eventsSha256:hash(privateBytes(path.join(ctx.recordRoot,'events.json'))),restoredReceiptSha256:restored.sha256,producerSource:ctx.job.sha,producerPid:process.pid,producerBirthDigest:worker.birthDigest,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,checkedAt});
- await admit(args,physical);
+ await admit(args,physical,publicChannel);
 }
 function admitInstallerLineage(ctx,observation,receipt,events){
  const trace=observation.installerTrace,installer=observation.installerLaunch;
@@ -208,17 +237,19 @@ function admitInstallerLineage(ctx,observation,receipt,events){
  }
  const first=runs[0].identity,leaf=lineage.get(first.pid);need(lineage.has(native.pid)&&leaf&&leaf.parentPid===first.ppid&&Math.abs(leaf.startedAt-Date.parse(first.birth))<=1000&&leaf.startedAt>=installer.rootStart.startedAt&&leaf.startedAt<=launches[0].payload.startedAt,'Original NSIS-to-first-host native lineage required');
 }
-async function admit(args,physical=false){
+async function admit(args,physical=false,publicChannel){
  const ctx=context(args,physical);directory(ctx.recordRoot);
+ if(publicChannel)await publicInstaller(ctx,publicChannel);
  const receiptBytes=privateBytes(path.join(ctx.recordRoot,'receipt.json')),r=JSON.parse(receiptBytes);
  closed(r,['version','kind','coreSha256','scopeId','observationSha256','eventsSha256','restoredReceiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);
  const vendor=r.version===2;need((r.version===1&&r.kind==='aglit-native-final-installer-acceptance-v1'||vendor&&ctx.platform==='mac'&&r.kind==='aglit-native-final-installer-acceptance-v2')&&r.coreSha256===ctx.coreSha256&&r.producerSource===ctx.job.sha&&r.inputSha256===ctx.inputSha256&&r.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(r.checkedAt)&&r.checkedAt>0&&r.checkedAt<=Date.now()&&Number.isSafeInteger(r.producerPid)&&r.producerPid>1&&/^[a-f0-9]{64}$/.test(r.producerBirthDigest));
  const intent=JSON.parse(privateBytes(path.join(ctx.recordRoot,'intent.json')));closed(intent,['kind','coreSha256','scopeId','activeReceiptSha256','startedAt']);need(intent.kind==='aglit-native-final-installer-acceptance-intent-v1'&&intent.coreSha256===ctx.coreSha256&&intent.scopeId===r.scopeId&&/^[a-f0-9]{64}$/.test(intent.activeReceiptSha256)&&Number.isSafeInteger(intent.startedAt)&&intent.startedAt>0);
  const observationBytes=privateBytes(path.join(ctx.recordRoot,'native-observation.json')),eventsBytes=privateBytes(path.join(ctx.recordRoot,'events.json'));need(hash(observationBytes)===r.observationSha256&&hash(eventsBytes)===r.eventsSha256);
- const observation=JSON.parse(observationBytes),events=JSON.parse(eventsBytes);contract.complete(events);
+ const observation=JSON.parse(observationBytes),events=JSON.parse(eventsBytes);contract.complete(events);if(publicChannel)contract.completeFresh(events);
  need(events.filter(e=>e.event==='guest').every(row=>(row.kind==='aglit-customer-native-product-event-v2')===vendor),'Receipt and native guest acceptance families differ');
- closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','installerLaunch',vendor?'vendor':'factory','checkedAt']);
+ closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','installerLaunch',vendor?'vendor':'factory','checkedAt',...(publicChannel?['publicDownloadSha256']:[])]);
  need(observation.kind===(vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1')&&canonical(observation.core)===canonical(ctx.core)&&observation.coreSha256===ctx.coreSha256&&observation.scopeId===r.scopeId&&observation.activeReceiptSha256===intent.activeReceiptSha256&&observation.checkedAt===r.checkedAt);
+ if(publicChannel){need(observation.publicDownloadSha256===ctx.publicDownload.sha256&&ctx.publicDownload.collectorPid===r.producerPid&&ctx.publicDownload.collectorBirthDigest===r.producerBirthDigest&&intent.startedAt>=ctx.publicDownload.downloadedAt,'Actual public download must precede this exact original native installer run');}
  const restored=readMaintenance(r.scopeId);need(restored.sha256===r.restoredReceiptSha256&&restored.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===observation.nativeJournalSha256&&restored.receipt.candidate.sourceCommit===ctx.job.sha&&restored.receipt.candidate.sourceTree===ctx.sourceTree&&restored.receipt.candidate.inputSha256===ctx.inputSha256&&restored.receipt.candidate.installerSha256===ctx.candidate.installerSha256&&restored.receipt.coordinator.pid===r.producerPid&&restored.receipt.coordinator.birthDigest===r.producerBirthDigest);
  need(observation.nativeJournalSha256===hash(events.map(e=>canonical(e)+'\n').join(''))&&Array.isArray(observation.processes)&&observation.processes.length===2);
  for(const [index,run]of observation.processes.entries()){
@@ -240,4 +271,8 @@ async function admit(args,physical=false){
  // Never refresh checkedAt or fabricate an event on read-only recovery.
  return{receiptSha256:hash(receiptBytes),producerSource:r.producerSource,producerPid:r.producerPid,producerBirthDigest:r.producerBirthDigest,inputSha256:r.inputSha256,installerSha256:r.installerSha256,checkedAt:r.checkedAt};
 }
-module.exports={collect:args=>collect(args),admit:args=>admit(args),collectPhysical:args=>collect(args,true),admitPhysical:args=>admit(args,true)};
+module.exports={collect:args=>collect(args),admit:args=>admit(args),collectPhysical:args=>collect(args,true),admitPhysical:args=>admit(args,true),collectPublicPhysical:(args,channel)=>collect(args,true,channel),admitPublicPhysical:(args,channel)=>admit(args,true,channel)};
+if(require.main===module){
+ const a=process.argv.slice(2);
+ Promise.resolve().then(()=>{need(a.length===6&&a[0]==='--public-mode'&&['collect','admit'].includes(a[1])&&a[2]==='--channel'&&['canary','stable'].includes(a[3])&&a[4]==='--context'&&path.isAbsolute(a[5]),'Use --public-mode collect|admit --channel canary|stable --context <original private native context>');const args=JSON.parse(privateBytes(a[5]));return a[1]==='collect'?collect(args,true,a[3]):admit(args,true,a[3]);}).catch(error=>{console.error(error.message);process.exitCode=1;});
+}

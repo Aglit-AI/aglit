@@ -545,6 +545,9 @@
             "guestReadCompletedAt": {
               "type": "integer",
               "minimum": 1
+            },
+            "nativeToolChecks": {
+              "$ref": "#/$defs/freshNativeTools"
             }
           }
         },
@@ -1222,6 +1225,161 @@
         },
         "nativePermissionsVerified": {
           "const": false
+        }
+      }
+    },
+    "freshNativeTools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sessionId",
+        "nonceSha256",
+        "ledgerSha256",
+        "browser",
+        "computer",
+        "terminal"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-fresh-native-tools-v1"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "nonceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "ledgerSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "artifactSha256",
+            "resultSha256",
+            "imageSha256"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "artifactSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "resultSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "imageSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            }
+          }
+        },
+        "computer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "artifactSha256",
+            "resultSha256",
+            "imageSha256"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "artifactSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "resultSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "imageSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            }
+          }
+        },
+        "terminal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "artifactSha256",
+            "resultSha256",
+            "stdoutSha256",
+            "nonceSha256",
+            "exitCode"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,256}$",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "artifactSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "resultSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "stdoutSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "nonceSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "exitCode": {
+              "const": 0
+            }
+          }
         }
       }
     }
