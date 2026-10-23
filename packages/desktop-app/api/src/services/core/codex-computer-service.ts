@@ -385,7 +385,8 @@ export class CodexComputerService {
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-      if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
+      // Directory junctions work for standard Windows users without Developer Mode.
+      if (!fs.existsSync(to)) fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;

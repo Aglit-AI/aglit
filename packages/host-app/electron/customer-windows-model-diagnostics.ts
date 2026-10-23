@@ -35,6 +35,7 @@ foreach($route in @('/health','/v1/models')){
 }
 $sdkFile=Join-Path $profile 'ipc\sdk-ipc.json';[AglitPrivateGuestFile]::Verify($sdkFile,$sid,$true)
 $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
+$result.sdkPermissions=@('ipc','ipc\sdk-ipc.json'|ForEach-Object{$file=Join-Path $profile $_;$acl=Get-Acl -LiteralPath $file;@{leaf=$_;ownerMatches=($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq $sid);protected=$acl.AreAccessRulesProtected;narrow=(!@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])|Where-Object{$_.AccessControlType -ne 'Allow' -or $_.IdentityReference.Value -notin @($sid,'S-1-5-18')}).Count)}})
 if($sdk.token -isnot [string] -or !$sdk.token -or $sdk.token.Length -gt 16384 -or $sdk.token -match '[\r\n]'){throw 'Original private diagnostic SDK required'}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/chats');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 try{$response=$request.GetResponse()}catch [Net.WebException]{$result.nativeApiUnavailable=$true;$result|ConvertTo-Json -Compress -Depth 5;exit}
@@ -77,13 +78,15 @@ if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
  if($r.nodeSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $runtimeNode -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Pinned native diagnostic runtime required'}
  if($r.canaryProbe -is [string] -and $r.canaryProbe.Length -gt 0 -and $r.canaryProbe.Length -le 131072){
   $canaryInfo=[Diagnostics.ProcessStartInfo]::new();$canaryInfo.FileName=$runtimeNode;$canaryInfo.Arguments='-';$canaryInfo.UseShellExecute=$false;$canaryInfo.CreateNoWindow=$true;$canaryInfo.RedirectStandardInput=$true;$canaryInfo.RedirectStandardOutput=$true;$canaryInfo.RedirectStandardError=$true;$canaryInfo.EnvironmentVariables['AGLIT_LOCAL_GUEST']='1'
+  if($r.inspectObserver -eq $true){$canaryInfo.EnvironmentVariables['AGLIT_DIAGNOSTIC_INSPECTOR']='1'}
   $canary=[Diagnostics.Process]::Start($canaryInfo)
   try{
    $canaryOut=$canary.StandardOutput.ReadToEndAsync();$canaryErr=$canary.StandardError.ReadToEndAsync();$canary.StandardInput.Write($r.canaryProbe);$canary.StandardInput.Close()
-   if(!$canary.WaitForExit(35000)){$canary.Kill();throw 'Bounded native canary diagnostic timed out'}
+   if(!$canary.WaitForExit(65000)){$canary.Kill();throw 'Bounded native canary diagnostic timed out'}
    $text=$canaryOut.GetAwaiter().GetResult();$null=$canaryErr.GetAwaiter().GetResult()
    if($canary.ExitCode -eq 0 -and $text.Length -le 4096){$result.canary=$text|ConvertFrom-Json}
   }finally{$canary.Dispose()}
+  if($r.inspectObserver -ne $true){
   # Match the real Desktop task's limited interactive token. PowerShell Direct
   # is elevated, so its view of system process creation times is different.
   $diagnosticRoot=Join-Path $profile ('native-diagnostic-'+[guid]::NewGuid().ToString());[void][IO.Directory]::CreateDirectory($diagnosticRoot)
@@ -92,15 +95,17 @@ if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
   $diagnosticSource=Join-Path $diagnosticRoot 'probe.cjs';$diagnosticLauncher=Join-Path $diagnosticRoot 'launch.ps1';$diagnosticOutput=Join-Path $diagnosticRoot 'result.json';$diagnosticDone=Join-Path $diagnosticRoot 'done.json'
   [IO.File]::WriteAllText($diagnosticSource,$r.canaryProbe,[Text.UTF8Encoding]::new($false))
   $launcher=@'
-param([string]$Node,[string]$Source,[string]$Output,[string]$Done)
+param([string]$Node,[string]$Source,[string]$Output,[string]$Done,[switch]$RepairSdkPublication)
 $ErrorActionPreference='Stop'
 $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$Node;$info.Arguments='"'+$Source+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.EnvironmentVariables['AGLIT_LOCAL_GUEST']='1'
+if($RepairSdkPublication){$info.EnvironmentVariables['AGLIT_DIAGNOSTIC_SDK_PUBLICATION']='1'}
 $process=[Diagnostics.Process]::Start($info)
 try{$out=$process.StandardOutput.ReadToEndAsync();$err=$process.StandardError.ReadToEndAsync();if(!$process.WaitForExit(35000)){$process.Kill();throw 'Native diagnostic expired'};$text=$out.GetAwaiter().GetResult();$null=$err.GetAwaiter().GetResult();if($text.Length -gt 4096){throw 'Bounded native diagnostic required'};[IO.File]::WriteAllText($Output,$text);$principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent());[IO.File]::WriteAllText($Done,(@{exitCode=$process.ExitCode;elevated=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}|ConvertTo-Json -Compress))}finally{$process.Dispose()}
 '@
   [IO.File]::WriteAllText($diagnosticLauncher,$launcher,[Text.UTF8Encoding]::new($true))
   $taskName='Aglit Development Diagnostic '+[guid]::NewGuid().ToString()
   $arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$diagnosticLauncher+'" -Node "'+$runtimeNode+'" -Source "'+$diagnosticSource+'" -Output "'+$diagnosticOutput+'" -Done "'+$diagnosticDone+'"'
+  if($r.repairSdkPublication -eq $true){$arguments+=' -RepairSdkPublication'}
   try{
    $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument $arguments
    $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
@@ -115,6 +120,7 @@ try{$out=$process.StandardOutput.ReadToEndAsync();$err=$process.StandardError.Re
    if($task){if($task.State -eq 'Running'){Stop-ScheduledTask -TaskName $taskName};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
    foreach($file in @($diagnosticSource,$diagnosticLauncher,$diagnosticOutput,$diagnosticDone)){if(Test-Path -LiteralPath $file){$item=Get-Item -LiteralPath $file -Force;if(!$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){Remove-Item -LiteralPath $file -Force}}}
    if(!@(Get-ChildItem -LiteralPath $diagnosticRoot -Force).Count){[IO.Directory]::Delete($diagnosticRoot)}
+  }
   }
  }
  $probe=@'

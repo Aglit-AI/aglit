@@ -1,3 +1,4 @@
+import { writeLocalSdkJson } from './local-sdk-json';
 import type { LocalSdkIpcHandshakeSuccess, LocalSdkIpcValidationRejection } from '@aglit-ai/types/generated/runtime-api-types';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -190,10 +191,7 @@ const loadToken = (tokenPath: string): string | null => {
 
 const writeToken = (tokenPath: string, token: string): void => {
   try {
-    fs.writeFileSync(tokenPath, JSON.stringify({ token }, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    writeLocalSdkJson(tokenPath, { token });
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to write IPC token file:', error);
   }
@@ -201,10 +199,7 @@ const writeToken = (tokenPath: string, token: string): void => {
 
 const writeConfig = (configPath: string, config: LocalSdkIpcConfig): void => {
   try {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
+    writeLocalSdkJson(configPath, config);
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to write IPC config:', error);
   }

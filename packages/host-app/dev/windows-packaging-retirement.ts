@@ -16,7 +16,7 @@ export function retireWindowsDevelopmentPackaging(input:{sourceCommit:string;art
  nativeProcess.noAsar=true;
  try{
  assertOwner();
- if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='win32'||typeof input.apply!=='boolean'||!/^[a-f0-9]{40}$/.test(input.sourceCommit)||!/^guest-native-(custody|verifier)-[0-9]{13}$/.test(input.artifact))throw Error('Original development package retirement required');
+ if(app.isPackaged||process.env.NODE_ENV!=='development'||process.platform!=='win32'||typeof input.apply!=='boolean'||!/^[a-f0-9]{40}$/.test(input.sourceCommit)||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(input.artifact))throw Error('Original development package retirement required');
  const hostRoot=path.resolve(__dirname,'..'),repo=path.resolve(hostRoot,'../..');
  const root=path.join(hostDevelopmentRoot(),'development-application-v1');
  if(!isPrivateCustomerProfile(root))throw Error('Private development archive root required');

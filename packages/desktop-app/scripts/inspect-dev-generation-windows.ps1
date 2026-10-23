@@ -129,7 +129,7 @@ namespace Aglit {
       AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
       AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
       string full=Path.GetFullPath(candidate);
-      if(!System.Text.RegularExpressions.Regex.IsMatch(full,@"\\packages\\desktop-app\\\.cache\\guest-native-(?:custody|verifier)-[0-9]{13}\\win-unpacked$"))
+      if(!System.Text.RegularExpressions.Regex.IsMatch(full,@"\\packages\\desktop-app\\\.cache\\guest-(?:native-(?:custody|verifier)|hyperv-(?:broker-package|package)|chat-fix)-[0-9]{13}\\win-unpacked$"))
         throw new IOException("Original development package required.");
       var dir=new DirectoryInfo(@"\\?\"+full);
       int count=0;var files=new List<string>();
@@ -168,7 +168,20 @@ if ($Action -eq 'launcher') {
     if ($row.Name -match '^(node|electron|Aglit AI)\.exe$' -and
         ([string]::IsNullOrWhiteSpace([string]$row.ExecutablePath) -or
          [string]::IsNullOrWhiteSpace([string]$row.CommandLine))) {
-      throw 'Runtime process ownership unavailable; cleanup deferred.'
+      # A terminated process can remain in CIM briefly with empty metadata.
+      # Hold its kernel occurrence while deciding; live inaccessible owners deny.
+      $held=$null
+      try{
+        try{$held=[Diagnostics.Process]::GetProcessById($row.ProcessId);$null=$held.Handle}catch [ArgumentException]{continue}
+        if($held.HasExited){continue}
+        $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$row.ProcessId) -ErrorAction Stop
+        if($held.HasExited){continue}
+        if(!$current -or $current.CreationDate -ne $row.CreationDate){throw 'Runtime process changed; cleanup deferred.'}
+        if([string]::IsNullOrWhiteSpace([string]$current.ExecutablePath) -or [string]::IsNullOrWhiteSpace([string]$current.CommandLine)){
+          throw ('Runtime process ownership unavailable: '+$row.Name+' PID '+$row.ProcessId+'; cleanup deferred.')
+        }
+        $row=$current
+      }finally{if($held){$held.Dispose()}}
     }
     if ($row.ExecutablePath) {
       $references += [string]$row.ExecutablePath
