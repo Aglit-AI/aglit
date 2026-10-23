@@ -62,6 +62,8 @@ export interface CustomerMacGuestCustodyDependencies {
   /** Resolves actual local OS ownership in native main-process composition. */
   localPrincipal(): Promise<CustomerLocalOsPrincipal>;
   assertRuntime(): void;
+  /** Source-held public qualification only; native caller revalidates its root scope. */
+  qualificationConsent?():Promise<boolean>;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   startLocalBootstrap?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
     signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId?: string; readiness?: 'installed' | 'ready' }> }>;
@@ -226,7 +228,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     try { return await this.tartExecutable(release); }
     catch {
       await assertLive();
-      const decision = await dialog.showMessageBox({ type: 'info',
+      const decision = await this.deps.qualificationConsent?.()?{response:2}:await dialog.showMessageBox({ type: 'info',
         buttons: ['Cancel', 'View License', 'Download and Install Tart', 'Choose Installed Tart'], defaultId: 0, cancelId: 0,
         message: 'Install the VM runtime before creating your VM',
         detail: 'Aglit uses Tart '+release.version+' to create your mini computer. Review its license before continuing. Download and Install verifies the official release checksum, publisher signature and macOS admission, and keeps the runtime with its license in your private Aglit profile. It requires no administrator password. Continuing confirms you can use Tart under its license.' });
