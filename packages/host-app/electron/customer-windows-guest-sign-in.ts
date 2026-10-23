@@ -4,7 +4,7 @@ export const customerWindowsGuestSignIn=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if($sid -ne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId){throw 'Original native Windows guest required'}
+if($sid -ne $r.owner.guestSid -or !((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId){throw 'Original native Windows guest required'}
 if($r.user -cnotin @('aglit','admin') -or [Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\')[-1] -cne $r.user){throw 'Original customer guest account required'}
 if($r.mode -notin @('automatic','password')){throw 'Explicit guest sign-in choice required'}
 Add-Type -TypeDefinition @'

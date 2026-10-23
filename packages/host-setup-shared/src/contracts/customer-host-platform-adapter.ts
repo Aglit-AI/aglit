@@ -129,6 +129,8 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
     signal.throwIfAborted();
   }
   if (!ready(setup)) {
+    // Native browser proof needs an active conversation in this product UI.
+    // Open the configured guest without claiming that proof has completed.
     if (canOpenCustomerHostProduct(setup)) await adapter.selectComputer(computerId, signal);
     signal.throwIfAborted();
     progress('needs-attention');

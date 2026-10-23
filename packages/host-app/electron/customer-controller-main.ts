@@ -2,6 +2,9 @@ import {runCustomerPublicQualification} from './customer-public-qualification-dr
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
+import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
+import { customerMiniComputerMenu } from './customer-mini-computer-menu';
+import { CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
 import {vendorWarmCanonical} from './customer-vendor-host-warm';
 import {customerPublicReleaseCheckArgument} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {prepareWindowsReleaseCheckClient,mountWindowsReleaseCheck} from './customer-windows-release-check';
@@ -13,7 +16,7 @@ import {applyPublicHostRelease} from './customer-host-public-apply';
 import {launchCurrentHostGeneration,prepareHostGenerationStandby} from './customer-host-generation-handoff';
 import {hostConsoleAccount,hostConsoleSession} from './customer-host-generation-session';
 import {generationHash} from './customer-host-generation-native';
-import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
+import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import { isCustomerVendorPackage } from './customer-mac-vendor-contract';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
@@ -111,9 +114,12 @@ async function startController() {
   if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
+  const miniComputer = process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
   const releaseSelector=customerPublicReleaseCheckArgument(process.argv);
   const restoreSelector=managedWindowsEmployeeRestoreArgument(process.argv);
   const prepareSelector=managedWindowsEmployeePrepareArgument(process.argv);
+  if (miniComputer && (releaseSelector || restoreSelector || prepareSelector || isManagedExistingVmPackage(process.resourcesPath)))
+    throw Error('Additional mini computers require the ordinary customer Host');
   if(process.argv.some(value=>value.startsWith('--aglit-host-generation-standby'))&&(prepareSelector||restoreSelector||releaseSelector))throw Error('Exclusive original Host generation required');
   if(prepareSelector&&(releaseSelector||restoreSelector||process.platform!=='win32'))throw Error('Exclusive original Windows preparation owner required');
   if(restoreSelector&&(releaseSelector||process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Exclusive original Windows restore owner required');
@@ -157,7 +163,7 @@ async function startController() {
     const asset = request.method === 'GET' && assets.get(request.url ?? '');
     if (!asset) { response.writeHead(404); response.end(); return; }
     response.writeHead(200, { 'content-type': asset.type, 'cache-control': 'no-store',
-      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
     fs.createReadStream(path.join(__dirname, '../renderer', asset.path)).on('error', () => response.destroy()).pipe(response);
   });
@@ -169,11 +175,8 @@ async function startController() {
   // stay private until the original generation hands over its window.
   const selectedHostRelease=createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))();
   const hostEnvironment=selectedHostRelease==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
-  const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: !standby,
-    titleBarStyle: 'hidden', autoHideMenuBar: true,
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 28 } } :
-      { titleBarOverlay: { color: '#ffffff', symbolColor: '#171717', height: 64 } }),
-    backgroundColor: '#ffffff', webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+  const window = new BrowserWindow({ title: 'Aglit AI', ...(process.platform==='win32'?customerHostWindowOptions(process.platform):{width:1000,height:800,titleBarStyle:'hidden' as const,autoHideMenuBar:true,trafficLightPosition:{x:16,y:28},backgroundColor:'#ffffff'}), show: !standby,
+    webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   await standby?.restoreSession(window.webContents.session);
   window.webContents.on('dom-ready', () => {
@@ -192,9 +195,9 @@ async function startController() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   startupPhase = 'managed-enrollment';
-  const managed = ManagedMacGuestAuthority.open(assertRuntime);
+  const managed = process.platform==='darwin'?ManagedMacGuestAuthority.open(assertRuntime):undefined;
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
-  const managedWindows = await readCustomerManagedWindowsEnrollment();
+  const managedWindows = miniComputer ? null : await readCustomerManagedWindowsEnrollment();
   const managedVBox=managedWindows&&'binding' in managedWindows?managedWindows:null;
   const managedVBoxRuntime=managedVBox?new CustomerWindowsGuestRuntime({custody:customerManagedWindowsVBoxCustody(managedVBox.binding),storage:safeStorage,assertRuntime}):undefined;
   const adopted = Boolean(managed || managedWindows);
@@ -260,6 +263,11 @@ async function startController() {
   };
   const chatIdentity=async(connection:object)=>{
       await assertHostOwner();
+      if(!adopted&&process.platform==='win32'){
+        const current=selectedProduct();
+        if(connection!==current||current?.isLive?.()!==true||!current.nativeIdentity)throw Error('Original native customer chat identity required');
+        return current.nativeIdentity;
+      }
       if(connection!==product||!product)throw Error('Original authenticated host connection required');
       if(managed){if(controller.getStatus().state!=='ready')throw Error('Original managed viewer required');return managed.auditBinding();}
       if(managedVBox){
@@ -290,7 +298,7 @@ async function startController() {
     owner:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId},
     assertCleanup:async()=>{const current=process.platform==='win32'&&computers?computers.current().setup:setup;if(current&&'assertDownloadCleanup' in current)await current.assertDownloadCleanup();},
     read:async(since,producerSourceCommit,viewer)=>{const current=process.platform==='win32'&&computers?computers.current().setup:setup;if(!current)throw Error('Actual fresh customer setup required');return current.readDownloadObservation(since,producerSourceCommit,viewer);}});
-  const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,active:()=>!standby||standby.active(),
+  const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted||process.platform==='win32'?chatIdentity:undefined,active:()=>!standby||standby.active(),
     recover:async()=>{managedRecovery?.retry();managedWindowsRecovery?.retry();},
     connect:managed||managedVBox?async()=>{
       const recovery=managedWindowsRecovery??managedRecovery;
@@ -403,40 +411,12 @@ async function startController() {
 
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') {
-    const originalSetup: ReturnType<typeof mountCustomerWindowsFirstPartySetup> = mountCustomerWindowsFirstPartySetup({ registerIpc: false,qualification:downloadObserver.qualification,
-      window: () => window.isDestroyed() ? null : window, origin,
-      active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
-      onGuestReady: async connection => { const selected=!computers||computers.current().setup===originalSetup; if(selected)nativeSdk.revoke(); const old=product; product=undefined; await old?.detach?.(); product=connection; if(selected)await showPrimary(); },
-      onGuestDisconnected: async () => { if(!computers||computers.current().setup===originalSetup)nativeSdk.revoke(); const old=product; product=undefined; await old?.detach?.(); } });
-    setup = originalSetup;
-    const original: CustomerWindowsComputerContext = { setup: originalSetup, connection: () => product,
-      assertSelectionIdle: () => originalSetup.assertSelectionIdle(), describe: () => originalSetup.describeComputer(),
-      show: async () => {
-        if (!product?.isLive?.()) {
-          const old=product; product=undefined; await old?.detach?.();
-          if ((await originalSetup.describeComputer()).controls.state === 'running') product=await originalSetup.openReadyProductUi()??undefined;
-        }
-        await showPrimary(!product?.isLive?.());
-      }, shutdown: () => originalSetup.shutdownComputer(), dispose: async () => {} };
-    computers = createCustomerHostComputers({ profile: app.getPath('userData'), storage: originalSetup.catalogStorage,
-      original, assertOwner: assertHostOwner, selected: () => { invalidateChat(); nativeSdk.revoke(); },
-      privateDirectory: async (directory, create) => {
-        await assertHostOwner();
-        if (!create) await fs.promises.lstat(directory); // Existing paths must never be silently recreated.
-        await ensureCustomerWindowsPrivateDirectory(directory, create);
-        await assertHostOwner();
-      },
-      open: async profile => { let context: CustomerWindowsComputerContext;
-        context = openCustomerWindowsComputerContext({ profile, origin, window: () => window,
-          active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
-          show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); },
-          changed: () => { if (computers?.current() === context) { invalidateChat(); nativeSdk.invalidateChat(); } } });
-        return context;
-      },
+    setup = mountCustomerWindowsFirstPartySetup({ registerIpc:false,qualification:downloadObserver.qualification,
+      window:()=>window.isDestroyed()?null:window,origin,
+      active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()),
+      onGuestReady:async(connection,reconnecting)=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await showPrimary();},
+      onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();}
     });
-    // Admit persisted contexts before update polling, so an unopened second VM
-    // cannot be omitted from the existing multi-computer update fence.
-    await computers.list();
   } else throw new Error('Supported native host required');
   if (setup) ipcMain.handle('customer-first-party-setup', (event, request) => (computers?.current().setup ?? setup!).handleRequest(event, request));
     if (computers) ipcMain.handle('customer-host-computers-v1', async (event, input) => {
@@ -449,7 +429,8 @@ async function startController() {
       if (request.action === 'list') return computers!.list();
       if (request.action === 'create') return computers!.create();
       if (request.action === 'select') return computers!.select(request.computerId);
-      return computers!.shutdown(request.computerId);
+      if (request.action === 'shutdown') return computers!.shutdown(request.computerId);
+      throw Error('Unknown mini computer action');
     });
   const vmControlJournal = createCustomerHostVmControlJournal({ profile: app.getPath('userData'), storage: safeStorage,
     assertOwner: assertHostOwner, prepareWindowsDirectory: ensureCustomerWindowsPrivateDirectory });
@@ -500,7 +481,7 @@ async function startController() {
     app.quit();
   });
   const applicationMenu=Menu.buildFromTemplate([
-    { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
+    { label: 'Aglit AI', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
       { id:'host-public-update-status',label:'Updates: Not checked',enabled:false },
       { label: 'Show mini computer', click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
@@ -509,6 +490,9 @@ async function startController() {
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
       { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal('user-stop').catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
+    ...(process.platform==='win32'&&!isManagedExistingVmPackage(process.resourcesPath) ? [{ label: 'Mini computers', submenu: customerMiniComputerMenu({
+      root: path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME), current: miniComputer, assertOwner: assertRuntime,
+    }) }] : []),
   ]);
   if(!standby)Menu.setApplicationMenu(applicationMenu);
   app.on('activate', () => { if(standby&&!standby.active())return;if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
@@ -600,8 +584,10 @@ async function startController() {
         });
       } catch { /* Optional update transport must not block fresh customer setup. */ }
     }
+    const releaseSource = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'customer-host-entry.json'), 'utf8')).sourceCommit;
+    if (typeof releaseSource !== 'string' || !/^[a-f0-9]{40}$/.test(releaseSource)) throw Error('Installed customer controller required');
     if(process.platform==='darwin'||process.platform==='win32')releaseUpdates=startHostReleasePolling({
-      profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:entry.sourceCommit,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
+      profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:releaseSource,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
       apply:async update=>{
         if(!adopted&&(!setup||(process.platform==='darwin'?!('inspectFactoryHostUpdate' in setup):process.platform==='win32'?!('inspectCurrentCustomerUpdate' in setup):true)))return 'unsupported';
         await assertHostOwner();

@@ -34,7 +34,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       ? { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows',
           'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
           args: ['-NoProfile', '-NonInteractive', '-Command',
-            "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"] }
+            "$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -ceq 'VirtualBox'){'VirtualBox'}elseif($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation'){'Hyper-V'}"] }
       : undefined;
   if (!probe) return false;
   return new Promise(resolve => {
@@ -44,7 +44,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       // Same kernel/model proofs as the existing native customer guest composition.
       const model = stdout.trim();
       resolve(process.platform === 'darwin'
-        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox');
+        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox' || model === 'Hyper-V');
     });
   });
 }
@@ -413,7 +413,8 @@ export class CodexComputerService {
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-      if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
+      // Directory junctions work for standard Windows users without Developer Mode.
+      if (!fs.existsSync(to)) fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;

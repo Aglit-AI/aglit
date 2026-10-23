@@ -1,4 +1,5 @@
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+
 /** One reviewed current-user official app admission shared by host OAuth and guest bootstrap.
  * Caller supplies its own private staging directory as $parent. Existing apps are preserved.
  */
@@ -9,9 +10,16 @@ $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
 if($vendor.Count -eq 0){
  $package=Join-Path $parent ('codex-'+[guid]::NewGuid().ToString()+'.msix')
  try{
-  Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240
+  $cachedPackage=Join-Path $parent 'native-baseline-${customerWindowsCodexRelease.sha256}.zip'
+  if(Test-Path -LiteralPath $cachedPackage){
+   $cachedItem=Get-Item -LiteralPath $cachedPackage -Force;$cachedAcl=Get-Acl -LiteralPath $cachedPackage
+   $cachedSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+   if($cachedItem.PSIsContainer -or ($cachedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $cachedAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $cachedSid){throw 'Original private vendor cache required'}
+   foreach($rule in $cachedAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($cachedSid,'S-1-5-18')){throw 'Original private vendor cache required'}}
+   [IO.File]::Copy($cachedPackage,$package,$false)
+  }else{Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240}
   $st=Get-Item -LiteralPath $package -Force
-  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -lt 1MB -or $st.Length -gt 2GB){throw 'Reviewed official Codex package required'}
+  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne ${customerWindowsCodexRelease.bytes}){throw 'Reviewed official Codex package required'}
   # Hold exact reviewed bytes against replacement/writes through OS registration.
   $held=[IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
   try{

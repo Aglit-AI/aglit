@@ -3458,7 +3458,7 @@ export class RuntimeAPI {
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = readPolicy?.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
       throwIfRequestAborted(signal);
-      const pending = makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
+      const pending = makeRequest<GetChatResponse>(isCustomerHostGuestView() ? 'desktop' : this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages
@@ -3494,7 +3494,7 @@ export class RuntimeAPI {
     // Permission checks must neither join an older in-flight read nor replay its
     // short-lived result, even when credentials rotate without changing account.
     if (readPolicy?.revalidateAuthorization) {
-      if (this.context === 'remote' && deviceId && globalThis.crypto?.subtle &&
+      if (this.context === 'remote' && !isCustomerHostGuestView() && deviceId && globalThis.crypto?.subtle &&
           !(isNativeRemoteSessionContext() && deviceId === getRemoteDeviceId())) {
         const { requestScopedRemoteJson } = await import('./scoped-remote-request');
         // A route read is durable state. Do not wait for the selected page's mutable

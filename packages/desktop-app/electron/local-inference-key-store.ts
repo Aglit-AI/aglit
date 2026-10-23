@@ -34,7 +34,7 @@ export type LocalInferenceSigner = {
 };
 
 /** Trusted main-process configuration only; never accept this policy from IPC or HTTP. */
-type Policy = { isManagedHost: () => boolean; fleetPublicKeys: readonly string[] };
+type Policy = { isManagedHost: () => boolean; fleetPublicKeys: readonly string[];customerNative?:true };
 
 /** Held adapter. No runtime wiring, key export, implicit creation, or fleet-key fallback. */
 export class LocalInferenceKeyStore {
@@ -55,11 +55,12 @@ export class LocalInferenceKeyStore {
       process.platform !== 'darwin' ||
       this.policy.isManagedHost() !== false ||
       !this.storage.isEncryptionAvailable() ||
-      !this.policy.fleetPublicKeys.length
+      !this.policy.customerNative&&!this.policy.fleetPublicKeys.length
     ) {
       throw new ProtectedLocalInferenceKeyError();
     }
-    // An absent or malformed exclusion inventory cannot establish exclusive trust.
+    // Customer signers are generated under their native owner; managed policy
+    // retains its independently supplied exclusion inventory.
     for (const key of this.policy.fleetPublicKeys) createPublicKey(key);
   }
 

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { customerWindowsGuestUiProgram } from './customer-windows-guest-ui-program';
 import { readCustomerWindowsNativeFacts } from './customer-windows-native';
-import { runCustomerWindowsVerification, type CustomerWindowsGuestCustody } from './customer-windows-guest-custody';
+import { runCustomerWindowsVerification, type CustomerWindowsCustody } from './customer-windows-guest-custody';
 import type { CustomerWindowsGuestUiLease } from './customer-windows-guest-ui';
 
 // Existing native Oracle admission, independently checked before streaming.
@@ -30,7 +30,7 @@ export function assertCustomerWindowsGuestUiRelaysClosed():void {
  * file is retired by that callback immediately after this ready handshake.
  * No credentials, arbitrary executable, renderer paths or destination inputs. */
 export async function openCustomerWindowsGuestUiLease(deps:{
-  custody:CustomerWindowsGuestCustody;owner:NativeOwner;nodeSha256:string;
+  custody:CustomerWindowsCustody;owner:NativeOwner;nodeSha256:string;
   passwordFile:string;user:CustomerWindowsGuestUser;assertLive():Promise<void>;
 }):Promise<CustomerWindowsGuestUiLease> {
   await deps.assertLive();
@@ -41,16 +41,19 @@ export async function openCustomerWindowsGuestUiLease(deps:{
     owner.installationId!==deps.owner.installationId||owner.hostBinding!==deps.owner.hostBinding||deps.owner.vmId!=='aglit-'+owner.vmId||
     path.win32.dirname(deps.passwordFile).toLowerCase()!==paths.root.toLowerCase()||
     !/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.win32.basename(deps.passwordFile)))throw new Error('Original native guest custody required');
+  const openLegacyRelay=async()=>{
   const executable=await runCustomerWindowsVerification(executableAdmission);
   if(executable.toLowerCase()!==path.win32.join(facts.programFiles,'Oracle','VirtualBox','VBoxManage.exe').toLowerCase())throw new Error('System-installed guest transport required');
   const env:NodeJS.ProcessEnv={};
   for(const name of ['SystemRoot','WINDIR','COMSPEC','TEMP','TMP','LOCALAPPDATA','USERPROFILE','HOMEDRIVE','HOMEPATH'])if(process.env[name])env[name]=process.env[name];
   env.PATH=path.win32.dirname(executable)+';'+path.win32.join(process.env.SystemRoot!,'System32');
   env.VBOX_USER_HOME=path.win32.join(paths.root,'engine');
-  const child=spawn(executable,['--nologo','guestcontrol',owner.vmId,'run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+  return spawn(executable,['--nologo','guestcontrol',owner.vmId,'run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
     '--username',deps.user,'--passwordfile',deps.passwordFile,'--profile','--wait-stdout','--wait-stderr','--timeout','900000','--',
     '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestUiProgram,'utf16le').toString('base64')],
     {env,windowsHide:true,stdio:['pipe','pipe','ignore']});
+  };
+  const child=deps.custody.openUiRelay?await deps.custody.openUiRelay(deps.user,deps.passwordFile):await openLegacyRelay();
   ownedGuestUiRelays.add(child);
   child.stdin.on('error',()=>{});
   let settled=false,exitCode:number|null=null,spawnFailed=false;
@@ -88,6 +91,7 @@ export async function openCustomerWindowsGuestUiLease(deps:{
         try {
           if(at>16384)throw Error();
           const v=JSON.parse(pending.subarray(0,at).toString('utf8'));
+          if(['aglit-windows-guest-ui-failure-v1','aglit-windows-direct-failure-v1'].includes(v?.kind)&&(['guard,kind,line,nativeClass','guard,kind,line,nativeClass,resource'].includes(Object.keys(v).sort().join(',')))&&(!('resource' in v)||Number.isInteger(v.resource)&&v.resource>=0&&v.resource<=10)&&Number.isInteger(v.guard)&&v.guard>=-1&&v.guard<128&&Number.isInteger(v.line)&&v.line>0&&/^[A-Za-z]+Exception$/.test(v.nativeClass)){finish(new Error((v.kind==='aglit-windows-direct-failure-v1'?'Native UI stream failed ':'Guest UI initialization failed ')+v.nativeClass+':'+v.line+':guard'+v.guard+('resource' in v?':resource'+v.resource:'')));return;}
           if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='enrollmentRevision,installationId,kind,sdkToken'||
             v.kind!=='aglit-windows-guest-ui-ready-v1'||v.installationId!==deps.owner.installationId||v.enrollmentRevision!==deps.owner.enrollmentRevision||
             typeof v.sdkToken!=='string'||! /^[A-Za-z0-9._~-]{16,8190}$/.test(v.sdkToken))throw Error();

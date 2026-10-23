@@ -313,6 +313,7 @@ module.exports = async function beforePack(context) {
   pinnedMacCloudflared?.assertInputPolicy();
   await ensureBundledCloudflaredBinary({
     cloudflaredTarget,
+    localOutputDirectory: !process.env.AGLIT_GITHUB_RELEASE ? context.outDir : undefined,
     targetPlatform: context.electronPlatformName,
     targetArch,
   });
@@ -750,9 +751,9 @@ function isExecutableCloudflaredBinary(binaryPath) {
   return result.status === 0;
 }
 
-function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch }) {
+function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch, localOutputDirectory }) {
   if (targetPlatform === 'win32' && targetArch === 'x64') {
-    return prepareWindowsCloudflared({ projectRoot: path.resolve(__dirname, '../../..'), packageNodeModules: path.dirname(cloudflaredTarget) });
+    return prepareWindowsCloudflared({ projectRoot: path.resolve(__dirname, '../../..'), packageNodeModules: path.dirname(cloudflaredTarget), ...(localOutputDirectory !== undefined ? { localOutputDirectory } : {}) });
   }
   if (!fs.existsSync(cloudflaredTarget)) {
     warn('  ⚠️  Skipping cloudflared binary install: package directory missing');

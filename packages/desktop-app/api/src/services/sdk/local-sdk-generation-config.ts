@@ -1,3 +1,4 @@
+import { writeLocalSdkJson } from './local-sdk-json';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -60,22 +61,7 @@ const readJson = <T>(filePath: string): T | null => {
   }
 };
 
-const writeJson = (filePath: string, value: unknown, beforeRename?: () => void): void => {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporaryPath, JSON.stringify(value, null, 2), {
-      encoding: 'utf8',
-      mode: 0o600,
-      flag: 'wx',
-    });
-    // Readers must see the complete previous or next config during a handoff.
-    beforeRename?.();
-    fs.renameSync(temporaryPath, filePath);
-  } finally {
-    fs.rmSync(temporaryPath, { force: true });
-  }
-};
+const writeJson = writeLocalSdkJson;
 
 const isXpcOnly = (): boolean =>
   process.platform === 'darwin' && process.env.AGLIT_SDK_XPC_ONLY?.trim() === '1';

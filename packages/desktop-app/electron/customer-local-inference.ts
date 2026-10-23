@@ -19,7 +19,7 @@ export async function createCustomerLocalInference(deps: {
   oauthLibraryPath?: string;
   assertOwner: () => Promise<unknown>;
   isManagedHost: () => boolean;
-  fleetPublicKeys: readonly string[];
+  fleetPublicKeys?: readonly string[];
   credential: () => Buffer;
   rotateCredential: (credential: Buffer) => void;
   // Must authenticate through the enrolled guest's consolidated authorization boundary.
@@ -38,7 +38,7 @@ export async function createCustomerLocalInference(deps: {
   } finally { originalCredential.fill(0); }
   if (!usesLibrary && deps.provider !== 'codex' && deps.provider !== 'grok') throw new Error('Provider OAuth login required');
   const signerRoot = path.join(app.getPath('userData'), 'protected-local-inference');
-  const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, deps);
+  const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, {...deps,customerNative:true,fleetPublicKeys:[]});
   // An existing signer directory must contain its original identity: never regenerate.
   const signer = fs.existsSync(signerRoot) ? keyStore.load() : keyStore.create();
   const home = fs.mkdtempSync(path.join(signerRoot, 'account-'));

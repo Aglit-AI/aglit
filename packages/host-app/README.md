@@ -1,5 +1,48 @@
 # Aglit host app
 
+The ordinary customer Host supports multiple local mini computers on Windows
+and Mac through **Mini computers → New mini computer…**. Each opens independent
+setup and keeps its own VM, accounts, configuration and native custody. The
+original computer is preserved. Existing managed-only packages retain their
+administrative existing-VM scope. See [Host VM controls](../../docs/architecture/host-vm-controls.md).
+
+The shared setup step includes platform license documents and an unchecked
+acceptance checkbox. Windows downloads and verifies Microsoft's installer when
+needed, reuses its verified cache for another mini computer, and offers a verified
+local-ISO fallback if Microsoft requires a browser download. Mac retains the
+verified Tart vendor-image flow. An installer download supplies no Windows license.
+
+For local development, run `pnpm --filter @aglit-ai/host-app dev`; add
+`--compile-only` for a bounded main/preload/setup-renderer compilation without
+launching Electron. Install the Host's development dependency closure in the
+owned worktree first. The launcher also supports its private `.dev/tooling`
+dependency installation, without sharing another checkout's writable dependencies.
+Development profiles and generated assets stay in this checkout's `.dev/`.
+For background diagnosis, append `--background --duration-ms 45000
+--capture-setup`. This keeps the local setup window hidden, captures only its
+local setup renderer without input/focus, and requests normal shutdown after
+the bounded duration. It does not open administrative employee VMs. Without an
+explicit setup operation it does not connect to a guest. Captures and the native preflight stay inside
+the private development profile. A failed native shutdown remains a blocker.
+`--resources <absolute-directory>` supplies the native helper/release resources
+needed for the full platform setup; Windows copies only the reviewed unattended
+setup templates automatically. Guest release descriptors, trust resources and
+archives still require their normal admission. Compilation alone proves neither
+VM boot nor Desktop/browser readiness. `--managed` remains an explicit Mac-only
+attachment to its original administrative VM; fresh Windows development does
+not adopt an employee VM.
+
+For an explicitly approved Windows development installation, `--background`
+also accepts `--set-up-computer=<base64url-JSON>`. The decoded input is the same
+closed `{accepted:true,termsVersion,media}` contract as the first-party setup
+button; the current platform license version must be accepted for this VM.
+The command invokes the actual preload/IPC from the hidden setup page and writes
+a private `development-operation-*.json` progress record. `media:"downloaded"`
+uses `.dev/resources/Windows11-26H2-English-x64.iso`, with ordinary native digest
+verification and custody. It boots this owned VM headlessly, preserving physical
+desktop focus. Select another existing development mini computer with the normal
+`--aglit-mini-computer=<owned UUID>` flag. Ordinary launches do not perform setup.
+
 [Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
 checks and compatibility with the established installers.
 
@@ -13,6 +56,29 @@ database owner, saved setup records or an unknown database layout block this
 preparation. A durable private admission marker binds the unchanged database and
 indexed proof before the controller writes its first record. Standby generations
 never prompt to prepare an absent store.
+
+## Windows secure storage diagnosis
+
+For a Windows secure-storage failure, run this bounded native diagnostic under
+the same Windows user and session as Host:
+
+```powershell
+powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File packages/host-app/scripts/diagnose-windows-encryption.ps1
+```
+
+It reports whether a fresh user-scoped DPAPI encryption/decryption round trip
+succeeds. It never reads stored credentials or key bytes, prints ciphertext, or
+changes the user's key store. A nonzero exit reports encryption unavailable;
+ordinary customer setup can continue using its private Windows profile.
+
+New ordinary customer setup records use an explicit versioned envelope. DPAPI is
+used when available; otherwise the data is stored unencrypted under the private
+Windows user/SYSTEM directory ACL. This applies to choices, VM provisioning
+credentials and explicitly imported AI accounts. The native host/user checks,
+VM enrollment and account-copy consent still apply. Existing encrypted records
+are never treated as plaintext or overwritten when decryption fails. Historical
+`.dpapi` filenames remain for compatibility; the envelope identifies the actual
+encoding. Administrative restore/factory callers retain their DPAPI-only policy.
 
 ## Local Mac development
 

@@ -129,12 +129,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   const responses = new Set<http.ServerResponse>();
   const server = http.createServer((request, response) => {
     responses.add(response); response.once('close', () => responses.delete(response));
+    let phase='admission';
     void (async () => {
       await admit(request);
       const healthRequest = request.method === 'GET' && request.url === '/health';
       const modelsRequest = request.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(request.url ?? '');
       const preflightRequest = request.method === 'POST' && request.url === '/backend-api/codex/preflight';
       if (healthRequest || modelsRequest || preflightRequest) {
+        phase='metadata-worker';
         const handle = await refresh(); await admit(request);
         if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
         // Exact metadata-only native-owner exceptions. The model catalog uses
@@ -156,9 +158,11 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       const sessionHeader = request.method === 'GET' && (request.url ?? '').startsWith('/backend-api/aura/') ? 'x-aglit-guest-session-id' : 'x-aglit-session-id';
       const rawSession = request.headers[sessionHeader], sessionCount = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i].toLowerCase() === sessionHeader).length;
       if (sessionCount !== 1 || typeof rawSession !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(rawSession)) throw new Error('Actual guest session lookup required');
+      phase='job-observation';
       const admittedJob = await runtimeJobHandle(rawSession), handle = admittedJob.affinity.handle; await admit(request);
       if (!handle || closed) throw new Error('Selected guest worker unavailable');
       const contentLength = request.headers['content-length']; if (contentLength !== undefined && (typeof contentLength !== 'string' || !/^[0-9]{1,10}$/.test(contentLength) || Number(contentLength) > handle.worker.maxRequestBytes)) throw new Error('Guest request budget exceeded');
+      phase='job-revalidation';
       const observed = await observe(rawSession); await assertOwner();
       if (affinities.get(rawSession) !== admittedJob.affinity || observed.state !== 'active' || observed.jobId !== admittedJob.affinity.jobId || observed.generationId !== admittedJob.affinity.generationId) throw new Error('Original active guest job unavailable');
       if (!admittedJob.existing) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original dispatch generation changed'); }
@@ -167,10 +171,17 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       const bodyDeadline = setTimeout(() => { request.destroy(); response.destroy(); }, handle.worker.requestBodyDeadlineMs); bodyDeadline.unref();
       request.once('end', () => clearTimeout(bodyDeadline)); if (request.method === 'GET' || request.readableEnded) clearTimeout(bodyDeadline);
       const settledResponse = () => { if (settled) return; settled = true; clearTimeout(bodyDeadline); permits.delete(request); handle.active--; if (handle.retired) retire(handle); };
+      phase='worker-dispatch';
       try { await handle.worker.handle(request, response); }
       catch { throw new Error('Original guest dispatch unavailable'); }
       finally { settledResponse(); }
-    })().catch(() => { if (!response.headersSent) response.writeHead(503); response.end(); });
+    })().catch(() => {
+      console.warn('[CustomerGuestModelService] Request unavailable at '+phase);
+      if (!response.headersSent) {
+        response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ error: { code: 'guest_model_unavailable', message: 'Guest model service unavailable at '+phase } }));
+      } else response.end();
+    });
   });
   server.headersTimeout = 10000; server.requestTimeout = 15000; server.keepAliveTimeout = 5000;
   const bounded = async (work: Promise<unknown>, milliseconds: number) => { let timer: ReturnType<typeof setTimeout> | undefined; try { await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Original guest broker did not settle')), milliseconds); })]); } finally { if (timer) clearTimeout(timer); } };
@@ -206,7 +217,8 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     listenCompletion = new Promise<void>((resolve, reject) => { const fail = () => reject(new Error('Original fixed guest broker unavailable')); server.once('error', fail); server.listen(49281, '127.0.0.1', () => { server.removeListener('error', fail); resolve(); }); });
     await listenCompletion;
     await custody.publishConnection({ version: 2, purpose: 'inference', baseUrl: 'http://127.0.0.1:49281', token, connectionId }); await assertOwner();
-    return Object.freeze({ assertOwner, environment: Object.freeze({ AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token }),
+    const environment: Record<string, string> = { AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281', AGLIT_PROXY_DUMMY_TOKEN: token };
+    return Object.freeze({ assertOwner, environment: Object.freeze(environment),
       resolveCanaryAgent: async () => { await assertOwner(); const agent = await custody.resolveCanaryAgent(); await assertOwner(); return agent; }, close });
   } catch { await close(); throw new Error('Original guest service unavailable'); }
 }
