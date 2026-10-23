@@ -593,6 +593,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
 function canRequeueBuild(current) {
   return current.record?.status === 'blocked' && current.record.reason === 'native-work-active';
 }
+function canObserveBuildSelection(current) {
+  return !current.record || canRequeueBuild(current) || current.record.status==='blocked'&&current.record.reason==='stale-state';
+}
 async function observeTargets(config, targets, stopped, writable) {
   const observed = [], recoveries = new Map(), builds = new Map();
   let failed = false;
@@ -608,7 +611,7 @@ async function observeTargets(config, targets, stopped, writable) {
       const [gates,recovery,build] = await Promise.all([
         Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),
         readRecovery(config,target),
-        buildJournal && (!current.record || canRequeueBuild(current)) ? readBuildCurrent(config,target) : undefined,
+        buildJournal && canObserveBuildSelection(current) ? readBuildCurrent(config,target) : undefined,
       ]);
       gateReports.set(target.id,gates); recoveries.set(target.id,recovery); builds.set(target.id,build);
       // The coordinator reads live worker state; it never overwrites it with an
@@ -781,7 +784,7 @@ async function publishReadOnlyStatus(config,targets) {
     await Promise.all(targets.map(async target=>{
       const current=targetContext(config,target);
       const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
-        freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
+        freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
       gateReports.set(target.id,gates);
     }));
     await publishReport(config);

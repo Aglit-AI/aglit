@@ -563,7 +563,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const key=buildKey(target);buildSubmissions.set(key,value);try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}
   }
   function renderNewBuild(target: Target) {
-    const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), native=target.buildCurrent;
+    const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), reportedNative=target.buildCurrent;
+    const stale=reportedNative?.status==='blocked'&&reportedNative.reason==='stale-state', native=stale?undefined:reportedNative;
     if(native?.status==='completed')return undefined;
     const savedBuild=retainedBuild(target), retained=stale&&savedBuild?.request.requestId===target.buildCurrent?.requestId?undefined:savedBuild, request=(stale?undefined:entry?.request) || retained?.request, source=target.buildCurrentSource;
     if(!source&&!native&&!request)return undefined;
