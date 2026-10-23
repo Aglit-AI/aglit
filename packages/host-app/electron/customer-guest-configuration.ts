@@ -36,7 +36,24 @@ export async function configureCustomerGuest(deps: {
       if ((local ? result.local_installation_id !== deps.localInstallationId : result.ownerId !== deps.ownerId) || !/^[0-9a-f-]{36}$/.test(result.agentId))
         throw new Error('Guest configuration unavailable');
       await deps.assertOwner(); await deps.assertLive();
-      return { agentId: result.agentId as string };
+      // Installation can take minutes after configuration. Do not retain the
+      // one-use grant or expose chat while the official extension is pending.
+      while (!deps.isClosed() && !deps.signal.aborted) {
+        await deps.assertOwner(); await deps.assertLive();
+        const output = await rpc(guestPrelude + sdk + `let res;try{res=await fetch('http://127.0.0.1:49117/customer-guest/configuration',{method:'POST',headers:{'content-type':'application/json','x-aglit-sdk-authorization':cfg.token},body:JSON.stringify({action:'browser-readiness'}),signal:AbortSignal.timeout(15000)});}catch(error){if(error?.name!=='TimeoutError')throw error;process.stdout.write(JSON.stringify({ready:false}));return}if(res.status===503){process.stdout.write(JSON.stringify({ready:false}));return}if(!res.ok)throw Error();const status=await res.json();if(Object.keys(status).join(',')!=='ready'||typeof status.ready!=='boolean')throw Error();process.stdout.write(JSON.stringify(status));` + guestEnd, {});
+        const status = JSON.parse(output);
+        await deps.assertOwner(); await deps.assertLive();
+        deps.signal.throwIfAborted();
+        if (deps.isClosed()) break;
+        if (status.ready === true) return { agentId: result.agentId as string };
+        await new Promise<void>(resolve => {
+          const resume = () => { clearTimeout(timer); deps.signal.removeEventListener('abort', resume); resolve(); };
+          const timer = setTimeout(resume, 2000);
+          deps.signal.addEventListener('abort', resume, { once: true });
+          if (deps.signal.aborted) resume();
+        });
+      }
+      throw new Error('Mini computer browser setup was cancelled.');
     }
     await new Promise<void>(resolve => {
       const resume = () => { clearTimeout(timer); deps.signal.removeEventListener('abort', resume); resolve(); };

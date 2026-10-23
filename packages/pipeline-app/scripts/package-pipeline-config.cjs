@@ -62,7 +62,7 @@ function targetPipeline(directory,target,sourceCommit,parserDirectories=[]){
   if(branch===undefined||!branches.includes(branch))throw Error('Select an explicit pipelineBranch for '+target.id);
   const nodes=plan.nodes.filter(node=>node.branch===branch);
   if(!nodes.length||nodes[0].workflow||nodes[0].stageId!=='build')throw Error('The installed package runner requires a leading build stage');
-  const steps=nodes.map(node=>({id:node.key.split('/').at(-1),name:node.name,...(node.command?{script:node.command}:{agent:node.agent})}));
+  const steps=nodes.map(node=>({id:node.key.split('/').at(-1),name:node.name,...(node.command?{script:node.command}:{agent:node.agent}),...(node.employeeId?{employeeId:node.employeeId,platform:node.platform}:{})}));
   const stages=[];
   function sequence(items,scope){for(const item of items){if(item.parallel){for(const [name,children]of Object.entries(item.parallel))sequence(children,scope?scope+'/'+name:name);}else if(scope===branch)stages.push({...item,workflows:item.workflows||[]});}}
   sequence(plan.config.stages,'');

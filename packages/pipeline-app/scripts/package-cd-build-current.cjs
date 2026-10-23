@@ -231,6 +231,17 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         return record(request.targetId);
       });
     },
+    replaceUnstartedStale(previous,request,signature,bytes,files,failure) {
+      return transaction(()=>{
+        if(JSON.stringify(record(request.targetId))!==JSON.stringify(previous)||previous.status!=='blocked'||previous.reason!=='stale-state'||previous.execution_source)throw Error('Unstarted stale build intent required');
+        const prior=parsePackageCdBuildRequest(previous.request_bytes);
+        if(!prior||prior.targetId!==request.targetId||prior.requestId!==previous.request_id||prior.requestId===request.requestId)throw Error('Original stale intent identity required');
+        try{fs.lstatSync(paths({stateDirectory}, {id:request.targetId},prior).root);throw Error('Retained attempt must be preserved');}catch(error){if(error.code!=='ENOENT')throw error;}
+        database.prepare('INSERT INTO attempt_events (target_id,occurred_at,kind,record_bytes) VALUES (?,?,?,?)').run(request.targetId,new Date().toISOString(),'operator-replaced-unstarted-stale-intent',JSON.stringify({record:previous,successorRequestId:request.requestId}));
+        database.prepare("UPDATE attempts SET request_id=?,request_bytes=?,signature=?,original_digest=?,retained_files=?,retained_failure=?,status='preparing',reason=NULL WHERE target_id=?").run(request.requestId,JSON.stringify(request),signature,digest(bytes),files,JSON.stringify(failure),request.targetId);
+        database.prepare('INSERT INTO execution_generations VALUES (?, ?, NULL)').run(request.requestId,request.targetId);
+      });
+    },
     rejectStale(request, signature, bytes, files) {
       // A rebuilt device has no retained failure for an old operator intent.
       // Record its rejection atomically without inventing an earlier failure.
@@ -364,7 +375,7 @@ function includes(directory, source, target) {
   // their unselected executable sources/dependencies are not materialized.
   return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
-async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit}) {
+async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit,buildGate,assertClosedCommandPredecessor}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
   if (!request) return;
   const existing=journal.get(target.id), attempt=paths(config,target,request);
@@ -373,12 +384,27 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   // and only requeue when no source preparation or build state ever existed.
   const requeue=existing?.status==='blocked' && existing.reason==='native-work-active' && existing.request_id===request.requestId &&
     existing.request_bytes===JSON.stringify(request) && !fs.existsSync(attempt.root);
-  if (existing && !requeue) return;
+  const replaceStale=request.expectedBuildRevision!==undefined&&existing?.status==='blocked'&&existing.reason==='stale-state'&&existing.request_id!==request.requestId&&!existing.execution_source&&!fs.existsSync(paths(config,target,parsePackageCdBuildRequest(existing.request_bytes)).root);
+  if (existing && !requeue && !replaceStale) return;
   const bytes = originalBytes(config,target), state = JSON.parse(bytes);
-  let reason;
-  if (!supported(config,target) || request.targetId !== target.id || !['attention','build-failed'].includes(state.phase) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
-  else if (target.package === 'packages/web-app' && (state.failureCommandClosed !== true || !['build','default'].includes(state.stage))) reason='reconciliation-unavailable';
-  else if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) reason='interrupted';
+  // A held Build can retain a real closed failure. Its operator selects a NEW
+  // isolated source while keeping the gate disabled; resuming the old checkout
+  // or merely observing a paused, never-started build grants no authority.
+  const paused=request.expectedBuildRevision!==undefined&&target.id==='desktop-mac'&&state.phase==='paused'&&state.stage==='build'&&state.failureCommandClosed===true&&state.nativeClosureUnconfirmed!==true&&typeof state.error==='string'&&state.error.length>0&&buildGate?.enabled===false&&buildGate.revision===request.expectedBuildRevision;
+  let reason,pausedProof;
+  const assertPausedClosure=()=>{
+    const proof=assertClosedCommandPredecessor?.(state.sha,target.id,state.failedAt);
+    if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==state.sha||proof.successor_source!==sourceCommit||proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||pausedProof&&JSON.stringify(proof)!==JSON.stringify(pausedProof))throw Error('Closed original command required');
+    pausedProof=proof;
+  };
+  if (!supported(config,target) || request.targetId !== target.id || (request.expectedBuildRevision!==undefined?!paused:!['attention','build-failed'].includes(state.phase)) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
+  else if(paused){
+    try{
+      assertPausedClosure();
+    }catch{reason='reconciliation-unavailable';}
+  }
+  if (!reason && target.package === 'packages/web-app' && (state.failureCommandClosed !== true || !['build','default'].includes(state.stage))) reason='reconciliation-unavailable';
+  if (!reason && (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id))) reason='interrupted';
   const observed = !reason && await observeMaster(config,target);
   if (!reason && !observed) return;
   // A newer intent/head can arrive after this package worker was dispatched.
@@ -387,6 +413,7 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   if (!reason && sourceCommit && sourceCommit !== observed.sourceCommit) return;
   if (!reason && git(target.directory,['rev-parse','HEAD']) !== request.sourceCommit) reason='source-changed';
   if (reason==='stale-state' && !['attention','build-failed'].includes(state.phase)) {
+    if(replaceStale)return;
     if (requeue) journal.finish(target.id,'blocked',reason);
     else journal.rejectStale(request,signature,bytes,retainedFiles(target));
     await publish();
@@ -394,11 +421,12 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   }
   const retained = parseRetainedFailure({sourceCommit:request.sourceCommit,stage:request.stage,failedAt:request.failedAt,phase:state.phase,completedStages:state.completedStages || []});
   const files=retainedFiles(target);
-  if (requeue) journal.prepareAgain(request,signature,bytes,files,retained);
+  if (replaceStale) journal.replaceUnstartedStale(existing,request,signature,bytes,files,retained);
+  else if (requeue) journal.prepareAgain(request,signature,bytes,files,retained);
   else journal.claim(request,signature,bytes,files,retained);
   await publish();
   if (reason) { journal.finish(target.id,'blocked',reason); return; }
-  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState});
+  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState,...(paused?{assertAdmission:assertPausedClosure}:{})});
 }
 // Both operator admission and an archived closed-build successor enter through
 // the same durable preparing claim, object admission and worktree preparation.

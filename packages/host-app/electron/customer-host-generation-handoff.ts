@@ -6,7 +6,7 @@ import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
 import type {App,Session} from 'electron';
 import {parseFactoryJson} from './customer-mac-factory-contract';
 import {restoreHostConsoleSession} from './customer-host-generation-session';
-import {isPrivateCustomerProfile} from './customer-host-package';
+import {isPrivateCustomerProfile,customerHostNamespace} from './customer-host-package';
 import {CUSTOMER_PUBLIC_RELEASE_CHECK_FLAG,parseCustomerPublicReleaseCheck,type CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import {hostGenerationDenied,parseHostGenerationSession,parseHostGenerationSessionRequest,parseHostGenerationTicket,parseHostGenerationReady,parseHostGenerationDecision,type HostGenerationTicket,type HostGenerationReady,type HostGenerationSession,type HostConsoleAccount} from './customer-host-generation-contract';
 import {admitGeneration,commitGeneration,currentGeneration,generationCanonical,generationDirectoryFor,generationExecutable,generationProcess,generationPrivateRead,generationRead,generationResources} from './customer-host-generation-native';
@@ -19,6 +19,7 @@ const entrySource=(resources:string)=>{const entry=JSON.parse(generationRead(pat
 function record(file:string,value:unknown){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);try{fs.writeFileSync(fd,JSON.stringify(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
 function environment():NodeJS.ProcessEnv{
   const env:NodeJS.ProcessEnv={NODE_ENV:'production',PATH:process.platform==='darwin'?'/usr/bin:/bin:/usr/sbin:/sbin':path.win32.join(process.env.SystemRoot!,'System32')};
+  if(process.platform==='darwin'){const selected=customerHostNamespace().launchReleaseUrl;if(selected!==undefined)env.AGLIT_PUBLIC_RELEASE_URL=selected;}
   for(const name of ['HOME','USER','LOGNAME','TMPDIR','SystemRoot','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramData','TEMP','TMP'])if(process.env[name]!==undefined)env[name]=process.env[name];return env;
 }
 function lines(stream:NodeJS.ReadableStream){
@@ -31,7 +32,8 @@ function originalExecutable(profile:string,source:string,app:App):string{
   const current=currentGeneration(profile);
   if(current){if(current.value.sourceCommit!==source)throw hostGenerationDenied();return generationExecutable(profile,source);}
   if(process.platform==='win32')return path.win32.join(process.env.LOCALAPPDATA!,'Programs','Aglit AI','Aglit AI.exe');
-  const home=path.join(process.env.HOME!,'Applications','Aglit AI.app','Contents','MacOS','Aglit AI'),system='/Applications/Aglit AI.app/Contents/MacOS/Aglit AI';
+  const bundle=customerHostNamespace().macBundleName;
+  const home=path.join(process.env.HOME!,'Applications',bundle,'Contents','MacOS','Aglit AI'),system=path.join('/Applications',bundle,'Contents/MacOS/Aglit AI');
   const candidates=[home,system].filter(file=>fs.existsSync(file)&&entrySource(path.resolve(file,'../../Resources'))===source);
   if(candidates.length!==1)throw hostGenerationDenied();void app;return candidates[0];
 }
@@ -104,7 +106,7 @@ export async function handoffHostGeneration(deps:{app:App;profile:string;resourc
   const ticket=parseHostGenerationTicket({kind:deps.mode==='vendor-customer'?'aglit-host-generation-ticket-v2':'aglit-host-generation-ticket-v1',mode:deps.mode,requestId:randomUUID(),capability:randomBytes(32).toString('hex'),sourceCommit:deps.sourceCommit,version:deps.version,receiptSha256:deps.receiptSha256,resourcesSha256:deps.resourcesSha256,previousSource,previousPid:process.pid,previousBirth:await generationProcess(process.pid,previousExecutable),identitySha256:await deps.identity(),...await deps.account()});
   record(pending,ticket);
   await deps.prepareNative?.(ticket);
-  const miniComputer=customerMiniComputerArgument(process.argv);
+  const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
   const child=spawn(generationExecutable(deps.profile,deps.sourceCommit),[selector+ticket.requestId,...(miniComputer?[customerMiniComputerSchema.flag+miniComputer]:[])],{env:environment(),stdio:['pipe','pipe','pipe'],windowsHide:true}) as ChildProcessWithoutNullStreams;
   child.stdin.on('error',()=>{});child.stderr.on('data',(bytes:Buffer)=>bytes.fill(0));const next=lines(child.stdout);let committed=false,release:(()=>void)|undefined;
   child.once('error',()=>{});
@@ -154,7 +156,7 @@ export async function launchCurrentHostGeneration(app:App,profile:string,release
   }
   await admitGeneration(profile,current.value.sourceCommit,current.value.receiptSha256,current.value.resourcesSha256);
   const args=releaseSelector?[CUSTOMER_PUBLIC_RELEASE_CHECK_FLAG+Buffer.from(JSON.stringify(parseCustomerPublicReleaseCheck(releaseSelector))).toString('base64url')]:[];
-  const miniComputer=customerMiniComputerArgument(process.argv);
+  const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
   if(miniComputer)args.push(customerMiniComputerSchema.flag+miniComputer);
   const child=spawn(generationExecutable(profile,current.value.sourceCommit),args,{detached:!releaseSelector,stdio:releaseSelector?'inherit':'ignore',env:environment(),windowsHide:false});
   await new Promise<void>((resolve,reject)=>{child.once('error',()=>reject(hostGenerationDenied()));if(releaseSelector)child.once('close',code=>code===0?resolve():reject(hostGenerationDenied()));else child.once('spawn',()=>{child.unref();resolve();});});void app;return true;

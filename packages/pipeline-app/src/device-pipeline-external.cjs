@@ -111,6 +111,7 @@ function createExternalNodeService(deps,options){
       if(!definition||definition.configRevision!==input.configRevision)throw Error('Frozen native configuration differs from the selected repository commit');
       const node=definition.nodes.find(item=>item.key===input.nodeKey);
       if(!node||(input.kind==='command'?node.agent||node.command!==input.command:!node.agent||node.command||sha(node.agent)!==input.instructionSha256)||node.platform&&node.platform!==process.platform)throw Error('Frozen native command/platform differs');
+      if(node.employeeId&&(!options.executionAdapter?.requiresRemote||await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node)})))throw Error('Frozen native employee differs from this registered destination');
       const manifest=JSON.parse(await deps.source(repository,(definition.packagePath==='.'?'':definition.packagePath+'/')+'package.json',input.sourceCommit));
       if(input.kind==='command'&&(typeof manifest.scripts?.[node.command]!=='string'||sha(manifest.scripts[node.command])!==input.scriptSha256))throw Error('Frozen native package script differs');
       if(input.kind==='agent'&&!options.agentAdapter){row.status='waiting';row.reason='Canonical target employee agent runtime unavailable';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);}
@@ -134,7 +135,7 @@ function createExternalNodeService(deps,options){
       if(row.admissions>32)throw Error('Native capacity admissions require operator reconciliation');
       row.attemptDirectory=path.join(root,'commands',row.id,crypto.randomUUID());deps.privateMkdir(row.attemptDirectory);
       row.status='running';row.startedAt=instant();row.closureConfirmed=false;saveRow(row);
-      try{verify(authorization(row.authorizationId),verified);if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
+      try{verify(authorization(row.authorizationId),verified);if(node.employeeId&&await options.executionAdapter.requiresRemote({pipelineId:input.pipelineId,node:copy(node)}))throw Error('Original selected employee changed before native execution');if(handle.revalidate&&await handle.revalidate()!==true)throw Error('Native peer or owner scope changed');verify(authorization(row.authorizationId),verified);if(deps.isDraining())throw Object.assign(Error('Pipeline controller is draining before native execution'),{pipelineControllerDraining:true});}catch(error){throw Object.assign(error,{pipelineNativeExecutionNotStarted:true});}
       if(input.kind==='agent'){row.executionStarted=true;saveRow(row);}
       if(input.kind==='agent'){row.task=await options.agentAdapter.start({pipelineId:input.pipelineId,runId:input.runId,commandId:node.key,sourceCommit:input.sourceCommit,configRevision:input.configRevision,node:copy(node),cwd,cacheDirectory,buildDirectory,instruction:node.agent,admissionKey:row.id});saveRow(row);return publicReceipt(row);}
       const launch=path.join(row.attemptDirectory,'launch.json');

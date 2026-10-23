@@ -102,6 +102,13 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     const endpoint=new URL(connection.url);
     if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||!/^[a-f0-9]{64}$/.test(connection.token))throw new Error('Private native connection required');
     const target=new URL(operation.path,endpoint);for(const [key,item]of Object.entries(value.query))for(const entry of Array.isArray(item)?item:[item])target.searchParams.append(key,entry);
+    // Leave transport headroom for this JSON long-poll; ordinary web callers
+    // retain the canonical server limit and shorter native waits stay shorter.
+    if(value.operationId==='getRemoteDesktopWebRtcEvents'&&Object.hasOwn(value.query,'waitMs')){
+      const wait=value.query.waitMs;
+      if(typeof wait!=='string'||!/^(?:0|[1-9][0-9]{0,4})$/.test(wait)||Number(wait)>30000)throw Error('Bounded signaling wait required');
+      target.searchParams.set('waitMs',String(Math.min(15000,Number(wait))));
+    }
     if(target.href.length>65536)throw new Error('Bounded native query required');
     const body=value.body===undefined?undefined:JSON.stringify(value.body);
     if(body!==undefined&&(operation.method==='GET'||operation.method==='HEAD'||Buffer.byteLength(body)>1048576))throw new Error('Bounded native operation body required');
@@ -169,17 +176,21 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     if(streaming && (action.request as CustomerHostRequest).operationId==='streamTerminalSessionPublicPost' && prepared.body!==undefined)throw new Error('Empty terminal stream body required');
     const nativeVideo=streaming && (action.request as CustomerHostRequest).operationId==='getRegisteredDeviceWebRtcVideo';
     return await new Promise((resolve,reject)=>{
+      const startedAt=performance.now();let headersReceived=false;
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
-      const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed)return;observation?.mark('failed',reason,{bodyBytes:total});failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
+      const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed||streaming&&settled&&!streams.has(id))return;observation?.mark('failed',reason,{bodyBytes:total});console.warn(JSON.stringify({kind:'aglit-native-product-request-failed-v1',operationId:(action.request as CustomerHostRequest).operationId,reason,...(reason==='request-timeout'?{elapsedMs:Math.max(0,Math.round(performance.now()-startedAt)),headersReceived}:{})}));failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
       let socketEpoch:SocketEpoch|undefined;
       const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
+        headersReceived=true;
         observation?.mark('http-headers','none',{status:response.statusCode});
         void checkSender().then(()=>{
           if(streaming && !(nativeVideo
             ? String(response.headers['content-type']??'').toLowerCase()==='application/octet-stream'
             : String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream')))throw new Error('Declared native stream content required');
-          if(streaming){send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
+          // Keep the header deadline, then let admitted streams remain idle.
+          // The native five-second custody check still revokes changed peers.
+          if(streaming){request.setTimeout(0);send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
           response.on('data',(chunk:Buffer)=>{
             total+=chunk.length;
             if(total>(streaming?67108864:8388608)||!streaming&&chunk.length>8388608){request.destroy();fail('response-limit');return;}

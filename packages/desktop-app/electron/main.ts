@@ -4363,9 +4363,6 @@ const buildRemoteDesktopHostUrl = (baseUrl: string): string => {
   return `${normalizedBase}/?aglitRemoteDesktopHost=1`;
 };
 
-const REMOTE_DESKTOP_HOST_RENDERER_BOOT_TIMEOUT_MS = 5_000;
-const REMOTE_DESKTOP_HOST_RENDERER_LOAD_ATTEMPTS = 2;
-
 type RemoteDesktopHostRendererBootProbe = {
   pathname: string;
   hasElectronInvoke: boolean;
@@ -4376,9 +4373,32 @@ type RemoteDesktopHostRendererBootProbe = {
 const waitForRemoteDesktopHostRendererBoot = async (
   hostWindow: NonNullable<typeof remoteDesktopHostWindow>
 ): Promise<RemoteDesktopHostRendererBootProbe> => {
-  const result = (await hostWindow.webContents.executeJavaScript(
+  const contents = hostWindow.webContents;
+  const result = await new Promise<Partial<RemoteDesktopHostRendererBootProbe> | null>((resolve, reject) => {
+    const cleanup = () => {
+      hostWindow.removeListener('closed', onClosed);
+      contents.removeListener('render-process-gone', onRendererGone);
+      contents.removeListener('did-fail-load', onLoadFailed);
+      app.removeListener('will-quit', onQuit);
+    };
+    const fail = (message: string) => { cleanup(); reject(new Error(message)); };
+    const onClosed = () => fail('Isolated WebRTC host window closed before readiness');
+    const onRendererGone = () => fail('Isolated WebRTC host renderer exited before readiness');
+    const onLoadFailed = (_event: unknown, _code: number, _description: string, _url: string, isMainFrame: boolean) => {
+      if (isMainFrame) fail('Isolated WebRTC host document failed before readiness');
+    };
+    const onQuit = () => fail('Isolated WebRTC host startup cancelled by shutdown');
+    hostWindow.once('closed', onClosed);
+    contents.once('render-process-gone', onRendererGone);
+    contents.on('did-fail-load', onLoadFailed);
+    app.once('will-quit', onQuit);
+    if (hostWindow.isDestroyed() || contents.isDestroyed() || remoteDesktopHostWindow !== hostWindow) {
+      onClosed(); return;
+    }
+    // Cold development compilation may outlast document load. Only the actual
+    // React host and its pending-session poll establish renderer readiness.
+    void Promise.resolve().then(() => contents.executeJavaScript(
     `(() => new Promise(resolve => {
-      const deadline = Date.now() + ${REMOTE_DESKTOP_HOST_RENDERER_BOOT_TIMEOUT_MS};
       const readProbe = () => {
         const node = document.getElementById('aglit-remote-desktop-host-debug');
         let state = null;
@@ -4393,7 +4413,7 @@ const waitForRemoteDesktopHostRendererBoot = async (
           hostEligible: state?.hostEligible === true,
           pendingPollScheduled: state?.pendingPollScheduled === true,
         };
-        if ((probe.hostEligible && probe.pendingPollScheduled) || Date.now() >= deadline) {
+        if (probe.hostEligible && probe.pendingPollScheduled) {
           resolve(probe);
           return;
         }
@@ -4402,7 +4422,11 @@ const waitForRemoteDesktopHostRendererBoot = async (
       readProbe();
     }))()`,
     true
-  )) as Partial<RemoteDesktopHostRendererBootProbe> | null;
+    )).then((probe: Partial<RemoteDesktopHostRendererBootProbe> | null) => {
+      if (hostWindow.isDestroyed() || remoteDesktopHostWindow !== hostWindow) { onClosed(); return; }
+      cleanup(); resolve(probe);
+    }, (error: unknown) => { cleanup(); reject(error); });
+  });
 
   return {
     pathname: typeof result?.pathname === 'string' ? result.pathname : '',
@@ -4455,30 +4479,20 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
   }
   const hostUrl = buildRemoteDesktopHostUrl(baseUrl);
   remoteDesktopHostDocumentUrl = new URL(hostUrl).href;
-  let lastProbe: RemoteDesktopHostRendererBootProbe | null = null;
-  for (let attempt = 1; attempt <= REMOTE_DESKTOP_HOST_RENDERER_LOAD_ATTEMPTS; attempt += 1) {
-    console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl, attempt });
-    await remoteDesktopHostWindow.loadURL(hostUrl);
-    lastProbe = await waitForRemoteDesktopHostRendererBoot(remoteDesktopHostWindow);
-    if (lastProbe.hostEligible && lastProbe.pendingPollScheduled) {
-      console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', {
-        attempt,
-        ...lastProbe,
-      });
-      remoteDesktopWebRtcRequestForwarder.flush();
-      return;
-    }
-    console.warn('[RemoteDesktopWebRtc] Isolated host renderer failed readiness probe', {
-      attempt,
-      ...lastProbe,
-    });
+  const hostWindow = remoteDesktopHostWindow;
+  try {
+    console.log('[RemoteDesktopWebRtc] Loading isolated host renderer', { hostUrl });
+    await hostWindow.loadURL(hostUrl);
+    const probe = await waitForRemoteDesktopHostRendererBoot(hostWindow);
+    if (remoteDesktopHostWindow !== hostWindow || hostWindow.isDestroyed())
+      throw new Error('Original isolated WebRTC host window changed');
+    console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', probe);
+    remoteDesktopWebRtcRequestForwarder.flush();
+  } catch (error) {
+    if (!hostWindow.isDestroyed()) hostWindow.destroy();
+    if (remoteDesktopHostWindow === hostWindow) remoteDesktopHostWindow = null;
+    throw error;
   }
-
-  remoteDesktopHostWindow.destroy();
-  remoteDesktopHostWindow = null;
-  throw new Error(
-    `Isolated WebRTC host renderer did not become ready: ${JSON.stringify(lastProbe)}`
-  );
 };
 
 let gracefulQuitRequestedFromSignal = false;

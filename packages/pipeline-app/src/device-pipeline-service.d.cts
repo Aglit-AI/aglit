@@ -2,7 +2,7 @@ import type {OriginalLaunchContextReference} from './original-agle-launch-contex
 export interface PipelineCommandContext {kind:'original-agle'|'original-windows';reference:OriginalLaunchContextReference;reviewedNamesSha256:string}
 export type PipelineExecutionStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
 export type PipelineTaskReference = {taskId:string;runId:string;sessionId?:string;status?:string;nativeStatus?:string;agentId?:string;workspaceId?:string;deviceId?:string};
-export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';workflow?:boolean;retry?:'automatic'|'manual'};
+export type PipelineNode = {key:string;branch:string;stageId:string;command?:string;agent?:string;name:string;needs:string[];platform?:'darwin'|'win32'|'linux';employeeId?:string;workflow?:boolean;retry?:'automatic'|'manual'};
 export type DevicePipelineRepository = {id:string;repositoryUrl:string;branch:string;name:string;createdAt:string;updatedAt:string;sourceCommit?:string;pipelineIds:string[];configurationErrors:{configPath:string;message:string}[];lastError?:string;admissionHold?:string};
 export type PipelineConfiguration = {version:1;name:string;description?:string;cache:{directory:string};inputs?:string[];stages:unknown[]};
 export type PipelineTargetMetadata={stageId:string;label:string;text:string;url?:string};
@@ -43,7 +43,7 @@ export type DevicePipelineServiceOptions = {
   decodeYaml?:(text:string)=>unknown;
   admissionPolicy?:(pipeline:DevicePipeline,sourceCommit:string)=>Promise<{allowed:boolean;reason?:string}>|{allowed:boolean;reason?:string};
   agentAdapter?:{start(input:PipelineNodeContext & {instruction:string;admissionKey:string}):Promise<PipelineTaskReference>;poll(reference:PipelineTaskReference):Promise<{status:string;closureConfirmed?:boolean;task?:PipelineTaskReference;completedAt?:string;log?:string;error?:string;result?:PipelineResult}>};
-  executionAdapter?:{start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
+  executionAdapter?:{requiresRemote?(input:{pipelineId:string;node:PipelineNode}):Promise<boolean>;start(input:PipelineNodeContext & {repository:DevicePipelineRepository;admissionKey:string}):Promise<unknown>;poll(reference:unknown):Promise<{status:string;closureConfirmed?:boolean;completedAt?:string;exitCode?:number;task?:PipelineTaskReference;error?:string;logSnapshot?:PipelineLogSnapshot;result?:PipelineResult}>};
 };
 export type ControllerActivationBinding={version:1;id:string;manifestSha256:string;previousStateSha256:string};
 export type PipelineControllerHandoff={version:1;drainId:string;stateSha256:string;closedAt:string};

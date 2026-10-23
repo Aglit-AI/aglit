@@ -31,6 +31,7 @@ import subprocess
 import sys
 import pwd
 import tempfile
+import time
 
 known_ids = [
     value.strip()
@@ -48,6 +49,18 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         raise ValueError("Run native Chrome bootstrap as its original login user")
     expected = {"installation_mode": "force_installed", "update_url": update_url}
     entry = extension_id + ";" + update_url
+
+    policy_phase = "preflight"
+
+    def policy_failure(_type, error, _traceback):
+        # Emit only closed stages/categories, never subprocess stderr or policy values.
+        status = error.returncode if isinstance(error, subprocess.CalledProcessError) else None
+        reason = ("timeout" if isinstance(error, (subprocess.TimeoutExpired, TimeoutError)) else
+                  "command" if isinstance(error, subprocess.CalledProcessError) else "validation")
+        print(json.dumps({"kind": "aglit-chrome-policy-failed-v1", "phase": policy_phase,
+                          "reason": reason, "status": status}), file=sys.stderr, flush=True)
+
+    sys.excepthook = policy_failure
 
     def merge_policy(payload):
         if not isinstance(payload, dict):
@@ -69,36 +82,67 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         return {**payload, "ExtensionSettings": {**settings, extension_id: record or expected},
                 "ExtensionInstallForcelist": force_list if entry in force_list else [*force_list, entry]}
 
-    def verify_policy_path(filename):
-        import stat
-        parent = os.path.dirname(filename)
-        for directory in ("/Library", "/Library/Managed Preferences", parent):
-            if os.path.lexists(directory):
-                info = os.lstat(directory)
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-                    raise ValueError("Original managed Chrome policy directory required")
-        if os.path.lexists(filename):
-            info = os.lstat(filename)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
-                    or info.st_mode & 0o022 or info.st_size > 1024 * 1024):
-                raise ValueError("Original managed Chrome policy file required")
+    # MCX creates a root-only user cache. Permission denied is not absence;
+    # inspect both fixed Chrome locations without changing their permissions.
+    policy_reader = r'''import os, pwd, stat, sys
+uid = int(os.environ['SUDO_UID'])
+if uid <= 0:
+    raise ValueError('Original login user required')
+user = pwd.getpwuid(uid).pw_name
+filename = sys.argv[1]
+if filename not in ('/Library/Managed Preferences/com.google.Chrome.plist',
+                    '/Library/Managed Preferences/' + user + '/com.google.Chrome.plist'):
+    raise ValueError('Original Chrome policy location required')
+try:
+    for directory in dict.fromkeys(('/Library', '/Library/Managed Preferences', os.path.dirname(filename))):
+        info = os.lstat(directory)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('Original Chrome policy directory required')
+    fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    raise SystemExit(44)
+try:
+    before = os.fstat(fd)
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_nlink != 1
+            or before.st_mode & 0o022 or before.st_size > 1024 * 1024):
+        raise ValueError('Original Chrome policy file required')
+    data = b''
+    while len(data) <= 1024 * 1024:
+        chunk = os.read(fd, 1024 * 1024 + 1 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    stamp = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_mode, s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    if (len(data) != before.st_size or stamp(before) != stamp(os.fstat(fd))
+            or stamp(before) != stamp(os.lstat(filename))):
+        raise ValueError('Original Chrome policy changed during observation')
+    sys.stdout.buffer.write(data)
+finally:
+    os.close(fd)
+'''
 
+    def read_policy(filename):
+        observed = subprocess.run(['sudo', '-n', '/usr/bin/python3', '-c', policy_reader, filename],
+                                  capture_output=True)
+        if observed.returncode == 44 and not observed.stdout and not observed.stderr:
+            return None
+        observed.check_returncode()
+        return plistlib.loads(observed.stdout)
+
+    policy_phase = "policy-paths"
     # Validate every existing restriction before the first policy mutation.
     policies = []
     for policy_path in (
         "/Library/Managed Preferences/com.google.Chrome.plist",
         os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist"),
     ):
-        verify_policy_path(policy_path)
-        payload = {}
-        if os.path.exists(policy_path):
-            with open(policy_path, "rb") as handle:
-                payload = plistlib.load(handle)
-        policies.append((policy_path, payload, merge_policy(payload)))
+        payload = read_policy(policy_path)
+        policies.append((policy_path, payload, merge_policy(payload if payload is not None else {})))
 
     # Chrome needs a managed preference source, not merely a plist on disk.
     # On the original guest use the local user's MCX domain, preserving all
     # unrelated domains, keys and explicit extension restrictions.
+    policy_phase = "managed-source"
     vm_model = subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.model"], text=True).strip()
     mcx = None
     user_record = "/Users/" + policy_user
@@ -122,27 +166,10 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         mcx = (domain, merge_policy(values))
 
     changed = False
-    for policy_path, before, payload in policies:
-        if before == payload:
-            continue
-        with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
-            temporary.write(plistlib.dumps(payload, sort_keys=True))
-            temporary.flush()
-            verify_policy_path(policy_path)
-            current = {}
-            if os.path.exists(policy_path):
-                with open(policy_path, "rb") as handle:
-                    current = plistlib.load(handle)
-            if current != before:
-                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
-            subprocess.run(["sudo", "-n", "install", "-d", "-m", "755", os.path.dirname(policy_path)], check=True)
-            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
-                            temporary.name, policy_path], check=True)
-        with open(policy_path, "rb") as handle:
-            if plistlib.load(handle) != payload:
-                raise RuntimeError("Native Codex Chrome bootstrap readback failed")
-        changed = True
+    mcx_source_changed = False
+    refreshed = False
     if mcx is not None:
+        policy_phase = "managed-write"
         domain, payload = mcx
         for key in ("ExtensionInstallForcelist", "ExtensionSettings"):
             expected_setting = {"state": "always", "value": payload[key]}
@@ -157,6 +184,7 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                capture_output=True, check=True)
                 domain = {**domain, key: expected_setting}
                 changed = True
+                mcx_source_changed = True
         reread = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
                                 capture_output=True, check=True)
         actual = plistlib.loads(reread.stdout).get("com.google.Chrome")
@@ -164,17 +192,165 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                       for key in ("ExtensionInstallForcelist", "ExtensionSettings")}}
         if actual != expected_domain:
             raise RuntimeError("Native Codex Chrome managed-source readback failed")
-        # A cold login can restore Chrome before macOS loads this user's MCX
-        # source. Persisted values being unchanged does not prove the running
-        # browser has received them. Refresh only after the full source readback.
-        subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
-                       capture_output=True, check=True)
-    if (changed or mcx is not None) and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
+        # First-login setup can discard effective MCX state without changing
+        # its persisted source. Refresh before Chrome opens in that case.
+        # Do not invalidate an unchanged source underneath a running Chrome.
+        # Its long-lived CFPreferences view can lose the forced values while
+        # caches restart, causing Chrome to remove a policy-installed extension.
+        chrome = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "Google Chrome"],
+                                capture_output=True)
+        if chrome.returncode not in (0, 1):
+            raise RuntimeError("Native Chrome process observation unavailable")
+        refresh_before_launch = chrome.returncode == 1
+        if mcx_source_changed or refresh_before_launch:
+            policy_phase = "managed-refresh"
+            subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
+                           capture_output=True, check=True)
+            refreshed = True
+
+    # mcxrefresh removes the global cache and regenerates the protected user
+    # cache. Preserve the latter; materialize the global policy only afterwards.
+    if mcx is not None:
+        policy_phase = "source-continuity"
+        latest = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                capture_output=True, check=True)
+        if plistlib.loads(latest.stdout).get("com.google.Chrome") != expected_domain:
+            raise RuntimeError("Concurrent native Chrome management change is preserved")
+    policy_phase = "policy-write"
+    user_policy = read_policy(policies[1][0])
+    merge_policy(user_policy if user_policy is not None else {})
+    policy_path, before, payload = policies[0]
+    current = read_policy(policy_path)
+    if current != before and not (refreshed and current is None):
+        raise RuntimeError("Concurrent managed Chrome policy change is preserved")
+    if current != payload:
+        with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
+            temporary.write(plistlib.dumps(payload, sort_keys=True))
+            temporary.flush()
+            if read_policy(policy_path) != current:
+                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
+            subprocess.run(["sudo", "-n", "/bin/mkdir", "-p", "-m", "755", os.path.dirname(policy_path)], check=True)
+            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
+                            temporary.name, policy_path], check=True)
+        if read_policy(policy_path) != payload:
+            raise RuntimeError("Native Codex Chrome bootstrap readback failed")
+        changed = True
+    # MCX owns the effective source on VirtualMac. macOS can remove/rebuild its
+    # derived global plist, so repairing that cache is not a source transition.
+    effective_source_changed = (mcx_source_changed or refresh_before_launch) if mcx is not None else changed
+    policy_phase = "preference-refresh"
+    if effective_source_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
                         ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
             result = subprocess.run(command, capture_output=True, timeout=10)
             if result.returncode not in (0, 1):
                 raise RuntimeError("Native Codex Chrome preference refresh failed")
+        # killall returns before launchd has rebuilt the preference service.
+        # First login can therefore briefly report a valid mandatory source as
+        # unforced. Use fresh native clients until it is visible, then retain
+        # the full value/restriction validation below. Never repeat mutations.
+        policy_phase = "effective-forced"
+        readiness = r'''import ctypes, sys
+cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+p = ctypes.c_void_p
+cf.CFStringCreateWithCString.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFStringCreateWithCString.restype = p
+cf.CFPreferencesAppSynchronize.argtypes = [p]
+cf.CFPreferencesAppSynchronize.restype = ctypes.c_bool
+cf.CFPreferencesAppValueIsForced.argtypes = [p, p]
+cf.CFPreferencesAppValueIsForced.restype = ctypes.c_bool
+cf.CFRelease.argtypes = [p]
+app = cf.CFStringCreateWithCString(None, b'com.google.Chrome', 0x08000100)
+if not app:
+    raise RuntimeError('Native preference application unavailable')
+try:
+    ready = bool(cf.CFPreferencesAppSynchronize(app))
+    for name in (b'ExtensionInstallForcelist', b'ExtensionSettings'):
+        key = cf.CFStringCreateWithCString(None, name, 0x08000100)
+        if not key:
+            raise RuntimeError('Native preference key unavailable')
+        try:
+            ready = bool(cf.CFPreferencesAppValueIsForced(key, app)) and ready
+        finally:
+            cf.CFRelease(key)
+finally:
+    cf.CFRelease(app)
+raise SystemExit(0 if ready else 44)
+'''
+        deadline = time.monotonic() + 30
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Native Codex Chrome preference source did not become ready")
+            probe = subprocess.run([sys.executable, "-c", readiness], capture_output=True,
+                                   timeout=remaining)
+            if probe.returncode == 0 and not probe.stdout and not probe.stderr:
+                break
+            if probe.returncode != 44 or probe.stdout or probe.stderr:
+                raise RuntimeError("Native Codex Chrome preference readiness unavailable")
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+    # Verify the original login user's effective source through the same native
+    # API Chrome uses, not merely the persisted MCX/plist representation.
+    policy_phase = "effective-read"
+    import ctypes
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    pointer = ctypes.c_void_p
+    cf.CFStringCreateWithCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringCreateWithCString.restype = pointer
+    cf.CFPreferencesAppSynchronize.argtypes = [pointer]
+    cf.CFPreferencesAppSynchronize.restype = ctypes.c_bool
+    cf.CFPreferencesCopyAppValue.argtypes = [pointer, pointer]
+    cf.CFPreferencesCopyAppValue.restype = pointer
+    cf.CFPreferencesAppValueIsForced.argtypes = [pointer, pointer]
+    cf.CFPreferencesAppValueIsForced.restype = ctypes.c_bool
+    cf.CFPropertyListCreateData.argtypes = [pointer, pointer, ctypes.c_long, ctypes.c_ulong, pointer]
+    cf.CFPropertyListCreateData.restype = pointer
+    cf.CFDataGetLength.argtypes = [pointer]
+    cf.CFDataGetLength.restype = ctypes.c_long
+    cf.CFDataGetBytePtr.argtypes = [pointer]
+    cf.CFDataGetBytePtr.restype = pointer
+    cf.CFRelease.argtypes = [pointer]
+    application = cf.CFStringCreateWithCString(None, b"com.google.Chrome", 0x08000100)
+    if not application:
+        raise RuntimeError("Native Codex Chrome effective source unavailable")
+    try:
+        policy_phase = "effective-sync"
+        if not cf.CFPreferencesAppSynchronize(application):
+            raise RuntimeError("Native Codex Chrome effective source unavailable")
+        effective = {}
+        for name in ("ExtensionInstallForcelist", "ExtensionSettings"):
+            key = cf.CFStringCreateWithCString(None, name.encode("ascii"), 0x08000100)
+            value = data = None
+            try:
+                policy_phase = "effective-forced"
+                if not key or not cf.CFPreferencesAppValueIsForced(key, application):
+                    raise RuntimeError("Native Codex Chrome effective source is not mandatory")
+                policy_phase = "effective-value"
+                value = cf.CFPreferencesCopyAppValue(key, application)
+                if not value:
+                    raise RuntimeError("Native Codex Chrome effective source is missing")
+                policy_phase = "effective-format"
+                data = cf.CFPropertyListCreateData(None, value, 100, 0, None)
+                size = cf.CFDataGetLength(data) if data else 0
+                if not 0 < size <= 1024 * 1024:
+                    raise RuntimeError("Native Codex Chrome effective source is invalid")
+                effective[name] = plistlib.loads(ctypes.string_at(cf.CFDataGetBytePtr(data), size))
+            finally:
+                for reference in (data, value, key):
+                    if reference:
+                        cf.CFRelease(reference)
+        policy_phase = "effective-mismatch"
+        effective_settings = effective["ExtensionSettings"]
+        effective_list = effective["ExtensionInstallForcelist"]
+        effective_record = effective_settings.get(extension_id) if isinstance(effective_settings, dict) else None
+        if (not isinstance(effective_record, dict)
+                or any(effective_record.get(key) != value for key, value in expected.items())
+                or not isinstance(effective_list, list) or effective_list.count(entry) != 1
+                or any(not isinstance(value, str) or (value.split(";", 1)[0] == extension_id and value != entry)
+                       for value in effective_list)):
+            raise RuntimeError("Native Codex Chrome effective source did not match")
+    finally:
+        cf.CFRelease(application)
     print(json.dumps({"nativeCodexPolicyInstalled": True, "changed": changed,
                       "browserAcceptanceRequired": True}))
     raise SystemExit(0)

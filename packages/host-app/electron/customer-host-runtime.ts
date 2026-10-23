@@ -1,9 +1,10 @@
 import { app } from 'electron';
-import { customerHostConfiguredProfile, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile } from './customer-host-package';
+import { customerHostConfiguredProfile, customerHostNamespace, assertFreshCustomerProfileEnvironment, hasManagedCustomerEnvironment, isCustomerHostPackage, isPrivateCustomerProfile } from './customer-host-package';
 
 export function isCustomerHostRuntime(): boolean {
   try {
     assertFreshCustomerProfileEnvironment();
+    if (process.platform === 'darwin') customerHostNamespace();
   } catch {
     return false;
   }

@@ -1,5 +1,6 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
+import type { CustomerHostVmLifecycleAdapter } from './customer-host-vm-lifecycle';
 import type { CustomerHostEnvironment } from './customer-host-environment';
 
 export const CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION = 2 as const;
@@ -14,6 +15,18 @@ export interface CustomerHostComputer {
   readonly controls: CustomerHostVmControlState;
 }
 
+/** Native-only vendor media selected by an independently admitted OS owner.
+ * It grants neither a Windows license nor access to an existing computer. */
+export interface CustomerHostInstallationMedia {
+  readonly platform: CustomerHostPlatform;
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+export interface CustomerHostInstallationMediaAdapter {
+  selectInstallationMedia(signal: AbortSignal): Promise<CustomerHostInstallationMedia | null>;
+}
+
 /** Main-process migration target for both platform implementations.
  * Each operation must resolve the computer in this OS owner's native catalog.
  * Implementations retain existing enrollment, credential and process custody.
@@ -23,6 +36,7 @@ export interface CustomerHostPlatformAdapter {
   readonly version: typeof CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION;
   readonly platform: CustomerHostPlatform;
   readonly environment: CustomerHostEnvironment;
+  readonly lifecycle?: CustomerHostVmLifecycleAdapter;
   listComputers(): Promise<readonly CustomerHostComputer[]>;
   /** Allocate a separate identity/profile/disk; never reset an existing computer. */
   createComputer(signal: AbortSignal): Promise<CustomerHostComputer>;

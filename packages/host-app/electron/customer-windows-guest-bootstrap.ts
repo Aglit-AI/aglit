@@ -64,7 +64,7 @@ ${customerWindowsCodexPackage}
 $nativeChromePolicyPath='HKLM:\Software\Policies\Google\Chrome';$nativeChromeSettings=@{}
 $nativeChromePrevious=Get-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -ErrorAction SilentlyContinue
 if($nativeChromePrevious -and ![string]::IsNullOrWhiteSpace([string]$nativeChromePrevious.ExtensionSettings)){
- try{$nativeChromeParsed=$nativeChromePrevious.ExtensionSettings|ConvertFrom-Json -ErrorAction Stop;foreach($property in $nativeChromeParsed.PSObject.Properties){$nativeChromeSettings[$property.Name]=$property.Value}}catch{throw 'Existing guest Chrome policy preserved'}
+ try{$nativeChromeParsed=$nativeChromePrevious.ExtensionSettings|ConvertFrom-Json -ErrorAction Stop;if($nativeChromeParsed -isnot [pscustomobject]){throw 'Native Chrome settings object required'};foreach($property in $nativeChromeParsed.PSObject.Properties){$nativeChromeSettings[$property.Name]=$property.Value}}catch{throw 'Existing guest Chrome policy preserved'}
 }
 $nativeChromeSettings=& {
 ${windowsNativeChromeSettingsSource}
@@ -97,8 +97,9 @@ $pluginManifest=Join-Path $vendorPackage.InstallLocation 'app\resources\plugins\
 $pluginVersion=[string](Get-Content -LiteralPath $pluginManifest -Raw|ConvertFrom-Json).version
 if($pluginVersion -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Actual native plugin version required'}
 $vendorPipeFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$pluginVersion+'\.mcp.json')
-$pipeDeadline=[DateTime]::UtcNow.AddSeconds(45)
-while(!(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf)){if([DateTime]::UtcNow -ge $pipeDeadline){throw 'Native app browser transport not provisioned'};Start-Sleep -Milliseconds 500}
+# The existing owned guest invocation supplies cancellation and child cleanup.
+# A slow first launch is not a separate setup deadline.
+while(!(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf)){Start-Sleep -Milliseconds 500}
 # Launch the admitted native app before preparing its live browser transport.
 # Only public signed vendor resources enter profile/codex-home/.codex.
 $vendorResources=Join-Path $vendorPackage.InstallLocation 'app\resources'

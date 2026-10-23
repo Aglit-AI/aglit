@@ -45,6 +45,7 @@ export function openCustomerMacComputerContext(deps: {
     status: () => controller.getStatus(), guestModels: startCustomerGuestModelSelection,
     startGuest: async options => {
       const active = await controller.start(options);
+      await setup.custody.completeExplicitVendorStart(options);
       product = { url: active.url, token: active.token, isLive: () => controller.getStatus().state === 'ready' };
       deps.changed(); await deps.show(false); return { success: true, ...active.status };
     }, stopGuest: shutdown,
@@ -59,6 +60,13 @@ export function openCustomerMacComputerContext(deps: {
       await deps.show(!product?.isLive?.());
     },
     shutdown,
-    async dispose() { await shutdown(); setup.dispose(); },
+    async dispose() {
+      setup.assertSelectionIdle();
+      const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled')throw Error('Finish the original mini computer setup before closing');
+      await setup.custody.suspendVendorGuestExplicitly();
+      await controller.stop(undefined,'host-close');
+      await setup.custody.suspendVendorGuestExplicitly();
+      product=undefined;deps.changed();setup.dispose();
+    },
   };
 }

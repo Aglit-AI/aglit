@@ -63,6 +63,8 @@ export interface CustomerMacGuestCustodyDependencies {
   /** Resolves actual local OS ownership in native main-process composition. */
   localPrincipal(): Promise<CustomerLocalOsPrincipal>;
   assertRuntime(): void;
+  /** Source-held public qualification only; native caller revalidates its root scope. */
+  qualificationConsent?():Promise<boolean>;
   onProgress?(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   startLocalBootstrap?(enrollment: NativeCustomerGuestEnrollment, ssh: readonly string[], destination: string,
     signal: AbortSignal): Promise<{ close(): Promise<void>; configuration: Promise<{ agentId?: string; readiness?: 'installed' | 'ready' }> }>;
@@ -227,7 +229,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     try { return await this.tartExecutable(release); }
     catch {
       await assertLive();
-      const decision = await dialog.showMessageBox({ type: 'info',
+      const decision = await this.deps.qualificationConsent?.()?{response:2}:await dialog.showMessageBox({ type: 'info',
         buttons: ['Cancel', 'View License', 'Download and Install Tart', 'Choose Installed Tart'], defaultId: 0, cancelId: 0,
         message: 'Install the VM runtime before creating your VM',
         detail: 'Aglit uses Tart '+release.version+' to create your mini computer. Review its license before continuing. Download and Install verifies the official release checksum, publisher signature and macOS admission, and keeps the runtime with its license in your private Aglit profile. It requires no administrator password. Continuing confirms you can use Tart under its license.' });
@@ -615,16 +617,26 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         await this.digest(saved.artifact.file,true)!==saved.artifact.sha256)throw new Error('Original vendor publisher artifact changed');
   }
   /** Native Stop retains only an occurrence observed during real activation. */
-  async stopVendorGuestExplicitly():Promise<void>{
+  async stopVendorGuestExplicitly(intent:'shutdown'|'suspend'='shutdown'):Promise<void>{
     if(!this.vendor)return;
     const issued=this.vendorIssued,cleanup=this.vendorCleanup??(issued?{record:issued.record,owner:issued.saved.owner}:undefined);
     if(!cleanup)return;
     const owner=await this.owner();if(!sameOwner(owner,cleanup.owner))throw Error('Original native Stop owner required');
     const warm=this.vendorWarm;
     if(warm&&(warm.incumbent||warm.phase!=='active'||!vendorWarmActiveAcknowledged(this.deps.profile,warm.ticket,warm.activeProof)))throw Error('The original warm transfer remains held');
-    await this.vendor.stopOriginal(cleanup.record);
+    if(intent==='suspend')await this.vendor.suspendOriginal(cleanup.record);else await this.vendor.shutdownOriginal(cleanup.record);
     if(issued){this.revokeVm(issued.saved.options.vmId);this.configurationStates.delete(issued.saved.revision);}
     this.vendorIssued=undefined;this.vendorCleanup=undefined;this.vendorReopened=undefined;this.vendorWarm=undefined;
+  }
+  async suspendVendorGuestExplicitly():Promise<void>{await this.stopVendorGuestExplicitly('suspend');}
+  async completeExplicitVendorStart(options:LocalMacGuestOptions):Promise<void>{
+    const issued=this.vendorIssued;
+    if(!this.vendor)return;
+    if(!issued)throw Error('Original mini computer start unavailable');
+    if(issued.saved.options.vmId!==options.vmId)throw Error('Original mini computer start changed');
+    await this.assertLive(issued.saved);
+    await this.vendor.completeExplicitStart(issued.record);
+    await this.assertLive(issued.saved);
   }
   async readVendorDownloadBootstrap(enrollment:NativeCustomerGuestEnrollment):Promise<string>{
     await this.assertLive(enrollment);
@@ -780,7 +792,9 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if(enrollment.vendorProvenance!==undefined){
       await this.assertLive(enrollment);const issued=this.vendorIssued!,vendor=this.vendor!;
       return Object.freeze({privateAddress:async(signal:AbortSignal)=>{await this.assertLive(enrollment);return vendor.privateAddress(issued.record,signal);},
-        stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);}});
+        stopOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.stopOriginal(issued.record);},
+        shutdownOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.shutdownOriginal(issued.record);},
+        suspendOriginal:async()=>{if(!this.isPreservedHostUpdate(enrollment))await vendor.suspendOriginal(issued.record);}});
     }
     if (enrollment.factoryProvenance === undefined) return undefined;
     await this.assertLive(enrollment); const issued = this.factoryIssued;
@@ -880,12 +894,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
     if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: this.vendor?'vendor':'factory' };
     if(this.vendor){
       const record=await this.vendor.current();if(!record)return{state:'new',setupMethod:'vendor'};
+      const manuallyStopped=record.state==='enrolled'&&await this.vendor.manuallyStopped(record);
       return{state:record.state==='enrolled'?'enrolled':this.busy?'creating':'setup',vmId:record.vmId,setupMethod:'vendor',
+        ...(manuallyStopped?{manuallyStopped:true}:{}),
         phase:record.state==='enrolled'?undefined:this.busy?this.progress?.phase:'Setup was interrupted. Your mini computer is preserved.',
         renewalRequired:!this.vendorIssued,...(this.vendorIssued?{configuration:this.configurationStates.get(this.vendorIssued.saved.revision)}:{})};
     }

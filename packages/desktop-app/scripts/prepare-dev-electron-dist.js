@@ -200,6 +200,18 @@ function ensureFrameworkLayout(appName) {
   }
 }
 
+function developmentEntryBytes() {
+  return [
+    "const fs = require('fs');",
+    "const path = require('path');",
+    'const entry = process.argv[1];',
+    "if (typeof entry !== 'string' || !path.isAbsolute(entry) || !['main.js', 'runtime-supervisor.js'].includes(path.basename(entry)) || path.basename(path.dirname(entry)) !== 'electron' || path.basename(path.dirname(path.dirname(entry))) !== 'desktop-app') throw new Error('A current explicit development entry is required');",
+    "if (fs.realpathSync(entry) !== entry || !fs.lstatSync(entry).isFile()) throw new Error('The development entry must be a canonical regular file');",
+    'require(entry);',
+    '',
+  ].join('\n');
+}
+
 function ensureDevRuntimeLayout(appName) {
   const resourcesPath = getResourcesPath(appName);
   ensureDirectory(resourcesPath);
@@ -254,19 +266,7 @@ function ensureDevRuntimeLayout(appName) {
   // Electron loads Resources/app even when an entry is passed on argv. Resolve
   // that explicit entry here so the supervisor and its immutable candidates do
   // not all fall through to the shared main.js symlink.
-  fs.writeFileSync(
-    path.join(appDir, 'dev-entry.cjs'),
-    [
-      "const fs = require('fs');",
-      "const path = require('path');",
-      'const entry = process.argv[1];',
-      "if (typeof entry !== 'string' || !path.isAbsolute(entry) || !['main.js', 'runtime-supervisor.js'].includes(path.basename(entry)) || path.basename(path.dirname(entry)) !== 'electron' || path.basename(path.dirname(path.dirname(entry))) !== 'desktop-app') throw new Error('A current explicit development entry is required');",
-      "if (fs.realpathSync(entry) !== entry || !fs.lstatSync(entry).isFile()) throw new Error('The development entry must be a canonical regular file');",
-      'require(entry);',
-      '',
-    ].join('\n'),
-    'utf8'
-  );
+  fs.writeFileSync(path.join(appDir, 'dev-entry.cjs'), developmentEntryBytes(), 'utf8');
   const entryPackageJson = {
     name: 'aglit-ai-dev-electron-entry',
     private: true,
@@ -346,7 +346,7 @@ function ensureUrlSchemeRegistration(infoPlistPath, { appName, scheme }) {
   run(`Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${safeScheme}`);
 }
 
-function updateDevInfoPlist({ infoPlistPath, appName, bundleId }) {
+function updateDevInfoPlist({ infoPlistPath, appName, bundleId, appScheme: requestedScheme }) {
   const originalPlist = fs.readFileSync(infoPlistPath, 'utf8');
   let updatedPlist = ['CFBundleName', 'CFBundleDisplayName'].reduce(
     (contents, key) => setPlistString(contents, key, appName),
@@ -366,7 +366,7 @@ function updateDevInfoPlist({ infoPlistPath, appName, bundleId }) {
 
   // Ensure the dev bundle advertises the URL scheme so LaunchServices can route deep links.
   const appScheme =
-    process.env.AGLIT_APP_SCHEME ||
+    requestedScheme || process.env.AGLIT_APP_SCHEME ||
     (bundleId && bundleId.includes('-dev') ? 'aglit-ai-dev' : 'aglit-ai');
   try {
     ensureUrlSchemeRegistration(infoPlistPath, { appName, scheme: appScheme });
@@ -464,6 +464,13 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     return { distPath: null, updated: false };
   }
 
+  if (process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER === '1') {
+    require('./customer-development-electron.cjs').verifySignedContainer({
+      app: getAppBundlePath(appName), workspace: path.resolve(PACKAGE_DIR, '../..'),
+      compiledRuntime: path.relative(path.resolve(PACKAGE_DIR, '../..'), path.resolve(process.env.AGLIT_DEV_PREBUILT_ENTRY || '', '../../..')),
+    });
+    return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
+  }
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
     // A supervisor restart must reuse the executable retained task processes
@@ -564,7 +571,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   return { distPath: DEV_ELECTRON_DIST_DIR, updated: true };
 };
 
-module.exports = { prepareDevElectronDist };
+module.exports = { prepareDevElectronDist, developmentEntryBytes, updateDevInfoPlist };
 
 if (require.main === module) {
   const appName = process.env.AGLIT_DEV_ELECTRON_NAME || 'Aglit AI (Dev)';
