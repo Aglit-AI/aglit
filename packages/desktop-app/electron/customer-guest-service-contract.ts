@@ -21,9 +21,15 @@ export type CustomerGuestRuntimeJobObservation = Readonly<
   { state: 'active'; jobId: string; generationId: string } |
   { state: 'inactive' | 'revoked' | 'unknown' }
 >;
+export type CustomerGuestWorkerProvider = 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
+/** Syntax admission only. Native owner/VM/account custody still authorizes use. */
+export function isCustomerGuestWorkerProvider(value: unknown, platform: 'mac' | 'windows'): value is CustomerGuestWorkerProvider {
+  return typeof value === 'string' && (['codex', 'grok', 'gemini', 'claude'].includes(value) ||
+    platform === 'mac' && ['muse', 'antigravity'].includes(value));
+}
 export interface CustomerGuestWorkerBinding {
   installationId: string; vmId: string; enrollmentRevision: string;
-  provider: 'codex' | 'grok' | 'gemini' | 'claude'; accountId: string; model: string;
+  provider: CustomerGuestWorkerProvider; accountId: string; model: string;
 }
 export interface CustomerGuestModelWorker {
   kind: 'customer-mac-guest-model-worker-v1' | 'customer-windows-guest-model-worker-v1';

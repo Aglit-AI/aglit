@@ -25,6 +25,7 @@ import { ensureSessionTimeline } from './session-timeline-log';
 import { getAgentSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
+import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 
 export function clearPrewarmSessionCache(_sessionId?: string): void {}
 
@@ -452,8 +453,9 @@ export async function initializeAgentSession(
     } else {
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
+    const customerCatalog = normalizedProvider === 'codex' ? await readCustomerModelCatalog() : null;
     if (!normalizedModel && normalizedProvider) {
-      normalizedModel = resolveProviderModelSelection(normalizedProvider, null) ?? null;
+      normalizedModel = customerCatalog ? customerCatalog.defaultModel : resolveProviderModelSelection(normalizedProvider, null) ?? null;
     }
     normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);
 

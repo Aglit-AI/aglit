@@ -21,7 +21,7 @@ export function createCustomerGuestConfigurationRouter(service: CustomerGuestCon
             typeof input.grantId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.grantId) ||
             typeof input.employeeName !== 'string' || !input.employeeName.trim() || input.employeeName.length > 100 ||
             typeof input.systemPrompt !== 'string' || input.systemPrompt.length > 16000 ||
-            !['codex', 'grok', 'gemini', 'claude'].includes(input.provider) || typeof input.model !== 'string' || !input.model || input.model.length > 128)
+            !['codex', 'grok', 'gemini', 'claude', 'muse', 'antigravity'].includes(input.provider) || typeof input.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(input.model))
           throw new LocalHostTargetError(400, 'invalid_guest_configuration');
         return res.json(await service.configure(input));
       } catch (error) {

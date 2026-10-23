@@ -1,3 +1,5 @@
+import { customerModelCatalogSnapshot, hasCustomerModelCatalog } from './customer-model-catalog';
+
 // Preserve supported explicit model choices. Role defaults belong to the agent,
 // and model fallback belongs to the model proxy.
 export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-6.1-sol';
@@ -31,6 +33,14 @@ export const normalizeCodexCompatibleModel = (
   const trimmed = model.trim();
   if (!trimmed) {
     return null;
+  }
+
+  // The native account catalog admits model IDs independently of the harness.
+  // Never replace a denied account selection with a different provider's model.
+  if (hasCustomerModelCatalog()) {
+    if (!customerModelCatalogSnapshot()?.models.some(value => value.id === trimmed))
+      throw new Error('Selected model is unavailable for the connected account');
+    return trimmed;
   }
 
   // Retire the old generic model alias.

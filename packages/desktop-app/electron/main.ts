@@ -7,6 +7,8 @@ import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-p
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
+import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
+import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -3531,7 +3533,18 @@ if (isDevModeEarly()) {
 }
 if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
   const customerModelEnvironment = readCustomerGuestModelEnvironment(getUserDataPathEarly());
-  if (customerModelEnvironment) Object.assign(process.env, customerModelEnvironment);
+  if (customerModelEnvironment) {
+    const owner = readCustomerGuestLocalOwner();
+    if (!owner || owner.kind !== 'customer-local-guest-owner-v1') throw new Error('Original native guest required');
+    Object.assign(process.env, customerModelEnvironment);
+    const lifetime = new AbortController();
+    mountCustomerModelCatalog({ environment: customerModelEnvironment, signal: lifetime.signal, assertOwner: async () => {
+      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
+          JSON.stringify(readCustomerGuestModelEnvironment(getUserDataPathEarly())) !== JSON.stringify(customerModelEnvironment))
+        throw new Error('Original native model connection changed');
+    } });
+    app.once('will-quit', () => lifetime.abort());
+  }
 }
 
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);

@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, closeSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type LocalAccountProvider = 'codex' | 'grok' | 'gemini' | 'claude';
+export type LocalAccountProvider = 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
 
 export type LocalAccountReference = {
   id: string;
@@ -21,13 +21,14 @@ type SealedAccount = LocalAccountReference & {
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 const isProvider = (value: unknown): value is LocalAccountProvider =>
-  value === 'codex' || value === 'grok' || value === 'gemini' || value === 'claude';
+  value === 'codex' || value === 'grok' || value === 'gemini' || value === 'claude' ||
+  value === 'muse' || value === 'antigravity';
 
 export class LocalAccountVault {
   constructor(
     private readonly root: string,
     private readonly key: Buffer,
-    private readonly registeredModels: Readonly<Record<LocalAccountProvider, readonly string[]>>
+    private readonly registeredModels: Readonly<Partial<Record<LocalAccountProvider, readonly string[]>>>
   ) {
     if (key.length !== 32) throw new Error('A 256-bit protected vault key is required.');
     if (process.platform === 'win32') {
@@ -150,6 +151,7 @@ export class LocalAccountVault {
     provider: LocalAccountProvider,
     credential: Buffer
   ): LocalAccountReference {
+    if (provider === 'muse' || provider === 'antigravity') throw new Error('Provider OAuth login required.');
     const models = isProvider(provider) ? this.registeredModels[provider] : undefined;
     if (!models?.length || !credential.length ||
         !models.every(model => typeof model === 'string' && model.trim())) {
@@ -159,6 +161,48 @@ export class LocalAccountVault {
     const account = { id, provider, models: [...new Set(models)] };
     this.persist(ownerId, this.seal(ownerId, account, credential));
     return account;
+  }
+
+  /** Native OAuth composition only. Models come from the connected library
+   * account; renderer input and the public enrollment router never call this. */
+  enrollOAuthLibrary(ownerId: string, provider: Exclude<LocalAccountProvider, 'gemini'>,
+    credential: Buffer, models: readonly string[]): LocalAccountReference {
+    this.assertOAuthLibraryCredential(provider, credential);
+    const account = { id: randomUUID(), provider, models: this.oauthModels(models) };
+    this.persist(ownerId, this.seal(ownerId, account, credential));
+    return account;
+  }
+
+  private oauthModels(models: readonly string[]): string[] {
+    if (!Array.isArray(models) || models.length > 512 ||
+        models.some(model => typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model)) ||
+        new Set(models).size !== models.length) throw new Error('Verified OAuth models required.');
+    return [...models];
+  }
+
+  private assertOAuthLibraryCredential(provider: LocalAccountProvider, credential: Buffer): void {
+    if (!isProvider(provider) || provider === 'gemini' || !Buffer.isBuffer(credential) ||
+        !credential.length || credential.length > 1048576) throw new Error('Provider OAuth login required.');
+    try {
+      const value = JSON.parse(credential.toString('utf8'));
+      const channel = { codex: 'codex', grok: 'xai', muse: 'meta', antigravity: 'antigravity', claude: 'claude' }[provider];
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          Object.keys(value).sort().join(',') !== 'auth,kind,provider' ||
+          value.kind !== 'aglit-oauth-library-credential-v1' || value.provider !== provider ||
+          !value.auth || typeof value.auth !== 'object' || Array.isArray(value.auth) || value.auth.type !== channel)
+        throw new Error();
+    } catch { throw new Error('Provider OAuth login required.'); }
+  }
+
+  updateOAuthLibraryModels(ownerId: string, accountId: string, provider: Exclude<LocalAccountProvider, 'gemini'>,
+    models: readonly string[]): LocalAccountReference {
+    const next = this.oauthModels(models), credential = this.credential(ownerId, accountId, provider);
+    try {
+      this.assertOAuthLibraryCredential(provider, credential);
+      const account = { id: accountId, provider, models: next };
+      this.persist(ownerId, this.seal(ownerId, account, credential));
+      return account;
+    } finally { credential.fill(0); }
   }
 
   list(ownerId: string): LocalAccountReference[] {
@@ -187,7 +231,12 @@ export class LocalAccountVault {
   rotate(ownerId: string, accountId: string, provider: LocalAccountProvider, credential: Buffer): void {
     if (!credential.length) throw new Error('Invalid account credential.');
     const previous = this.credential(ownerId, accountId, provider);
-    previous.fill(0);
+    try {
+      let library = false;
+      try { library = JSON.parse(previous.toString('utf8'))?.kind === 'aglit-oauth-library-credential-v1'; } catch {}
+      if (library)
+        this.assertOAuthLibraryCredential(provider, credential);
+    } finally { previous.fill(0); }
     const { id, models } = this.read(ownerId, accountId);
     this.persist(ownerId, this.seal(ownerId, { id, provider, models }, credential));
   }

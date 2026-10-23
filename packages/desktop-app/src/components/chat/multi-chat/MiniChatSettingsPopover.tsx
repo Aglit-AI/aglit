@@ -3,7 +3,6 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_AGLIT_MODEL,
   type LiveStream,
-  PROVIDER_MODELS,
   type Provider,
   type ToolExecutionRecord,
   type VisualFrame,
@@ -11,7 +10,6 @@ import {
   normalizeParticipantEmail,
   normalizeParticipantEmails,
   participantDisplayName,
-  providerDisplayLabel,
 } from '@aglit-ai/types';
 import {
   Bot,
@@ -26,6 +24,9 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
+
+import apiClient from '../../../api/api-client';
+import { ProviderModelSelector } from '../../settings/ProviderModelSelector';
 
 import { buildRemoteAccessViewPath } from '../../../config/api';
 import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
@@ -166,6 +167,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [provider, setProvider] = useState<Provider>('codex');
   const [model, setModel] = useState(DEFAULT_AGLIT_MODEL);
+  const [nativeModels, setNativeModels] = useState<boolean | null>(null);
   const [approvalMode, setApprovalMode] = useState<'intelligent' | 'read_only' | 'all'>(
     'intelligent'
   );
@@ -188,12 +190,27 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
       return;
     }
     let disposed = false;
-    void executeTool({
-      agentId: 'root-agent',
-      toolName: 'p1_agent',
-      args: { action: 'get', agentId: chat.agentId },
-      x_aglit_ai_tool_reason: 'UI: Load agent settings',
-    }).then(result => {
+    setNativeModels(null);
+    setConfig(null);
+    void (async () => {
+      const view = await apiClient.call<{ success: boolean; catalog: unknown; settings: { provider: Provider | null; model: string | null } }>({
+        method: 'GET', path: `/agents/${encodeURIComponent(chat.agentId)}/model-catalog`, skipCache: true,
+      });
+      if (disposed) return;
+      if (!view?.success || !Object.hasOwn(view, 'catalog')) throw Error('Could not check model account.');
+      setNativeModels(view.catalog !== null);
+      if (view.catalog !== null) {
+        if (!view.settings || view.settings.provider !== 'codex' || typeof view.settings.model !== 'string')
+          throw Error('Configured model unavailable.');
+        const next = { provider: view.settings.provider, model: view.settings.model };
+        setConfig(next); setProvider('codex'); setModel(next.model); return;
+      }
+      const result = await executeTool({
+        agentId: 'root-agent',
+        toolName: 'p1_agent',
+        args: { action: 'get', agentId: chat.agentId },
+        x_aglit_ai_tool_reason: 'UI: Load agent settings',
+      });
       if (disposed) return;
       if (!result.success || !result.data) {
         setNotice(result.error || 'Could not load agent settings.');
@@ -204,6 +221,9 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
       const nextProvider = (next?.provider as Provider | undefined) ?? 'codex';
       setProvider(nextProvider);
       setModel(next?.model || getProviderModels(nextProvider)[0]?.id || '');
+
+    })().catch(error => {
+      if (!disposed) setNotice(error instanceof Error ? error.message : 'Could not load agent settings.');
     });
     return () => {
       disposed = true;
@@ -334,6 +354,13 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
     setBusy(true);
     setNotice(null);
     try {
+      if (nativeModels && changes.provider && changes.model) {
+        const result = await apiClient.call<{ success: boolean }>({
+          method: 'PUT', path: `/agents/${encodeURIComponent(chat.agentId)}/model-catalog`,
+          body: { provider: changes.provider, model: changes.model },
+        });
+        if (!result.success) throw Error('Could not save account model.');
+      } else {
       const result = await executeTool({
         agentId: 'root-agent',
         toolName: 'p1_agent',
@@ -341,6 +368,7 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
         x_aglit_ai_tool_reason: 'UI: Update agent settings',
       });
       if (!result.success) throw new Error(result.error || 'Could not save agent settings');
+      }
       setConfig(current => ({ ...(current ?? {}), ...changes }));
       setNotice(message);
     } catch (error) {
@@ -611,45 +639,13 @@ export function MiniChatSettingsPopover({ chat, buttonClassName, children }: Pro
                   </p>
                 </header>
                 <div className="rounded-xl border p-4">
-                  <label htmlFor="employee-provider" className="text-xs font-semibold">
-                    Provider
-                  </label>
-                  <select
-                    id="employee-provider"
-                    value={provider}
-                    onChange={event => {
-                      const nextProvider = event.target.value as Provider;
-                      const nextModels = getProviderModels(nextProvider);
-                      setProvider(nextProvider);
-                      setModel(nextModels[0]?.id ?? '');
-                    }}
-                    className="mt-3 h-10 w-full rounded-lg border bg-white px-3 text-xs"
-                  >
-                    {(Object.keys(PROVIDER_MODELS) as Provider[]).map(value => (
-                      <option key={value} value={value}>
-                        {providerDisplayLabel(value)}
-                      </option>
-                    ))}
-                  </select>
-                  <label htmlFor="employee-model" className="mt-4 block text-xs font-semibold">
-                    Model
-                  </label>
-                  <select
-                    id="employee-model"
-                    value={model}
-                    onChange={event => setModel(event.target.value)}
-                    className="mt-3 h-10 w-full rounded-lg border bg-white px-3 text-xs"
-                  >
-                    {getProviderModels(provider).map(value => (
-                      <option key={value.id} value={value.id}>
-                        {value.id}
-                      </option>
-                    ))}
-                  </select>
+                  <ProviderModelSelector appearance="light" agentId={chat.agentId} provider={provider} model={model}
+                    disabled={busy || nativeModels === null || !config}
+                    onChange={(nextProvider, nextModel) => { setProvider(nextProvider); setModel(nextModel); }} />
                   <button
                     type="button"
                     disabled={
-                      busy || !model || (model === config?.model && provider === config?.provider)
+                      busy || !config || nativeModels === null || !model || (model === config?.model && provider === config?.provider)
                     }
                     onClick={() =>
                       void saveConfig(

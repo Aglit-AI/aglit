@@ -70,6 +70,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
@@ -87,6 +89,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const draft = await choices.readReady();
       assertWindow();
       parseCustomerLocalDraft(draft);
+      if (draft.primaryProvider !== 'codex' || draft.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
@@ -188,6 +192,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     }
     if (fields.action === 'save') {
       const next = parseCustomerLocalDraft(fields.input);
+      if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
+        throw new Error('This Windows setup requires its supported Codex connection');
       const current = await choices.readStatus();
       return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }

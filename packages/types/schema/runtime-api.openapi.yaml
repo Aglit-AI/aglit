@@ -362,8 +362,8 @@ components:
             systemPrompt: { type: string, maxLength: 16000, description: "For an already bound Windows canonical root only, empty means preserve its code-owned prompt; no replacement prompt is accepted." }
             provider:
               type: string
-              enum: [codex, grok, gemini, claude]
-              description: Account provider. Grok and Gemini use the guest Codex harness; Claude uses Claude Code.
+              enum: [codex, grok, gemini, claude, muse, antigravity]
+              description: Account provider. Grok, Gemini, Muse and Antigravity use the guest Codex harness; legacy Claude selections use Claude Code.
             model: { type: string, minLength: 1, maxLength: 128 }
     CustomerGuestConfigurationResult:
       oneOf:
@@ -3567,6 +3567,97 @@ paths:
   # ---------------------------------------------------------------------------
   # Agent Configuration
   # ---------------------------------------------------------------------------
+  /agents/{agentId}/model-catalog:
+    get:
+      operationId: getAgentModelCatalog
+      security:
+        - oauth: []
+      x-aglit-local-sdk-alternative: true
+      summary: Read model choices for an authorized agent
+      description: Returns the live native account model catalog without account identifiers or credentials. A null catalog identifies a runtime using standard provider settings. Caller IDs never grant agent or account access.
+      tags: [Agents]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AgentId' }
+      responses:
+        '200':
+          description: Authorized model choices
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success, catalog, settings]
+                properties:
+                  success: { const: true }
+                  settings:
+                    type: object
+                    additionalProperties: false
+                    required: [provider, model]
+                    properties:
+                      provider: { type: [string, 'null'] }
+                      model: { type: [string, 'null'] }
+                  catalog:
+                    oneOf:
+                      - type: 'null'
+                      - type: object
+                        additionalProperties: false
+                        required: [models, defaultModel]
+                        properties:
+                          defaultModel: { type: [string, 'null'], maxLength: 128 }
+                          models:
+                            type: array
+                            maxItems: 512
+                            items:
+                              type: object
+                              additionalProperties: false
+                              required: [id, name, provider]
+                              properties:
+                                id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$' }
+                                name: { type: string, maxLength: 200 }
+                                provider: { enum: [codex, grok, muse, antigravity, gemini, claude] }
+        '400': { description: Unknown input }
+        '403': { description: Agent access denied }
+        '404': { description: Agent unavailable }
+        '503': { description: Connected account catalog unavailable }
+    put:
+      operationId: updateAgentModelSelection
+      security:
+        - oauth: []
+      x-aglit-local-sdk-alternative: true
+      summary: Select an account-authorized model for the configured native agent
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AgentId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, model]
+              properties:
+                provider: { const: codex }
+                model: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$' }
+      responses:
+        '200':
+          description: Selected model saved
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { const: true }
+        '400': { description: Invalid input or unavailable account model }
+        '403': { description: Configured native agent access required }
+        '503': { description: Connected account unavailable }
   /agents/{agentId}/chat-config:
     get:
       operationId: getAgentChatConfig
