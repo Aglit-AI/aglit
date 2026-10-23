@@ -135,6 +135,11 @@ async function request(request:unknown){
  if(action==='read-vm-control')return control();
  if(action==='read-resources')return consumer.readResources();
  if(action==='save-resources'||action==='stop-for-resources')throw Error('Mac VM resource changes require native restart recovery');
+ if(action==='open-vm-setup'&&busy){
+  const record=await consumer.current();
+  if(record?.state!=='enrolled')throw Error('Finish enrolling the original mini computer before opening it');
+  return consumer.openSetup(cancellation.signal);
+ }
  if(action==='stop-vm'&&busy){let stopped=await consumer.cancelOwnedSetup();if(!stopped){await controller.stop();const record=await consumer.current();if(record?.state==='enrolled'){await consumer.shutdownOriginal(record);stopped=true;}}if(stopped)phase='Setup stopped. Your mini computer is preserved.';return{stopped};}
  assertIdle();busy=true;
  try{
