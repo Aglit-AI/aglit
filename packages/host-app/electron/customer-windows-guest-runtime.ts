@@ -1,6 +1,7 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
 import {customerWindowsDiskHeadroom} from './customer-windows-disk-headroom';
+import {customerWindowsDevelopmentArchiveRetirement} from './customer-windows-development-archive-retirement';
 import {customerWindowsModelDiagnostics} from './customer-windows-model-diagnostics';
 import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
@@ -198,7 +199,7 @@ $response=$request.GetResponse();try{
 `;
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
-export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined};
+export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined;archiveRetirementCandidates?:()=>ReadonlyArray<{sourceCommit:string;sha256:string;bytes:number}>};
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
  constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
@@ -551,6 +552,12 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const source=this.applicationSource(),baseline=source.baseline;
   const trace=async(stage:string)=>{if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await fs.promises.writeFile(path.win32.join((await this.location()).root,'development-application-stage.json'),JSON.stringify({kind:'aglit-development-application-stage-v1',sourceCommit:baseline.sourceCommit,stage}),{mode:0o600});};
   await trace('disk-inspection');
+  const candidates=this.deps.developmentApplication?.archiveRetirementCandidates?.();
+  if(candidates&&process.env.NODE_ENV==='development'){
+   const result=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates},signal,120000));
+   if(result.kind!=='aglit-development-guest-archive-retirement-v1'||!Array.isArray(result.removed)||!Number.isSafeInteger(result.freeBefore)||!Number.isSafeInteger(result.freeAfter))throw Error('Native guest archive retirement proof required');
+   const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-guest-archive-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+  }
   if(this.deps.custody.growDisk){
    const inspect=async(expand:boolean)=>{
     const value=JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand},signal,45000));
