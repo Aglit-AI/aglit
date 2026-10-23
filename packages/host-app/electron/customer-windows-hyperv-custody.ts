@@ -142,6 +142,11 @@ export class CustomerWindowsHyperVCustody {
  }
  async recordUnattendedPreparation(){if(!await this.hasPreparedInstallation())throw Error('Completed native Hyper-V preparation required');}
  async retireAnswerMedia(_signal?:AbortSignal){await this.recordUnattendedPreparation();}
+ async retireDevelopmentInstallationMedia(apply:boolean){
+  if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Unpackaged original development required');
+  const record=await this.record();if(!record||record.phase!=='setup')throw Error('Original prepared development VM required');
+  return JSON.parse(await this.execute('retire-installed-image',record,{apply},180000));
+ }
  async open(display:'separate'|'headless'='separate'){
   if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
  }

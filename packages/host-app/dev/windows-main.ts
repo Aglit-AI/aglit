@@ -1,3 +1,4 @@
+import {CustomerWindowsHyperVCustody} from '../electron/customer-windows-hyperv-custody';
 import {createCustomerWindowsRecordStorage} from '../electron/customer-windows-record-storage';
 import {CUSTOMER_HOST_WINDOW_CSS,customerHostWindowOptions} from '../electron/customer-host-window';
 import {mountWindowsDevelopmentConsole} from './windows-console-ui';
@@ -34,7 +35,7 @@ async function start() {
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-admission')&&process.argv.includes('--background')){app.exit(0);return;}
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
-  let command:'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|undefined;
+  let command:'inspect-installation-media'|'retire-installation-media'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|undefined;
   let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
@@ -43,7 +44,7 @@ async function start() {
     if(value?.action==='retire-development-packaging'){
       if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
       retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
-    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop'].includes(value.action))throw Error('Closed development command required');
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-installation-media','retire-installation-media','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   if(command&&command!=='restart-host'){
@@ -61,7 +62,12 @@ async function start() {
   }
   if(!acquired){
     fs.writeFileSync(path.join(selected.profile,'development-instance-held-'+Date.now()+'.json'),JSON.stringify({kind:'host-development-instance-held-v1',pid:process.pid}),{flag:'wx',mode:0o600});
-    if(command==='retire-development-packaging'&&retirement){
+    if(command==='inspect-installation-media'||command==='retire-installation-media'){
+      await app.whenReady();
+      const custody=new CustomerWindowsHyperVCustody({profile:selected.profile,assertRuntime:assertOwner,assertConsent:async()=>{throw Error('No VM lifecycle mutation permitted');},selectWindowsImage:async()=>null});
+      const result=await custody.retireDevelopmentInstallationMedia(command==='retire-installation-media').catch(error=>({state:'preserved',reason:error instanceof Error?error.message:'native-retirement-unavailable'}));
+      fs.writeFileSync(path.join(selected.profile,'development-installer-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }else if(command==='retire-development-packaging'&&retirement){
       await app.whenReady();
       let result:object;
       try{result=retireWindowsDevelopmentPackaging(retirement,assertOwner);}catch(error){result={kind:'aglit-development-package-retirement-v1',unavailable:true,reason:error instanceof Error?error.message.slice(0,512):'native-retirement-unavailable'};}
