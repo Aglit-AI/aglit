@@ -1,17 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createCustomerWindowsNativeVerifier} from '../api/src/services/user/customer-windows-owner-verifier';
-import {randomUUID,generateKeyPairSync,createPrivateKey,createPublicKey,sign} from 'node:crypto';
+import {randomUUID,generateKeyPairSync,createPublicKey,sign,type KeyObject} from 'node:crypto';
 import {readCustomerWindowsGuestLocalOwner,type CustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-export interface CustomerWindowsProtectedStorage {isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string}
 
 const privateProof=String.raw`
 $ErrorActionPreference='Stop'
 [Console]::InputEncoding=[Text.UTF8Encoding]::new($false,$true);[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $script:hardware=$null
 function ProvePrivatePath($r){
-if(!$r -or (@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'action,created,directory,file,owner,profile' -or $r.action -cnotin @('prove','home','sqlite') -or $r.created -isnot [bool] -or $r.directory -isnot [bool]){throw 'Closed native private path proof required'}
+if(!$r -or (@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'action,created,directory,file,owner,profile' -or $r.action -cnotin @('prove','home','sqlite','codex-directory') -or $r.created -isnot [bool] -or $r.directory -isnot [bool]){throw 'Closed native private path proof required'}
 if($r.action -ceq 'home' -and ($r.file -cne $r.profile -or !$r.directory -or $r.created)){throw 'Fixed native user home proof required'}
+if($r.action -ceq 'codex-directory' -and (!$r.directory -or $r.created -or $r.file -ine (Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex'))){throw 'Fixed native Codex directory required'}
 if($r.action -ceq 'sqlite' -and ($r.directory -or $r.created -or [IO.Path]::GetDirectoryName($r.file) -ine $r.profile -or [IO.Path]::GetFileName($r.file) -cnotin @('storage-v2.sqlite','storage-v2.sqlite-wal','storage-v2.sqlite-shm'))){throw 'Fixed native SQLite file required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 if(!$script:hardware){$computer=Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3;if($computer.Model -cne 'VirtualBox' -and !($computer.Model -ceq 'Virtual Machine' -and $computer.Manufacturer -ceq 'Microsoft Corporation')){throw 'Native Windows guest required'};$script:hardware=(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 3).UUID.ToLowerInvariant()}
@@ -30,7 +30,15 @@ if($r.created){
 }
 $acl=Get-Acl -LiteralPath $r.file
 if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or (!$acl.AreAccessRulesProtected -and $r.action -cne 'sqlite')){throw 'Private native guest path required'}
-foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private native guest path required'}}
+foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
+ if($rule.AccessControlType -ne 'Allow'){throw 'Private native guest path required'}
+ if($rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){
+  # The native Codex sandbox adds ReadAndExecute on its directory. It cannot
+  # write/delete children or read auth.json's separately protected file ACL.
+  $readOnly=([int64][Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [int64][Security.AccessControl.FileSystemRights]::Synchronize)
+  if($r.action -cne 'codex-directory' -or (([int64]$rule.FileSystemRights) -band (-bnot $readOnly)) -ne 0){throw 'Private native guest path required'}
+ }
+}
 if($r.action -ceq 'home'){return [Environment]::GetFolderPath('UserProfile')}
 return 'private'
 }
@@ -59,7 +67,7 @@ export class CustomerWindowsInferenceCustody {
   // SQLite creates WAL/SHM with inherited Windows ACLs. Their effective rules
   // must still allow only this native owner and SYSTEM; the independently
   // reverified profile remains protected. Credentials retain explicit ACLs.
-  try{const result=privateVerifier.read(JSON.stringify({action:database?'sqlite':'prove',profile:this.profile,owner:this.owner,file,directory,created})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||result.value!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
+  try{const result=privateVerifier.read(JSON.stringify({action:database?'sqlite':directory&&!created&&path.win32.basename(file)==='.codex'?'codex-directory':'prove',profile:this.profile,owner:this.owner,file,directory,created})) as {value?:unknown};if(!result||Object.keys(result).join(',')!=='value'||result.value!=='private')throw Error();}catch{throw new Error('Private native Windows model ownership unavailable');}
  }
  directory(parent:string,name:string):string{
   this.assertOwner();if(!/^[A-Za-z0-9._-]{1,96}$/.test(name)||name==='.'||name==='..'||!this.within(parent))throw new Error('Scoped native model directory required');
@@ -106,16 +114,11 @@ export class CustomerWindowsInferenceCustody {
   // Only this process's private software-owned temporary account home is retired.
   fs.rmSync(home,{recursive:true});this.homes.delete(home.toLowerCase());
  }
- signer(storage:CustomerWindowsProtectedStorage){
-  this.assertOwner();if(!storage.isEncryptionAvailable())throw new Error('Protected Windows model signer required');
-  const root=this.directory(this.profile,'windows-model-signer');const file=path.win32.join(root,'inference-rsa.dpapi');
-  if(!fs.existsSync(file)){
-   if(fs.readdirSync(root).length)throw new Error('Existing signer identity preserved');
-   const pair=generateKeyPairSync('rsa',{modulusLength:3072});const pem=pair.privateKey.export({format:'pem',type:'pkcs8'}).toString();
-   const encrypted=storage.encryptString(JSON.stringify({kind:'customer-windows-inference-signer-v1',owner:this.owner,pem}));try{this.writeNew(file,encrypted);}finally{encrypted.fill(0);}
-  }
-  const bytes=this.read(file,32768);let key:ReturnType<typeof createPrivateKey>|undefined;
-  try{const record=JSON.parse(storage.decryptString(bytes));if(!record||Object.keys(record).sort().join(',')!=='kind,owner,pem'||record.kind!=='customer-windows-inference-signer-v1'||JSON.stringify(record.owner)!==JSON.stringify(this.owner)||typeof record.pem!=='string')throw Error();key=createPrivateKey(record.pem);if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<3072)throw Error();}catch{throw new Error('Exclusive Windows model signer required');}finally{bytes.fill(0);}
+ signer(){
+  // The co-owned proxy receives this worker's public key. Dispatch grants and
+  // private signing capability expire with that same worker, so no persistent
+  // key or Windows user-encryption service is needed.
+  this.assertOwner();let key=generateKeyPairSync('rsa',{modulusLength:3072}).privateKey as KeyObject|undefined;
   const publicKey=createPublicKey(key!).export({format:'pem',type:'spki'}).toString();
   return{publicKey,sign:(canonical:string)=>{this.assertOwner();if(!key)throw new Error('Windows model signer revoked');return sign('RSA-SHA256',Buffer.from(canonical),key);},dispose:()=>{key=undefined;}};
  }

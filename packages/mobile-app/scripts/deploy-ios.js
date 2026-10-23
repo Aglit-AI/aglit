@@ -1564,6 +1564,8 @@ pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
   }
   const certificate = signingConfig.distributionCertificate;
   const keychain = resolveDefaultKeychainPath();
+  // Native compilation can outlast the keychain's automatic locking interval.
+  unlockCodeSignKeychain(keychain);
   const sign = (target,entitlements) => {
     const args = ['--force','--sign',certificate,'--keychain',keychain,'--generate-entitlement-der'];
     if (entitlements) args.push('--entitlements',entitlements);

@@ -898,10 +898,13 @@ export function buildTimelineItems(
       let messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
         hasSeenDisplayUserMessage = true;
-        const clientMessageId =
-          typeof (displayMessage as { clientMessageId?: string }).clientMessageId === 'string'
-            ? (displayMessage as { clientMessageId?: string }).clientMessageId!
-            : '';
+        const clientMessageId = [
+          (displayMessage as { clientMessageId?: string }).clientMessageId,
+          displayMessage.metadata?.clientMessageId,
+        ].find(
+          (candidate): candidate is string =>
+            typeof candidate === 'string' && candidate.trim().length > 0
+        )?.trim() ?? '';
         const explicitMessageId =
           typeof (displayMessage as { id?: string }).id === 'string'
             ? ((displayMessage as { id?: string }).id ?? '').trim()

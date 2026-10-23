@@ -142,8 +142,13 @@ export class CustomerWindowsHyperVCustody {
  }
  async recordUnattendedPreparation(){if(!await this.hasPreparedInstallation())throw Error('Completed native Hyper-V preparation required');}
  async retireAnswerMedia(_signal?:AbortSignal){await this.recordUnattendedPreparation();}
+ async retireDevelopmentInstallationMedia(apply:boolean){
+  if(process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Unpackaged original development required');
+  const record=await this.record();if(!record||record.phase!=='setup')throw Error('Original prepared development VM required');
+  return JSON.parse(await this.execute('retire-installed-image',record,{apply},180000));
+ }
  async open(display:'separate'|'headless'='separate'){
-  if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
+  if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');const journal=await this.resourceJournal(record);if(journal){const actual=await this.resourceSnapshot(record);if(journal.state!=='settled'||journal.identitySha256!==actual.identitySha256||JSON.stringify(journal.actualValues)!==JSON.stringify(actual.values))throw Error('Resolve original Hyper-V resources before starting');}await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
  }
  async stop(beforeStop?:()=>Promise<unknown>){const record=await this.record();if(!record)return;await this.deps.assertConsent('stop-mini-computer',record.vmId);await beforeStop?.();await this.execute('stop',record,undefined,90000);}
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}
@@ -157,8 +162,39 @@ export class CustomerWindowsHyperVCustody {
   if(!Number.isSafeInteger(result.previousBytes)||!Number.isSafeInteger(result.sizeBytes)||result.sizeBytes-result.previousBytes!==additionalBytes)throw Error('Original disk growth unconfirmed');
   trace('completed');
  }
- async readResources():Promise<CustomerVmResourceState>{const record=await this.record();if(!record)throw Error('Owned Hyper-V computer required');const result=JSON.parse(await this.execute('inspect',record));return{values:{cpuCount:result.cpuCount,memoryMiB:result.memoryMiB,display:null},limits:{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096},stopped:result.state==='Off',editable:false,revision:0,changeUnavailableReason:'native-restart-recovery-unavailable'};}
- async saveResources(value:unknown):Promise<CustomerVmResourceState>{parseCustomerVmResources(value,{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096});throw Error('Hyper-V resource editing requires native transaction recovery');}
+ private async resourceSnapshot(record:Record){
+  const value=JSON.parse(await this.execute('inspect',record,{kind:'resources'}));
+  const values=parseCustomerVmResources({cpuCount:value.cpuCount,memoryMiB:value.memoryMiB,display:null},{cpuMax:64,memoryMaxMiB:131072,memoryMinMiB:4096});
+  if(!['Off','Saved','Running'].includes(value.state)||!['identitySha256','configurationSha256','diskSha256'].every(key=>typeof value[key]==='string'&&/^[a-f0-9]{64}$/.test(value[key])))throw Error('Original Hyper-V resource snapshot required');
+  return{state:value.state as string,values,identitySha256:value.identitySha256 as string,configurationSha256:value.configurationSha256 as string,diskSha256:value.diskSha256 as string};
+ }
+ private async resourceJournal(record:Record){
+  const file=path.win32.join(this.root,'resources.json');
+  try{const st=await fs.promises.lstat(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>8192)throw Error('Private Hyper-V resource journal required');
+   const value=JSON.parse(await fs.promises.readFile(file,'utf8'));
+   if(!value||Object.keys(value).sort().join(',')!=='actualValues,beforeSha256,configurationSha256,diskSha256,hostBinding,identitySha256,originalEnrollmentSha256,previousSha256,requested,revision,sid,state,vmId'||value.vmId!==record.vmId||value.sid!==record.sid||value.hostBinding!==record.hostBinding||!Number.isSafeInteger(value.revision)||value.revision<1||!['pending','settled','failed'].includes(value.state)||!['beforeSha256','configurationSha256','diskSha256','identitySha256','originalEnrollmentSha256'].every(key=>typeof value[key]==='string'&&/^[a-f0-9]{64}$/.test(value[key]))||!(value.previousSha256===null||/^[a-f0-9]{64}$/.test(value.previousSha256))||value.originalEnrollmentSha256!==createHash('sha256').update(JSON.stringify(record)).digest('hex'))throw Error('Original Hyper-V resource journal required');
+   parseCustomerVmResources(value.requested,{cpuMax:64,memoryMaxMiB:131072,memoryMinMiB:4096});parseCustomerVmResources(value.actualValues,{cpuMax:64,memoryMaxMiB:131072,memoryMinMiB:4096});return value;
+  }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
+ }
+ async readResources():Promise<CustomerVmResourceState>{
+  const record=await this.record();if(!record)throw Error('Owned Hyper-V computer required');const actual=await this.resourceSnapshot(record),journal=await this.resourceJournal(record);
+  if(journal?.state==='settled'&&(JSON.stringify(journal.actualValues)!==JSON.stringify(actual.values)||journal.identitySha256!==actual.identitySha256))throw Error('Original Hyper-V resource revision changed');
+  return{values:actual.values,limits:{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096},stopped:actual.state==='Off',editable:!this.busy&&actual.state==='Off'&&(!journal||journal.state==='settled'),revision:journal?.revision??0};
+ }
+ async saveResources(value:unknown):Promise<CustomerVmResourceState>{
+  const requested=parseCustomerVmResources(value,{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096});
+  if(requested.display!==null)throw Error('Hyper-V display changes are unavailable');if(this.busy)throw Error('Finish the current Hyper-V operation first');this.busy=true;
+  try{const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');const before=await this.resourceSnapshot(record),previous=await this.resourceJournal(record);
+   if(before.state!=='Off'||previous&&previous.state!=='settled')throw Error('Stopped original Hyper-V VM and settled resources required');
+   if(previous&&(previous.identitySha256!==before.identitySha256||JSON.stringify(previous.actualValues)!==JSON.stringify(before.values)))throw Error('Original Hyper-V resource revision changed');
+   const journal={vmId:record.vmId,sid:record.sid,hostBinding:record.hostBinding,revision:(previous?.revision??0)+1,previousSha256:previous?createHash('sha256').update(JSON.stringify(previous)).digest('hex'):null,identitySha256:before.identitySha256,diskSha256:before.diskSha256,configurationSha256:before.configurationSha256,beforeSha256:before.configurationSha256,actualValues:before.values,originalEnrollmentSha256:createHash('sha256').update(JSON.stringify(record)).digest('hex'),requested,state:'pending'};
+   const file=path.win32.join(this.root,'resources.json');const publish=async()=>{const temp=path.win32.join(this.root,randomUUID()+'.tmp');await fs.promises.writeFile(temp,JSON.stringify(journal),{flag:'wx',mode:0o600});await fs.promises.rename(temp,file);};await publish();
+   try{await this.execute('resources',record,requested);const after=await this.resourceSnapshot(record);
+    if(after.state!=='Off'||after.identitySha256!==before.identitySha256||after.diskSha256!==before.diskSha256||JSON.stringify(after.values)!==JSON.stringify(requested))throw Error('Original Hyper-V resource readback differs');
+    journal.actualValues=after.values;journal.configurationSha256=after.configurationSha256;journal.state='settled';await publish();
+   }catch(error){journal.state='failed';await publish();throw error;}
+  }finally{this.busy=false;}return this.readResources();
+ }
  async readUpdatePreservation():Promise<Awaited<ReturnType<CustomerWindowsCustody['readUpdatePreservation']>>>{throw Error('Hyper-V updates require a native preservation contract');}
  async openUiRelay(user:CustomerWindowsGuestUser,passwordFile:string){
   const record=await this.record();if(!record)throw Error('Original enrolled Hyper-V computer required');

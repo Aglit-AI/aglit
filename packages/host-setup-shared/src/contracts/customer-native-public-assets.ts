@@ -207,7 +207,24 @@ function prepareCustomerNativePublicAssets(input) {
    }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
   }else write(manifestPath,target);
 
-  powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('');if($old -cne $r.path){throw 'Existing native Chrome registration preserved'}}else{New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath});
+
+  const registration=JSON.parse(powershell("$ErrorActionPreference='Stop';$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$value=$null;if(Test-Path -LiteralPath $key){$value=(Get-Item -LiteralPath $key).GetValue('')};[pscustomobject]@{path=$value;official=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenAI\\extension\\com.openai.codexextension.json')}|ConvertTo-Json -Compress",{}));
+  let previousRegistration=registration.path;
+  if(previousRegistration!==null&&previousRegistration!==manifestPath){
+   if(typeof previousRegistration!=='string'||previousRegistration!==registration.official)fail();
+   const before=inspect(previousRegistration,false,false),previousBytes=bytes(previousRegistration),previous=JSON.parse(previousBytes.toString('utf8'));
+   const cache=path.join(home,'.codex/plugins/cache/openai-bundled/chrome/latest'),alias=fs.lstatSync(cache),resolved=fs.realpathSync(cache);
+   const old=Object.values(versions).find(value=>same(resolved,path.join(path.dirname(cache),value.plugin)));
+   const known={allowed_origins:manifest.allowed_origins,name:manifest.name,path:path.join(cache,hostRelative),type:manifest.type,
+    ...(Object.hasOwn(previous,'description')?{description:manifest.description}:{})};
+   const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+   if(!old||!alias.isSymbolicLink()||canonical(previous)!==canonical(known))fail();
+   let parent=home;for(const part of ['.codex','plugins','cache','openai-bundled','chrome',old.plugin,...path.posix.dirname(hostRelative).split('/')]){parent=path.join(parent,part);inspect(parent,true,false);}
+   const oldHost=path.join(resolved,hostRelative);inspect(oldHost,false,false);if(digest(bytes(oldHost))!==old.host)fail();
+   const current=inspect(previousRegistration,false,false),now=fs.lstatSync(cache);
+   if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(previousRegistration).equals(previousBytes)||now.ino!==alias.ino||now.ctimeMs!==alias.ctimeMs||!same(fs.realpathSync(cache),resolved))fail();
+  }
+  powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$old=$null;if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('')};if($old -cne $r.previous){throw 'Existing native Chrome registration preserved'};if($old -cne $r.path){New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath,previous:previousRegistration});
  }else{
   let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
   manifestPath=path.join(dir,'com.openai.codexextension.json');

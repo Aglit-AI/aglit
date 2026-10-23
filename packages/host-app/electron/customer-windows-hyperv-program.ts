@@ -3,7 +3,7 @@ export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Sto
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
 Closed $r 'action,options,record,root'
-if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','stop','resources','grow-disk')){throw 'Known native Hyper-V operation required'}
+if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','stop','resources','grow-disk','retire-installed-image')){throw 'Known native Hyper-V operation required'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
 $computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
@@ -64,6 +64,42 @@ $vm=Get-VM -Id ([guid]$owner.hypervId)
 if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or !(TestOriginalConfigurationLocation $vm.ConfigurationLocation)){throw 'Original private Hyper-V VM required'}
 $drives=@(Get-VMHardDiskDrive -VM $vm)
 if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
+
+if($r.action -ceq 'retire-installed-image'){
+ Closed $r.options 'apply'
+ if($r.options.apply -isnot [bool]){throw 'Explicit installer retirement mode required'}
+ $prepared=Get-Content -LiteralPath (Join-Path $folder 'native-preparation.json') -Raw|ConvertFrom-Json
+ if($prepared.state -cne 'prepared' -or $prepared.hypervId -cne $owner.hypervId -or $prepared.vmId -cne $owner.vmId){throw 'Completed original native installation required'}
+ if(@(Get-VM|Get-VMDvdDrive|Where-Object{$_.Path -and [IO.Path]::GetFullPath($_.Path) -ieq $image}).Count){throw 'Attached installation media preserved'}
+ if(!(Test-Path -LiteralPath $image)){Result @{state='absent';bytes=0};exit}
+ $item=Get-Item -LiteralPath $image -Force
+ if($item.PSIsContainer -or $item.LinkType -eq 'HardLink' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1GB -or $item.Length -gt 16GB){throw 'Original installation media required'}
+ Add-Type -TypeDefinition @'
+using System;using System.IO;using System.Text;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;
+public static class AglitRetiredInstaller {
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafeFileHandle CreateFile(string p,uint a,uint s,IntPtr x,uint d,uint f,IntPtr t);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern uint GetFinalPathNameByHandle(SafeFileHandle h,StringBuilder p,uint n,uint f);
+ [DllImport("kernel32.dll",SetLastError=true)]static extern bool SetFileInformationByHandle(SafeFileHandle h,int c,byte[] p,uint n);
+ public static SafeFileHandle Open(string p){var h=CreateFile(p,0x80010000,0,IntPtr.Zero,3,128,IntPtr.Zero);if(h.IsInvalid)throw new IOException("Installer is in use");var b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(h,b,32768,0);if(n==0||n>=32768||!String.Equals(b.ToString(),@"\\?\"+p,StringComparison.OrdinalIgnoreCase)){h.Dispose();throw new IOException("Installer path changed");}return h;}
+ public static void Retire(SafeFileHandle h){if(!SetFileInformationByHandle(h,4,new byte[]{1},1))throw new IOException("Installer retirement failed");}
+}
+'@
+ $handle=$null;$stream=$null;$sha=$null
+ $freeBefore=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($image))).AvailableFreeSpace
+ $ledger=Join-Path $r.root ('development-media-retirement-'+[guid]::NewGuid().ToString()+'.json')
+ try{
+  $handle=[AglitRetiredInstaller]::Open($image);$stream=[IO.FileStream]::new($handle,[IO.FileAccess]::Read);$sha=[Security.Cryptography.SHA256]::Create()
+  if($stream.Length -ne $item.Length -or ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() -cne $owner.imageSha256){throw 'Pinned original installer required'}
+  $record=@{kind='aglit-development-installer-retirement-v1';state='intent';installationId=$owner.installationId;hypervId=$owner.hypervId;vmId=$owner.vmId;sha256=$owner.imageSha256;bytes=$stream.Length;freeBefore=$freeBefore;freeAfter=0}
+  if(!$r.options.apply){$record.state='would-remove';Result $record;exit}
+  [IO.File]::WriteAllText($ledger,($record|ConvertTo-Json -Compress))
+  [AglitRetiredInstaller]::Retire($handle)
+ }finally{if($sha){$sha.Dispose()};if($stream){$stream.Dispose()};if($handle){$handle.Dispose()}}
+ if(Test-Path -LiteralPath $image){throw 'Installer retirement remains unconfirmed'}
+ $record.state='removed';$record.freeAfter=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($image))).AvailableFreeSpace
+ [IO.File]::WriteAllText($ledger,($record|ConvertTo-Json -Compress));Result $record;exit
+}
+
 if($r.action -ceq 'grow-disk'){
  Closed $r.options 'additionalBytes'
  $additional=$r.options.additionalBytes
@@ -82,12 +118,25 @@ if($r.action -ceq 'grow-disk'){
 if($r.action -ceq 'inspect'){
  Closed $r.options 'kind'
  $memory=Get-VMMemory -VM $vm;$cpu=Get-VMProcessor -VM $vm
- Result @{state=$vm.State.ToString();cpuCount=[int]$cpu.Count;memoryMiB=[int]($memory.Startup/1MB)};exit
+ $result=@{state=$vm.State.ToString();cpuCount=[int]$cpu.Count;memoryMiB=[int]($memory.Startup/1MB)}
+ if($r.options.kind -ceq 'resources'){
+  $settings=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_VirtualSystemSettingData -Filter ("VirtualSystemIdentifier='"+$vm.Id.ToString()+"' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"))
+  if($settings.Count -ne 1 -or $settings[0].BIOSGUID.Trim('{}').ToLowerInvariant() -cne $owner.vmId){throw 'Original Hyper-V hardware identity required'}
+  $vhd=Get-VHD -Path $disk;$diskInfo=Get-Item -LiteralPath $disk -Force
+  if($diskInfo.PSIsContainer -or $diskInfo.LinkType -eq 'HardLink' -or ($diskInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original native resource disk required'}
+  $identity=[ordered]@{hypervId=$vm.Id.ToString();hardware=$owner.vmId;configuration=$vm.ConfigurationLocation;generation=$vm.Generation;diskPath=$drives[0].Path;diskIdentifier=$vhd.DiskIdentifier.ToString();diskParent=$vhd.ParentPath}
+  $diskStamp=[ordered]@{identifier=$vhd.DiskIdentifier.ToString();bytes=[long]$diskInfo.Length;written=$diskInfo.LastWriteTimeUtc.ToFileTimeUtc().ToString();created=$diskInfo.CreationTimeUtc.ToFileTimeUtc().ToString()}
+  $configuration=[ordered]@{identity=$identity;cpu=[int]$cpu.Count;memory=[long]$memory.Startup;dynamic=[bool]$memory.DynamicMemoryEnabled}
+  foreach($row in @(@{name='identitySha256';value=$identity},@{name='diskSha256';value=$diskStamp},@{name='configurationSha256';value=$configuration})){$sha=[Security.Cryptography.SHA256]::Create();try{$result[$row.name]=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($row.value|ConvertTo-Json -Compress -Depth 5))))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}}
+ }
+ Result $result;exit
 }
 if($r.action -ceq 'open'){Closed $r.options 'kind';if($vm.State -notin @('Off','Saved','Running')){throw 'Stable original Hyper-V VM required'};if($vm.State -ne 'Running'){Start-VM -VM $vm|Out-Null};Result @{started=$true};exit}
 if($r.action -ceq 'stop'){Closed $r.options 'kind';if($vm.State -eq 'Running'){Stop-VM -VM $vm -Confirm:$false|Out-Null};Result @{requested=$true};exit}
 if($r.action -ceq 'resources'){
  Closed $r.options 'cpuCount,display,memoryMiB'
+ foreach($key in @('cpuCount','memoryMiB')){if($r.options.$key -isnot [int] -and $r.options.$key -isnot [long]){throw 'Integer native resource change required'}}
+ if($r.options.cpuCount -gt [Math]::Min(64,[Environment]::ProcessorCount-1) -or $r.options.memoryMiB -gt [Math]::Min(131072,[Math]::Floor([double]$computer.TotalPhysicalMemory/1MB)-2048)){throw 'Available native host resources required'}
  if($vm.State -ne 'Off' -or $null -ne $r.options.display -or $r.options.cpuCount -lt 1 -or $r.options.cpuCount -gt 64 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 131072){throw 'Stopped native resource change required'}
  Set-VMProcessor -VM $vm -Count $r.options.cpuCount;Set-VMMemory -VM $vm -StartupBytes ([int64]$r.options.memoryMiB*1MB)
  Result @{saved=$true};exit
