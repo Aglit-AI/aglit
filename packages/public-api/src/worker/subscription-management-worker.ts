@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { getTeamManagementActor } from './team-management-access';
 import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
 
-const app = new Hono<{ Bindings: MobileBillingEnv }>();
+const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store');
   if (c.req.path.endsWith('/webhook')) return c.json({ error: 'stripe_retired' }, 410);
