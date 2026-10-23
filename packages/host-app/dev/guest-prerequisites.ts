@@ -150,6 +150,6 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
   const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
-  deps.progress('Development guest prerequisites are installed.');
+  deps.progress('Preparing your mini computer…');
   return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
 }
