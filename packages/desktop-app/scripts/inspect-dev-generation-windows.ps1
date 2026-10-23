@@ -168,15 +168,20 @@ if ($Action -eq 'launcher') {
     if ($row.Name -match '^(node|electron|Aglit AI)\.exe$' -and
         ([string]::IsNullOrWhiteSpace([string]$row.ExecutablePath) -or
          [string]::IsNullOrWhiteSpace([string]$row.CommandLine))) {
-      # CIM snapshots can retain a process which exited during enumeration.
-      # Recheck that exact occurrence; live inaccessible runtimes remain protected.
-      $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$row.ProcessId) -ErrorAction Stop
-      if(!$current){continue}
-      if($current.CreationDate -ne $row.CreationDate){throw 'Runtime process changed; cleanup deferred.'}
-      if([string]::IsNullOrWhiteSpace([string]$current.ExecutablePath) -or [string]::IsNullOrWhiteSpace([string]$current.CommandLine)){
-        throw ('Runtime process ownership unavailable: '+$row.Name+' PID '+$row.ProcessId+'; cleanup deferred.')
-      }
-      $row=$current
+      # A terminated process can remain in CIM briefly with empty metadata.
+      # Hold its kernel occurrence while deciding; live inaccessible owners deny.
+      $held=$null
+      try{
+        try{$held=[Diagnostics.Process]::GetProcessById($row.ProcessId);$null=$held.Handle}catch [ArgumentException]{continue}
+        if($held.HasExited){continue}
+        $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$row.ProcessId) -ErrorAction Stop
+        if($held.HasExited){continue}
+        if(!$current -or $current.CreationDate -ne $row.CreationDate){throw 'Runtime process changed; cleanup deferred.'}
+        if([string]::IsNullOrWhiteSpace([string]$current.ExecutablePath) -or [string]::IsNullOrWhiteSpace([string]$current.CommandLine)){
+          throw ('Runtime process ownership unavailable: '+$row.Name+' PID '+$row.ProcessId+'; cleanup deferred.')
+        }
+        $row=$current
+      }finally{if($held){$held.Dispose()}}
     }
     if ($row.ExecutablePath) {
       $references += [string]$row.ExecutablePath
