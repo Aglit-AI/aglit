@@ -251,6 +251,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
     readDevelopmentRuntimeDiagnostics:(identityOnly=false) => runtime.readDevelopmentRuntimeDiagnostics(identityOnly),
+    resumeDevelopmentDesktop:() => exclusive(async signal=>{
+      if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');
+      await runtime.resumeInstalledSharedApplication(signal);return {state:'resumed' as const};
+    }),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
       if(!await runtime.needsDevelopmentApplicationRefresh(signal)){await detach();await runtime.resumeInstalledSharedApplication(signal);return true;}
       reportActivation('Updating development Desktop…');await runtime.recordDevelopmentVendorObservation(signal);await detach();

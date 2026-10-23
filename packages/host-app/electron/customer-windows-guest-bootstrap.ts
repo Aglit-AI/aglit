@@ -238,16 +238,42 @@ if(Test-Path -LiteralPath $launcher){
 [AglitPrivateGuestFile]::Verify($launcher,$sid.Value,$false)
 $startup=[Environment]::GetFolderPath('Startup')
 $link=Join-Path $startup 'Aglit Mini Computer.lnk'
+# Windows launches unknown backup extensions in Startup too. Preserve our owned
+# shortcut history in the private application directory, outside Startup.
+$shortcutHistory=Join-Path $parent 'startup-shortcut-history'
+if(!(Test-Path -LiteralPath $shortcutHistory)){
+ New-Item -ItemType Directory -Path $shortcutHistory|Out-Null
+ $historySecurity=New-Object Security.AccessControl.DirectorySecurity;$historySecurity.SetOwner($sid);$historySecurity.SetAccessRuleProtection($true,$false)
+ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$historySecurity.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))};Set-Acl -LiteralPath $shortcutHistory -AclObject $historySecurity
+}
+$historyItem=Get-Item -LiteralPath $shortcutHistory -Force;$historyAcl=Get-Acl -LiteralPath $shortcutHistory
+# An interrupted elevated bootstrap can leave its new, empty directory owned
+# by Windows' default Administrators owner. Recover only that exact empty leaf.
+if($historyItem.PSIsContainer -and !($historyItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $historyAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ceq 'S-1-5-32-544' -and !@(Get-ChildItem -LiteralPath $shortcutHistory -Force).Count){
+ foreach($rule in $historyAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private startup history required'}}
+ $historyAcl.SetOwner($sid);Set-Acl -LiteralPath $shortcutHistory -AclObject $historyAcl;$historyAcl=Get-Acl -LiteralPath $shortcutHistory
+}
+if(!$historyItem.PSIsContainer -or ($historyItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $historyAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original startup history required'}
+foreach($rule in $historyAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private startup history required'}}
+function PreserveStartupShortcut([string]$source,[string]$name){
+ $item=Get-Item -LiteralPath $source -Force
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Acl -LiteralPath $source).GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @($sid.Value,'S-1-5-32-544') -or [IO.Path]::GetDirectoryName($source) -ine $startup -or $name -cnotmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'){throw 'Owned startup shortcut required'}
+ $destination=Join-Path $shortcutHistory $name
+ if(Test-Path -LiteralPath $destination){throw 'Previous startup history preserved'}
+ Move-Item -LiteralPath $source -Destination $destination -ErrorAction Stop
+}
+foreach($backup in @(Get-ChildItem -LiteralPath $startup -File|Where-Object{$_.Name -cmatch '^Aglit Mini Computer\.lnk\.pre-v[2-6]-[a-f0-9-]{36}$'})){PreserveStartupShortcut $backup.FullName $backup.Name}
 if(Test-Path -LiteralPath $link){
  $linkItem=Get-Item -LiteralPath $link -Force
  if($linkItem.PSIsContainer -or ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original startup shortcut preserved'}
  $shell=New-Object -ComObject WScript.Shell;$priorShortcut=$shell.CreateShortcut($link)
  if($priorShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\cmd.exe') -or $priorShortcut.WorkingDirectory -ine $parent -or $priorShortcut.Arguments -cnotin @(('/d /c "'+$legacyLauncher+'"'),('/d /c "'+$previousLauncher+'"'),('/d /c "'+$diagnosticLauncher+'"'),('/d /c "'+$captureLauncher+'"'),('/d /c "'+$composedLauncher+'"'),('/d /c "'+$launcher+'"'))){throw 'Original startup shortcut preserved'}
- if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){Move-Item -LiteralPath $link -Destination ($link+'.pre-v6-'+[guid]::NewGuid().ToString()) -ErrorAction Stop}
+ if($priorShortcut.Arguments -cne ('/d /c "'+$launcher+'"')){PreserveStartupShortcut $link ('Aglit Mini Computer.lnk.pre-v6-'+[guid]::NewGuid().ToString())}
 }
 if(!(Test-Path -LiteralPath $link)){
  $shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.TargetPath=Join-Path $env:SystemRoot 'System32\cmd.exe';$shortcut.Arguments='/d /c "'+$launcher+'"';$shortcut.WorkingDirectory=$parent;$shortcut.Save()
 }
+$shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($link);$shortcut.WindowStyle=7;$shortcut.Save()
 $startupLog=Join-Path $profile 'desktop-startup.log'
 if(!(Test-Path -LiteralPath $startupLog)){
  [IO.File]::WriteAllBytes($startupLog,[byte[]]@());$logAcl=New-Object Security.AccessControl.FileSecurity;$logAcl.SetOwner($sid);$logAcl.SetAccessRuleProtection($true,$false)

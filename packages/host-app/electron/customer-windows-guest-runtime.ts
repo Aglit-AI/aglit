@@ -659,6 +659,10 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
   if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw Error('Original installed Desktop startup unavailable');
   await this.assertEnrolledVm(v.vmId);
+  if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication&&process.env.NODE_ENV==='development'){
+   const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
+   await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId:v.vmId,sourceCommit:baseline.sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
+  }
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */

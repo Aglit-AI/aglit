@@ -34,7 +34,7 @@ async function start() {
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-admission')&&process.argv.includes('--background')){app.exit(0);return;}
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
-  let command:'inspect-runtime'|'inspect-chat-identity'|'restart-host'|'retire-development-packaging'|undefined;
+  let command:'inspect-runtime'|'inspect-chat-identity'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|undefined;
   let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
@@ -43,7 +43,7 @@ async function start() {
     if(value?.action==='retire-development-packaging'){
       if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-native-(custody|verifier)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
       retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
-    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','inspect-chat-identity','restart-host'].includes(value.action))throw Error('Closed development command required');
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','inspect-chat-identity','restart-host','resume-installed-desktop'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   let acquired=app.requestSingleInstanceLock();
@@ -60,14 +60,14 @@ async function start() {
       let result:object;
       try{result=retireWindowsDevelopmentPackaging(retirement,assertOwner);}catch(error){result={kind:'aglit-development-package-retirement-v1',unavailable:true,reason:error instanceof Error?error.message.slice(0,512):'native-retirement-unavailable'};}
       fs.writeFileSync(path.join(selected.profile,'development-package-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
-    }else if(command==='inspect-runtime'||command==='inspect-chat-identity'){
+    }else if(command==='inspect-runtime'||command==='inspect-chat-identity'||command==='resume-installed-desktop'){
       await app.whenReady();
       const inspection=createCustomerWindowsSetup({profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
         developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,
         assertConsent:async()=>{throw Error('Read-only development inspection required');},
         selectWindowsIso:async()=>null,openExternal:async()=>{throw Error('Read-only development inspection required');}});
-      const result=await inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity').catch(()=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true}));
-      fs.writeFileSync(path.join(selected.profile,'development-runtime-diagnostic-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+      const result=await (command==='resume-installed-desktop'?inspection.resumeDevelopmentDesktop():inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity')).catch(()=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true}));
+      fs.writeFileSync(path.join(selected.profile,(command==='resume-installed-desktop'?'development-desktop-resume-':'development-runtime-diagnostic-')+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }
     app.exit(0);return;
   }
@@ -77,7 +77,7 @@ async function start() {
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
     response.setHeader('cache-control', 'no-store');
-    response.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    response.setHeader('content-security-policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     if (request.method === 'GET' && request.url === '/setup/local-employee') { response.setHeader('content-type', 'text/html'); response.end(page); return; }
     if (!asset) { response.writeHead(404); response.end(); return; }
     response.setHeader('content-type', asset[1]);
@@ -101,7 +101,8 @@ async function start() {
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const window = new BrowserWindow({ title: 'Aglit Host Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment } });
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment,
+      offscreen: accountsOnly && backgroundDevelopment && process.argv.includes('--capture-setup') } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -12,6 +12,7 @@ foreach($key in @('kind','installationId','hostBinding','vmId','guestSid','guest
 $selectionFile=Join-Path $profile 'windows-model-selection.json';[AglitPrivateGuestFile]::Verify($selectionFile,$sid,$true)
 $selection=Get-Content -LiteralPath $selectionFile -Raw|ConvertFrom-Json
 $result=@{provider=$selection.provider;model=$selection.model;credentialMatchesReceipt=$null;brokerStatus=$null;modelStatus=$null;models=@()}
+$result.archives=@(Get-ChildItem -LiteralPath (Split-Path $profile -Parent) -File -Filter 'native-baseline-*.zip'|Where-Object{$_.Name -cmatch '^native-baseline-[a-f0-9]{64}\.zip$' -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 4|ForEach-Object{@{bytes=$_.Length;modified=$_.LastWriteTimeUtc.ToString('o')}})
 if($selection.provider -ceq 'codex'){
  $receiptFile=Join-Path $profile 'provider-account-copies\codex.json';[AglitPrivateGuestFile]::Verify($receiptFile,$sid,$true)
  $receipt=Get-Content -LiteralPath $receiptFile -Raw|ConvertFrom-Json
@@ -36,7 +37,8 @@ $sdkFile=Join-Path $profile 'ipc\sdk-ipc.json';[AglitPrivateGuestFile]::Verify($
 $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
 if($sdk.token -isnot [string] -or !$sdk.token -or $sdk.token.Length -gt 16384 -or $sdk.token -match '[\r\n]'){throw 'Original private diagnostic SDK required'}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/chats');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
-$response=$request.GetResponse();try{$chats=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json}finally{$response.Dispose()}
+try{$response=$request.GetResponse()}catch [Net.WebException]{$result.nativeApiUnavailable=$true;$result|ConvertTo-Json -Compress -Depth 5;exit}
+try{$chats=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json}finally{$response.Dispose()}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/__aglit/deploy/status');$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
 $response=$request.GetResponse();try{$state=[IO.StreamReader]::new($response.GetResponseStream()).ReadToEnd()|ConvertFrom-Json;$result.runtime=@{selected=$state.supervisor.activeGenerationId;generations=@($state.supervisor.generations.PSObject.Properties.Value|Select-Object -Last 8|ForEach-Object{@{id=$_.id;pid=$_.pid;state=$_.status}})}}finally{$response.Dispose()}
 $request=[Net.HttpWebRequest]::Create('http://127.0.0.1:49117/agents/'+$r.agentId);$request.Timeout=10000;$request.Headers['x-aglit-sdk-authorization']=$sdk.token
