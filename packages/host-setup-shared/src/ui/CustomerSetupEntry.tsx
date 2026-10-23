@@ -28,5 +28,5 @@ export function CustomerSetupEntry({embedded=false,accountsOnly=false,automaticS
     <p className="text-sm text-neutral-500">Automatic startup is paused.</p>
     <button type="button" className="rounded-lg bg-neutral-950 px-4 py-2 text-sm font-medium text-white" onClick={() => setPaused(false)}>Start mini computer</button>
   </div></main>;
-  return <div className={embedded ? "mx-auto min-h-screen max-w-xl bg-white px-6 py-12" : "min-h-screen bg-white"}><CustomerLocalSetupPage embedded={embedded} accountsOnly={accountsOnly} /></div>;
+  return <div className={embedded ? accountsOnly ? "flex min-h-screen items-center justify-center bg-white px-6 py-12" : "mx-auto min-h-screen max-w-xl bg-white px-6 py-12" : "min-h-screen bg-white"}><CustomerLocalSetupPage embedded={embedded} accountsOnly={accountsOnly} /></div>;
 }

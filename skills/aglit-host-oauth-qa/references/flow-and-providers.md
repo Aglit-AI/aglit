@@ -1,7 +1,7 @@
 # Flow and provider references
 
 These screenshots come from the actual local Host development surface on
-2026-10-22, using the OAuth feature working tree based on `9c82e1f75b`.
+2026-10-22, refreshed for the centered setup flow and account-gated models.
 They show the accounts-only surface, not a deployed release or a completed guest
 installation. Recheck the current source and rendered UI before treating any
 status or model name as today's expectation.
@@ -14,14 +14,16 @@ as Lucas are editable sample content, not required account identities.
 
 ![Name your AI step](../assets/name-step.jpg)
 
-The next step contains provider images, connection status, and models for the
-selected account. Connected accounts appear first. This capture has a live Grok
-connection and its account-approved default; do not hardcode that model into QA.
+The next step contains provider images with Enabled badges for usable detected
+accounts, ordered first. OpenAI has a Recommended pill. The model dropdown appears
+only for a connected account with available models. This capture uses a detected
+Codex account; do not hardcode the displayed model into QA.
 
 ![Provider and model step with connected accounts](../assets/provider-step.jpg)
 
-A provider without a usable connection offers the relevant connection action and
-keeps its model selector and save/continue action disabled.
+Choosing a supported provider without a usable connection starts OAuth. Its model
+selector stays hidden until connection succeeds, and save/continue stays disabled.
+Unsupported providers remain visible with an explanation and no model dropdown.
 
 ![Disconnected provider state](../assets/disconnected-provider.jpg)
 
@@ -106,9 +108,11 @@ currently supports third-party use or offers a free tier.
   Ultra, or Enterprise. Argon was absent from this account's observed catalog.
   Catalog entries and one successful model do not rank every free model's
   computer-use quality. See [current model availability](https://antigravity.google/docs/models).
-- The tested Muse onboarding reached a subscription/payment requirement; no
-  purchase or usable model token was completed. Other assigned accounts must be
-  checked individually.
+- Muse OAuth completed for the assigned Berkeley account and issued protected
+  credentials. The authenticated Models API returned model IDs, but both Spark
+  Standard and Contributor inference returned HTTP 402 `billing_not_configured`.
+  Meta's account readiness response explicitly required payment. No plan was
+  purchased; no Muse inference, harness, or computer-use pass is claimed.
 - Claude's loopback OAuth callback reached the real authorization page. The tested
   account requires Pro or Max, so no token, inference, or computer-use pass is
   claimed. An existing expired Claude connection failed refresh with invalid
