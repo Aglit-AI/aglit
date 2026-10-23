@@ -55,6 +55,7 @@ const denialReasons = new Map([
   ['Guest SDK custody changed', 'sdk_custody_changed'],
   ['Guest authority changed', 'native_authority_changed'],
   ['Closed native product tool input required', 'tool_envelope_invalid'],
+  ['Native schema target denied', 'schema_target_denied'],
   ['Canonical tool result input required', 'tool_result_schema_invalid'],
   ['Closed native tool context required', 'tool_context_invalid'],
   ['Original tool result chat required', 'tool_result_transport_invalid'],
@@ -254,11 +255,13 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const toolAction=payload.params.arguments.action;
     const nativeCustomerControl=!managed && (
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
-      payload.params.name==='p1_system'&&['speak','wait','view_tool_result','respond_to_user'].includes(toolAction));
+      payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
+      if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
+         !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
          Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
       if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
