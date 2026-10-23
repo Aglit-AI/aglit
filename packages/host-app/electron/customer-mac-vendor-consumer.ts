@@ -603,6 +603,8 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     }
     this.busy=true;this.cancelledRestoreId=undefined;
     try {
+      // Invalidate completed cancellation before any retry can start native work.
+      await this.deps.storage.put(namespace,'cancelled-setup',null);
       const owner = parseCustomerLocalOsPrincipal(await this.deps.owner()); const material = await this.resources();
       if(resume&&record){
         await this.scope(record);await this.configuration(record);await this.rawCapacity(this.root);
@@ -995,20 +997,31 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
     try{this.cancellation.abort();await this.console?.close();this.console=undefined;if(record?.plistSha256)await this.stopOriginal(record);this.cancelledRestoreId=record?.restoreId;return true;}
     finally{this.cancelling=false;}
   }
-  /** Same-session cancellation proof only; an interrupted disk alone never grants closure. */
+  /** Only an observed cancellation can qualify an interrupted disk for closure.
+   * A durable journal retains that observation; every use still checks native closure. */
   async assertCancelledSetupQuiescent():Promise<void>{
     const record=await this.current();
+    if(!record||record.state!=='interrupted')throw Error('Finish cancelling the original mini computer setup first');
+    const expected={kind:'customer-vendor-cancelled-setup-v1',vmId:record.vmId,restoreId:record.restoreId,recordSha256:vendorDigest(JSON.stringify(record))};
+    const saved=await this.deps.storage.get<unknown>(namespace,'cancelled-setup');
+    const journal=saved as typeof expected|undefined;
+    if(saved!==undefined&&saved!==null&&(!journal||typeof journal!=='object'||Array.isArray(journal)||
+      Object.keys(journal).sort().join(',')!=='kind,recordSha256,restoreId,vmId'||Object.entries(expected).some(([key,value])=>journal[key as keyof typeof expected]!==value)))
+      throw Error('Original cancelled setup receipt changed');
+    const sameSession=record.restoreId===this.cancelledRestoreId&&this.cancellation.signal.aborted;
     const idle=()=>!this.closed&&!this.busy&&!this.cancelling&&!this.consoleOpening&&!this.console&&
       !this.children.size&&!this.launchCommands.size&&!this.launches.size&&!this.pendingLaunches.size&&!this.shutdowns.size&&!this.suspending;
-    if(!record||record.state!=='interrupted'||record.restoreId!==this.cancelledRestoreId||!this.cancellation.signal.aborted||!idle())
+    if((!sameSession&&!journal)||!idle())
       throw Error('Finish cancelling the original mini computer setup first');
     await this.deps.assertPublisher();
     const run=(exe:string,args:string[])=>this.command(exe,args,undefined,{cleanup:true,allowFailure:true,timeout:10000});
     const job=await run('/bin/launchctl',['print',this.domain(record)]);
     if(job.status!==113)throw Error('Original mini computer launcher closure is unavailable');
     const handles=await run('/usr/sbin/lsof',['-t','--',...['config.json','disk.img','nvram.bin','state.vzvmsave'].map(name=>path.join(this.vmDirectory(record),name))]);
-    if(handles.status!==1||handles.stdout.length||!idle()||record.restoreId!==this.cancelledRestoreId||
-      !sameLocalOsIdentity(record.owner,await this.deps.owner()))throw Error('Original mini computer setup is still stopping');
+    if(handles.status!==1||handles.stdout.length||!idle()||
+      !sameLocalOsIdentity(record.owner,await this.deps.owner())||vendorDigest(JSON.stringify(await this.current()))!==expected.recordSha256)
+      throw Error('Original mini computer setup is still stopping');
+    if(!journal)await this.deps.storage.put(namespace,'cancelled-setup',expected);
   }
   async dispose(){
     if(this.closed)return;const record=this.active;
