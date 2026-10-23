@@ -71,6 +71,11 @@ function context(args,physical=false){
  const core={sourceCommit:job.sha,sourceTree,platform,versionString:candidate.versionString,inputSha256,installerSha256:candidate.installerSha256,installerBytes:candidate.installerBytes,inspectionReceiptSha256:candidate.inspectionReceiptSha256,assets:candidate.assets};
  return{...args,physical,root,platform,sourceTree,outputs,candidate,inspection,receipt,installer,acceptanceRoot,inputRoot,recordRoot,core,coreSha256:hash(canonical(core))};
 }
+function qualificationChannel(ctx,requested){
+ if(ctx.family!=='original-package-cd')return requested;
+ need(['canary','stable'].includes(ctx.channel)&&(!requested||requested===ctx.channel),'Original public qualification channel changed');
+ return ctx.channel;
+}
 function activeScope(ctx){
  const active=readMaintenance(),scope=active.receipt,c=scope.candidate;
  need(scope.phase==='active'&&c.jobId===ctx.job.id&&c.resourceId===ctx.job.resourceId&&c.sourceCommit===ctx.job.sha&&c.sourceTree===ctx.sourceTree&&c.versionString===ctx.candidate.versionString&&c.inputSha256===ctx.inputSha256&&c.installerSha256===ctx.candidate.installerSha256,'Exact original administrative candidate window required');
@@ -183,7 +188,7 @@ async function publicInstaller(ctx,channel,download=false){
  ctx.installer=file;ctx.publicDownload={...proof,sha256:hash(privateBytes(proofFile))};return ctx;
 }
 async function collect(args,physical=false,publicChannel){
- const ctx=context(args,physical);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
+ const ctx=context(args,physical);publicChannel=qualificationChannel(ctx,publicChannel);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
  if(fs.existsSync(path.join(ctx.recordRoot,'receipt.json'))){await admit(args,physical,publicChannel);return;}
  if(publicChannel){activeScope(ctx);await publicInstaller(ctx,publicChannel,true);}
  // An uncertain original intent is never deleted, refreshed or automatically replayed.
@@ -247,7 +252,7 @@ function admitInstallerLineage(ctx,observation,receipt,events){
  const first=runs[0].identity,leaf=lineage.get(first.pid);need(lineage.has(native.pid)&&leaf&&leaf.parentPid===first.ppid&&Math.abs(leaf.startedAt-Date.parse(first.birth))<=1000&&leaf.startedAt>=installer.rootStart.startedAt&&leaf.startedAt<=launches[0].payload.startedAt,'Original NSIS-to-first-host native lineage required');
 }
 async function admit(args,physical=false,publicChannel){
- const ctx=context(args,physical);directory(ctx.recordRoot);
+ const ctx=context(args,physical);publicChannel=qualificationChannel(ctx,publicChannel);directory(ctx.recordRoot);
  if(publicChannel)await publicInstaller(ctx,publicChannel);
  const receiptBytes=privateBytes(path.join(ctx.recordRoot,'receipt.json')),r=JSON.parse(receiptBytes);
  closed(r,['version','kind','coreSha256','scopeId','observationSha256','eventsSha256','restoredReceiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);
