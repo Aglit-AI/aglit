@@ -17,7 +17,7 @@ async function readChange(request: Request): Promise<Change> {
   const bytes = new Uint8Array(length); let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes), value = JSON.parse(text) as Change;
-  const fields = ['key', 'requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit'];
+  const fields = ['key', 'requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', ...(Object.hasOwn(value, 'expectedBuildRevision') ? ['expectedBuildRevision'] : [])];
   const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]) as string);
   if (!value || Array.isArray(value) || Object.keys(value).length !== fields.length || Object.keys(value).some(key => !fields.includes(key)) || properties.length !== fields.length || new Set(properties).size !== fields.length || value.key !== 'package-cd:agle') throw Error('Invalid build intent');
   const {key: _key, ...body} = value;
@@ -46,13 +46,14 @@ export async function requestPackageCdBuild(c: Context) {
   try {
     const key = packageCdBuildKey(input.key, input.targetId), previous = parsePackageCdBuildRequest(await kv.get(key) ?? 'null');
     const {key: _key, ...binding} = input;
-    if (previous) {
+    const report = parsePackageCdReport(await kv.get(input.key) ?? ''), age = Date.now() - Date.parse(report.reportedAt);
+    const target = report.targets.find(target => target.id === input.targetId), source = target?.buildCurrentSource;
+    const replaceStale = input.expectedBuildRevision !== undefined && input.requestId !== previous?.requestId && target?.buildCurrent?.requestId === previous?.requestId && target?.buildCurrent?.status === 'blocked' && target.buildCurrent.reason === 'stale-state';
+    if (previous && !replaceStale) {
       const {requestedAt: _time, ...original} = previous;
       if (previous.requestId !== input.requestId || JSON.stringify(Object.entries(original).sort()) !== JSON.stringify(Object.entries(binding).sort())) return c.json({error: 'Inspect the existing new build before another request'}, 409);
       return c.json({targetId: input.targetId, available: true, request: previous});
     }
-    const report = parsePackageCdReport(await kv.get(input.key) ?? ''), age = Date.now() - Date.parse(report.reportedAt);
-    const target = report.targets.find(target => target.id === input.targetId), source = target?.buildCurrentSource;
     const sourceAge = source ? Date.now() - Date.parse(source.checkedAt) : Infinity;
     const web = target?.id === 'web-app' && target.packageName === '@aglit-ai/web-app' && ['build', 'default'].includes(input.stage);
     const supported = target && (web || target.id !== 'web-app' && ['@aglit-ai/desktop-app', '@aglit-ai/public-api'].includes(target.packageName));
@@ -60,9 +61,10 @@ export async function requestPackageCdBuild(c: Context) {
     const supportedStages = target?.packageName === '@aglit-ai/desktop-app'
       ? stages === JSON.stringify(['canary', 'verify-canary', 'default', 'verify-production'])
       : stages === JSON.stringify(['default']) || stages === JSON.stringify(['default', 'verify-production']);
+    const paused = input.expectedBuildRevision !== undefined && target?.id === 'desktop-mac' && target.phase === 'paused' && target.stage === 'build' && target.gateObservations?.some(gate => gate.stage === 'build' && gate.enabled === false && gate.revision === input.expectedBuildRevision);
     if (age < 0 || age > Math.max(120000, report.intervalSeconds * 3000) || sourceAge < 0 || sourceAge > 120000 ||
-        !target || !supported || target.buildCurrent || !source || source.sourceCommit !== input.buildSourceCommit ||
-        !['attention', 'build-failed'].includes(target.phase) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
+        !target || !supported || target.buildCurrent && !replaceStale || !source || source.sourceCommit !== input.buildSourceCommit ||
+        (input.expectedBuildRevision !== undefined ? !paused : !['attention', 'build-failed'].includes(target.phase)) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
         !supportedStages) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
     const retry = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(input.key, input.targetId)) ?? 'null');
     if (retry && (target.recovery?.requestId !== retry.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);

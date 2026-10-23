@@ -54,12 +54,12 @@ function parsePackageCdBuildRequest(text) {
   if (typeof text !== 'string' || text.length > 4096) throw Error('Invalid package CD build intent');
   const value = JSON.parse(text);
   if (value === null) return null;
-  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt'];
+  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt', ...(Object.hasOwn(value, 'expectedBuildRevision') ? ['expectedBuildRevision'] : [])];
   const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
       (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
       (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || (typeof value.buildSourceCommit !== 'string' || !commit.test(value.buildSourceCommit)) || value.sourceCommit === value.buildSourceCommit ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
+      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt) || value.expectedBuildRevision !== undefined && (value.stage !== 'build' || value.targetId !== 'desktop-mac' || !Number.isSafeInteger(value.expectedBuildRevision) || value.expectedBuildRevision < 0 || value.expectedBuildRevision >= Number.MAX_SAFE_INTEGER)) throw Error('Invalid package CD build intent');
   return value;
 }
 function parsePackageCdBuildStatus(value) {
@@ -71,7 +71,7 @@ function parsePackageCdBuildStatus(value) {
 }
 function parseRetainedFailure(value) {
   if (!closed(value, ['sourceCommit', 'stage', 'failedAt', 'phase', 'completedStages']) || Object.keys(value).length !== 5 || (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed'].includes(value.phase) ||
+      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed', 'paused'].includes(value.phase) || value.phase === 'paused' && value.stage !== 'build' ||
       !Array.isArray(value.completedStages) || value.completedStages.length > 16 || new Set(value.completedStages).size !== value.completedStages.length ||
       value.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid retained package failure');
   return value;

@@ -565,10 +565,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function renderNewBuild(target: Target) {
     const queue=target.owner, entry=queue.builds.find(value=>value.targetId===target.id), native=target.buildCurrent;
     if(native?.status==='completed')return undefined;
-    const retained=retainedBuild(target), request=entry?.request || retained?.request, source=target.buildCurrentSource;
+    const savedBuild=retainedBuild(target), retained=stale&&savedBuild?.request.requestId===target.buildCurrent?.requestId?undefined:savedBuild, request=(stale?undefined:entry?.request) || retained?.request, source=target.buildCurrentSource;
     if(!source&&!native&&!request)return undefined;
     const sourceAge=source?Date.now()-Date.parse(source.checkedAt):Infinity;
-    const canBuild=fresh(queue)&&sourceAge>=0&&sourceAge<=120000&&entry?.available&&['attention','build-failed'].includes(target.phase)&&Boolean(target.sourceCommit&&target.stage&&target.failedAt);
+    const buildGate=target.gateObservations?.find(gate=>gate.stage==='build');
+    const paused=target.id==='desktop-mac'&&target.phase==='paused'&&target.stage==='build'&&buildGate?.enabled===false;
+    const canBuild=fresh(queue)&&sourceAge>=0&&sourceAge<=120000&&entry?.available&&(paused||['attention','build-failed'].includes(target.phase))&&source?.sourceCommit!==target.sourceCommit&&Boolean(target.sourceCommit&&target.stage&&target.failedAt);
     const reasons={'interrupted':'Source preparation stopped before its outcome was recorded. Inspect the retained attempt; it will not be recreated automatically.','stale-state':'The held occurrence changed before admission.','source-changed':'Master or the held source changed before admission.','configuration-changed':'The original target configuration changed.','preparation-failed':'Source preparation could not be admitted. The owned attempt and held occurrence are preserved.','native-work-active':'Work from the previous occurrence is still active.','reconciliation-unavailable':'Native activity could not be inspected safely.'};
     const text=!fresh(queue)?'Refresh for current new-build status.':native?.status==='blocked'?reasons[native.reason!]:native?.status==='active'?'The new source is admitted. The workflow above shows its actual build and release progress.':native?.status==='preparing'?'The original runner is preparing a separate source checkout.':retained?.state==='uncertain'?'The request outcome is uncertain. Refresh to inspect the saved intent; it will not be replayed automatically.':request?'Waiting for the original runner to admit this distinct source.':'Start a distinct build at the displayed master commit. The held occurrence and its saved artifact remain unchanged; existing progression settings apply.';
     const card=stageCard(pipelineLabel(queue)+' · New build',!fresh(queue)?'Unknown':native?.status==='active'?'Active':native?.status==='preparing'?'Preparing':native?.status==='blocked'?'Held':request?'Pending':canBuild?'Available':'Unavailable',text,fresh(queue)&&native?.status==='preparing');
@@ -576,8 +578,8 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     append(card,element('small','Source '+short(native?.sourceCommit||request?.buildSourceCommit||source?.sourceCommit),'muted'));
     if(!native){
       const button=actionButton('New build',async()=>{
-        if(!canBuild||request||retainedBuild(target)||needsSignIn)return;
-        const selected: BuildSelection={requestId:crypto.randomUUID(),action:'build-current',targetId:target.id,sourceCommit:target.sourceCommit!,stage:target.stage!,failedAt:target.failedAt!,buildSourceCommit:source!.sourceCommit};
+        if(!canBuild||request||retained||needsSignIn)return;
+        const selected: BuildSelection={requestId:crypto.randomUUID(),action:'build-current',targetId:target.id,sourceCommit:target.sourceCommit!,stage:target.stage!,failedAt:target.failedAt!,buildSourceCommit:source!.sourceCommit,...(paused?{expectedBuildRevision:buildGate!.revision}:{})};
         retainBuild(target,{request:selected,state:'pending'});render();
         try{
           const saved=await api('packageCdBuild',{key:queue.key,...selected}) as BuildEntry;
