@@ -2,6 +2,7 @@ import {windowsProfileAcl} from './customer-windows-profile-acl';
 import { selectCustomerHostNamespace } from '../../host-setup-shared/src/contracts/customer-host-environment';
 import fs from 'node:fs';
 import path from 'node:path';
+import { userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { customerWindowsPowerShellEnvironment } from './customer-windows-native';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
@@ -188,6 +189,23 @@ export function assertFreshCustomerProfileEnvironment() {
     throw error;
   }
 }
+/** The fixed installed Canary bundle is a persistent launch selector only.
+ * Actual guest ownership and installed artifact admission remain independent. */
+function customerMacRootInstallFlavor(): 'canary' | undefined {
+  const bundle=path.resolve(process.resourcesPath,'../..');
+  if(path.basename(bundle)!=='Aglit AI Canary.app')return;
+  const supported=[path.join('/Applications','Aglit AI Canary.app'),path.join(userInfo().homedir,'Applications','Aglit AI Canary.app')];
+  const executable=path.join(bundle,'Contents/MacOS/Aglit AI'),resources=path.join(bundle,'Contents/Resources');
+  if(!supported.includes(bundle)||process.execPath!==executable||process.resourcesPath!==resources||
+    fs.realpathSync(executable)!==executable||fs.realpathSync(resources)!==resources)throw Error('Canonical installed Canary application required');
+  for(const directory of [bundle,path.join(bundle,'Contents'),path.join(bundle,'Contents/MacOS'),resources]){
+    const stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink()||![0,process.getuid!()].includes(stat.uid)||(stat.mode&0o022))throw Error('Original Canary installation custody required');
+  }
+  const file=fs.lstatSync(executable);
+  if(!file.isFile()||file.isSymbolicLink()||file.nlink!==1||![0,process.getuid!()].includes(file.uid)||(file.mode&0o022))throw Error('Original Canary executable required');
+  return 'canary';
+}
 export function configureCustomerHostProfile(app: {
   isPackaged: boolean;
   getPath(name: string): string;
@@ -205,7 +223,8 @@ export function configureCustomerHostProfile(app: {
   try {
     assertFreshCustomerProfileEnvironment();
     const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
-    const namespace=configuredNamespace??selectCustomerHostNamespace(process.platform==='darwin'?process.env.AGLIT_PUBLIC_RELEASE_URL:undefined);
+    const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin' ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
+      process.platform === 'darwin' ? customerMacRootInstallFlavor() : undefined);
     app.setName(namespace.profileName);
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;

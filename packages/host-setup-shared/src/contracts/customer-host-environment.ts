@@ -17,12 +17,17 @@ export const customerHostCanaryReleaseUrl = customerHostStableReleaseUrl + '-can
 
 /** A launch selector chooses a namespace, never an identity or native grant.
  * Persisted updater preferences must not reinterpret existing profiles. */
-export function selectCustomerHostNamespace(launchReleaseUrl?: string) {
+export function selectCustomerHostNamespace(launchReleaseUrl?: string, rootInstallFlavor?: 'production' | 'canary') {
+  if (rootInstallFlavor !== undefined && rootInstallFlavor !== 'production' && rootInstallFlavor !== 'canary')
+    throw Error('Closed customer Host installation flavor required');
   if (launchReleaseUrl !== undefined && launchReleaseUrl !== customerHostStableReleaseUrl && launchReleaseUrl !== customerHostCanaryReleaseUrl)
     throw Error('Canonical customer Host release selector required');
-  const canary = launchReleaseUrl === customerHostCanaryReleaseUrl;
+  if (rootInstallFlavor === 'canary' && launchReleaseUrl === customerHostStableReleaseUrl)
+    throw Error('Canary installation cannot select the production namespace');
+  const selectedReleaseUrl = launchReleaseUrl ?? (rootInstallFlavor === 'canary' ? customerHostCanaryReleaseUrl : undefined);
+  const canary = selectedReleaseUrl === customerHostCanaryReleaseUrl;
   return Object.freeze({ environment: canary ? 'canary' as const : 'production' as const,
     profileName: customerHostEnvironments[canary ? 'canary' : 'production'].profileName,
     macBundleName: canary ? 'Aglit AI Canary.app' : 'Aglit AI.app',
-    managedAdoption: !canary, ...(launchReleaseUrl === undefined ? {} : { launchReleaseUrl }) });
+    managedAdoption: !canary, ...(selectedReleaseUrl === undefined ? {} : { launchReleaseUrl: selectedReleaseUrl }) });
 }
