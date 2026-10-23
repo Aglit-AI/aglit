@@ -407,16 +407,46 @@ foreach($item in @($r.files)){
  if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$' -or $expected.ContainsKey($item.name)){throw 'Closed software manifest required'}
  $expected.Add($item.name,$item.sha256)
 }
+$script:resumeArchive=$null;$script:resumeZip=$null
+function PreserveIncomplete($file,$name){
+ if($r.archiveSha256 -cnotmatch '^[a-f0-9]{64}$' -or $r.archiveBytes -lt 65536){return $false}
+ if(!$script:resumeZip){
+  $archive=Join-Path (Split-Path -Parent $profile) ('native-baseline-'+$r.archiveSha256+'.zip')
+  if(!(Test-Path -LiteralPath $archive -PathType Leaf)){return $false}
+  $info=Get-Item -LiteralPath $archive -Force;$acl=Get-Acl -LiteralPath $archive
+  if(($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -ne $r.archiveBytes -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original resume archive required'}
+  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private resume archive required'}}
+  $script:resumeArchive=[IO.File]::Open($archive,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  $hash=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($hash.ComputeHash($script:resumeArchive))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+  if($digest -cne $r.archiveSha256){throw 'Pinned resume archive required'}
+  $script:resumeArchive.Position=0;Add-Type -AssemblyName System.IO.Compression
+  $script:resumeZip=[IO.Compression.ZipArchive]::new($script:resumeArchive,[IO.Compression.ZipArchiveMode]::Read,$true)
+ }
+ $entry=$script:resumeZip.GetEntry($name.Replace('\','/'))
+ if(!$entry -or $file.Length -ge $entry.Length){return $false}
+ $input=$entry.Open();$hash=[Security.Cryptography.SHA256]::Create()
+ try{
+  $left=[long]$file.Length;$buffer=New-Object byte[] 65536
+  while($left -gt 0){$count=$input.Read($buffer,0,[int][Math]::Min($left,$buffer.Length));if($count -le 0){throw 'Complete resume archive required'};[void]$hash.TransformBlock($buffer,0,$count,$buffer,0);$left-=$count}
+  [void]$hash.TransformFinalBlock([byte[]]@(),0,0);$prefix=([BitConverter]::ToString($hash.Hash)).Replace('-','').ToLowerInvariant()
+ }finally{$input.Dispose();$hash.Dispose()}
+ if((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $prefix){return $false}
+ # Preserve the proven partial outside immutable software; the normal extraction
+ # path installs and verifies the complete pinned file on this same retry.
+ [IO.File]::Move($file.FullName,(Join-Path $profile ('preserved-incomplete-software-'+[guid]::NewGuid().ToString()+'.part')))
+ return $true
+}
 function InspectTree($directory){
  foreach($st in Get-ChildItem -LiteralPath $directory -Force){
   if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Foreign software path preserved'}
   if($st.PSIsContainer){InspectTree $st.FullName}else{
    $name=$st.FullName.Substring($application.Length+1)
-   if(!$expected.ContainsKey($name) -or (Get-FileHash -LiteralPath $st.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name]){throw 'Modified software preserved'}
+   if(!$expected.ContainsKey($name)){throw 'Modified software preserved'}
+   if((Get-FileHash -LiteralPath $st.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[$name] -and !(PreserveIncomplete $st $name)){throw 'Modified software preserved'}
   }
  }
 }
-InspectTree $application
+try{InspectTree $application}finally{if($script:resumeZip){$script:resumeZip.Dispose()};if($script:resumeArchive){$script:resumeArchive.Dispose()}}
 $fresh=@(Get-ChildItem -LiteralPath $application -Force).Count -eq 0
 $missing=@()
 if(!$fresh){

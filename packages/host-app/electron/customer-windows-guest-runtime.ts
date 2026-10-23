@@ -322,6 +322,22 @@ $installation=@{applicationPresent=(Test-Path -LiteralPath (Join-Path $root 'app
 if($r.expectedArchiveSha -cmatch '^[a-f0-9]{64}$'){$archive=Join-Path $root ('native-baseline-'+$r.expectedArchiveSha+'.zip');if(Test-Path -LiteralPath $archive -PathType Leaf){$archiveItem=Get-Item -LiteralPath $archive -Force;if(!($archiveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){$installation.archiveBytes=$archiveItem.Length;$installation.archiveWrittenAt=$archiveItem.LastWriteTimeUtc.ToString('o')}}}
 $copyFile=Join-Path $profile 'application-copy.json';if(Test-Path -LiteralPath $copyFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($copyFile,$sid,$true);$copy=Get-Content -LiteralPath $copyFile -Raw|ConvertFrom-Json;if($copy.sourceCommit -cmatch '^[a-f0-9]{40}$'){$installation.copySource=$copy.sourceCommit}}
 $applicationPrefix=(Join-Path $root 'application')+'\'
+$installation.softwareDifferences=@()
+if($r.expectedFiles.Count -gt 0 -and $r.expectedFiles.Count -le 20000){
+ $expected=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+ foreach($row in $r.expectedFiles){if($row.path -match '[\\:\x00-\x1f]' -or $row.path -match '(^|/)\.\.(/|$)' -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Pinned diagnostic software required'};$expected.Add($row.path.Replace('/','\'),$row.sha256)}
+ function InspectSoftware([string]$directory){
+  foreach($item in Get-ChildItem -LiteralPath $directory -Force){
+   if($installation.softwareDifferences.Count -ge 4){return}
+   if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){$installation.softwareDifferences+=@{kind='reparse'};continue}
+   if($item.PSIsContainer){InspectSoftware $item.FullName;continue}
+   $relative=$item.FullName.Substring($applicationPrefix.Length)
+   if(!$expected.ContainsKey($relative)){$installation.softwareDifferences+=@{path=$relative;kind='unexpected'}}
+   else{$actualHash=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant();if($actualHash -cne $expected[$relative]){$installation.softwareDifferences+=@{path=$relative;kind='modified';bytes=$item.Length;sha256=$actualHash}}}
+  }
+ }
+ InspectSoftware ($applicationPrefix.TrimEnd('\'))
+}
 $installation.processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($applicationPrefix,[StringComparison]::OrdinalIgnoreCase)}|Select-Object -First 16 ProcessId,ParentProcessId,Name,SessionId,@{Name='gdiCapture';Expression={$_.CommandLine -like '*--disable-features=CalculateNativeWinOcclusion,DirectXCapturer*'}})
 if($r.installationId -cmatch '^[a-f0-9-]{36}$'){$task=Get-ScheduledTask -TaskName ('Aglit Mini Computer '+$r.installationId) -ErrorAction SilentlyContinue;if($task){$taskInfo=$task|Get-ScheduledTaskInfo;$installation.startupTask=@{state=[string]$task.State;result=$taskInfo.LastTaskResult;lastRun=$taskInfo.LastRunTime.ToUniversalTime().ToString('o')}}}
 $startup=Join-Path $profile 'desktop-startup.log';$installation.startupErrors=@()
@@ -375,7 +391,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
 @{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
   const baseline=this.applicationSource().baseline;
-  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes},undefined,140000);
+  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,expectedFiles:baseline.files.map(({path,sha256})=>({path,sha256}))},undefined,140000);
   const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
   if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
   await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup};
@@ -528,7 +544,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const target=await this.run(prepare,v.enrollment,signal);
   if(!path.win32.isAbsolute(target)||!target.endsWith('\\Aglit Customer Guest\\application'))throw new Error('Private guest application path unavailable');
   const sourceCommit=baseline.sourceCommit,version=baseline.version;
-  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
+  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,archiveSha256:baseline.sha256,archiveBytes:baseline.bytes,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
   if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
   // A private qualification/customer build may carry the immutable guest archive.
   // No repository token or host account material is required inside the guest.
