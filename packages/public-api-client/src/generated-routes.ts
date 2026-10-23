@@ -329,15 +329,26 @@ export interface GeneratedPublicApiRoutes {
   };
   '/subscriptions/cancel': {
     input: {};
-    output: components['schemas']['GenericObject'];
+    output: unknown;
   };
   '/subscriptions/checkout': {
     input: {};
-    output: components['schemas']['GenericObject'];
+    output: unknown;
+  };
+  '/subscriptions/mobile': {
+    input: {};
+    output: components['schemas']['MobileSubscriptionStatus'];
+  };
+  '/subscriptions/mobile/verify': {
+    input: {
+  "store": "apple" | "google";
+  "purchaseId": string;
+};
+    output: components['schemas']['MobileSubscriptionStatus'];
   };
   '/subscriptions/receipts': {
     input: {};
-    output: components['schemas']['GenericObject'];
+    output: unknown;
   };
   '/subscriptions/status': {
     input: {};
@@ -345,7 +356,7 @@ export interface GeneratedPublicApiRoutes {
   };
   '/subscriptions/upgrade': {
     input: {};
-    output: components['schemas']['GenericObject'];
+    output: unknown;
   };
   '/team/access': {
     input: {} | {
@@ -1132,7 +1143,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/subscriptions/checkout': {
@@ -1140,15 +1151,31 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
+    responseKind: 'void',
+    requestBodyKeys: null,
+  },
+  '/subscriptions/mobile': {
+    pathTemplate: '/subscriptions/mobile',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/subscriptions/mobile/verify': {
+    pathTemplate: '/subscriptions/mobile/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["store","purchaseId"],
   },
   '/subscriptions/receipts': {
     pathTemplate: '/subscriptions/receipts',
     method: 'GET',
     methods: ["GET"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/subscriptions/status': {
@@ -1164,7 +1191,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     method: 'POST',
     methods: ["POST"],
     target: 'api',
-    responseKind: 'json',
+    responseKind: 'void',
     requestBodyKeys: null,
   },
   '/team/access': {

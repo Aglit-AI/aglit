@@ -2170,14 +2170,56 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiDemoRequestResponse'
+  /api/subscriptions/mobile:
+    get:
+      operationId: getMobileSubscription
+      summary: Current store subscription and live team exemption for the authenticated account
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      responses:
+        '200':
+          description: Verified Anywhere Access entitlement; never derived from Stripe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileSubscriptionStatus'
+        '401': { description: Authentication required }
+        '503': { description: Team or store verification unavailable; access is denied }
+  /api/subscriptions/mobile/verify:
+    post:
+      operationId: verifyMobileSubscription
+      summary: Verify an Apple transaction or Google Play purchase against the signed-in account
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [store, purchaseId]
+              properties:
+                store: { type: string, enum: [apple, google] }
+                purchaseId: { type: string, minLength: 1, maxLength: 8192 }
+      responses:
+        '200':
+          description: Store-verified entitlement persisted on the user object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MobileSubscriptionStatus'
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Purchase does not belong to this account or product }
+        '503': { description: Store verification unavailable }
   /api/subscriptions/cancel:
     post:
       operationId: post_api_subscriptions_cancel
       summary: POST /api/subscriptions/cancel
       description: Schema entry for POST /api/subscriptions/cancel.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -2187,9 +2229,10 @@ paths:
       operationId: post_api_subscriptions_checkout
       summary: POST /api/subscriptions/checkout
       description: Schema entry for POST /api/subscriptions/checkout.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -2199,9 +2242,10 @@ paths:
       operationId: get_api_subscriptions_receipts
       summary: GET /api/subscriptions/receipts
       description: Schema entry for GET /api/subscriptions/receipts.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -2223,9 +2267,10 @@ paths:
       operationId: post_api_subscriptions_upgrade
       summary: POST /api/subscriptions/upgrade
       description: Schema entry for POST /api/subscriptions/upgrade.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -2235,9 +2280,10 @@ paths:
       operationId: get_api_subscriptions_webhook
       summary: GET /api/subscriptions/webhook
       description: Schema entry for GET /api/subscriptions/webhook.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -2246,9 +2292,10 @@ paths:
       operationId: post_api_subscriptions_webhook
       summary: POST /api/subscriptions/webhook
       description: Schema entry for POST /api/subscriptions/webhook.
+      deprecated: true
       responses:
-        '200':
-          description: Success
+        '410':
+          description: Stripe retired. Use App Store or Google Play subscriptions.
           content:
             application/json:
               schema:
@@ -3475,6 +3522,21 @@ components:
         type: string
         minLength: 1
   schemas:
+    MobileSubscriptionStatus:
+      type: object
+      additionalProperties: false
+      required: [userId, hasSubscription, teamExempt, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
+      properties:
+        userId: { type: string }
+        hasSubscription: { type: boolean }
+        teamExempt: { type: boolean }
+        entitled: { type: boolean }
+        store: { type: [string, 'null'], enum: [apple, google, null] }
+        expiresAt: { type: [number, 'null'] }
+        productId: { type: string }
+        appleAccountToken: { type: string, format: uuid }
+        googleAccountId: { type: string }
+
     PipelineConfigRevision: {"type":"object","additionalProperties":false,"required":["file","sourceCommit","sha256","branch"],"properties":{"file":{"type":"string","maxLength":1024},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"branch":{"type":"string","maxLength":512}}}
     PipelineStageDefinition: {"type":"object","additionalProperties":false,"required":["id","name","command","workflows"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"$ref":"#/components/schemas/PipelineStepDefinition"},"workflows":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/PipelineStepDefinition"}},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048},"text":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","maxLength":512}}}
     PipelineConfigSequence: {"type":"array","minItems":1,"maxItems":32,"items":{"oneOf":[{"$ref":"#/components/schemas/PipelineConfigStage"},{"$ref":"#/components/schemas/PipelineConfigParallel"}]}}
@@ -7417,6 +7479,10 @@ components:
           type: string
         plan:
           type: string
+        hasSubscription:
+          type: boolean
+          readOnly: true
+          description: Store-verified subscription snapshot; current access is resolved by subscriptions/mobile.
         company:
           $ref: '#/components/schemas/PublicApiAssociatedCompany'
     PublicApiUpdateUserProfileRequest:
