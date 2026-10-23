@@ -123,9 +123,50 @@ for(const message of candidateReplies){
  need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
 }
 need(replies.length>0&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
+// Fresh public acceptance additionally joins the actual completed native
+// browser/computer/terminal artifacts. Model prose and JS source are not proof.
+const freshNativeTools=()=>{
+ const rows=chat.toolExecutions||[];
+ const completed=x=>x&&x.isError===false&&x.toolExecutionContext?.status==='completed'&&x.metadata?.isExecuting===false&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.arguments?.userInitiated!==true&&x.metadata?.source!=='user';
+ const response=x=>x.fullToolData?.response??x.result;
+ const visual=(name,type)=>rows.filter(x=>completed(x)&&x.toolName===name&&x.id?.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.provider==='codex'&&x.metadata?.source==='codex_native_control'&&x.metadata?.imageAssetUri?.includes('/native-control/'+type+'/')&&response(x)?.isError===false&&response(x)?.structuredContent?.success===true&&response(x)?.structuredContent?.imageAssetUri===x.metadata.imageAssetUri);
+ const browser=visual('codex_native_browser','browser').find(x=>x.metadata.imageAssetUri===proof.imageAssetUri);
+ const computer=visual('codex_native_cua','app').at(-1);
+ if(!browser||!computer)return;
+ let nonce;try{const url=new URL(browser.metadata.url);if(url.origin!=='https://example.com')return;nonce=url.searchParams.get('aglit-native-proof');}catch{return;}
+ if(typeof nonce!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(nonce))return;
+ const marker='AGLIT_FRESH_TERMINAL_'+nonce;
+ const terminal=rows.find(x=>{
+  if(!completed(x)||response(x)?.isError!==false)return false;
+  const original=response(x),result=original?._meta?.result;
+  if(x.toolName==='p1_terminal'&&x.arguments?.action==='type'&&x.metadata?.provider==='mcp')return result?.commandExitCode===0&&result?.isProcessRunning===false&&result?.submitCommand===true&&result?.commandAlreadyRunning===false&&result?.inputAppendedNotExecuted===false&&typeof result?.output==='string'&&result.output.trim()===marker;
+  // Admit native exec only when the original provider result carries typed
+  // stdout and exit status. A human-readable 'exit 0' string is insufficient.
+  const native=original?.structuredContent;
+  return x.id?.startsWith('codex-native-')&&x.metadata?.source==='codex-lifecycle-hook'&&['exec_command','functions.exec_command','Bash'].includes(x.metadata?.nativeToolName)&&native?.exit_code===0&&typeof native?.stdout==='string'&&native.stdout.trim()===marker;
+ });
+ if(!terminal)return;
+ const artifact=x=>{
+  const name=x.metadata.toolUseFileName;need(typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+x.id+'.json'));
+  const raw=bytes('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,2097152);let a,sha;try{a=JSON.parse(raw.toString('utf8'));sha=digest(raw)}finally{raw.fill(0)};
+  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,sha);
+  need(a.request?.toolName===x.toolName&&canonical(a.request.arguments)===canonical(x.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.isExecuting===false&&a.response?.isError===false&&canonical(a.response)===canonical(response(x))&&canonical(a.request)===canonical(x.fullToolData?.request));
+  return{executionId:x.id,artifactSha256:sha,resultSha256:digest(canonical(a.response))};
+ };
+ const image=x=>{
+  const prefix='/session-assets/'+encodeURIComponent(agentId)+'/'+encodeURIComponent(sessionId)+'/';
+  need(x.metadata.imageAssetUri.startsWith(prefix));const relative=x.metadata.imageAssetUri.slice(prefix.length);
+  need(/^native-control\/(?:browser|app)\/[A-Za-z0-9_-]{1,256}\/[a-f0-9]{64}\.(?:png|jpg)$/.test(relative));
+  const b=bytes('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,14680064);let sha;try{need(b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217);sha=digest(b)}finally{b.fill(0)};
+  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,sha);
+  return{...artifact(x),imageSha256:sha};
+ };
+ const nonceSha256=digest(nonce);return{kind:'aglit-customer-fresh-native-tools-v1',sessionId,nonceSha256,ledgerSha256:digest(canonical([browser,computer,terminal])),browser:image(browser),computer:image(computer),terminal:{...artifact(terminal),stdoutSha256:digest(marker),nonceSha256,exitCode:0}};
+};
+const nativeToolChecks=freshNativeTools();
 const taskId=chat.taskId||chat.sessionContext?.taskId||null;need(taskId===null||typeof taskId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(taskId));
 const result={configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
- runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model}};
+ runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model,...(nativeToolChecks?{nativeToolChecks}:{})}};
 if(data.viewer){
  const view=data.viewer;need(['chatSessionId','sessionId','streamId'].every(k=>typeof view[k]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(view[k])));
  const log=json('sessions/'+view.chatSessionId+'/user-actions.json',1048576);need(log.sessionId===view.chatSessionId&&Array.isArray(log.actions));

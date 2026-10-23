@@ -91,3 +91,11 @@ download receipt, before parent socket enrichment. Keep its closed fields aligne
 with the API contract. Source/native compile checks do not establish a working
 automatic release; completion requires an actual normal canary/qualification to
 production cycle and final public byte verification.
+
+### Fresh verification of a published Host installer
+
+`pipeline-customer-download-acceptance.cjs --public-mode collect --channel canary|stable --context <original private native context>` reuses the physical qualification coordinator and its existing OS-authorized maintenance scope. It fetches the channel's latest public receipt, requires its source/version/assets to match the original candidate, downloads that public installer into an exclusive private occurrence, and installs that downloaded occurrence. A private candidate installer is never substituted. `--public-mode admit` rechecks the latest receipt and the frozen native evidence without replaying setup. Missing public assets, a changed latest source, absent native maintenance authority, or an incomplete original operation remain a hold.
+
+Public mode additionally requires the enrolled fresh guest observer's `nativeToolChecks`: separate official native browser and computer images plus a completed terminal result in the same actual Codex conversation. The terminal must return `AGLIT_FRESH_TERMINAL_<native browser challenge nonce>` with typed exit status zero; caller summaries, printed status claims and employee-device tool receipts do not qualify. The existing stream/input and first-run/reopen journal remains required, and the original maintenance owner must restore the existing app/profile/enrollment while preserving its original running VM.
+
+This collector still waits for the installed Host's actual native setup/event path. It is not an automatic fresh-setup driver or an employee-to-physical-host dispatch bridge. The Pipeline workflow must not claim fresh verification complete until its maintained original-host adapter drives that path, verifies native capacity/active-work admission, and the public admission command succeeds. Never run Tart/Hyper-V nested in the selected employee guest, stop the original employee VM, rotate its credential, or bypass Miki's install hold to satisfy qualification.
