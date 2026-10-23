@@ -2,6 +2,7 @@ import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
 import {customerWindowsDiskHeadroom} from './customer-windows-disk-headroom';
 import {customerWindowsDevelopmentArchiveRetirement} from './customer-windows-development-archive-retirement';
+import {customerWindowsDevelopmentObserver} from './customer-windows-development-observer';
 import {customerWindowsModelDiagnostics} from './customer-windows-model-diagnostics';
 import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
@@ -312,13 +313,13 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics(identityOnly=false):Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false):Promise<object>{
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
-  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.()},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.(),inspectObserver,repairSdkPublication},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -342,6 +343,7 @@ if($r.expectedFiles.Count -gt 0 -and $r.expectedFiles.Count -le 20000){
    else{$actualHash=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant();if($actualHash -cne $expected[$relative]){$installation.softwareDifferences+=@{path=$relative;kind='modified';bytes=$item.Length;sha256=$actualHash}}}
   }
  }
+
  InspectSoftware ($applicationPrefix.TrimEnd('\'))
 }
 $installation.processes=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($applicationPrefix,[StringComparison]::OrdinalIgnoreCase)}|Select-Object -First 16 ProcessId,ParentProcessId,Name,SessionId,@{Name='gdiCapture';Expression={$_.CommandLine -like '*--disable-features=CalculateNativeWinOcclusion,DirectXCapturer*'}})
@@ -402,6 +404,13 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
   const chatIdentity=await this.readChatIdentity().catch(()=>null);
   await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup,chatIdentity};
+ }
+
+ async restartDevelopmentObserver():Promise<object>{
+  this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development observer required');
+  const v=await this.load();if(!v?.enrollment)throw Error('Original observer guest required');await this.assertEnrolledVm(v.vmId);
+  const baseline=this.applicationSource().baseline,exe=baseline.files.find(file=>file.path==='Aglit AI.exe');if(!exe)throw Error('Pinned observer executable required');
+  return JSON.parse(await this.run(customerWindowsDevelopmentObserver,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,exeSha256:exe.sha256},undefined,90000));
  }
 
  private async readChatIdentity(){
