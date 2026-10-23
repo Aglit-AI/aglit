@@ -504,7 +504,7 @@ async function admitLatestCommandSuccessor({config,target,journal,signature,reco
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || !/^[a-f0-9]{40}$/.test(packageSourceCommit||'') || shouldStop?.()) return false;
   if (!recoveryJournal || typeof publish!=='function' || signature!==planSignature(config,target)) throw Error('Bound closed command admission required');
   if (recoveryJournal.unresolved(target.id) || recoveryJournal.deferred(target.id)) return false;
-  const current=context(config,target,journal),record=current.record;
+  const current=originalQueueContext(context(config,target,journal)),record=current.record;
   if (record && !['active','completed','superseded'].includes(record.status)) return false;
   if (record) {
     targetForSignature(config,target,record.signature);
