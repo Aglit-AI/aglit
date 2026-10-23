@@ -211,7 +211,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose a name for your AI.', 'Connect an account and choose a model.', ''];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', '', '', ''];
   const centeredProgress=!embedded&&(progressing||step===3&&!error)&&(step===0||step===3);
   const progressLabel=stopping?'Stopping setup…':state?.vm.phase==='installing-windows'?'Installing Windows…':state?.vm.phase||pending||'Preparing your mini computer…';
   // Active setup owns this view. Legacy recovery instructions remain available
@@ -229,12 +229,16 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     </div>
   </main>;
   return (
-    <main className={embedded ? "text-neutral-950" : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
-      <div className={embedded ? "space-y-4" : "w-full max-w-md space-y-6 text-center"}>
+    <main className={embedded ? `${accountsOnly ? "w-full max-w-xl " : ""}text-neutral-950` : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
+      <style>{`
+        @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
+      `}</style>
+      <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-sm"} space-y-8 text-center`}>
       {!embedded && <header className="space-y-4 text-center">
         {(progressing || initializing || centeredProgress) && <CustomerProgressRing />}
         <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
-        <p role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
+        <p hidden={!centeredProgress && !descriptions[step]} role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -311,25 +315,25 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
-      <section hidden={step !== 1} className="space-y-5 text-left" aria-label="Name your AI">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Name your AI</h2>
-        <fieldset disabled={!editable} className="space-y-5">
-          <label className="block text-sm">Name<input className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2.5 focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-100"
+      <section hidden={step !== 1} className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
+        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Name your AI</h2>
+        <fieldset disabled={!editable} className="space-y-8">
+          <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
           <div className="flex justify-center"><button type="button" className={primaryButton} disabled={!draft.employeeName.trim()}
             onClick={() => { setDraft(current => ({ ...current, employeeName: current.employeeName.trim() })); setSelectedStep(2); }}>Continue</button></div>
         </fieldset>
       </section>
-      <section hidden={step !== 2} className="space-y-4 text-left" aria-label="AI provider">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Choose an AI provider</h2>
+      <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
+        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Choose an AI provider</h2>
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
-        <fieldset disabled={!editable} className="space-y-5">
+        <fieldset disabled={!editable} className="space-y-7">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <span id="customer-provider-label" className="text-sm">AI provider</span>
+              <span id="customer-provider-label" className="sr-only">AI provider</span>
               {initializing && <span role="status" className="text-xs text-neutral-500">Checking accounts…</span>}
             </div>
-            <div role="radiogroup" aria-labelledby="customer-provider-label" className="flex min-w-0 gap-2 overflow-x-auto pb-1 pt-3"
+            <div role="radiogroup" aria-labelledby="customer-provider-label" className="grid min-w-0 grid-cols-3 gap-3 pb-1 pt-3 sm:grid-cols-6"
               onKeyDown={event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                 const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)'));
@@ -344,42 +348,39 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
                 const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
                 return <button key={provider.id} type="button" role="radio" aria-checked={selected}
                   aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
-                  disabled={!aiChoicesEditable} className={`relative flex min-w-[80px] flex-1 flex-col items-center gap-2 rounded-xl border px-1 py-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
+                  disabled={!aiChoicesEditable} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
                   onClick={() => setDraft(current => ({ ...current, primaryProvider: provider.id,
                     providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider.id])] : current.providers.filter(accountAvailable),
                     model: current.primaryProvider === provider.id ? current.model : defaultModelFor(provider.id) }))}>
                   {provider.id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
                   <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
                   <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
-                  <span className={`flex h-4 items-center gap-1 text-[10px] ${connected ? 'text-neutral-600' : 'text-neutral-400'}`}>
-                    {connected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />}{providerUnsupported(provider.id) ? 'Unavailable' : connected ? 'Connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? 'Setup needed' : 'Sign in'}
-                  </span>
                 </button>;
               })}
               <button type="button" role="radio" aria-checked={false} aria-label="Custom endpoint, coming later" disabled title="Custom endpoints are not available yet"
-                className="flex min-w-[80px] flex-1 flex-col items-center gap-2 rounded-xl border border-transparent px-1 py-3 text-xs text-neutral-400">
+                className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-transparent px-1 py-5 text-xs text-neutral-400">
                 <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-8 w-8" aria-hidden="true"><path d="m11 10-6 6 6 6m10-12 6 6-6 6M18 7l-4 18" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                <span className="font-medium">Custom</span><span className="flex h-4 items-center text-[10px]">Coming later</span>
+                <span className="font-medium">Custom</span>
               </button>
             </div>
-            {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 items-center justify-between gap-3 text-xs text-neutral-500">
-              <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish setting up your Antigravity account, then sign in again.' : `Sign in to ${providerLabels[draft.primaryProvider]} to see your models`}</p>
+            {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
+              {(providerUnsupported(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
               {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? state?.platform.os === 'mac' && bridge?.connectProvider ?
                 <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
                   await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
                   if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
-                })}>Sign in</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
+                })}>Connect OpenAI</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
                 <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider}
-                  onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{selectedOAuth?.issue === 'provider-setup-required' ? 'Sign in again' : 'Sign in'}</button>)}
+                  onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{`Connect ${providerLabels[draft.primaryProvider]}`}</button>)}
             </div>}
             {draft.primaryProvider === 'codex' && !selectedAvailable && state?.platform.os !== 'mac' && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
           </div>
-          <label className="block text-sm">Model<select className="mt-2 block w-full rounded-lg border border-neutral-200 bg-white px-3 py-2.5 focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-100"
+          <label className="mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100"
             disabled={!aiChoicesEditable || !selectedAvailable || !models.length} value={draft.model ?? ''}
             onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
-            <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Sign in to see models'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
+            <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Connect an account to choose a model'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
           </select></label>
-          <details><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
+          <details className="mx-auto max-w-sm text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
             <label className="block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2"
               rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
             {draft.primaryProvider && selectedAvailable && <button type="button" className="mr-4 text-xs underline underline-offset-4" disabled={busy} onClick={() => {
