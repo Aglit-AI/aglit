@@ -1,4 +1,5 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
 import {customerWindowsDevelopmentCopyIdentity,customerWindowsDevelopmentSoftwareRefresh,customerWindowsDevelopmentStartupObservation,customerWindowsDevelopmentVendorObservation} from './customer-windows-development-software';
 import {parseCustomerWindowsDevelopmentGuestBaseline,type CustomerWindowsDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
@@ -308,12 +309,13 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics():Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false):Promise<object>{
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',chatIdentity:await this.readChatIdentity()};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -395,7 +397,23 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,expectedFiles:baseline.files.map(({path,sha256})=>({path,sha256}))},undefined,140000);
   const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
   if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
-  await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup};
+  const chatIdentity=await this.readChatIdentity().catch(()=>null);
+  await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),startup,chatIdentity};
+ }
+
+ private async readChatIdentity(){
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled chat identity required');
+  await this.assertEnrolledVm(v.vmId);
+  const node=this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
+  if(!node)throw Error('Pinned native chat identity runtime required');
+  const value=JSON.parse(await this.run(customerWindowsGuestChatIdentity,{owner:v.enrollment,nodeSha256:node.sha256},undefined,20000));
+  if(!value||Object.keys(value).join(',')!=='deviceId'||! /^[a-f0-9]{16}$/.test(value.deviceId))throw Error('Original native chat identity unavailable');
+  await this.assertEnrolledVm(v.vmId);
+  const enrollmentSha256=createHash('sha256').update(JSON.stringify(v.enrollment)).digest('hex');
+  // The fingerprint identifies this native enrollment. Authorization comes from
+  // original physical-host/VM/SID custody and the held live relay, never the ID.
+  const deviceFingerprint=createHash('sha256').update('aglit-customer-native-chat-v1\0'+enrollmentSha256).digest('hex');
+  return Object.freeze({...value,deviceFingerprint,vmId:v.enrollment.vmId,hostBinding:v.enrollment.hostBinding,enrollmentSha256}) as Readonly<import('../../host-setup-shared/src/contracts/customer-host-bridge-audit').CustomerHostBridgeIdentity>;
  }
 
  /** Resume only this existing protected installation; never prepare credentials again. */
@@ -768,7 +786,12 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
     let observer:((value:object)=>void)|undefined,diagnostic:number|undefined;
     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
     const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};
-    try{const connection=await openCustomerWindowsGuestUi(lease,observer);connection.onInvalidated(closeDiagnostic);return connection;}catch(error){closeDiagnostic();throw error;}
+    try{
+     const nativeIdentity=await this.readChatIdentity();
+     await lease.assertLive();
+     const connection=await openCustomerWindowsGuestUi(lease,observer);connection.onInvalidated(closeDiagnostic);
+     return {...connection,nativeIdentity};
+    }catch(error){closeDiagnostic();await lease.close();throw error;}
    },
    configureModelWorker:(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),

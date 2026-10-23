@@ -248,7 +248,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     enrollVm:() => exclusive(async signal => {await runtime.enrollWhenReady(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
-    readDevelopmentRuntimeDiagnostics:() => runtime.readDevelopmentRuntimeDiagnostics(),
+    readDevelopmentRuntimeDiagnostics:(identityOnly=false) => runtime.readDevelopmentRuntimeDiagnostics(identityOnly),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
       if(!await runtime.needsDevelopmentApplicationRefresh(signal)){await detach();await runtime.resumeInstalledSharedApplication(signal);return true;}
       reportActivation('Updating development Desktop…');await runtime.recordDevelopmentVendorObservation(signal);await detach();

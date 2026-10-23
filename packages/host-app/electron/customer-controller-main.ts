@@ -251,6 +251,11 @@ async function startController() {
   };
   const chatIdentity=async(connection:object)=>{
       await assertHostOwner();
+      if(!adopted&&process.platform==='win32'){
+        const current=selectedProduct();
+        if(connection!==current||current?.isLive?.()!==true||!current.nativeIdentity)throw Error('Original native customer chat identity required');
+        return current.nativeIdentity;
+      }
       if(connection!==product||!product)throw Error('Original authenticated host connection required');
       if(managed){if(controller.getStatus().state!=='ready')throw Error('Original managed viewer required');return managed.auditBinding();}
       if(managedVBox){
@@ -281,7 +286,7 @@ async function startController() {
     owner:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId},
     assertCleanup:async()=>{if(setup&&'assertDownloadCleanup' in setup)await setup.assertDownloadCleanup();},
     read:async(since,producerSourceCommit,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,producerSourceCommit,viewer);}});
-  const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,active:()=>!standby||standby.active(),
+  const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted||process.platform==='win32'?chatIdentity:undefined,active:()=>!standby||standby.active(),
     recover:async()=>{managedRecovery?.retry();managedWindowsRecovery?.retry();},
     connect:managed||managedVBox?async()=>{
       const recovery=managedWindowsRecovery??managedRecovery;

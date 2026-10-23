@@ -14,6 +14,9 @@ async function main(){
  need(!cp.execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8',windowsHide:true}).trim());
  const info=JSON.parse(fs.readFileSync(path.join(app,'resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json'),'utf8'));
  need(info.gitCommit===source&&info.dirty===false&&/^[a-f0-9]{64}$/.test(info.fingerprint));
+ const registry=cp.execFileSync('git',['show',source+':packages/pipeline-app/data/managed-device-registry.json'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ const fleet=require('../../../scripts/deploy/customer-guest-public-fleet.cjs').derivePublicFleetExclusions(registry);
+ need(fs.readFileSync(path.join(app,'resources/customer-fleet-public-keys.json')).equals(fleet));
  const esbuild=require(require.resolve('esbuild',{paths:[root,path.join(host,'.dev/tooling')]}));
  const compiled=path.join(host,'.dev/development-baseline-producer.cjs');
  esbuild.buildSync({stdin:{contents:"export {parseCustomerWindowsDevelopmentGuestBaseline,windowsBaselineRelativePath,windowsBaselineFileBytes} from './packages/host-setup-shared/src/contracts/customer-windows-guest-baseline-contract'; export {ensureCustomerWindowsPrivateDirectory} from './packages/host-app/electron/customer-windows-guest-custody';",resolveDir:root},outfile:compiled,bundle:true,platform:'node',format:'cjs',external:['electron']});
