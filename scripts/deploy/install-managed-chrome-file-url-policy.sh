@@ -31,6 +31,7 @@ import subprocess
 import sys
 import pwd
 import tempfile
+import time
 
 known_ids = [
     value.strip()
@@ -54,7 +55,7 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
     def policy_failure(_type, error, _traceback):
         # Emit only closed stages/categories, never subprocess stderr or policy values.
         status = error.returncode if isinstance(error, subprocess.CalledProcessError) else None
-        reason = ("timeout" if isinstance(error, subprocess.TimeoutExpired) else
+        reason = ("timeout" if isinstance(error, (subprocess.TimeoutExpired, TimeoutError)) else
                   "command" if isinstance(error, subprocess.CalledProcessError) else "validation")
         print(json.dumps({"kind": "aglit-chrome-policy-failed-v1", "phase": policy_phase,
                           "reason": reason, "status": status}), file=sys.stderr, flush=True)
@@ -244,6 +245,50 @@ finally:
             result = subprocess.run(command, capture_output=True, timeout=10)
             if result.returncode not in (0, 1):
                 raise RuntimeError("Native Codex Chrome preference refresh failed")
+        # killall returns before launchd has rebuilt the preference service.
+        # First login can therefore briefly report a valid mandatory source as
+        # unforced. Use fresh native clients until it is visible, then retain
+        # the full value/restriction validation below. Never repeat mutations.
+        policy_phase = "effective-forced"
+        readiness = r'''import ctypes, sys
+cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+p = ctypes.c_void_p
+cf.CFStringCreateWithCString.argtypes = [p, ctypes.c_char_p, ctypes.c_uint32]
+cf.CFStringCreateWithCString.restype = p
+cf.CFPreferencesAppSynchronize.argtypes = [p]
+cf.CFPreferencesAppSynchronize.restype = ctypes.c_bool
+cf.CFPreferencesAppValueIsForced.argtypes = [p, p]
+cf.CFPreferencesAppValueIsForced.restype = ctypes.c_bool
+cf.CFRelease.argtypes = [p]
+app = cf.CFStringCreateWithCString(None, b'com.google.Chrome', 0x08000100)
+if not app:
+    raise RuntimeError('Native preference application unavailable')
+try:
+    ready = bool(cf.CFPreferencesAppSynchronize(app))
+    for name in (b'ExtensionInstallForcelist', b'ExtensionSettings'):
+        key = cf.CFStringCreateWithCString(None, name, 0x08000100)
+        if not key:
+            raise RuntimeError('Native preference key unavailable')
+        try:
+            ready = bool(cf.CFPreferencesAppValueIsForced(key, app)) and ready
+        finally:
+            cf.CFRelease(key)
+finally:
+    cf.CFRelease(app)
+raise SystemExit(0 if ready else 44)
+'''
+        deadline = time.monotonic() + 30
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Native Codex Chrome preference source did not become ready")
+            probe = subprocess.run([sys.executable, "-c", readiness], capture_output=True,
+                                   timeout=remaining)
+            if probe.returncode == 0 and not probe.stdout and not probe.stderr:
+                break
+            if probe.returncode != 44 or probe.stdout or probe.stderr:
+                raise RuntimeError("Native Codex Chrome preference readiness unavailable")
+            time.sleep(min(0.25, max(0, deadline - time.monotonic())))
     # Verify the original login user's effective source through the same native
     # API Chrome uses, not merely the persisted MCX/plist representation.
     policy_phase = "effective-read"
