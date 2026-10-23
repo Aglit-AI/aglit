@@ -14,7 +14,7 @@ function assertDevelopmentSourceIdle(source){
 const probe = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>4*1024**2)process.exit(1)});
-process.stdin.on('end',async()=>{try{
+process.stdin.on('end',async()=>{let phase='resume-owner';try{
  const data=JSON.parse(input),uid=process.getuid(),home=os.homedir(),root=path.join(home,'Library/Application Support/Aglit Host Development');
  const profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile'),source=path.join(root,'sources',data.owner.vmId,'workspace');
  const directory=p=>{const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&18)||fs.realpathSync(p)!==p)throw Error()};
@@ -27,7 +27,7 @@ process.stdin.on('end',async()=>{try{
  if(state.status!==0){if(!/Could not find service/.test(state.stderr))throw Error();assertDevelopmentSourceIdle(source);process.stdout.write(JSON.stringify({state:'absent'}));return;}
  const owner=json(path.join(profile,'native-local-owner.json'));
  if(owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId'||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data.owner[k]))throw Error();
- const plistFile=path.join(root,'source-runtime',owner.vmId,'runtime.plist');read(plistFile);
+ phase='resume-plist';const plistFile=path.join(root,'source-runtime',owner.vmId,'runtime.plist');read(plistFile);
  const plist=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plistFile],{encoding:'utf8',maxBuffer:65536}));
  const expectedNode=path.join(root,'runtime/node-v25.6.0-darwin-arm64/bin/node');
  if(JSON.stringify(plist.ProgramArguments)!==JSON.stringify([expectedNode,path.join(source,'packages/desktop-app/scripts/run-dev-electron.js')])||plist.WorkingDirectory!==path.join(source,'packages/desktop-app')||
@@ -35,17 +35,17 @@ process.stdin.on('end',async()=>{try{
     plist.EnvironmentVariables?.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER!=='1'||plist.EnvironmentVariables?.NODE_ENV!=='development')throw Error();
  if(!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.packet.compiledRuntime)||plist.Label!==job||plist.EnvironmentVariables?.AGLIT_DEV_PREBUILT_ENTRY!==path.join(source,data.packet.compiledRuntime,'desktop-app/electron/main.js'))throw Error('Existing development source differs; stop its original runtime before updating');
  if(!data.account){process.stdout.write(JSON.stringify({state:'loaded'}));return;}
- if(JSON.stringify(json(path.join(source,'aglit-development-source.json')))!==JSON.stringify(data.packet.sourceManifest)||JSON.stringify(json(path.join(source,'aglit-development-transfer.json')))!==JSON.stringify(data.packet.manifest))throw Error();
- for(const row of data.packet.manifest.files){if(typeof row.path!=='string'||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='..'||p==='.'||p==='node_modules'))throw Error();const bytes=read(path.join(source,row.path),128*1024**2);if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error();}
- const selection=json(path.join(profile,'mac-model-selection.json'));
+ phase='resume-manifest';if(JSON.stringify(json(path.join(source,'aglit-development-source.json')))!==JSON.stringify(data.packet.sourceManifest)||JSON.stringify(json(path.join(source,'aglit-development-transfer.json')))!==JSON.stringify(data.packet.manifest))throw Error();
+ phase='resume-files';for(const row of data.packet.manifest.files){if(typeof row.path!=='string'||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='..'||p==='.'||p==='node_modules'))throw Error();const bytes=read(path.join(source,row.path),128*1024**2);if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error();}
+ phase='resume-selection';const selection=json(path.join(profile,'mac-model-selection.json'));
  if(selection.kind!=='customer-mac-model-selection-v1'||selection.guestUid!==uid||selection.provider!=='codex'||selection.accountId!==data.account.accountId||selection.browserAccountId!==data.account.browserAccountId||selection.model!==data.account.model||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>selection[k]!==owner[k]))throw Error();
- const copied=json(path.join(profile,'provider-account-copies/codex.json'));
+ phase='resume-account';const copied=json(path.join(profile,'provider-account-copies/codex.json'));
  if(copied.version!==1||copied.state!=='ready'||copied.provider!=='codex'||copied.accountId!==data.account.accountId||['installationId','hostBinding','vmId'].some(k=>copied[k]!==owner[k]))throw Error();
  // Normal official token refresh may change bytes. Preserve that login while
  // retaining the same private native account binding and canonical token shape.
- const credential=read(path.join(home,'.codex/auth.json'),1048576);
+ phase='resume-credential';const credential=read(path.join(home,'.codex/auth.json'),1048576);
  try{const auth=JSON.parse(credential.toString('utf8'));if(auth.auth_mode!=='chatgpt'||!auth.tokens?.access_token||!auth.tokens?.refresh_token||!auth.tokens?.id_token)throw Error()}finally{credential.fill(0)}
- if(data.account.native){
+ phase='resume-vendor';if(data.account.native){
   for(const [names,id,team,version]of [[['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV',data.account.native.chrome],[['Codex.app','ChatGPT.app'],'com.openai.codex','2DC432GLL2',data.account.native.codex]]){
    const app=names.flatMap(name=>['/Applications',path.join(home,'Applications')].map(dir=>path.join(dir,name))).find(p=>fs.existsSync(p));
    if(!app||fs.lstatSync(app).isSymbolicLink()||fs.realpathSync(app)!==app)throw Error();
@@ -53,16 +53,16 @@ process.stdin.on('end',async()=>{try{
    if(cp.execFileSync('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(app,'Contents/Info.plist')],{encoding:'utf8'}).trim()!==version)throw Error('Native vendor version changed; bootstrap requires an idle original runtime');
   }
  }
- const capture=path.join(source,'packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app');
+ phase='resume-capture';const capture=path.join(source,'packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app');
  cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier "ai.aglit.desktop.screen-capture-helper" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',capture],{stdio:'ignore'});
- const app=path.join(source,'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app');
+ phase='resume-container';const app=path.join(source,'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app');
  require(path.join(source,'packages/desktop-app/scripts/customer-development-electron.cjs')).verifySignedContainer({app,workspace:source,compiledRuntime:data.packet.compiledRuntime});
- const listener=cp.spawnSync('/usr/sbin/lsof',['-nP','-iTCP:49117','-sTCP:LISTEN','-Fp'],{encoding:'utf8',maxBuffer:4096});
+ phase='resume-listener';const listener=cp.spawnSync('/usr/sbin/lsof',['-nP','-iTCP:49117','-sTCP:LISTEN','-Fp'],{encoding:'utf8',maxBuffer:4096});
  const pids=[...new Set((listener.stdout.match(/^p[0-9]+$/gm)||[]).map(v=>v.slice(1)))];
  if(listener.error||listener.signal||listener.status!==0||pids.length!==1)throw Error('Existing development runtime is not ready');
  const launcher=state.stdout.match(/^\s*pid\s*=\s*([0-9]+)\s*$/m)?.[1];if(!launcher)throw Error('Existing development runtime is not running');
  const occurrence=cp.execFileSync('/bin/ps',['-p',pids[0],'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim();
- const executable=cp.execFileSync('/bin/ps',['-p',pids[0],'-o','comm='],{encoding:'utf8',maxBuffer:4096}).trim();
+ phase='resume-image';const executable=cp.execFileSync('/bin/ps',['-p',pids[0],'-o','comm='],{encoding:'utf8',maxBuffer:4096}).trim();
  const node=path.join(root,'runtime/node-v25.6.0-darwin-arm64/bin/node');
  const image=path.join(app,'Contents/MacOS/Electron'),alias=path.join(path.dirname(app),'Electron.app');
  if(executable===node){if(fs.realpathSync(node)!==node)throw Error();}
@@ -77,16 +77,44 @@ process.stdin.on('end',async()=>{try{
   // container image; a different app or arbitrary symlink grants no custody.
   if(fs.realpathSync(image)!==image||fs.realpathSync(executable)!==image)throw Error();
  }
- let ancestor=pids[0];for(let depth=0;ancestor!==launcher&&depth<16;depth++){
+ phase='resume-ancestry';let ancestor=pids[0];for(let depth=0;ancestor!==launcher&&depth<16;depth++){
   const row=cp.execFileSync('/bin/ps',['-p',ancestor,'-o','uid=,ppid='],{encoding:'utf8',maxBuffer:256}).trim().split(/\s+/);
   if(row.length!==2||row[0]!==String(uid)||!/^\d+$/.test(row[1])||Number(row[1])<2)throw Error();ancestor=row[1];
  }
  if(ancestor!==launcher)throw Error('Original development launcher ancestry required');
- const response=await fetch('http://127.0.0.1:49117/health',{signal:AbortSignal.timeout(3000),redirect:'error'});
- if(!response.ok||(await response.json()).localGuestSafe!==true)throw Error('Existing development runtime is not ready');
- if(cp.execFileSync('/bin/ps',['-p',pids[0],'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim()!==occurrence||JSON.stringify(json(path.join(profile,'native-local-owner.json')))!==JSON.stringify(owner))throw Error();
+ const launcherOccurrence=cp.execFileSync('/bin/ps',['-p',launcher,'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim();
+ const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&typeof entry==='object'&&!Array.isArray(entry)?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+ const assertContinuity=()=>{
+  const current=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+job],{encoding:'utf8',maxBuffer:65536});
+  const listeners=cp.spawnSync('/usr/sbin/lsof',['-nP','-iTCP:49117','-sTCP:LISTEN','-Fp'],{encoding:'utf8',maxBuffer:4096});
+  if(current.error||current.signal||current.status!==0||current.stdout.match(/^\s*pid\s*=\s*([0-9]+)\s*$/m)?.[1]!==launcher||
+     listeners.error||listeners.signal||listeners.status!==0||JSON.stringify([...new Set(listeners.stdout.match(/^p[0-9]+$/gm)||[])])!==JSON.stringify(pids.map(id=>'p'+id))||
+     cp.execFileSync('/bin/ps',['-p',launcher,'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim()!==launcherOccurrence||
+     cp.execFileSync('/bin/ps',['-p',pids[0],'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim()!==occurrence||
+     JSON.stringify(json(path.join(profile,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(json(path.join(profile,'mac-model-selection.json')))!==JSON.stringify(selection)||
+     JSON.stringify(json(path.join(profile,'provider-account-copies/codex.json')))!==JSON.stringify(copied)||
+     canonical(JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plistFile],{encoding:'utf8',maxBuffer:65536})))!==canonical(plist))throw Error('Original development continuity changed');
+ };
+ for(;;){
+  phase='resume-continuity';assertContinuity();
+  phase='resume-health';let ready=false;
+  try{
+   const response=await fetch('http://127.0.0.1:49117/health',{redirect:'error'});
+   const health=await response.json();
+   if(!health||typeof health!=='object'||Array.isArray(health)||health.localGuestSafe===false)throw Error('Original development scope is not safe');
+   if(response.status===503){
+    if(health.server!=='deploy-supervisor'||!['starting','unavailable'].includes(health.status)||health.localGuestSafe!==undefined)throw Error('Unknown development health state');
+   }else{
+    if(!response.ok||!['ok','starting','degraded'].includes(health.status)||health.localGuestSafe!==true)throw Error('Original development scope is not ready');
+    ready=true;
+   }
+  }catch(error){if(!['ECONNREFUSED','ECONNRESET'].includes(error?.cause?.code))throw error;}
+  phase='resume-continuity';assertContinuity();
+  if(ready)break;
+  await new Promise(resolve=>setTimeout(resolve,1000));
+ }
  process.stdout.write(JSON.stringify({state:'ready',source:data.packet.sourceManifest.baseCommit,vmId:owner.vmId}));
-}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase:'source'})+'\n');process.exitCode=1}});
+}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
 `;
 
 export async function probeDevelopmentSourceRuntime(deps: {

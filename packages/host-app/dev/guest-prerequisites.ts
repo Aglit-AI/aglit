@@ -84,7 +84,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         let phase: string | undefined, nativeFailure: object | undefined;
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
-              ['source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
+              ['resume-owner','resume-plist','resume-manifest','resume-files','resume-selection','resume-account','resume-credential','resume-vendor','resume-capture','resume-container','resume-listener','resume-image','resume-ancestry','resume-health','resume-continuity','source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
           if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
               [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
@@ -123,6 +123,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
       !/^[a-f0-9]{64}$/.test(previous.sourceSha256)||!/^[a-f0-9]{64}$/.test(previous.selectionSha256)))throw Error('Original development prerequisite receipt required');
   const resume = previous && previous.sourceSha256===sourceSha256 && previous.selectionSha256===selectionSha256 && previous.compiledRuntime===packet.compiledRuntime ? previous : undefined;
   const resumeNative=resume?parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native)):undefined;
+  prerequisiteStep='resume';
   const resumed = await probeDevelopmentSourceRuntime({rpc,node,owner:identity,packet,
     ...(resume?{account:{accountId:resume.accountId,browserAccountId:resume.browserAccountId,model:deps.selection.model!,native:{chrome:resumeNative!.chrome.version,codex:resumeNative!.codex.version}}}:{})});
   if(resumed.state==='ready' && resume){
