@@ -7,11 +7,13 @@ import {readCustomerWindowsNativeOwner} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {isPrivateCustomerProfile} from './customer-host-package';
 import {loginCustomerCodex,normalizeCustomerGeminiCredential} from './customer-codex-login';
-import {customerLocalProviders} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 
 type Provider='codex'|'claude'|'grok'|'gemini';
 const providers:readonly Provider[]=['codex','claude','grok','gemini'];
+// Other OAuth providers currently have a qualified Mac helper only. Keep the
+// Windows account flow scoped to its actual supported credential adapter.
+const windowsProviders=['codex'] as const;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export interface CustomerWindowsAccountReference {provider:Provider;accountId:string;vmId:string}
 export interface CustomerWindowsAccountDependencies {
@@ -141,7 +143,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         if(accountId){const credential=await api.credential({provider:'codex',accountId,vmId});credential.fill(0);return[{provider:'codex' as const,status:'available' as const,source:'protected-local-login' as const}];}
       }
 
-      return Promise.all(customerLocalProviders.map(async provider=>{try{const saved=await readLogin();if(saved){saved.fill(0);return{provider,status:'available' as const,source:'protected-local-login' as const};}
+      return Promise.all(windowsProviders.map(async provider=>{try{const saved=await readLogin();if(saved){saved.fill(0);return{provider,status:'available' as const,source:'protected-local-login' as const};}
         const target=await file(provider);let bytes:Buffer|undefined,normalized:Buffer|undefined;
         try{bytes=await fs.promises.readFile(target);normalized=normalize(provider,bytes);await file(provider);return{provider,status:'available' as const,source:'default-file' as const};}
         finally{bytes?.fill(0);normalized?.fill(0);}}
@@ -156,7 +158,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       return (await api.detect()).some(account=>account.provider==='codex'&&account.status==='available');
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
-      if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==customerLocalProviders.length||new Set(selected).size!==selected.length||selected.some(v=>!customerLocalProviders.some(provider=>provider===v)))throw new Error('Explicit Codex selection required');
+      if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length!==1||selected[0]!=='codex')throw new Error('Explicit Codex selection required');
       if(importing)throw new Error('Provider import already pending');
       importing=true;
       try{
