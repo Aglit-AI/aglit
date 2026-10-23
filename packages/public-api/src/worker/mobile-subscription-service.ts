@@ -19,7 +19,9 @@ export type MobileBillingEnv = {
   APP_STORE_SERVER_ENVIRONMENT?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
 };
-export class StorePurchaseError extends Error {}
+export class StorePurchaseError extends Error {
+  constructor(message: string, readonly storeCode?: number) { super(message); }
+}
 const encoder = new TextEncoder();
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const encode = (value: unknown) => base64url(encoder.encode(JSON.stringify(value)));
@@ -68,7 +70,10 @@ async function signJwt(pem: string, algorithm: 'ES256' | 'RS256', header: object
 }
 async function storeJson(url: string, token: string, options: RequestInit = {}) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...options.headers } });
-  if (response.status === 404 || response.status === 410) throw new StorePurchaseError('Store purchase not found');
+  if (response.status === 404 || response.status === 410) {
+    const error = await response.json().catch(() => null) as { errorCode?: number } | null;
+    throw new StorePurchaseError('Store purchase not found', error?.errorCode);
+  }
   if (!response.ok) throw new Error(`Store verification unavailable (${response.status})`);
   return response.json() as Promise<any>;
 }
@@ -83,9 +88,16 @@ async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: st
   const now = Math.floor(Date.now() / 1000);
   const token = await signJwt(env.APP_STORE_SERVER_PRIVATE_KEY, 'ES256', { alg: 'ES256', kid: env.APP_STORE_SERVER_KEY_ID, typ: 'JWT' },
     { iss: env.APP_STORE_SERVER_ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1', bid: PACKAGE_ID });
-  const environment = env.APP_STORE_SERVER_ENVIRONMENT === 'Sandbox' ? 'Sandbox' : 'Production';
-  const host = environment === 'Sandbox' ? 'https://api.storekit-sandbox.apple.com' : 'https://api.storekit.apple.com';
-  const result = await storeJson(`${host}/inApps/v1/subscriptions/${encodeURIComponent(purchaseId)}`, token);
+  let environment = env.APP_STORE_SERVER_ENVIRONMENT === 'Sandbox' ? 'Sandbox' : 'Production';
+  const request = () => storeJson(`${environment === 'Sandbox' ? 'https://api.storekit-sandbox.apple.com' : 'https://api.storekit.apple.com'}/inApps/v1/subscriptions/${encodeURIComponent(purchaseId)}`, token);
+  let result;
+  try { result = await request(); }
+  catch (error) {
+    // TestFlight transactions live in sandbox. Only Apple's exact not-found code permits a retry.
+    if (environment !== 'Production' || !(error instanceof StorePurchaseError) || error.storeCode !== 4040010) throw error;
+    environment = 'Sandbox';
+    result = await request();
+  }
   const account = await billingAccountIds(userId);
   const candidates: StoreSubscription[] = [];
   for (const group of result.data ?? []) for (const entry of group.lastTransactions ?? []) {
