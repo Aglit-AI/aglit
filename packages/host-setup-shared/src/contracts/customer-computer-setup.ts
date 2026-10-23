@@ -17,7 +17,7 @@ export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatfor
   if (!['accepted,media,termsVersion', 'accepted,media,resources,termsVersion'].includes(Object.keys(v).sort().join(',')) || v.accepted !== true ||
       v.termsVersion !== computerSetupTerms[os].version || !['automatic', 'downloaded'].includes(v.media as string) ||
       (os === 'mac' && v.media !== 'automatic')) throw Error('Current computer setup license acceptance required');
-  return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.hasOwn(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
+  return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.prototype.hasOwnProperty.call(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
 }
 export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform): string {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'term') throw Error('One setup license document required');
