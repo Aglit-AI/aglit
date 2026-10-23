@@ -207,7 +207,7 @@ async function collect(args,physical=false,publicChannel){
   need(ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted'?ctx.config.allowUnsignedWindows===true:Boolean(ctx.receipt.publisher),'Existing explicit Windows signing policy required');
   require('./customer-windows-signature.cjs').admitWindowsSignature(ctx.installer,ctx.receipt.publisher,ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted');
   trace=await require('./customer-download-windows-process-trace.cjs').start();
-  installerLaunch=await launch(ctx.installer,[],launchOptions);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
+  installerLaunch=await launch(ctx.installer,['--no-desktop-shortcut'],launchOptions);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
  }
  let first,traceReceipt;
  try{first=await observeRun(ctx,scope,'first',firstLauncher,trace);}finally{if(trace)traceReceipt=await trace.close();}

@@ -12,7 +12,8 @@ export function customerHostProfileCreationWitness() {
 }
 /** Before any Windows logging/storage creation. Creates only the exact native
  * user's new host directory; an existing directory must already be private. */
-export function prepareWindowsCustomerHostProfile(profile:string):void {
+export function prepareWindowsCustomerHostProfile(profile:string,qualificationScopeId?:string):void {
+  if(qualificationScopeId!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(qualificationScopeId))throw Error('Original qualification scope required');
   if(process.platform!=='win32')throw new Error('Native Windows customer profile required');
   if(!process.env.SystemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot))throw new Error('Native Windows system directory required');
   const source=String.raw`
@@ -22,7 +23,9 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $parent=[Environment]::GetFolderPath('ApplicationData')
 $nativeHome=[Environment]::GetFolderPath('UserProfile')
 if(!$parent -or !$nativeHome -or $parent -notmatch '^[A-Za-z]:\\' -or $nativeHome -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($parent) -ine (Join-Path $nativeHome 'AppData\Roaming')){throw 'Canonical native Windows roaming profile required'}
-$expected=Join-Path $parent 'Aglit Customer Host'
+$profileName='Aglit Customer Host'
+if($null -ne $r.scopeId){if($r.scopeId -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Fixed native qualification profile required'};$profileName+=' Qualification '+$r.scopeId}
+$expected=Join-Path $parent $profileName
 if([IO.Path]::GetFullPath($r.path) -ine $expected){throw 'Exact native customer profile required'}
 $ancestor=$parent
 while($ancestor){$item=Get-Item -LiteralPath $ancestor -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical native profile parents required'};$next=[IO.Path]::GetDirectoryName($ancestor);if($next -eq $ancestor){break};$ancestor=$next}
@@ -58,7 +61,7 @@ foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.Security
 [Console]::Write('private')
 `;
   const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true}).trim();
+    ['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile,...(qualificationScopeId?{scopeId:qualificationScopeId}:{})}),timeout:15000,maxBuffer:1024,windowsHide:true}).trim();
   if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
 }
 export function isPrivateCustomerProfile(profile: string): boolean {
@@ -192,10 +195,23 @@ export function configureCustomerHostProfile(app: {
     assertFreshCustomerProfileEnvironment();
     app.setName(CUSTOMER_HOST_PROFILE_NAME);
     // Select the dedicated OS profile before shared storage imports initialize.
-    const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    let qualificationScopeId:string|undefined;
+    let profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
+      const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
+      const {hashFile}=require('../../host-setup-shared/src/native/customer-download-process.cjs');
+      const scope=readMaintenance().receipt;
+      if(scope.originalState==='existing-customer'){
+        const expected=path.join(app.getPath('appData'),CUSTOMER_HOST_PROFILE_NAME+' Qualification '+scope.scopeId);
+        if(scope.phase!=='active'||scope.profilePath!==expected||path.resolve(process.execPath)!==path.join(scope.appPath,'Aglit AI.exe')||
+          hashFile(process.execPath)!==scope.candidate.executableSha256||hashFile(path.join(process.resourcesPath,'app.asar'))!==scope.candidate.asarSha256||
+          hashFile(path.join(process.resourcesPath,'customer-host-entry.json'))!==scope.candidate.entrySha256)throw Error('Actual root-admitted public qualification required');
+        profile=expected;qualificationScopeId=scope.scopeId;
+      }
+    }
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile);
+    if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile,qualificationScopeId);
     else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');

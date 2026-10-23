@@ -128,32 +128,17 @@
       }
     },
     "original": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "deviceId",
-        "deviceFingerprint",
-        "vmId",
-        "installedSourceCommit"
-      ],
-      "properties": {
-        "deviceId": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{16}$"
+      "oneOf": [
+        {
+          "$ref": "#/$defs/managedOriginal"
         },
-        "deviceFingerprint": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+        {
+          "$ref": "#/$defs/initialAbsentOriginal"
         },
-        "vmId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-        },
-        "installedSourceCommit": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+        {
+          "$ref": "#/$defs/existingCustomerOriginal"
         }
-      }
+      ]
     },
     "request": {
       "type": "object",
@@ -205,7 +190,35 @@
         "coordinator": {
           "$ref": "#/$defs/occurrence"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "original": {
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "initial-absence",
+                      "existing-customer"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "platform": {
+                "const": "win"
+              }
+            }
+          }
+        }
+      ]
     },
     "receipt": {
       "type": "object",
@@ -295,12 +308,95 @@
         "nativeEventJournalSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "originalState": {
+          "enum": [
+            "initial-absence",
+            "existing-customer"
+          ]
+        }
+      }
+    },
+    "managedOriginal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "deviceFingerprint",
+        "vmId",
+        "installedSourceCommit"
+      ],
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "deviceFingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        },
+        "installedSourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      }
+    },
+    "initialAbsentOriginal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "deviceId",
+        "deviceFingerprint"
+      ],
+      "properties": {
+        "kind": {
+          "const": "initial-absence"
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "deviceFingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "existingCustomerOriginal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "deviceId",
+        "deviceFingerprint",
+        "installedSourceCommit"
+      ],
+      "properties": {
+        "kind": {
+          "const": "existing-customer"
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "deviceFingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installedSourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
         }
       }
     }
   },
   "x-aglit-maintenance-helper-sources": {
     "mac": "689224bb526d4d2f14972a465530dc99e39fa7987b1a40332bf8e3ac8acbb1f9",
-    "win": "2c6ef08f3808034c3ae3e46395d4a44c3d16b8a1b47bd1e9440c4174c6693de7"
+    "win": "9dafa9d845c2b1548c0a944815606e14294a745f501e2b4d2278a25d1b7cc29d"
   }
 }
