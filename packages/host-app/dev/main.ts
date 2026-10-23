@@ -117,7 +117,7 @@ void app.whenReady().then(async()=>{
    const requested=new URL(request.url);
    if(requested.origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)return electronNet.fetch(request,{bypassCustomProtocolHandlers:true});
    assertDevelopment();const context=computers?.current(),connection=selectedProduct(),sourceUi=context?.sourceUiOrigin();
-   if(closing||quitting||catalogPending||!context||!sourceUi||!connection?.isLive?.()||!['GET','HEAD'].includes(request.method))return new Response('Original source guest required',{status:503});
+   if(closing||quitting||!context||!sourceUi||!connection?.isLive?.()||!['GET','HEAD'].includes(request.method))return new Response('Original source guest required',{status:503});
    const document=request.headers.get('accept')?.includes('text/html');
    const staticPrefixes=['/@vite/','/@fs/','/@id/','/src/','/shared/','/api/src/','/node_modules/','/.cache/','/assets/','/images/','/icons/','/fonts/','/locales/'];
    if(!document&&!staticPrefixes.some(prefix=>requested.pathname.startsWith(prefix))&&!['/@react-refresh','/favicon.ico','/favicon.png','/logo-icon.png'].includes(requested.pathname))
@@ -127,8 +127,8 @@ void app.whenReady().then(async()=>{
    const response=await electronNet.fetch(new URL(route,sourceUi.origin).href,
     {method:request.method,headers:{accept:request.headers.get('accept')??'*/*'},credentials:'omit',referrerPolicy:'no-referrer',redirect:'manual'});
    assertDevelopment();
-   if(closing||quitting||catalogPending||computers?.current()!==context||selectedProduct()!==connection||context.sourceUiOrigin()!==sourceUi||!connection.isLive?.())return new Response('Original source guest changed',{status:503});
-   if(document&&response.ok){const html=await response.clone().text();assertDevelopment();if(closing||quitting||catalogPending||computers?.current()!==context||selectedProduct()!==connection||context.sourceUiOrigin()!==sourceUi||!connection.isLive?.())return new Response('Original source guest changed',{status:503});if(html.length>1048576||!html.includes('/src/main.tsx'))throw Error('Source renderer entry required');console.log(JSON.stringify({kind:'aglit-source-host-ui-v1',origin:CUSTOMER_HOST_CONSOLE_ORIGIN,entry:'/src/main.tsx'}));}
+   if(closing||quitting||computers?.current()!==context||selectedProduct()!==connection||context.sourceUiOrigin()!==sourceUi||!connection.isLive?.())return new Response('Original source guest changed',{status:503});
+   if(document&&response.ok){const html=await response.clone().text();assertDevelopment();if(closing||quitting||computers?.current()!==context||selectedProduct()!==connection||context.sourceUiOrigin()!==sourceUi||!connection.isLive?.())return new Response('Original source guest changed',{status:503});if(html.length>1048576||!html.includes('/src/main.tsx'))throw Error('Source renderer entry required');console.log(JSON.stringify({kind:'aglit-source-host-ui-v1',origin:CUSTOMER_HOST_CONSOLE_ORIGIN,entry:'/src/main.tsx'}));}
    return response;
   });
  }
