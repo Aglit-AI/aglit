@@ -737,6 +737,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
     first_login_actions = set()
     uncertain_first_login_action = None
     first_login_pid = None
+    first_login_verified_pid = None
     original_parent = os.getppid()
     def closed_first_login():
         if owner_file.read_bytes() != owner_bytes:
@@ -816,9 +817,28 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             native = ctypes.CDLL('/usr/lib/libproc.dylib')
             native.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]; native.proc_pidpath.restype = ctypes.c_int32
             image = ctypes.create_string_buffer(4096)
-            if native.proc_pidpath(pid, image, len(image)) <= 0 or os.fsdecode(image.value) != str(center / 'Contents/MacOS' / process_name):
+            image_length = native.proc_pidpath(pid, image, len(image))
+            if image_length <= 0:
+                # Get Started can close the already admitted original process
+                # between pgrep and proc_pidpath. Require native exit, not an
+                # inaccessible image or a replacement process, before completion.
+                exited = False
+                if settle_first_login and first_login_verified_pid == pid:
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        exited = True
+                    except PermissionError:
+                        pass
+                    absent = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', process_name], capture_output=True, text=True)
+                    if exited and absent.returncode == 1 and not absent.stdout.strip():
+                        return {'settledFirstLoginAssistants': closed_first_login()}
+                raise RuntimeError('Original Apple notification image required')
+            if os.fsdecode(image.value) != str(center / 'Contents/MacOS' / process_name):
                 raise RuntimeError('Original Apple notification image required')
             run(['/usr/bin/codesign', '--verify', '--strict', '-R', '=identifier "' + bundle_id + '" and anchor apple', str(center)])
+            if settle_first_login:
+                first_login_verified_pid = pid
             application = ax.AXUIElementCreateApplication(pid)
             if not application:
                 raise RuntimeError('Native customer notification unavailable')
