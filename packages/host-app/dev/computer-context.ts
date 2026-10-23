@@ -86,13 +86,13 @@ const publish=(active:Awaited<ReturnType<LocalMacGuestController['start']>>)=>{
  product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
  deps.changed();
 };
-type ActivationState={version:1;installationId:string;vmId:string;state:'failed'|'cleared';reason:'prerequisites'|'runtime'|null};
+type ActivationState={version:1;installationId:string;vmId:string;state:'failed'|'cleared'|'stopped';reason:'prerequisites'|'runtime'|null};
 async function activationState(vmId:string){
  const value=await storage.get<ActivationState>('customer-development-activation-v1','current');if(!value)return;
  const principal=await owner();
  if(typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='installationId,reason,state,version,vmId'||
   value.version!==1||value.installationId!==principal.installationId||value.vmId!==vmId||
-  !(value.state==='cleared'&&value.reason===null||value.state==='failed'&&['prerequisites','runtime'].includes(value.reason as string)))throw Error('Original development activation status required');
+  !(['cleared','stopped'].includes(value.state)&&value.reason===null||value.state==='failed'&&['prerequisites','runtime'].includes(value.reason as string)))throw Error('Original development activation status required');
  return value;
 }
 async function saveActivationState(vmId:string,state:ActivationState['state'],reason:ActivationState['reason']){
@@ -106,7 +106,7 @@ async function control():Promise<CustomerHostVmControlState>{
 }
 async function shutdown(){
  assertIdle();busy=true;
- try{const record=await consumer.current();if(!record||record.state!=='enrolled')throw Error('Finish the original computer setup before shutting it down');await controller.stop();await consumer.shutdownOriginal(record);product=undefined;deps.changed();}
+ try{const record=await consumer.current();if(!record||record.state!=='enrolled')throw Error('Finish the original computer setup before shutting it down');await controller.stop();await consumer.shutdownOriginal(record);await saveActivationState(record.vmId,'stopped',null);phase='Your mini computer is stopped.';product=undefined;deps.changed();}
  finally{busy=false;}
 }
 async function assertCloseReady(){if(closed)return;assertIdle();const record=await consumer.current();if(record&&record.state!=='enrolled')await consumer.assertCancelledSetupQuiescent();}
@@ -132,8 +132,9 @@ async function request(request:unknown){
   const activation=record&&!busy?await activationState(record.vmId):undefined;
   const failed=record&&!busy&&runtime.state!=='ready'&&activation?.state==='failed';
   const stopped=!busy&&runtime.state==='stopped'&&activation?.state==='cleared';
-  const native=failed||stopped?{}:await guestRuntime.state();
-  return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,modelAccounts,draft:await configuration.read(),vm:{state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,...(failed?{configuration:{state:'error'}}:{}),runtime}};
+  const manuallyStopped=Boolean(record?.state==='enrolled'&&!busy&&runtime.state==='stopped'&&activation?.state==='stopped'&&(await consumer.readResources()).stopped);
+  const native=failed||stopped||manuallyStopped?{}:await guestRuntime.state();
+  return{localSetupAvailable:true,configurationAvailable:true,platform:await inspectCustomerHostPlatform(),detectedAccounts,modelAccounts,draft:await configuration.read(),vm:{...(manuallyStopped?{manuallyStopped:true}:{}),state:busy&&record?.state!=='enrolled'?'creating':!record?'new':record.state==='enrolled'?'enrolled':'setup',setupMethod:'vendor',...(record?{vmId:record.vmId}:{}),...(record?.state==='interrupted'&&!busy?{phase:'Setup was interrupted. Your mini computer is preserved.'}:phase?{phase}:{}),...native,...(failed?{configuration:{state:'error'}}:{}),runtime}};
  }
  if(action==='read-vm-control')return control();
  if(action==='read-resources')return consumer.readResources();
@@ -152,7 +153,7 @@ async function request(request:unknown){
    const record=await consumer.current();
    if(record?.state==='enrolled'){
     await consumer.shutdownOriginal(record);
-    await saveActivationState(record.vmId,'cleared',null);
+    await saveActivationState(record.vmId,'stopped',null);
     product=undefined;deps.changed();stopped=true;
    }
   }
@@ -185,7 +186,7 @@ async function request(request:unknown){
    finally{if(activationWork===attempt)activationWork=undefined;complete();}
   }
   if(action==='start-vm'||action==='restart-vm'){if(action==='restart-vm'){await controller.stop();await consumer.shutdownOriginal(record)}await consumer.activate(await owner());return{started:record.vmId};}
-  if(action==='stop-vm'){await controller.stop();await consumer.shutdownOriginal(record);product=undefined;deps.changed();return{stopped:record.vmId};}
+  if(action==='stop-vm'){await controller.stop();await consumer.shutdownOriginal(record);await saveActivationState(record.vmId,'stopped',null);phase='Your mini computer is stopped.';product=undefined;deps.changed();return{stopped:record.vmId};}
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
 }

@@ -71,6 +71,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      if (current.vm.manuallyStopped === true) return;
       if (current.vm.configuration?.state === 'bootstrapping' ||
           ['starting', 'recovering'].includes(current.vm.runtime?.state ?? '')) return;
       await bridge.detectAccounts();
@@ -230,7 +231,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
         actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready' ||
-        state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') return;
+        state?.vm.manuallyStopped === true || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
@@ -244,6 +245,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed');
+  if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-sm space-y-6 text-center">
+      <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>
+      <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
+        onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
+      {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </div>
+  </main>;
   if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-md space-y-6 text-center">
       <CustomerProgressRing />
