@@ -717,24 +717,33 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         customer_bootstrap_launcher_ancestor(node)
         if 'Codex Computer Use' in names:
             verify_native_capture_consent_identity(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db')
-    first_login_receipt = owner_file.parent / 'first-login-assistant.json'
-    first_login_expected = {'kind': 'customer-first-login-assistant-v1',
-                            'ownerSha256': hashlib.sha256(owner_bytes).hexdigest(), 'state': 'settled'}
-    if settle_first_login and (first_login_receipt.exists() or first_login_receipt.is_symlink()):
-        receipt_info = first_login_receipt.lstat()
-        if (not stat.S_ISREG(receipt_info.st_mode) or receipt_info.st_uid != 501 or receipt_info.st_mode & 0o077 or
-                receipt_info.st_nlink != 1 or receipt_info.st_size > 4096 or first_login_receipt.resolve() != first_login_receipt or
-                json.loads(first_login_receipt.read_text()) != first_login_expected):
+    legacy_receipt = owner_file.parent / 'first-login-assistant.json'
+    owner_sha256 = hashlib.sha256(owner_bytes).hexdigest()
+    legacy_expected = {'kind': 'customer-first-login-assistant-v1', 'ownerSha256': owner_sha256, 'state': 'settled'}
+    first_login_receipt = owner_file.parent / 'first-login-assistant-v2.json'
+    first_login_expected = {'kind': 'customer-first-login-assistant-v2', 'ownerSha256': owner_sha256, 'state': 'complete'}
+    def held_receipt(file, expected):
+        if not (file.exists() or file.is_symlink()):
+            return False
+        info = file.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 501 or info.st_mode & 0o077 or
+                info.st_nlink != 1 or info.st_size > 4096 or file.resolve() != file or json.loads(file.read_text()) != expected):
             raise RuntimeError('Original first-login assistant receipt required')
+        return True
+    legacy_update_choice = settle_first_login and held_receipt(legacy_receipt, legacy_expected)
+    if settle_first_login and held_receipt(first_login_receipt, first_login_expected):
         return {'settledFirstLoginAssistants': 0}
     admitted = False
-    pressed_first_login = False
+    first_login_actions = set()
+    uncertain_first_login_action = None
+    first_login_pid = None
     original_parent = os.getppid()
     def closed_first_login():
         if owner_file.read_bytes() != owner_bytes:
             raise RuntimeError('Original initial assistant enrollment changed')
-        if not pressed_first_login:
+        if not first_login_actions and not legacy_update_choice:
             return 0
+        validate_admission()
         descriptor = os.open(first_login_receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, 'w') as output:
             json.dump(first_login_expected, output, sort_keys=True)
@@ -748,6 +757,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
     core.CFStringCreateWithCString.restype = ctypes.c_void_p
     core.CFRelease.argtypes = [ctypes.c_void_p]
     core.CFRetain.argtypes = [ctypes.c_void_p]; core.CFRetain.restype = ctypes.c_void_p
+    core.CFEqual.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; core.CFEqual.restype = ctypes.c_bool
     core.CFGetTypeID.argtypes = [ctypes.c_void_p]; core.CFGetTypeID.restype = ctypes.c_ulong
     core.CFStringGetTypeID.restype = ctypes.c_ulong; core.CFArrayGetTypeID.restype = ctypes.c_ulong
     core.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_uint32]
@@ -763,7 +773,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
     ax.AXUIElementPerformAction.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; ax.AXUIElementPerformAction.restype = ctypes.c_int32
     ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
     attributes = {name: core.CFStringCreateWithCString(None, name.encode(), 0x08000100)
-                  for name in ('AXRole', 'AXSubrole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows')}
+                  for name in ('AXRole', 'AXSubrole', 'AXTitle', 'AXDescription', 'AXValue', 'AXChildren', 'AXWindows', 'AXFocusedWindow')}
     def copy(element, name):
         value = ctypes.c_void_p()
         return value.value if ax.AXUIElementCopyAttributeValue(element, attributes[name], ctypes.byref(value)) == 0 else None
@@ -799,6 +809,10 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             if observed.returncode or len(observed.stdout.split()) != 1:
                 raise RuntimeError('Original customer notification process required')
             pid = int(observed.stdout.strip())
+            if settle_first_login:
+                if first_login_pid is not None and first_login_pid != pid:
+                    raise RuntimeError('Original initial assistant process changed')
+                first_login_pid = pid
             native = ctypes.CDLL('/usr/lib/libproc.dylib')
             native.proc_pidpath.argtypes = [ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]; native.proc_pidpath.restype = ctypes.c_int32
             image = ctypes.create_string_buffer(4096)
@@ -810,22 +824,36 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 raise RuntimeError('Native customer notification unavailable')
             ax.AXUIElementSetMessagingTimeout(application, 1.0)
             windows = copy(application, 'AXWindows')
+            focused = copy(application, 'AXFocusedWindow') if settle_first_login else None
             matches = []
             held = []
             inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
+            observed_texts = set()
             try:
                 if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID():
                     for index in range(min(8, core.CFArrayGetCount(windows))):
                         window = core.CFArrayGetValueAtIndex(windows, index)
-                        pending = [(core.CFRetain(window), 0)]; texts = set(); buttons = []; continues = []; secure = False; visited = 0
+                        if settle_first_login and (not focused or not core.CFEqual(window, focused)):
+                            continue
+                        pending = [(core.CFRetain(window), 0)]; texts = set(); buttons = []; continues = []; by_label = {}; menu_labels = {}; secure = False; input_present = False; menu_open = False; visited = 0
                         try:
                             while pending and visited < 250:
                                 element, depth = pending.pop(0); visited += 1; held.append(element)
                                 role = text(element, 'AXRole')
+                                if role in ('AXTextField', 'AXTextArea', 'AXComboBox'):
+                                    input_present = True
                                 if text(element, 'AXSubrole') == 'AXSecureTextField':
                                     secure = True
                                     continue
-                                values = {text(element, field) for field in ('AXTitle', 'AXDescription', 'AXValue')}
+                                if settle_first_login and role in ('AXMenu', 'AXPopover'):
+                                    menu_open = True
+                                fields = ('AXTitle', 'AXDescription', 'AXValue') if not settle_first_login or role in ('AXStaticText', 'AXHeading') else ('AXTitle', 'AXDescription')
+                                values = {text(element, field) for field in fields}
+                                if settle_first_login and role in ('AXButton', 'AXMenuItem'):
+                                    for label in {value.strip() for value in values if value.strip()}:
+                                        by_label.setdefault(label, []).append(element)
+                                        if role == 'AXMenuItem':
+                                            menu_labels.setdefault(label, []).append(element)
                                 if role == 'AXStaticText' or (settle_first_login and role in ('AXHeading', 'AXWindow')):
                                     texts |= values
                                 if role == 'AXButton' and ('Only Download Automatically' if settle_first_login else 'Allow') in values:
@@ -844,24 +872,62 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                                         for child in range(min(40, core.CFArrayGetCount(children)))]
                                     finally:
                                         core.CFRelease(children)
+                            observed_texts |= texts
                             if settle_first_login and pending:
                                 inspection_complete = False
-                            if settle_first_login:
-                                if 'Update Mac Automatically' in texts and len(buttons) == 1 and len(continues) == 1 and not secure:
-                                    matches.append(buttons[0])
-                            elif (texts & capture_prompts or network_prompt in texts) and len(buttons) == 1:
+                            if settle_first_login and not secure:
+                                if (not menu_open and not input_present and set(by_label) == {'U.S.', 'Get Started'} and
+                                        len(by_label['Get Started']) == 1 and text(window, 'AXTitle') == ''):
+                                    matches.append(('finish-assistant', by_label['Get Started'][0]))
+                                elif 'Update Mac Automatically' in texts and len(buttons) == 1 and len(continues) == 1:
+                                    matches.append(('download-only', buttons[0]))
+                                elif ('Mac Data Will Not Be Securely Encrypted' in texts and
+                                      'Are you sure you want to continue without FileVault? You can manage this at any time in Privacy & Security settings.' in texts and
+                                      len(by_label.get('Continue', [])) == 1 and len(by_label.get('Cancel', [])) == 1):
+                                    matches.append(('filevault-confirm-off', by_label['Continue'][0]))
+                                elif ('Your Mac is Ready for FileVault' in texts and 'Mac Data Will Not Be Securely Encrypted' not in texts and
+                                      'FileVault keeps your Mac safe by encrypting your data and protecting it with the password you use to log in. If you forget your password, you can use your Recovery Key to reset it.' in texts and
+                                      len(by_label.get('Not Now', [])) == 1 and len(by_label.get('Turn On', [])) == 1):
+                                    matches.append(('filevault-not-now', by_label['Not Now'][0]))
+                                elif ('Are you sure you want to skip signing in with an Apple Account?' in texts and
+                                      'An Apple Account is used to automatically set up the App Store, iCloud, and other Apple services.' in texts and
+                                      len(by_label.get('Skip', [])) == 1 and len(by_label.get('Don’t Skip', [])) == 1):
+                                    matches.append(('apple-account-skip', by_label['Skip'][0]))
+                                elif (menu_open and 'Sign In to Your Apple Account' in texts and
+                                      set(menu_labels) == {'Use Multiple Accounts', 'Sign in Later in Settings'} and
+                                      all(len(rows) == 1 for rows in menu_labels.values())):
+                                    matches.append(('apple-account-later', menu_labels['Sign in Later in Settings'][0]))
+                                elif (not menu_open and 'Sign In to Your Apple Account' in texts and
+                                      'Sign in to use iCloud, the App Store, and other Apple services.' in texts and
+                                      len(by_label.get('Other Sign-In Options', [])) == 1 and len(continues) == 1):
+                                    matches.append(('apple-account-options', by_label['Other Sign-In Options'][0]))
+                            elif not settle_first_login and (texts & capture_prompts or network_prompt in texts) and len(buttons) == 1:
                                 matches.append(buttons[0])
                         finally:
                             for element, _ in pending:
                                 core.CFRelease(element)
-                if settle_first_login and (matches or pressed_first_login) and not inspection_complete:
+                if settle_first_login and (matches or first_login_actions) and not inspection_complete:
                     raise RuntimeError('Complete native initial assistant observation required')
                 if not matches:
                     if settle_first_login:
-                        return {'settledFirstLoginAssistants': closed_first_login()}
+                        if uncertain_first_login_action:
+                            raise RuntimeError('Native initial assistant outcome uncertain')
+                        if first_login_actions and (not focused or not observed_texts or
+                                ('apple-account-skip' in first_login_actions and 'Sign In to Your Apple Account' in observed_texts)):
+                            time.sleep(0.2)
+                            continue
+                        if first_login_actions or legacy_update_choice:
+                            raise RuntimeError('Optional initial assistant step unavailable')
+                        return {'settledFirstLoginAssistants': 0}
                     break
                 if settle_first_login and len(matches) != 1:
                     raise RuntimeError('Unambiguous initial assistant required')
+                if settle_first_login and uncertain_first_login_action:
+                    if uncertain_first_login_action != 'apple-account-options' or matches[0][0] != 'apple-account-later':
+                        raise RuntimeError('Native initial assistant outcome uncertain')
+                    # A menu can return AXCannotComplete after actually opening.
+                    # Only the exact observed next native menu proves that action.
+                    uncertain_first_login_action = None
                 if probe_only:
                     return {'pendingFirstLoginAssistants' if settle_first_login else 'pendingCaptureDialogs': 1}
                 if not admitted:
@@ -872,10 +938,10 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     continue
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
-                if settle_first_login and pressed_first_login:
+                action_name, button = matches[0] if settle_first_login else ('capture', matches[0])
+                if settle_first_login and action_name in first_login_actions:
                     time.sleep(0.2)
                     continue
-                button = matches[0]
                 actions = ctypes.c_void_p()
                 if ax.AXUIElementCopyActionNames(button, ctypes.byref(actions)) or not actions.value:
                     raise RuntimeError('Observed native consent action required')
@@ -887,12 +953,16 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     core.CFRelease(actions)
                 action = core.CFStringCreateWithCString(None, b'AXPress', 0x08000100)
                 try:
-                    if ax.AXUIElementPerformAction(button, action):
-                        raise RuntimeError('Native customer consent outcome uncertain')
+                    outcome = ax.AXUIElementPerformAction(button, action)
+                    if outcome:
+                        if settle_first_login and action_name == 'apple-account-options':
+                            uncertain_first_login_action = action_name
+                        else:
+                            raise RuntimeError('Native customer consent outcome uncertain')
                 finally:
                     core.CFRelease(action)
                 if settle_first_login:
-                    pressed_first_login = True
+                    first_login_actions.add(action_name)
                 else:
                     allowed += 1
             finally:
@@ -900,6 +970,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     core.CFRelease(element)
                 if windows:
                     core.CFRelease(windows)
+                if focused:
+                    core.CFRelease(focused)
                 core.CFRelease(application)
             time.sleep(0.2)
     finally:
