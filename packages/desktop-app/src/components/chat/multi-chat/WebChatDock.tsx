@@ -330,6 +330,7 @@ const MiniChat = memo(function MiniChat({
     warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId),
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
+  const hasWarmHistory = Boolean(warmHistory);
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
   // shell alive across that handoff: the authoritative conversation/live echo can arrive on a
   // later render, especially through a remote runtime.
@@ -343,7 +344,7 @@ const MiniChat = memo(function MiniChat({
   const hasPendingLaunch = Boolean(pendingLaunch);
   const hasRenderableConversation = deniedHydrationScopeKey !== hydrationScopeKey && (
     hasAuthoritativeConversation ||
-    Boolean(warmHistory) ||
+    hasWarmHistory ||
     hasPendingLaunch ||
     launchInitiatedRef.current === hydrationScopeKey
   );
@@ -539,6 +540,21 @@ const MiniChat = memo(function MiniChat({
       })
       .catch(error => {
         if (cancelled) return;
+        const currentLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
+        if ((error as { status?: number }).status === 404 &&
+            !hasAuthoritativeConversation && !hasWarmHistory &&
+            currentLaunch?.dispatchState === 'dispatching' &&
+            matchesRemoteNewChatLaunchScope(currentLaunch, {
+              sessionId: chat.sessionId, deviceId: chat.deviceId,
+              agentId: chat.agentId, accountScopeKey,
+            })) {
+          // Initialization can precede its durable history. Keep only this new
+          // launch shell alive; a protected read must still authorize history.
+          // Recheck the current scoped marker (including its existing TTL) on
+          // every result, and cancel this retry when the selected scope changes.
+          retryTimer = setTimeout(() => setHydrationAttempt(attempt => attempt + 1), 2000);
+          return;
+        }
         setHydrationFailure({ scopeKey: hydrationScopeKey, stage: 'initial', reason: classifyChatHydrationFailure(error) });
         if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
@@ -583,6 +599,7 @@ const MiniChat = memo(function MiniChat({
     hasPendingLaunch,
     hasPendingApproval,
     hasAuthoritativeConversation,
+    hasWarmHistory,
     chat.sessionId,
     chat.agentId,
     chat.deviceId,
