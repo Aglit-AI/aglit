@@ -58,6 +58,12 @@ function operation(method:string,path:string,body:unknown):NativeRequest {
  // The employee selector uses a presentation-only ID for this original guest.
  // Keep real/foreign device selectors and duplicate queries for native scope validation.
  if(configuredLocalAgent&&target.searchParams.getAll('deviceId').length===1&&target.searchParams.get('deviceId')===`agent:${configuredLocalAgent}`)target.searchParams.delete('deviceId');
+ // Terminal controls put the same presentation selector in their typed body.
+ // Real/foreign selectors and the original agent/chat binding remain unchanged.
+ if(configuredLocalAgent&&['sendTerminalInputPublic','resizeTerminalSessionPublic'].includes(matched.operationId)&&
+   body&&typeof body==='object'&&!Array.isArray(body)&&(body as Record<string,unknown>).deviceId===`agent:${configuredLocalAgent}`){
+  const {deviceId:_presentationDevice,...nativeBody}=body as Record<string,unknown>;body=nativeBody;
+ }
  const query:Record<string,string|string[]>={};for(const key of new Set(target.searchParams.keys())){const values=target.searchParams.getAll(key);query[key]=values.length===1?values[0]:values;}
  return{version:1,operationId:matched.operationId,pathParams:matched.params,query,...(body===undefined?{}:{body})};
 }
