@@ -120,7 +120,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(operationId==='getUserSettings'){
       if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
     }else{
-      const schema=Object.entries(RUNTIME_API_ROUTE_DEFS).find(([name])=>name===operationId)?.[1].requestBodySchema;
+      const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;
       const field=(schema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined)?.preferredUIMode;
       if(!schema||schema.additionalProperties!==false||!field||field.type!=='string'||!Array.isArray(field.enum)||
          !req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).sort().join(',')!=='preferredUIMode'||

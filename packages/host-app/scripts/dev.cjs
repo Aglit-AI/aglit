@@ -41,6 +41,7 @@ fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
+ require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh&&process.platform==='darwin'?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
