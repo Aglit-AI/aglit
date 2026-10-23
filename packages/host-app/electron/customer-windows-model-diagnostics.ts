@@ -74,6 +74,49 @@ $runtimeNode=Join-Path (Split-Path $profile -Parent) 'application\resources\app.
 if(Test-Path -LiteralPath $runtimeNode -PathType Leaf){
  try{
  [AglitPrivateGuestFile]::Verify($runtimeNode,$sid,$true)
+ if($r.nodeSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $runtimeNode -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Pinned native diagnostic runtime required'}
+ if($r.canaryProbe -is [string] -and $r.canaryProbe.Length -gt 0 -and $r.canaryProbe.Length -le 131072){
+  $canaryInfo=[Diagnostics.ProcessStartInfo]::new();$canaryInfo.FileName=$runtimeNode;$canaryInfo.Arguments='-';$canaryInfo.UseShellExecute=$false;$canaryInfo.CreateNoWindow=$true;$canaryInfo.RedirectStandardInput=$true;$canaryInfo.RedirectStandardOutput=$true;$canaryInfo.RedirectStandardError=$true;$canaryInfo.EnvironmentVariables['AGLIT_LOCAL_GUEST']='1'
+  $canary=[Diagnostics.Process]::Start($canaryInfo)
+  try{
+   $canaryOut=$canary.StandardOutput.ReadToEndAsync();$canaryErr=$canary.StandardError.ReadToEndAsync();$canary.StandardInput.Write($r.canaryProbe);$canary.StandardInput.Close()
+   if(!$canary.WaitForExit(35000)){$canary.Kill();throw 'Bounded native canary diagnostic timed out'}
+   $text=$canaryOut.GetAwaiter().GetResult();$null=$canaryErr.GetAwaiter().GetResult()
+   if($canary.ExitCode -eq 0 -and $text.Length -le 4096){$result.canary=$text|ConvertFrom-Json}
+  }finally{$canary.Dispose()}
+  # Match the real Desktop task's limited interactive token. PowerShell Direct
+  # is elevated, so its view of system process creation times is different.
+  $diagnosticRoot=Join-Path $profile ('native-diagnostic-'+[guid]::NewGuid().ToString());[void][IO.Directory]::CreateDirectory($diagnosticRoot)
+  $directoryAcl=New-Object Security.AccessControl.DirectorySecurity;$directoryAcl.SetOwner([Security.Principal.SecurityIdentifier]::new($sid));$directoryAcl.SetAccessRuleProtection($true,$false)
+  foreach($who in @($sid,'S-1-5-18')){$directoryAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($who),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))};Set-Acl -LiteralPath $diagnosticRoot -AclObject $directoryAcl
+  $diagnosticSource=Join-Path $diagnosticRoot 'probe.cjs';$diagnosticLauncher=Join-Path $diagnosticRoot 'launch.ps1';$diagnosticOutput=Join-Path $diagnosticRoot 'result.json';$diagnosticDone=Join-Path $diagnosticRoot 'done.json'
+  [IO.File]::WriteAllText($diagnosticSource,$r.canaryProbe,[Text.UTF8Encoding]::new($false))
+  $launcher=@'
+param([string]$Node,[string]$Source,[string]$Output,[string]$Done)
+$ErrorActionPreference='Stop'
+$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$Node;$info.Arguments='"'+$Source+'"';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.EnvironmentVariables['AGLIT_LOCAL_GUEST']='1'
+$process=[Diagnostics.Process]::Start($info)
+try{$out=$process.StandardOutput.ReadToEndAsync();$err=$process.StandardError.ReadToEndAsync();if(!$process.WaitForExit(35000)){$process.Kill();throw 'Native diagnostic expired'};$text=$out.GetAwaiter().GetResult();$null=$err.GetAwaiter().GetResult();if($text.Length -gt 4096){throw 'Bounded native diagnostic required'};[IO.File]::WriteAllText($Output,$text);$principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent());[IO.File]::WriteAllText($Done,(@{exitCode=$process.ExitCode;elevated=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)}|ConvertTo-Json -Compress))}finally{$process.Dispose()}
+'@
+  [IO.File]::WriteAllText($diagnosticLauncher,$launcher,[Text.UTF8Encoding]::new($true))
+  $taskName='Aglit Development Diagnostic '+[guid]::NewGuid().ToString()
+  $arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$diagnosticLauncher+'" -Node "'+$runtimeNode+'" -Source "'+$diagnosticSource+'" -Output "'+$diagnosticOutput+'" -Done "'+$diagnosticDone+'"'
+  try{
+   $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument $arguments
+   $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
+   $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::FromMinutes(1))
+   Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings|Out-Null
+   Start-ScheduledTask -TaskName $taskName
+   $deadline=[DateTime]::UtcNow.AddSeconds(45)
+   while(!(Test-Path -LiteralPath $diagnosticDone) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 200}
+   if(Test-Path -LiteralPath $diagnosticDone){[AglitPrivateGuestFile]::Verify($diagnosticDone,$sid,$true);[AglitPrivateGuestFile]::Verify($diagnosticOutput,$sid,$true);$done=Get-Content -LiteralPath $diagnosticDone -Raw|ConvertFrom-Json;$text=Get-Content -LiteralPath $diagnosticOutput -Raw;if($text.Length -le 4096){$result.limitedCanary=@{limited=(!$done.elevated);exitCode=$done.exitCode;probe=($text|ConvertFrom-Json)}}}else{$result.limitedCanary=@{timeout=$true}}
+  }finally{
+   $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+   if($task){if($task.State -eq 'Running'){Stop-ScheduledTask -TaskName $taskName};Unregister-ScheduledTask -TaskName $taskName -Confirm:$false}
+   foreach($file in @($diagnosticSource,$diagnosticLauncher,$diagnosticOutput,$diagnosticDone)){if(Test-Path -LiteralPath $file){$item=Get-Item -LiteralPath $file -Force;if(!$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){Remove-Item -LiteralPath $file -Force}}}
+   if(!@(Get-ChildItem -LiteralPath $diagnosticRoot -Force).Count){[IO.Directory]::Delete($diagnosticRoot)}
+  }
+ }
  $probe=@'
 const path=require('node:path');const {DatabaseSync}=require('node:sqlite');const profile=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest','profile');let db;try{db=new DatabaseSync(path.join(profile,'storage-v2.sqlite'),{readOnly:true});db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN');const q=db.prepare('SELECT value FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 AND length(value)<=?');const receipt=JSON.parse(q.get('customer-local-guest-configuration-v1','agent',4096).value);const agents=JSON.parse(q.get('agents','list',4194304).value);const actual=agents.filter(a=>a.id===receipt.agentId&&!a.deletedAt);console.log(JSON.stringify({receiptPresent:!!receipt,matchingAgents:actual.length,provider:actual[0]?.providerSettings?.chatProvider,model:actual[0]?.providerSettings?.chatModel,remoteMcpEnabled:actual[0]?.remoteMcpEnabled,remotePublicChatEnabled:actual[0]?.remotePublicChatEnabled}));db.exec('COMMIT')}catch{console.log(JSON.stringify({unavailable:true}))}finally{db?.close()}
 '@

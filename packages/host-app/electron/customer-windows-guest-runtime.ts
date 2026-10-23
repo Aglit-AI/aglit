@@ -199,7 +199,7 @@ $response=$request.GetResponse();try{
 `;
 
 /** Private guestcontrol authority; the factory exposes no password or arbitrary command IPC. */
-export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined;archiveRetirementCandidates?:()=>ReadonlyArray<{sourceCommit:string;sha256:string;bytes:number}>};
+export type CustomerWindowsDevelopmentApplication=(()=>Readonly<{baseline:CustomerWindowsDevelopmentGuestBaseline;archivePath:string}>)&{baselineForSource?:(sourceCommit:string)=>CustomerWindowsDevelopmentGuestBaseline|undefined;codexPackagePath?:()=>string|undefined;archiveRetirementCandidates?:()=>ReadonlyArray<{sourceCommit:string;sha256:string;bytes:number}>;canaryDiagnostic?:()=>string};
 export class CustomerWindowsGuestRuntime {
  private readonly storage: ReturnType<typeof windowsRecordStorage>;
  constructor(private readonly deps:{custody:CustomerWindowsCustody;storage:CustomerWindowsStorage;assertRuntime():void;developmentApplication?:CustomerWindowsDevelopmentApplication}){this.storage=windowsRecordStorage(deps.storage);}
@@ -318,7 +318,7 @@ export class CustomerWindowsGuestRuntime {
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
-  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId},new AbortController().signal,45000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
+  if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.()},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value

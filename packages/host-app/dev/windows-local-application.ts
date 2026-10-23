@@ -1,4 +1,7 @@
 import {app} from 'electron';
+// Generated from the product's read-only custody path by the development compiler.
+// @ts-ignore Development-only virtual source module.
+import canaryDiagnostic from 'aglit-windows-canary-diagnostic-source';
 import fs from 'node:fs';
 import path from 'node:path';
 import {hostDevelopmentRoot} from './profile';
@@ -32,6 +35,7 @@ export function developmentWindowsApplication(assertOwner:()=>void):CustomerWind
   const value=at(path.join(root,'builds',selected.sourceCommit));if(value.baseline.sourceCommit!==selected.sourceCommit)throw Error('Original development build required');return value;
  }) as CustomerWindowsDevelopmentApplication;
  current.baselineForSource=forSource;
+ current.canaryDiagnostic=()=>canaryDiagnostic;
  current.archiveRetirementCandidates=()=>{
   live();const builds=path.join(root,'builds');if(!fs.existsSync(builds))return [];
   const sources=fs.readdirSync(builds).filter(source=>/^[a-f0-9]{40}$/.test(source));

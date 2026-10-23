@@ -45,6 +45,11 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh&&process.platform==='darwin'?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
  if(process.platform==='win32'){
+  const canary=await require('./build-windows-canary-probe.cjs')(esbuild,root,alias);
+  const source=path.join(output,'windows-canary-probe-source.cjs');fs.writeFileSync(source,'module.exports='+JSON.stringify(canary));
+  alias['aglit-windows-canary-diagnostic-source']=source;
+ }
+ if(process.platform==='win32'){
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }

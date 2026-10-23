@@ -46,6 +46,12 @@ async function start() {
     }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-runtime','inspect-chat-identity','restart-host','resume-installed-desktop'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
+  if(command&&command!=='restart-host'){
+    // Background diagnostics must not inherit the user's one-time request to
+    // show the main Host when notifying its existing instance.
+    app.commandLine.removeSwitch('show-host');
+    process.argv=process.argv.filter(value=>value!=='--show-host');
+  }
   let acquired=app.requestSingleInstanceLock();
   if(!acquired&&command==='restart-host'){
     await app.whenReady();
