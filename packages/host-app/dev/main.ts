@@ -95,7 +95,8 @@ const server=http.createServer((request,response)=>{
 });
 async function control(){const record=await consumer.current();if(!record||record.state!=='enrolled')return{state:'unavailable',canStart:false,canStop:false,canRestart:false};const state=await consumer.readResources();return{state:state.stopped?'stopped':'running',canStart:state.stopped,canStop:!state.stopped,canRestart:!state.stopped};}
 ipcMain.handle('customer-first-party-setup',async(event,request)=>{
- if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||event.senderFrame.url!==url||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
+ const firstPartyFrame=event.senderFrame?.url===url||event.senderFrame?.url.startsWith(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
+ if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||!firstPartyFrame||!request||typeof request!=='object'||Object.keys(request).some(key=>!['action','input'].includes(key)))throw Error('Owned development window required');
  const {action,input}=request;
  if(managed)throw Error('The original managed VM is already enrolled; its existing work is preserved');
  if(!['state','detect-accounts','save','connect-provider','oauth-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources'].includes(action))throw Error('Unknown development action');
