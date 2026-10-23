@@ -134,7 +134,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
                let width = properties[kCGImagePropertyPixelWidth] as? Int,
                let height = properties[kCGImagePropertyPixelHeight] as? Int,
                width > 0, height > 0, width <= 640, height <= 640,
-               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") {
+               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared") {
                 let name = "voice-preview-\(UUID().uuidString).jpg"
                 do {
                     try data.write(to: directory.appendingPathComponent(name), options: .atomic)
@@ -692,7 +692,7 @@ class MobileVoiceSessionModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
     private func endVoiceLiveActivity(status: String, detail: String) {
         if let name = voicePreviewFileName,
-           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") {
+           let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile.shared") {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         voicePreviewFileName = nil
