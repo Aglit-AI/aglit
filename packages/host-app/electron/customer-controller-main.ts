@@ -418,6 +418,7 @@ async function startController() {
       onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();}
     });
   } else throw new Error('Supported native host required');
+  await computers?.restore();
   if (setup) ipcMain.handle('customer-first-party-setup', (event, request) => (computers?.current().setup ?? setup!).handleRequest(event, request));
     if (computers) ipcMain.handle('customer-host-computers-v1', async (event, input) => {
       const allowed = () => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&

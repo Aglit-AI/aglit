@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { parseCustomerHostComputerCatalog } from '../../host-setup-shared/src/contracts/customer-host-computers';
+import { parseCustomerHostComputerCatalog, parseCustomerHostComputerSelection } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerHostComputerOption } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerControllerStorage } from './customer-controller-storage';
 
@@ -45,12 +45,25 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
     await privateDirectory(root); const profile = path.join(root, id); await privateDirectory(profile);
     const context = await deps.open(profile); contexts.set(id, context); return context;
   }
+  async function selectContext(id: string, persist: boolean) {
+    const context = await resolve(id);
+    if (persist) await deps.storage.put(namespace, 'selection', { version: 1, id });
+    await deps.assertOwner();selectedId = id;deps.selected(context);
+    return context;
+  }
   async function exclusive(action: () => Promise<void>) {
     if (busy) throw Error('Finish the current computer action first');
     busy = true; try { await deps.assertOwner(); await action(); } finally { busy = false; }
   }
   return {
     current: () => contexts.get(selectedId)!,
+    restore: () => exclusive(async () => {
+      const saved = await deps.storage.get<unknown>(namespace, 'selection');
+      if (saved == null) return; // Existing installations keep their original default.
+      const { id } = parseCustomerHostComputerSelection(saved);
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
+      await selectContext(id, false);
+    }),
     hasAdditionalComputers: () => contexts.size > 1,
     async list(): Promise<CustomerHostComputerOption[]> {
       const options = [];
@@ -70,11 +83,11 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       // Persist before starting native setup. A failed/cancelled setup remains
       // recoverable as this employee; retry must never allocate over another.
       await deps.storage.put(namespace, 'catalog', { version: 1, ids: [...ids, id] });
-      const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
+      const context = await selectContext(id, true); await context.show();
     }),
     select: (id: string) => exclusive(async () => {
       await contexts.get(selectedId)!.assertSelectionIdle?.();
-      const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
+      const context = await selectContext(id, true); await context.show();
     }),
     shutdown: (id: string) => exclusive(async () => { await (await resolve(id)).shutdown(); }),
     async dispose() { for (const context of contexts.values()) if (context !== deps.original) await context.dispose(); },
