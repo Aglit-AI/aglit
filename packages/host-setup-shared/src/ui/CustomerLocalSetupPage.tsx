@@ -243,6 +243,18 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed');
+  const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
+  if (!embedded && step === 3 && !busy && finishingFailed) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-sm space-y-6 text-center">
+      <h1 className="text-2xl font-semibold tracking-tight">Setup paused</h1>
+      <p role="alert" className="text-sm leading-6 text-neutral-600">{error || 'Your mini computer couldn’t finish setup. Try again to continue.'}</p>
+      <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
+      {(!draftComplete || requiresConfigurationSave)
+        ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
+        : <button className={primaryButton} disabled={!bridge}
+            onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
+    </div>
+  </main>;
   if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-md space-y-6 text-center">
       <CustomerProgressRing />
