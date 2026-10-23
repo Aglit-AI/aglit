@@ -69,6 +69,7 @@ type DeviceTunnelBinding = {
   publicKeyFingerprint: string;
   createdAt: string;
   lastVerifiedAt: string;
+  retiredAt?: string;
   runtimeMode?: string;
   isPackaged?: boolean;
   managedDevice?: boolean;

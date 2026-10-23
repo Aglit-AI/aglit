@@ -210,3 +210,12 @@ class_name = "PipelineState"
 [[migrations]]
 tag = "pipeline-state-v1"
 new_sqlite_classes = ["PipelineState"]
+
+# Store expiry stops account tunnels; billing data stays on USER_REGISTRY user objects.
+[[durable_objects.bindings]]
+name = "MOBILE_SUBSCRIPTION_EXPIRY"
+class_name = "MobileSubscriptionExpiryState"
+
+[[migrations]]
+tag = "mobile-subscription-expiry-v1"
+new_sqlite_classes = ["MobileSubscriptionExpiryState"]

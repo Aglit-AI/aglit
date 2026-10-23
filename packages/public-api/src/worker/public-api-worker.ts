@@ -1,3 +1,4 @@
+import type { MobileBillingEnv } from './mobile-subscription-service';
 import { handlePrivateSites, normalizeSitesLoginCookies } from './sites-integration';
 import { isSitesHostname } from './sites-catalog';
 import { teamManagementApp } from './team-management-worker';
@@ -87,7 +88,7 @@ import { hasAuthorizedRemoteContext } from './remote-access/authorized-context';
 import { authenticateVmRestartRequest } from './vm-restart-auth';
 import { authenticateMusicRequest, createMusicWorker, type MusicEnv } from './music-worker';
 
-interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv, MobileBillingEnv {
   SITES_STATE?: DurableObjectNamespace;
   VM_RESTART_STATE?: DurableObjectNamespace;
   USER_OPENED_CHATS?: KVNamespace;
@@ -1303,3 +1304,5 @@ export { UserNotificationEventState } from './notification-event-state';
 export { MusicJobState } from './music-job-state';
 
 export { PipelineDeviceState, PipelineDeviceState as PipelineState } from './pipeline-device-state';
+
+export { MobileSubscriptionExpiryState } from './mobile-subscription-expiry-state';
