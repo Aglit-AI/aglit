@@ -410,7 +410,7 @@ async function startController() {
       throw Error('Unknown mini computer action');
     });
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
-  } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
+  } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), onGuestReady:async (connection,reconnecting)=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
   else throw new Error('Supported native host required');
   const vmControlJournal = createCustomerHostVmControlJournal({ profile: app.getPath('userData'), storage: safeStorage,
     assertOwner: assertHostOwner, prepareWindowsDirectory: ensureCustomerWindowsPrivateDirectory });

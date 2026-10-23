@@ -156,7 +156,7 @@ async function start() {
       // Native VM controls already hold the setup transaction. A reconnect uses
       // the installed Desktop; development updates belong to normal setup entry.
       product = reconnecting ? connection : await setup.refreshDevelopmentProductUi(connection);
-      await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); return product; },
+      if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); return product; },
     onGuestDisconnected: async () => { product = undefined; },
   });
   console.log('Host development: native setup mounted');
