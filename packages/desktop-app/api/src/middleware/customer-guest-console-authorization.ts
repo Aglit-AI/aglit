@@ -22,6 +22,7 @@ import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
+import type { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type Task } from '@aglit-ai/types';
 
@@ -57,6 +58,8 @@ const denialReasons = new Map([
   ['Closed native product tool input required', 'tool_envelope_invalid'],
   ['Canonical tool result input required', 'tool_result_schema_invalid'],
   ['Closed native tool context required', 'tool_context_invalid'],
+  ['Closed native acknowledgement required', 'acknowledgement_input_invalid'],
+  ['Native guest terminal policy required', 'terminal_policy_invalid'],
   ['Original tool result chat required', 'tool_result_transport_invalid'],
   ['Stored execution identity required', 'tool_result_selector_invalid'],
   ['Invalid session scope', 'chat_scope_invalid'],
@@ -248,7 +251,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
@@ -258,6 +261,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     // source/userInitiated never establish that authority. MCP calls retain the
     // original live provider-process requirement, including cancellations.
     const args=payload.params.arguments;
+    if(!managed&&payload.params.name==='p1_terminal'){
+      // Keep the provider's native PTY owner/chat refresh mandatory. External
+      // GUI terminal selectors do not carry that registry ownership receipt.
+      const persist=payload._meta?.persistExecution;
+      const terminalService=container.resolve<TerminalService>('TerminalService');
+      if(persist!==undefined&&persist!==true ||
+         [args.windowId,payload._meta?.terminalSessionId].some(value=>
+           typeof value==='string'&&terminalService.isOsaTerminal(value.trim())))
+        throw Error('Native guest terminal policy required');
+    }
     const ownerTodoCancellation=!managed&&payload.params.name==='p1_todo'&&
       payload._meta?.source==='user'&&toolAction==='mark_done'&&
       args.cancelledType==='no_longer_needed'&&args.cancelledReason==='Cancelled by user'&&
@@ -281,14 +294,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       await assertOwnedTodoCancellation();
     }
     const nativeCustomerControl=!managed&&!ownerTodoCancellation && (
-      ['p1_codex_browser','p1_codex_computer','p1_todo'].includes(payload.params.name) ||
+      ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
-         Object.keys(payload.params.arguments).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+         Object.keys(payload.params.arguments).some(key=>!['action','text','proof','x_aglit_ai_tool_reason','x_aglit_ai_risk_score'].includes(key)))throw Error('Closed native acknowledgement required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
