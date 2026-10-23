@@ -42,6 +42,8 @@ export interface CodexNativeTarget {
   appIcon?: string;
   /** Chrome has an exact-tab platform focus adapter; other native families do not. */
   canFocus: boolean;
+  /** Exact Windows window returned with the hashed native screenshot. */
+  nativeWindowIdentity?: true;
 }
 
 export interface CodexNativeObservation {

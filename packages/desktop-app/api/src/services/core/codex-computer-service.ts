@@ -12,7 +12,7 @@ import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareC
 import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
-import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
+import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -364,8 +364,9 @@ export class CodexComputerService {
         });
         relayBaseUrl = customerBrowser.proxyBaseUrl;
     }
+    const windowsCapture = !this.browserOnly && process.platform === 'win32';
     const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
-    if (localBrowser || relayBaseUrl || skyDiagnostics) {
+    if (localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -381,7 +382,7 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if ((localBrowser || relayBaseUrl || skyDiagnostics) && relative === '.tmp/plugins') continue;
+      if ((localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -396,7 +397,8 @@ export class CodexComputerService {
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
     if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
-    const preparedPlugin = browserRuntime ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
+    const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics
+      ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : 'diagnostics') : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
       `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });

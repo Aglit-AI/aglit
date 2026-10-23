@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   nativeRecord, nativeString, type NativeRecord, type CodexNativeObservation,
 } from '../browser/codex-browser-extension-service';
@@ -16,10 +17,12 @@ export function resolveUniqueNativeAppWindow(appId: string, windows: Array<{
   return { windowId: String(window.id), windowName: window.title || window.ownerName };
 }
 
-/** CUA supplies an app selector, not a native OS window ID. The runtime can bind
- * a uniquely enumerated app window; ambiguous apps remain snapshots only. */
+/** Mac selectors need a unique OS window; Windows receipts already identify
+ * the exact native window and original frame. Ambiguous captures stay unbound. */
 export class CodexCuaService {
   observe(result: NativeRecord): CodexNativeObservation | null {
+    const windows = this.observeWindowsCapture(result);
+    if (windows) return windows;
     const surface = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']);
     if (surface.kind !== 'computerUse') return null;
     const app = nativeRecord(surface.app);
@@ -41,5 +44,37 @@ export class CodexCuaService {
       } : {}),
       ...(images.length > 1 ? { diagnostic: 'Multiple CUA images lack individual target bindings.' } : {}),
     };
+  }
+  private observeWindowsCapture(result: NativeRecord): CodexNativeObservation | null {
+    const value = nativeRecord(result._meta)['aglit/windowsNativeCapture'];
+    if (value == null) return null;
+    const receipt = nativeRecord(value), window = nativeRecord(receipt.window);
+    const invalid = (): CodexNativeObservation => ({ targets: [],
+      diagnostic: 'Native Windows capture has no unique matching original frame.' });
+    if (Object.keys(receipt).sort().join(',') !== 'mimeType,sha256,version,window' || receipt.version !== 1 ||
+        Object.keys(window).some(key => !['id', 'app', 'title'].includes(key)) ||
+        !Number.isSafeInteger(window.id) || Number(window.id) <= 0 ||
+        typeof window.app !== 'string' || !window.app.trim() || window.app.length > 1024 ||
+        /[\x00-\x1f\x7f]/.test(window.app) ||
+        window.title !== undefined && (typeof window.title !== 'string' || window.title.length > 500) ||
+        typeof receipt.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.sha256) ||
+        !['image/png', 'image/jpeg'].includes(String(receipt.mimeType))) return invalid();
+    const images = Array.isArray(result.content)
+      ? result.content.map(nativeRecord).filter(item => item.type === 'image') : [];
+    if (images.length !== 1 || typeof images[0].data !== 'string' || images[0].mimeType !== receipt.mimeType ||
+        images[0].data.length > 14 * 1024 * 1024 || images[0].data.length % 4 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(images[0].data)) return invalid();
+    const bytes = Buffer.from(images[0].data, 'base64');
+    if (bytes.toString('base64') !== images[0].data ||
+        createHash('sha256').update(bytes).digest('hex') !== receipt.sha256) return invalid();
+    const target = {
+      key: 'windows:' + window.app + ':' + window.id,
+      streamId: 'codex-window-' + window.id, streamType: 'app' as const,
+      appId: window.app, appName: window.app, windowId: String(window.id),
+      windowName: typeof window.title === 'string' ? window.title : 'Windows app',
+      nativeWindowIdentity: true as const, canFocus: false,
+    };
+    return { targets: [target], frameTarget: target,
+      image: { data: images[0].data, mimeType: String(images[0].mimeType) } };
   }
 }
