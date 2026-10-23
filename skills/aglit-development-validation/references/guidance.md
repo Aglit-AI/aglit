@@ -59,6 +59,12 @@ If opening Chrome returns a Problem Reporter or crash dialog instead of a browse
   - `Ctrl+B z`: zoom pane
   - `Ctrl+B d`: detach
 
+### Native Host VM development
+
+- Use the Host package's real `pnpm run dev` entry with an isolated original VM/profile. Windows VM lifecycle checks require a Hyper-V-authorized token; a successfully rendered unelevated Host is not proof of VM access. Keep shells hidden and retain the development supervisor.
+- Stop a background Host through its native window lifecycle or the existing supervisor IPC message `aglit-host-development-quit-v1`. Do not use CDP `Page.close` to stop it: destroying the renderer before VM cleanup was observed to strand the controller after a successful VM save. Recover only the exact owned process after proving the original VM's preservation; keep unrelated services running.
+- For Windows OAuth-backed dispatch, exercise SDK credential publication and reads under the actual limited guest task token. POSIX `0600` does not establish Windows ACLs; publishing an inherited-ACL replacement caused the worker to deny session authorization while independent SDK HTTP checks returned 200. Keep the native owner/SYSTEM protection at the atomic writer, then verify real chat and tool execution separately.
+
 ### Lean VM Dev
 
 - On a 16 GB physical Mac, an 8 GB managed VM beside the official 4 GB minimum customer guest caused sustained memory churn and stopped the isolated test VM even after its desktop stream became live. Count the physical OS, source compiler and Vite renderer as well as guest allocations. Keep the memory guard enabled and do not lower an official guest below its declared minimum. Use an authorized temporary allocation only after real work drains, preserve the original disk/identity and held native jobs, and restore the managed VM's intended allocation after validation. Stage native packaging and local guest acceptance separately when both do not fit.
