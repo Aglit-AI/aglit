@@ -49,7 +49,12 @@ export async function startHostSourceServices(options:{root:string;ssh:readonly 
    await new Promise(resolve=>setTimeout(resolve,250));
   }
   console.info(JSON.stringify({kind:'aglit-development-host-services-v1',frontend:'physical-host',api:'original-guest',uiPort,apiPort}));
-  return{close:async()=>{options.signal.removeEventListener('abort',abort);await close();}};
+  // This object is a private occurrence capability, not a caller-supplied URL.
+  // A replacement child gets a different object even if the OS reuses its port.
+  const sourceUi=Object.freeze({origin:`http://127.0.0.1:${uiPort}`});
+  return{sourceUiOrigin:()=>!stopped&&!failed&&!options.signal.aborted&&children.every(child=>
+    Number.isSafeInteger(child.pid)&&child.exitCode===null&&child.signalCode===null&&!child.killed)?sourceUi:undefined,
+    close:async()=>{options.signal.removeEventListener('abort',abort);await close();}};
  }catch(error){options.signal.removeEventListener('abort',abort);await close();throw error;}
  finally{fs.closeSync(fd);}
 }

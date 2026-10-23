@@ -27,6 +27,7 @@ export interface DevelopmentComputerContext extends CustomerHostComputerContext 
   readonly storage: ReturnType<typeof createCustomerControllerStorage>;
   readonly consumer: CustomerMacVendorConsumer;
   connection(): CustomerHostProductConnection | undefined;
+  sourceUiOrigin():Readonly<{origin:string}>|undefined;
   assertOwner(): Promise<void>;
   request(request: unknown): Promise<unknown>;
   assertCloseReady(): Promise<void>;
@@ -162,7 +163,7 @@ async function request(request:unknown){
   throw Error('This local development step has not been connected yet');
  }finally{busy=false;}
 }
-return{storage,consumer,connection:()=>product,assertOwner:async()=>{await owner();},request,assertSelectionIdle:assertCloseReady,assertCloseReady,freeze,
+return{storage,consumer,connection:()=>product,sourceUiOrigin:()=>{assertDevelopment();return closed?undefined:guestRuntime.sourceUiOrigin();},assertOwner:async()=>{await owner();},request,assertSelectionIdle:assertCloseReady,assertCloseReady,freeze,
  async describe(){assertDevelopment();const draft=await configuration.read();return{name:draft?.employeeName||customerDefaultEmployeeName,controls:await control()};},
  show:()=>deps.show(!product?.isLive?.()),shutdown,
  async dispose(){if(closed)return;await freeze();await consumer.dispose();accounts.dispose();cancellation.abort();closed=true;},

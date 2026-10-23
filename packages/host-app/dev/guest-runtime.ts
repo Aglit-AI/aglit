@@ -58,7 +58,7 @@ if(!response.ok)throw Error();const output=await response.text();if(Buffer.byteL
   validation=parseCustomerNativeValidation(JSON.parse(await connection.rpc(connection.node+' -e '+shellQuote(source),Buffer.from(JSON.stringify({action})))),connection.installationId);
   if(validation.state==='validated'&&configuration)configuration={...configuration,state:'ready'};
  }
- return{authority,setPrerequisites(value:Prerequisites){deps.assertDevelopment();prepared=value;},hasPrerequisites(){return Boolean(prepared);},
+ return{authority,sourceUiOrigin(){deps.assertDevelopment();return closed?undefined:hostServices?.sourceUiOrigin();},setPrerequisites(value:Prerequisites){deps.assertDevelopment();prepared=value;},hasPrerequisites(){return Boolean(prepared);},
   async state(){if(validation?.state==='validating')await check('status');return{configuration,nativeValidation:validation};},
   async validate(){await check('start');},async dispose(){closed=true;connection=undefined;await hostServices?.close();hostServices=undefined;}};
 }

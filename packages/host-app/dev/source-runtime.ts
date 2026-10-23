@@ -312,6 +312,6 @@ export async function startDevelopmentSourceRuntime(deps: {
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
-  return{close:async()=>{try{await consent?.close();}finally{await services.close();}}};
+  return{sourceUiOrigin:services.sourceUiOrigin,close:async()=>{try{await consent?.close();}finally{await services.close();}}};
   }catch(error){try{await consent?.close();}finally{await services.close();}throw error;}
 }
