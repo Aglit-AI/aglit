@@ -15,6 +15,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ // The native OAuth account client is shared with the guest; other proxy-service source stays outside the Host.
+ if(relative==='packages/model-proxy-service/src/oauth-proxy-library.ts')return true;
  if(['scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
