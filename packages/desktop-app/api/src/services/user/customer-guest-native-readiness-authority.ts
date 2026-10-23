@@ -151,22 +151,23 @@ export class CustomerGuestNativeReadinessAuthority {
     return challenge.status.state !== 'revoked';
   }
   async status(): Promise<CustomerGuestNativeReadinessStatus> {
+    // A prior completed proof never masks a different live invocation (or live
+    // ambiguity). Only the native resolver may select the active session.
+    const sessionId = await this.resolveSession();
+    if (sessionId === null) return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'choose-one-chat' });
+    if (sessionId) {
+      await this.authorize(sessionId);
+      const challenge = this.challenges.get(sessionId);
+      if (!challenge) return this.publicStatus({ state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' });
+      await this.assertCurrent(challenge);
+      return this.publicStatus(challenge.status);
+    }
     const agentId = await this.configuredAgent();
     const validated = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId && challenge.status.state === 'validated');
     if (validated.length === 1) { await this.assertCurrent(validated[0]); return this.publicStatus(validated[0].status); }
-    const sessionId = await this.resolveSession();
-    if (!sessionId) {
-      if (sessionId === null) return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'choose-one-chat' });
-      const agentId = await this.configuredAgent();
-      const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
-      if (existing.length === 1) { await this.assertCurrent(existing[0]); return this.publicStatus(existing[0].status); }
-      return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'start-chat' });
-    }
-    await this.authorize(sessionId);
-    const challenge = this.challenges.get(sessionId);
-    if (!challenge) return this.publicStatus({ state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' });
-    await this.assertCurrent(challenge);
-    return this.publicStatus(challenge.status);
+    const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
+    if (existing.length === 1) { await this.assertCurrent(existing[0]); return this.publicStatus(existing[0].status); }
+    return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'start-chat' });
   }
   async start(): Promise<CustomerGuestNativeReadinessStatus> {
     const sessionId = await this.resolveSession();
@@ -186,6 +187,9 @@ export class CustomerGuestNativeReadinessAuthority {
     const challenge: Challenge = { ...current, sessionId, expiresAt: Date.now() + 15 * 60_000,
       createHash: digest(createCode), captureHash: digest(captureCode), url, sawCreate: false,
       status: { state: 'validating', sessionId, reason: 'browser-action-pending' } };
+    // A newly authorized live validation supersedes this configured agent's
+    // completed history, so cold-reopen evidence cannot resolve an old session.
+    for (const [id, prior] of this.challenges) if (id !== sessionId && prior.agentId === current.agentId) this.challenges.delete(id);
     this.challenges.set(sessionId, challenge);
     try {
       if (!await this.assertCurrent(challenge)) return this.publicStatus(challenge.status);

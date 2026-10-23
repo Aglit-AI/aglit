@@ -43,6 +43,7 @@ export async function runCustomerPublicQualification(deps:{
  await wait(async()=>new URL((await assert()).webContents.getURL()).origin===CUSTOMER_HOST_CONSOLE_ORIGIN?true:undefined);
  // The ordinary setup activation (and cold start recovery on reopen) owns
  // Console handoff. Native UI readiness, never a fixed delay, gates the chat.
+ if(qualification.phase==='reopen')await wait(async()=>await press(['New chat'])?true:undefined);
  const prompt='Verify this freshly installed mini computer with actual tools. Capture a real nonblank app screenshot using the native computer tool. Aglit will queue the canonical native browser verification into this same running conversation. Follow that queued verification exactly, including its terminal marker. Keep the same conversation and do not change files, settings, accounts, or credentials.';
  await wait(async()=>{
   const ready=await ui(`(()=>{const visible=${visible};const rows=[...document.querySelectorAll('.pasted-content-input[contenteditable="true"]')].filter(visible);if(rows.length!==1||rows[0].textContent.trim())return false;rows[0].focus();return document.activeElement===rows[0]})()`);
@@ -68,5 +69,9 @@ export async function runCustomerPublicQualification(deps:{
  await wait(async()=>{await qualification.observe();return Object.values(qualification.progress()).every(Boolean)?true:undefined;});
  // Exercise ordinary close/join. The collector verifies native process closure
  // before LaunchServices/the installed executable performs the cold reopen.
+ if(process.platform==='win32'){
+  await wait(async()=>await press(['Close desktop'])?true:undefined);
+  await invoke('stop-vm');
+ }
  (await assert()).close();
 }
