@@ -3650,9 +3650,9 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
     ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() and vm_name not in guest_shell_ssh_unavailable else None
     if ssh_target and '@' not in str(ssh_target):
         ssh_target = f'admin@{ssh_target}'
-    if not ssh_target and vm_name not in guest_shell_ssh_unavailable:
-        # tart exec uses a vsock gRPC socket that can die while the guest stays up.
-        # tart ip still works in that state; SSH to the vmnet address is the durable shell.
+    if vm_name not in guest_shell_ssh_unavailable:
+        # Resolve the originally registered VM on this authenticated physical host.
+        # A device DNS name can also identify the host, rather than its guest.
         try:
             ip_result = run([tart, 'ip', vm_name], timeout=8, check=False)
             raw = ip_result.stdout.decode('utf-8', 'replace').strip() if ip_result.stdout else ''
@@ -3660,7 +3660,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             if ip.count('.') == 3 and all(part.isdigit() and 0 <= int(part) <= 255 for part in ip.split('.')):
                 ssh_target = f'admin@{ip}'
         except Exception:
-            ssh_target = None
+            pass  # Preserve an existing registered guest SSH destination.
     if ssh_target:
         try:
             # Keep large retention/repair scripts out of SSH's command argument.
@@ -3688,10 +3688,28 @@ with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encodin
 raise SystemExit(result.returncode)
 """
             remote_command = shlex.join(['python3', '-c', runner])
+            ssh_options = [
+                '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+                '-o', 'UserKnownHostsFile=/dev/null',
+            ]
+            if os.path.basename(vm_name) == vm_name and vm_name not in ('.', '..'):
+                import stat
+                for leaf in (f'aglit-managed-{vm_name}.known_hosts', f'aglit-host-{vm_name}-known_hosts'):
+                    known_hosts = os.path.expanduser(os.path.join('~', '.ssh', leaf))
+                    if not os.path.lexists(known_hosts):
+                        continue
+                    pin = os.lstat(known_hosts)
+                    if not stat.S_ISREG(pin.st_mode) or pin.st_uid != os.getuid() or pin.st_mode & 0o022 or not 0 < pin.st_size <= 65536:
+                        raise RuntimeError('Original guest SSH pin is not a protected regular file')
+                    ssh_options = [
+                        '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                        '-o', f'HostKeyAlias=aglit-guest-{vm_name}',
+                        '-o', f'UserKnownHostsFile={known_hosts}',
+                    ]
+                    break
             ssh_result = run(
                 [
-                    'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                    '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+                    'ssh', *ssh_options, '-o', 'LogLevel=ERROR',
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
@@ -9084,9 +9102,9 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
     ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() and vm_name not in guest_shell_ssh_unavailable else None
     if ssh_target and '@' not in str(ssh_target):
         ssh_target = f'admin@{ssh_target}'
-    if not ssh_target and vm_name not in guest_shell_ssh_unavailable:
-        # tart exec uses a vsock gRPC socket that can die while the guest stays up.
-        # tart ip still works in that state; SSH to the vmnet address is the durable shell.
+    if vm_name not in guest_shell_ssh_unavailable:
+        # Resolve the originally registered VM on this authenticated physical host.
+        # A device DNS name can also identify the host, rather than its guest.
         try:
             ip_result = run([tart, 'ip', vm_name], timeout=8, check=False)
             raw = ip_result.stdout.decode('utf-8', 'replace').strip() if ip_result.stdout else ''
@@ -9094,7 +9112,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
             if ip.count('.') == 3 and all(part.isdigit() and 0 <= int(part) <= 255 for part in ip.split('.')):
                 ssh_target = f'admin@{ip}'
         except Exception:
-            ssh_target = None
+            pass  # Preserve an existing registered guest SSH destination.
     if ssh_target:
         try:
             # Keep large retention/repair scripts out of SSH's command argument.
@@ -9122,10 +9140,28 @@ with tempfile.NamedTemporaryFile(prefix="aglit-deploy-shell-", mode="w", encodin
 raise SystemExit(result.returncode)
 """
             remote_command = shlex.join(['python3', '-c', runner])
+            ssh_options = [
+                '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
+                '-o', 'UserKnownHostsFile=/dev/null',
+            ]
+            if os.path.basename(vm_name) == vm_name and vm_name not in ('.', '..'):
+                import stat
+                for leaf in (f'aglit-managed-{vm_name}.known_hosts', f'aglit-host-{vm_name}-known_hosts'):
+                    known_hosts = os.path.expanduser(os.path.join('~', '.ssh', leaf))
+                    if not os.path.lexists(known_hosts):
+                        continue
+                    pin = os.lstat(known_hosts)
+                    if not stat.S_ISREG(pin.st_mode) or pin.st_uid != os.getuid() or pin.st_mode & 0o022 or not 0 < pin.st_size <= 65536:
+                        raise RuntimeError('Original guest SSH pin is not a protected regular file')
+                    ssh_options = [
+                        '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                        '-o', f'HostKeyAlias=aglit-guest-{vm_name}',
+                        '-o', f'UserKnownHostsFile={known_hosts}',
+                    ]
+                    break
             ssh_result = run(
                 [
-                    'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
-                    '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
+                    'ssh', *ssh_options, '-o', 'LogLevel=ERROR',
                     '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15',
                     '-o', 'ServerAliveCountMax=4', ssh_target, remote_command,
                 ],
