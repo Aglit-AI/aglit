@@ -519,9 +519,12 @@ export function mountCustomerSetup(deps: {
       const qualification=await deps.qualification?.();
       if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
       await qualification.assert();
-      if(qualificationOperation||configurationSaving||vmOperationPending||active.size)throw Error('Finish the current setup step before qualification');
       const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
       if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup'].includes(action as string))throw Error('Unsupported native qualification action');
+      // The ordinary renderer can already be preparing the official image.
+      // Reading its progress must not borrow or replace that operation's consent.
+      if(action==='state')return executeRequest(request,qualification);
+      if(qualificationOperation||configurationSaving||vmOperationPending||active.size)throw Error('Finish the current setup step before qualification');
       qualificationOperation=qualification;
       try{return await executeRequest(request,qualification);}finally{qualificationOperation=undefined;}
     },
