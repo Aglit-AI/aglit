@@ -7,7 +7,7 @@ const {spawn,execFileSync,spawnSync}=require('node:child_process');
 const contract=require('../../packages/host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 const {canonical,hash}=contract;
 const {processIdentity,hashFile}=require('../../packages/host-setup-shared/src/native/customer-download-process.cjs');
-const {readMaintenance}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
+const {readMaintenance,rootDirectory}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
 const need=(x,message='Original final installer native acceptance required')=>{if(!x)throw Error(message);};
 const closed=(x,keys)=>need(x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===keys.slice().sort().join(','));
 const samePath=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -226,8 +226,14 @@ async function collect(args,physical=false,publicChannel){
  write(path.join(ctx.recordRoot,'native-observation.json'),{kind:vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,...dependency,...(publicChannel?{publicDownloadSha256:ctx.publicDownload.sha256}:{}),checkedAt});
  // The root maintenance owner, not this producer, restores the original profile,
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
- const deadline=Date.now()+30*60000;let restored;
- while(Date.now()<deadline){try{restored=readMaintenance(scope.scopeId);if(restored.receipt.phase==='restored')break;}catch(error){if(error.code!=='ENOENT')throw error;}await sleep(3000);}
+ const terminalPath=path.join(rootDirectory(),'receipts',scope.scopeId+'.json');let restored;
+ console.log(JSON.stringify({kind:'aglit-native-public-qualification-restore-ready-v1',scopeId:scope.scopeId,nativeEventJournalSha256:second.journal.sha256}));
+ for(;;){
+  try{fs.lstatSync(terminalPath);}catch(error){if(error.code!=='ENOENT')throw error;await sleep(3000);continue;}
+  // Only actual absence is pending. Once present, every native ACL/owner,
+  // source, candidate and journal check remains mandatory and fails closed.
+  restored=readMaintenance(scope.scopeId);need(restored.receipt.phase==='restored');break;
+ }
  need(restored?.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===second.journal.sha256,'Actual original-scope restoration and native journal preservation required');
  need(canonical(restored.receipt.candidate)===canonical(scope.candidate)&&restored.receipt.checkpointSha256===scope.checkpointSha256&&restored.receipt.helperSourceSha256===scope.helperSourceSha256);
  const worker=processIdentity(process.pid);

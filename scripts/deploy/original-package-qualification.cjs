@@ -75,6 +75,22 @@ function verifyAssets(built){
  }
 }
 
+function windowsHostFiles(built){
+ const zip=built.assets.find(row=>row.name.endsWith('.zip'));need(zip&&built.platform==='win');
+ const file=path.join(built.directory,zip.name),custody=require('./customer-controller-windows-custody.cjs');
+ const before=custody.admitWindowsArtifactFiles([file])[0];need(before.sha256===zip.sha256&&before.bytes===zip.size);
+ const program=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$stream=[IO.File]::Open($r.file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+try{if($stream.Length -ne $r.bytes){throw 'Exact sealed public ZIP required'};$sha=[Security.Cryptography.SHA256]::Create();try{$hash=([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()};if($hash -cne $r.sha256){throw 'Exact public ZIP digest required'};$stream.Position=0
+Add-Type -AssemblyName System.IO.Compression;$zip=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
+try{$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);if($zip.Entries.Count -lt 3 -or $zip.Entries.Count -gt 100000){throw 'Bounded ZIP required'};foreach($entry in $zip.Entries){if(!$seen.Add($entry.FullName.TrimEnd('/')) -or $entry.FullName -match '(^/|\\|:|[\x00-\x1f]|(^|/)\.{1,2}(/|$)|//)'){throw 'Canonical ZIP members required'}}
+$result=@{};foreach($row in @(@('Aglit AI.exe','executableSha256',268435456),@('resources/app.asar','asarSha256',1073741824),@('resources/customer-host-entry.json','entrySha256',16384))){$entry=$zip.GetEntry($row[0]);if(!$entry -or $entry.Length -lt 1 -or $entry.Length -gt $row[2]){throw 'Exact bounded public Host member required'};$inputStream=$entry.Open();$sha=[Security.Cryptography.SHA256]::Create();try{$result[$row[1]]=([BitConverter]::ToString($sha.ComputeHash($inputStream))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose();$inputStream.Dispose()}};$result|ConvertTo-Json -Compress
+}finally{$zip.Dispose()}}finally{$stream.Dispose()}`;
+ const binary=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
+ const raw=require('node:child_process').execFileSync(binary,['-NoLogo','-NoProfile','-NonInteractive','-Command',program],{input:JSON.stringify({file,bytes:zip.size,sha256:zip.sha256}),encoding:'utf8',timeout:120000,maxBuffer:4096,windowsHide:true});
+ const after=custody.admitWindowsArtifactFiles([file])[0];need(same(before,after));const result=JSON.parse(raw);
+ need(Object.keys(result).sort().join(',')==='asarSha256,entrySha256,executableSha256'&&Object.values(result).every(value=>/^[a-f0-9]{64}$/.test(value)));return result;
+}
 async function begin(request){
  const admitted=sourceEvidence(request),{source,nativePlatform,employee,built,receipt}=admitted;
  const originals=[admitted.selected,admitted.operation,admitted.archived,admitted.publication,admitted.native.descriptor,admitted.native.seal];
@@ -85,22 +101,23 @@ async function begin(request){
   // observation records that actual mechanism, never an unobserved child PID.
   const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
   need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');held.assertUnchanged();assertEvidence(originals);
+  const hostFiles=nativePlatform==='win'?windowsHostFiles(built):null;
   const coordinator=processIdentity(process.pid),id=crypto.randomUUID();
   const namespace=path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification');await files.privateDirectory(namespace,true);
   const directory=path.join(namespace,id);files.exclusiveDirectory(directory);
   const qualificationDirectory=path.join(directory,'qualification');files.exclusiveDirectory(qualificationDirectory);
-  const operation={version:1,kind:'aglit-original-package-cd-qualification-v1',id,state:'prepared',sourceCommit:source,sourceTree:employee.sourceTree,platform:nativePlatform,channel:request.channel,employee,buildOperationId:admitted.operation.value.id,publicationOperationId:admitted.publication.value.id,coordinator,coordinatorExecutableSha256:hashFile(coordinator.executable),createdAt:Date.now(),qualificationDirectory,build:built,receipt,inspection:{kind:'aglit-original-package-native-inspection-v1',mechanism:'canonical-publisher-inspect-v1',inspectorSourceSha256:hashFile(path.join(root,'scripts/deploy/scan-github-release.py')),guardianSourceSha256:hashFile(path.join(root,'scripts/deploy/windows-release-inspector.cjs')),receiptSha256:admitted.receiptHash,completedAt:Date.now()},evidence:originals.map(row=>({file:row.file,sha256:row.original.sha256}))};
+  const operation={version:1,kind:'aglit-original-package-cd-qualification-v1',id,state:'prepared',sourceCommit:source,sourceTree:employee.sourceTree,platform:nativePlatform,channel:request.channel,hostFiles,employee,buildOperationId:admitted.operation.value.id,publicationOperationId:admitted.publication.value.id,coordinator,coordinatorExecutableSha256:hashFile(coordinator.executable),createdAt:Date.now(),qualificationDirectory,build:built,receipt,inspection:{kind:'aglit-original-package-native-inspection-v1',mechanism:'canonical-publisher-inspect-v1',inspectorSourceSha256:hashFile(path.join(root,'scripts/deploy/scan-github-release.py')),guardianSourceSha256:hashFile(path.join(root,'scripts/deploy/windows-release-inspector.cjs')),receiptSha256:admitted.receiptHash,completedAt:Date.now()},evidence:originals.map(row=>({file:row.file,sha256:row.original.sha256}))};
   files.exclusive(path.join(directory,'operation.json'),JSON.stringify(operation)+'\n');
   return{operationPath:path.join(directory,'operation.json'),operationSha256:files.read(path.join(directory,'operation.json')).sha256};
  }finally{held.close();}
 }
 function read(reference){
  need(reference&&Object.keys(reference).sort().join(',')==='operationPath,operationSha256'&&/^[a-f0-9]{64}$/.test(reference.operationSha256));
- const original=evidence(reference.operationPath),operation=original.value;need(Object.keys(operation).sort().join(',')==='build,buildOperationId,channel,coordinator,coordinatorExecutableSha256,createdAt,employee,evidence,id,inspection,kind,platform,publicationOperationId,qualificationDirectory,receipt,sourceCommit,sourceTree,state,version'&&Array.isArray(operation.evidence)&&operation.evidence.length===6);need(original.original.sha256===reference.operationSha256&&operation.kind==='aglit-original-package-cd-qualification-v1'&&operation.version===1&&operation.state==='prepared'&&uuid.test(operation.id)&&reference.operationPath===path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification',operation.id,'operation.json'));
+ const original=evidence(reference.operationPath),operation=original.value;need(Object.keys(operation).sort().join(',')==='build,buildOperationId,channel,coordinator,coordinatorExecutableSha256,createdAt,employee,evidence,hostFiles,id,inspection,kind,platform,publicationOperationId,qualificationDirectory,receipt,sourceCommit,sourceTree,state,version'&&Array.isArray(operation.evidence)&&operation.evidence.length===6);need(original.original.sha256===reference.operationSha256&&operation.kind==='aglit-original-package-cd-qualification-v1'&&operation.version===1&&operation.state==='prepared'&&uuid.test(operation.id)&&reference.operationPath===path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification',operation.id,'operation.json'));
  const request={channel:operation.channel,employeeId:operation.employee.employeeId,publicationEvidencePath:operation.evidence.find(row=>row.file.endsWith(path.join(operation.publicationOperationId,'operation.json')))?.file,receipt:operation.receipt};
  const live=sourceEvidence(request,operation);need(live.operation.value.id===operation.buildOperationId&&live.publication.value.id===operation.publicationOperationId&&same(operation.employee,live.employee));
  for(const row of operation.evidence){const current=evidence(row.file);need(current.original.sha256===row.sha256);}
- verifyAssets(live.built);
+ verifyAssets(live.built);if(operation.platform==='win')need(same(windowsHostFiles(live.built),operation.hostFiles));
  need(operation.inspection.kind==='aglit-original-package-native-inspection-v1'&&operation.inspection.mechanism==='canonical-publisher-inspect-v1'&&operation.inspection.receiptSha256===live.receiptHash&&operation.inspection.inspectorSourceSha256===hashFile(path.join(root,'scripts/deploy/scan-github-release.py'))&&operation.inspection.guardianSourceSha256===hashFile(path.join(root,'scripts/deploy/windows-release-inspector.cjs')));
  const inputSha256=original.original.sha256,candidate={sourceCommit:operation.sourceCommit,sourceTree:operation.sourceTree,versionString:operation.build.version,inputSha256,installerSha256:operation.receipt.assets[0].sha256,installerBytes:operation.receipt.assets[0].size,assets:operation.build.assets};
  const acceptanceRoot=path.join(operation.qualificationDirectory,'customer-download-native-acceptance'),inputRoot=path.join(acceptanceRoot,inputSha256),recordRoot=path.join(inputRoot,candidate.installerSha256);
@@ -144,8 +161,38 @@ async function publishedRequest(channel,employeeId){
  const request={channel,employeeId,publicationEvidencePath:candidates.sort()[0],receipt};
  sourceEvidence(request);files.unchanged(selected.file,selected.original);return request;
 }
+function prepareWindowsMaintenance(reference){
+ const ctx=read(reference);need(ctx.platform==='win'&&ctx.channel&&ctx.operation.hostFiles);
+ const local=process.env.LOCALAPPDATA,roaming=process.env.APPDATA;need(typeof local==='string'&&path.isAbsolute(local)&&typeof roaming==='string'&&path.isAbsolute(roaming));
+ const app=path.join(local,'Programs/Aglit AI'),profile=path.join(roaming,'Aglit Customer Host'),entryFile=path.join(app,'resources/customer-host-entry.json');
+ const appPresent=fs.existsSync(app),profilePresent=fs.existsSync(profile);need(appPresent===profilePresent,'Preserve an incomplete or foreign original Host installation');
+ let original={kind:'initial-absence',deviceId:ctx.operation.employee.deviceId,deviceFingerprint:ctx.operation.employee.publicKeyFingerprint};
+ if(appPresent){
+  require('./customer-controller-windows-custody.cjs').admitWindowsDirectory(profile,true);
+  const admitted=require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([entryFile])[0];need(admitted.bytes<=16384);
+  const bytes=fs.readFileSync(entryFile),entry=JSON.parse(bytes);need(files.hash(bytes)===admitted.sha256&&entry.kind==='aglit-customer-controller-entry-v1'&&/^[a-f0-9]{40}$/.test(entry.sourceCommit));
+  original={kind:'existing-customer',deviceId:original.deviceId,deviceFingerprint:original.deviceFingerprint,installedSourceCommit:entry.sourceCommit};
+ }
+ const identity=processIdentity(process.pid);need(same(identity,ctx.operation.coordinator)&&hashFile(identity.executable)===ctx.operation.coordinatorExecutableSha256);
+ const request={version:1,kind:'aglit-customer-qualification-maintenance-request-v1',action:'checkpoint',scopeId:ctx.operation.id,platform:'win',owner:{sid:ctx.operation.employee.owner,hostBinding:ctx.operation.employee.hostBinding},candidate:{jobId:ctx.job.id,resourceId:ctx.job.resourceId,sourceCommit:ctx.job.sha,sourceTree:ctx.sourceTree,versionString:ctx.candidate.versionString,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,...ctx.operation.hostFiles},original,coordinator:{pid:identity.pid,birthDigest:identity.birthDigest,executableSha256:ctx.operation.coordinatorExecutableSha256}};
+ const maintenance=require('../../packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json');need(contract.matches(maintenance.$defs.request,request,maintenance));
+ const file=path.join(path.dirname(reference.operationPath),'maintenance-request.json');files.exclusive(file,JSON.stringify(request)+'\n');
+ console.log(JSON.stringify({kind:'aglit-original-package-cd-qualification-ready-v1',reference,requestPath:file,requestSha256:files.read(file).sha256,scopeId:request.scopeId,coordinator:request.coordinator}));
+ return ctx;
+}
+async function awaitWindowsMaintenance(ctx){
+ const {readMaintenance,rootDirectory}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
+ const activePath=path.join(rootDirectory(),'active.json');
+ for(;;){try{fs.lstatSync(activePath);}catch(error){if(error.code!=='ENOENT')throw error;await new Promise(resolve=>setTimeout(resolve,2000));continue;}
+  // Missing leaf only means wait; it confers no custody. Once present, every
+  // protected-parent/ACL/native-owner/parser failure is a hard hold.
+  const active=readMaintenance();
+  need(active.receipt.phase==='active'&&active.receipt.scopeId===ctx.operation.id&&active.receipt.coordinator.pid===process.pid&&active.receipt.candidate.inputSha256===ctx.inputSha256,'Preserve any different or uncertain native maintenance operation');return;
+ }
+}
 async function verifyPublished(channel,employeeId){
  const reference=await begin(await publishedRequest(channel,employeeId));
+ if(platform()==='win')await awaitWindowsMaintenance(prepareWindowsMaintenance(reference));
  // The collector retains this actual process occurrence throughout genuine
  // public download/install, automatic setup, native tools and ordinary reopen.
  await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
@@ -153,3 +200,4 @@ async function verifyPublished(channel,employeeId){
 }
 module.exports.publishedRequest=publishedRequest;
 module.exports.verifyPublished=verifyPublished;
+module.exports.prepareWindowsMaintenance=prepareWindowsMaintenance;
