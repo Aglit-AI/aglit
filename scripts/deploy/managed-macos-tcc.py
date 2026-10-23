@@ -859,6 +859,9 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                               if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() else [])
                 inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
             observed_texts = set()
+            visited = 0
+            secure = input_present = menu_open = False
+            by_label = {}
             try:
                 if candidates:
                     for window in candidates:
