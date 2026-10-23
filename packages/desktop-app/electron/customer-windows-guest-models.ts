@@ -13,15 +13,17 @@ import {createCustomerWindowsGeminiInference} from './customer-windows-gemini-in
 import {createCustomerNativeBrowserAuthority} from './customer-native-browser-authority';
 import {CustomerWindowsInferenceCustody} from './customer-windows-inference-custody';
 import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-import type {CustomerWindowsProtectedStorage} from './customer-windows-inference-custody';
 
+export type CustomerWindowsModelStartupPhase='ownership'|'selection'|'account'|'account-lease'|'signer'|'proxy'|'browser'|'listen'|'ready';
 export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string};
 /** Verified updateable guest worker only; the original installed supervisor owns
  * the singleton broker/token and drains this handle before releasing its generation. */
-export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;storage:CustomerWindowsProtectedStorage;codexCliPath:string;nodePath:string;geminiWorkerPath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>}){
+export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;codexCliPath:string;nodePath:string;geminiWorkerPath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>;onStartupPhase?:(phase:CustomerWindowsModelStartupPhase)=>void}){
+ deps.onStartupPhase?.('ownership');
  if(deps.signal.aborted||typeof deps.admitBrokerRequest!=='function')throw new Error('Original native broker required');
  const owner=readCustomerWindowsGuestLocalOwner();if(!owner)throw new Error('Native Windows guest model enrollment required');
  const custody=new CustomerWindowsInferenceCustody(deps.profile,owner);
+ deps.onStartupPhase?.('selection');
  const selectionFile=path.win32.join(deps.profile,'windows-model-selection.json');
  if(!fs.existsSync(selectionFile))return null;
  const bytes=custody.read(selectionFile,4096);let selection:CustomerWindowsModelSelection;
@@ -31,6 +33,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  if(path.win32.basename(deps.nodePath).toLowerCase()!=='node.exe'||path.win32.basename(deps.geminiWorkerPath)!=='customer-gemini-worker.js')throw new Error('Verified Windows model worker required');
  // Claude inference belongs to its vendor CLI. Its credential file is mutable
  // vendor state, not authority for this browser-only worker.
+ deps.onStartupPhase?.('account');
  const home=custody.nativeUserHome();
  const browserAccountId=selection.browserAccountId;if(browserAccountId&&! /^[a-f0-9-]{36}$/.test(browserAccountId))throw new Error('Selected native browser account required');
  let receiptFile:string|undefined;let receipt:Record<string,unknown>|undefined;let accountFile:string|undefined;let accountHome:string|undefined;
@@ -41,7 +44,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
   accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
   const credential=custody.read(accountFile,65536);
-  try{if(selection.provider==='codex'){readCustomerWindowsCodexImport(receipt,{...owner,accountId:selection.accountId});validateCustomerWindowsCodexCredential(credential);}else if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok')accountHome=custody.createAccountLease(credential);}finally{credential.fill(0);}
+  try{if(selection.provider==='codex'){readCustomerWindowsCodexImport(receipt,{...owner,accountId:selection.accountId});validateCustomerWindowsCodexCredential(credential);}else if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok'){deps.onStartupPhase?.('account-lease');accountHome=custody.createAccountLease(credential);}}finally{credential.fill(0);}
  }
  let signer:ReturnType<CustomerWindowsInferenceCustody['signer']>|undefined;
  let dispatch:LocalInferenceDispatch|undefined;
@@ -78,8 +81,10 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.signal.addEventListener('abort',abort,{once:true});if(deps.signal.aborted)abort();
  try{
  await assertOwner();
- if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer(deps.storage);
+ deps.onStartupPhase?.('signer');
+ if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer();
  dispatch=new LocalInferenceDispatch({sign:signer?.sign,resolveGrant:id=>{const grant=grants.get(id);return grant&&grant.expiresAt>Date.now()?{...grant}:null;}});
+ deps.onStartupPhase?.('proxy');
  inference=(selection.provider==='codex'||selection.provider==='grok')?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,
   localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'?{[selection.accountId]:accountHome!}:{}}},
@@ -93,6 +98,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   if(response.status!==200)throw new Error('Native Windows session denied');const text=await response.text();if(text.length>4096)throw new Error('Bounded native session grant required');const result=JSON.parse(text);
   if(!result||Object.keys(result).sort().join(',')!=='local_installation_id,sessionId'||result.local_installation_id!==owner.installationId||result.sessionId!==sessionId)throw new Error('Native Windows session denied');await assertOwner();
  };
+ deps.onStartupPhase?.('browser');
  const browserCredential=()=>{
   if(!browserAccountId)throw new Error('Explicit native browser account required');
   const receiptPath=path.win32.join(deps.profile,'provider-account-copies','codex.json');const receiptBytes=custody.read(receiptPath,4096);let record:Record<string,unknown>;try{record=JSON.parse(receiptBytes.toString('utf8'));}finally{receiptBytes.fill(0);}
@@ -155,7 +161,9 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   }finally{releaseModel?.();body.fill(0);}
  })().catch(()=>{console.warn('[CustomerWindowsModelWorker] Request unavailable at '+phase);if(!res.headersSent){res.writeHead(503,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({error:{code:'guest_model_unavailable',message:'Guest Windows model worker unavailable at '+phase}}));}else res.end();});};
  let checking=false;recheck=setInterval(()=>{if(checking||closed||!grants.size)return;checking=true;void(async()=>{custody.assertOwner();for(const [id,grant]of grants){try{if(grant.expiresAt<=Date.now())throw Error();await authorize(grant.sessionId);}catch{dispatch!.revoke(id);grants.delete(id);}}})().catch(()=>close()).finally(()=>{checking=false;});},1000);recheck.unref();
+ deps.onStartupPhase?.('listen');
  starting=(async()=>{if(inference)await new Promise<void>((resolve,reject)=>{inference!.once('error',()=>reject(new Error('Windows guest model transport unavailable')));inference!.listen(0,'127.0.0.1',resolve);});})();await starting;await assertOwner();
+ deps.onStartupPhase?.('ready');
  return Object.freeze({kind:'customer-windows-guest-model-worker-v1' as const,handle,close,binding:Object.freeze({installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}),requestBodyDeadlineMs:15000,maxRequestBytes:1048576});
  }catch{await close();throw new Error('Windows guest model transport unavailable');}
 }

@@ -12,7 +12,7 @@ export function readCustomerWindowsCodexImport(value:unknown,expected:{installat
 export function validateCustomerWindowsCodexCredential(bytes:Buffer):void{
  if(bytes.length<1||bytes.length>65536)throw Error('Bounded native Codex credential required');
  const value=JSON.parse(bytes.toString('utf8'));
- if(!value||typeof value!=='object'||Array.isArray(value)||value.auth_mode!=='chatgpt'||value.OPENAI_API_KEY||
+ if(!value||typeof value!=='object'||Array.isArray(value)||(value.auth_mode!=null&&value.auth_mode!=='chatgpt')||value.OPENAI_API_KEY||
    ['access_token','refresh_token','id_token'].some(key=>typeof value.tokens?.[key]!=='string'||!value.tokens[key]||value.tokens[key].length>32768))
    throw Error('Native Codex OAuth credential required');
 }

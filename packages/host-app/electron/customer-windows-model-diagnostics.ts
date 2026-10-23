@@ -18,6 +18,25 @@ if($selection.provider -ceq 'codex'){
  $receipt=Get-Content -LiteralPath $receiptFile -Raw|ConvertFrom-Json
  $credential=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex\auth.json';[AglitPrivateGuestFile]::Verify($credential,$sid,$true)
  $result.credentialMatchesReceipt=($receipt.sha256 -ceq (Get-FileHash -LiteralPath $credential -Algorithm SHA256).Hash.ToLowerInvariant())
+ $result.importBinding=@{accountMatches=($receipt.accountId -ceq $selection.accountId);browserAccountMatches=($receipt.accountId -ceq $selection.browserAccountId);installationMatches=($receipt.installationId -ceq $owner.installationId);vmMatches=($receipt.vmId -ceq $owner.vmId);sidMatches=($receipt.guestSid -ceq $sid);kindMatches=($receipt.kind -ceq 'customer-windows-provider-copy-v1');providerMatches=($receipt.provider -ceq 'codex')}
+ $credentialInfo=Get-Item -LiteralPath $credential -Force;if($credentialInfo.Length -lt 1 -or $credentialInfo.Length -gt 65536){throw 'Bounded credential shape observation required'}
+ $credentialValue=Get-Content -LiteralPath $credential -Raw|ConvertFrom-Json
+ $result.credentialShape=@{modeAbsent=($null -eq $credentialValue.auth_mode);chatgptMode=($credentialValue.auth_mode -ceq 'chatgpt');apiKeyAbsent=(!$credentialValue.OPENAI_API_KEY);accessToken=($credentialValue.tokens.access_token -is [string] -and $credentialValue.tokens.access_token.Length -gt 0 -and $credentialValue.tokens.access_token.Length -le 32768);refreshToken=($credentialValue.tokens.refresh_token -is [string] -and $credentialValue.tokens.refresh_token.Length -gt 0 -and $credentialValue.tokens.refresh_token.Length -le 32768);idToken=($credentialValue.tokens.id_token -is [string] -and $credentialValue.tokens.id_token.Length -gt 0 -and $credentialValue.tokens.id_token.Length -le 32768)}
+ $credentialValue=$null
+
+ $signer=Join-Path $profile 'windows-model-signer\inference-rsa.dpapi'
+ $result.signer=@{present=(Test-Path -LiteralPath $signer -PathType Leaf);userDecrypts=$false;electronPrefix=$false}
+ if($result.signer.present){
+  [AglitPrivateGuestFile]::Verify($signer,$sid,$true);$signerInfo=Get-Item -LiteralPath $signer -Force;if($signerInfo.Length -lt 1 -or $signerInfo.Length -gt 32768){throw 'Bounded native signer observation required'}
+  Add-Type -AssemblyName System.Security
+  $sealed=[IO.File]::ReadAllBytes($signer);$clear=$null
+  try{
+   $result.signer.electronPrefix=($sealed.Length -gt 3 -and [Text.Encoding]::ASCII.GetString($sealed,0,3) -ceq 'v10')
+   $protected=if($result.signer.electronPrefix){[byte[]]$sealed[3..($sealed.Length-1)]}else{$sealed}
+   try{$clear=[Security.Cryptography.ProtectedData]::Unprotect($protected,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);$result.signer.userDecrypts=($clear.Length -gt 0)}catch{$result.signer.userDecrypts=$false}
+  }finally{if($clear){[Array]::Clear($clear,0,$clear.Length)};if($protected){[Array]::Clear($protected,0,$protected.Length)};[Array]::Clear($sealed,0,$sealed.Length)}
+ }
+
 }
 $brokerFile=Join-Path $profile 'customer-model-transport.json';[AglitPrivateGuestFile]::Verify($brokerFile,$sid,$true)
 $broker=Get-Content -LiteralPath $brokerFile -Raw|ConvertFrom-Json
@@ -135,7 +154,7 @@ $generationLogs=Join-Path $profile 'logs\deploy-generations'
 if(Test-Path -LiteralPath $generationLogs -PathType Container){$logs+=@(Get-ChildItem -LiteralPath $generationLogs -File|Where-Object{$_.Name -cmatch '^[A-Za-z0-9_.-]{1,240}\.(out|err)\.log$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 4|ForEach-Object{$_.FullName})}
 foreach($file in $logs){if(Test-Path -LiteralPath $file -PathType Leaf){
  [AglitPrivateGuestFile]::Verify($file,$sid,$true);$stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
- try{[void]$stream.Seek([Math]::Max(0,$stream.Length-262144),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($stream).ReadToEnd();$result.requestFailures+=@([regex]::Matches($text,'\[Customer(?:GuestModelService|WindowsModelWorker)\] Request unavailable at [a-z-]{1,40}')|Select-Object -Last 4|ForEach-Object{$_.Value})}finally{$stream.Dispose()}
+ try{[void]$stream.Seek([Math]::Max(0,$stream.Length-262144),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($stream).ReadToEnd();$result.requestFailures+=@([regex]::Matches($text,'(?:\[Customer(?:GuestModelService|WindowsModelWorker)\] Request unavailable at [a-z-]{1,40}|\[CustomerWindowsModelStartup\] [a-z-]{1,40})')|Select-Object -Last 4|ForEach-Object{$_.Value})}finally{$stream.Dispose()}
 }}
 $result|ConvertTo-Json -Compress -Depth 5
 `;

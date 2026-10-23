@@ -118,12 +118,25 @@ if($r.action -ceq 'grow-disk'){
 if($r.action -ceq 'inspect'){
  Closed $r.options 'kind'
  $memory=Get-VMMemory -VM $vm;$cpu=Get-VMProcessor -VM $vm
- Result @{state=$vm.State.ToString();cpuCount=[int]$cpu.Count;memoryMiB=[int]($memory.Startup/1MB)};exit
+ $result=@{state=$vm.State.ToString();cpuCount=[int]$cpu.Count;memoryMiB=[int]($memory.Startup/1MB)}
+ if($r.options.kind -ceq 'resources'){
+  $settings=@(Get-CimInstance -Namespace root/virtualization/v2 -ClassName Msvm_VirtualSystemSettingData -Filter ("VirtualSystemIdentifier='"+$vm.Id.ToString()+"' AND VirtualSystemType='Microsoft:Hyper-V:System:Realized'"))
+  if($settings.Count -ne 1 -or $settings[0].BIOSGUID.Trim('{}').ToLowerInvariant() -cne $owner.vmId){throw 'Original Hyper-V hardware identity required'}
+  $vhd=Get-VHD -Path $disk;$diskInfo=Get-Item -LiteralPath $disk -Force
+  if($diskInfo.PSIsContainer -or $diskInfo.LinkType -eq 'HardLink' -or ($diskInfo.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original native resource disk required'}
+  $identity=[ordered]@{hypervId=$vm.Id.ToString();hardware=$owner.vmId;configuration=$vm.ConfigurationLocation;generation=$vm.Generation;diskPath=$drives[0].Path;diskIdentifier=$vhd.DiskIdentifier.ToString();diskParent=$vhd.ParentPath}
+  $diskStamp=[ordered]@{identifier=$vhd.DiskIdentifier.ToString();bytes=[long]$diskInfo.Length;written=$diskInfo.LastWriteTimeUtc.ToFileTimeUtc().ToString();created=$diskInfo.CreationTimeUtc.ToFileTimeUtc().ToString()}
+  $configuration=[ordered]@{identity=$identity;cpu=[int]$cpu.Count;memory=[long]$memory.Startup;dynamic=[bool]$memory.DynamicMemoryEnabled}
+  foreach($row in @(@{name='identitySha256';value=$identity},@{name='diskSha256';value=$diskStamp},@{name='configurationSha256';value=$configuration})){$sha=[Security.Cryptography.SHA256]::Create();try{$result[$row.name]=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($row.value|ConvertTo-Json -Compress -Depth 5))))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}}
+ }
+ Result $result;exit
 }
 if($r.action -ceq 'open'){Closed $r.options 'kind';if($vm.State -notin @('Off','Saved','Running')){throw 'Stable original Hyper-V VM required'};if($vm.State -ne 'Running'){Start-VM -VM $vm|Out-Null};Result @{started=$true};exit}
 if($r.action -ceq 'stop'){Closed $r.options 'kind';if($vm.State -eq 'Running'){Stop-VM -VM $vm -Confirm:$false|Out-Null};Result @{requested=$true};exit}
 if($r.action -ceq 'resources'){
  Closed $r.options 'cpuCount,display,memoryMiB'
+ foreach($key in @('cpuCount','memoryMiB')){if($r.options.$key -isnot [int] -and $r.options.$key -isnot [long]){throw 'Integer native resource change required'}}
+ if($r.options.cpuCount -gt [Math]::Min(64,[Environment]::ProcessorCount-1) -or $r.options.memoryMiB -gt [Math]::Min(131072,[Math]::Floor([double]$computer.TotalPhysicalMemory/1MB)-2048)){throw 'Available native host resources required'}
  if($vm.State -ne 'Off' -or $null -ne $r.options.display -or $r.options.cpuCount -lt 1 -or $r.options.cpuCount -gt 64 -or $r.options.memoryMiB -lt 4096 -or $r.options.memoryMiB -gt 131072){throw 'Stopped native resource change required'}
  Set-VMProcessor -VM $vm -Count $r.options.cpuCount;Set-VMMemory -VM $vm -StartupBytes ([int64]$r.options.memoryMiB*1MB)
  Result @{saved=$true};exit

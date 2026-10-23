@@ -37,7 +37,7 @@ async function start() {
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
   let exerciseViewerRenewal=false;
-  let command:'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|undefined;
+  let command:'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|'resize-memory-four'|undefined;
   let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
@@ -46,7 +46,7 @@ async function start() {
     if(value?.action==='restart-host'&&Object.keys(value).sort().join(',')==='action,checkViewerRenewal'&&value.checkViewerRenewal===true){exerciseViewerRenewal=true;}else if(value?.action==='retire-development-packaging'){
       if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
       retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
-    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop'].includes(value.action))throw Error('Closed development command required');
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop','resize-memory-four'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   if(command&&command!=='restart-host'){
@@ -79,14 +79,14 @@ async function start() {
       let result:object;
       try{result=retireWindowsDevelopmentPackaging(retirement,assertOwner);}catch(error){result={kind:'aglit-development-package-retirement-v1',unavailable:true,reason:error instanceof Error?error.message.slice(0,512):'native-retirement-unavailable'};}
       fs.writeFileSync(path.join(selected.profile,'development-package-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
-    }else if(command==='inspect-sdk-denials'||command==='inspect-runtime'||command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication'||command==='restart-native-observer'||command==='resume-installed-desktop'){
+    }else if(command==='inspect-sdk-denials'||command==='inspect-runtime'||command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication'||command==='restart-native-observer'||command==='resume-installed-desktop'||command==='resize-memory-four'){
       await app.whenReady();
       const inspection=createCustomerWindowsSetup({profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
         developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,
         assertConsent:async()=>{throw Error('Read-only development inspection required');},
         selectWindowsIso:async()=>null,openExternal:async()=>{throw Error('Read-only development inspection required');}});
-      const result=await (command==='restart-native-observer'?inspection.restartDevelopmentObserver():command==='resume-installed-desktop'?inspection.resumeDevelopmentDesktop():inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication',command==='inspect-native-observer',command==='repair-sdk-publication',command==='inspect-sdk-denials')).catch(error=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true,...(error instanceof Error&&/^Guest provisioning program failed [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+$/.test(error.message)?{failure:error.message}:{})}));
-      fs.writeFileSync(path.join(selected.profile,(command==='restart-native-observer'?'development-observer-restart-':command==='resume-installed-desktop'?'development-desktop-resume-':'development-runtime-diagnostic-')+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+      const result=await (command==='resize-memory-four'?(async()=>{const before=await inspection.readResources();if(!before.stopped)throw Error('Stopped original development VM required');return{kind:'aglit-development-memory-resize-v1',before:before.values,after:await inspection.saveResources({...before.values,memoryMiB:4096})};})():command==='restart-native-observer'?inspection.restartDevelopmentObserver():command==='resume-installed-desktop'?inspection.resumeDevelopmentDesktop():inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication',command==='inspect-native-observer',command==='repair-sdk-publication',command==='inspect-sdk-denials')).catch(error=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true,...(error instanceof Error&&/^Guest provisioning program failed [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+$/.test(error.message)?{failure:error.message}:{})}));
+      fs.writeFileSync(path.join(selected.profile,(command==='resize-memory-four'?'development-memory-resize-':command==='restart-native-observer'?'development-observer-restart-':command==='resume-installed-desktop'?'development-desktop-resume-':'development-runtime-diagnostic-')+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }
     app.exit(0);return;
   }

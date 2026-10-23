@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createCustomerWindowsNativeVerifier} from '../api/src/services/user/customer-windows-owner-verifier';
-import {randomUUID,generateKeyPairSync,createPrivateKey,createPublicKey,sign} from 'node:crypto';
+import {randomUUID,generateKeyPairSync,createPublicKey,sign,type KeyObject} from 'node:crypto';
 import {readCustomerWindowsGuestLocalOwner,type CustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-export interface CustomerWindowsProtectedStorage {isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string}
 
 const privateProof=String.raw`
 $ErrorActionPreference='Stop'
@@ -106,16 +105,11 @@ export class CustomerWindowsInferenceCustody {
   // Only this process's private software-owned temporary account home is retired.
   fs.rmSync(home,{recursive:true});this.homes.delete(home.toLowerCase());
  }
- signer(storage:CustomerWindowsProtectedStorage){
-  this.assertOwner();if(!storage.isEncryptionAvailable())throw new Error('Protected Windows model signer required');
-  const root=this.directory(this.profile,'windows-model-signer');const file=path.win32.join(root,'inference-rsa.dpapi');
-  if(!fs.existsSync(file)){
-   if(fs.readdirSync(root).length)throw new Error('Existing signer identity preserved');
-   const pair=generateKeyPairSync('rsa',{modulusLength:3072});const pem=pair.privateKey.export({format:'pem',type:'pkcs8'}).toString();
-   const encrypted=storage.encryptString(JSON.stringify({kind:'customer-windows-inference-signer-v1',owner:this.owner,pem}));try{this.writeNew(file,encrypted);}finally{encrypted.fill(0);}
-  }
-  const bytes=this.read(file,32768);let key:ReturnType<typeof createPrivateKey>|undefined;
-  try{const record=JSON.parse(storage.decryptString(bytes));if(!record||Object.keys(record).sort().join(',')!=='kind,owner,pem'||record.kind!=='customer-windows-inference-signer-v1'||JSON.stringify(record.owner)!==JSON.stringify(this.owner)||typeof record.pem!=='string')throw Error();key=createPrivateKey(record.pem);if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<3072)throw Error();}catch{throw new Error('Exclusive Windows model signer required');}finally{bytes.fill(0);}
+ signer(){
+  // The co-owned proxy receives this worker's public key. Dispatch grants and
+  // private signing capability expire with that same worker, so no persistent
+  // key or Windows user-encryption service is needed.
+  this.assertOwner();let key=generateKeyPairSync('rsa',{modulusLength:3072}).privateKey as KeyObject|undefined;
   const publicKey=createPublicKey(key!).export({format:'pem',type:'spki'}).toString();
   return{publicKey,sign:(canonical:string)=>{this.assertOwner();if(!key)throw new Error('Windows model signer revoked');return sign('RSA-SHA256',Buffer.from(canonical),key);},dispose:()=>{key=undefined;}};
  }
