@@ -97,10 +97,10 @@ export async function probeDevelopmentSourceRuntime(deps: {
 }):Promise<{state:'absent'|'loaded'|'ready';source?:string;vmId?:string}> {
  const job='gui/501/ai.aglit.development.guest.'+deps.owner.vmId;
  const image='"$HOME/Library/Application Support/Aglit Host Development/sources/'+deps.owner.vmId+'/workspace/packages/desktop-app/.cache/dev-electron-dist/"';
- const command='if test ! -e '+deps.node+'; then state=$(/bin/launchctl print '+shellQuote(job)+' 2>&1); status=$?; test "$status" -ne 0 && printf "%s" "$state" | /usr/bin/grep -F "Could not find service" >/dev/null || exit 1; '+
-  'if /bin/ps -axo comm= | /usr/bin/grep -F '+image+' >/dev/null; then exit 1; fi; ports=$(/usr/sbin/lsof -nP -iTCP:49117-49121 -sTCP:LISTEN -Fp 2>&1); status=$?; test "$status" = 1 && test -z "$ports" || exit 1; /bin/cat >/dev/null; printf \'{"state":"absent"}\'; '+
+ const command='if test ! -e '+deps.node+'; then state=$(/bin/launchctl print '+shellQuote(job)+' 2>&1); aglit_resume_exit=$?; test "$aglit_resume_exit" -ne 0 && printf "%s" "$state" | /usr/bin/grep -F "Could not find service" >/dev/null || exit 1; '+
+  'if /bin/ps -axo comm= | /usr/bin/grep -F '+image+' >/dev/null; then exit 1; fi; ports=$(/usr/sbin/lsof -nP -iTCP:49117-49121 -sTCP:LISTEN -Fp 2>&1); aglit_resume_exit=$?; test "$aglit_resume_exit" = 1 && test -z "$ports" || exit 1; /bin/cat >/dev/null; printf \'{"state":"absent"}\'; '+
   'else test ! -L '+deps.node+' && test "$(/usr/bin/shasum -a 256 '+deps.node+' | /usr/bin/cut -d " " -f 1)" = b7512d27cbbe6127b514d9993280a628bf7c56f963fd1cf3be8020b888e0dfba && '+deps.node+' -e '+shellQuote(probe)+'; fi';
- const result=JSON.parse(await deps.rpc(command,Buffer.from(JSON.stringify({owner:deps.owner,packet:deps.packet,...(deps.account?{account:deps.account}:{})}))));
+ const result=JSON.parse(await deps.rpc(command,Buffer.from(JSON.stringify({owner:deps.owner,packet:{compiledRuntime:deps.packet.compiledRuntime,sourceManifest:deps.packet.sourceManifest,manifest:deps.packet.manifest},...(deps.account?{account:deps.account}:{})}))));
  if(!result||!['absent','loaded','ready'].includes(result.state)||Object.keys(result).sort().join(',')!==(result.state==='ready'?'source,state,vmId':'state')||result.state==='ready'&&(result.vmId!==deps.owner.vmId||typeof result.source!=='string'||!/^[a-f0-9]{40}$/.test(result.source)))throw Error('Original development resume proof unavailable');
  return result;
 }
