@@ -25,9 +25,14 @@ export async function runCustomerPublicQualification(deps:{
  };
  if(qualification.phase==='first'){
   let state=await invoke('state');
-  // macOS may already be downloading via the ordinary setup screen's eager
-  // preparation; never start a second create operation underneath that work.
-  if(state.vm?.state==='new')await invoke('create-vm');
+  // The ordinary setup screen owns Mac creation; qualification never starts
+  // a second operation underneath its license acceptance or image download.
+  if(state.vm?.state==='new'){
+   // The ordinary Mac license checkbox owns acceptance before VM creation.
+   // Qualification observes that operation rather than manufacturing consent.
+   if(process.platform==='darwin')await wait(async()=>{const value=await invoke('state');return value.vm?.state!=='new'?true:undefined;});
+   else await invoke('create-vm');
+  }
   state=await wait(async()=>{const value=await invoke('state');if(value.vm?.state==='creating'||value.vm?.state==='setup'&&value.vm?.phase==='installing-windows')return;return value;});
   if(state.vm?.configuration?.agentId||state.draft)throw Error('Entirely fresh customer setup required');
   await invoke('detect-accounts');state=await invoke('state');

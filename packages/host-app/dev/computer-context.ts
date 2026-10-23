@@ -1,5 +1,6 @@
 // One source-development runtime per original native computer profile.
-import {BrowserWindow,dialog} from 'electron';
+import {BrowserWindow,dialog,shell} from 'electron';
+import {parseComputerSetupInput,computerSetupTermUrl} from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -119,13 +120,15 @@ async function request(request:unknown){
  if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Closed development setup request required');
  const fields=request as Record<string,unknown>,{action,input}=fields;
  if(Object.keys(fields).some(key=>!['action','input'].includes(key))||typeof action!=='string'||
-  !['state','detect-accounts','save','connect-provider','oauth-provider','create-vm','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources','stop-for-resources'].includes(action)||
-  !['save','connect-provider','oauth-provider','enroll-vm','save-resources'].includes(action)&&input!==undefined)throw Error('Unknown development action');
+  !['state','detect-accounts','save','connect-provider','oauth-provider','create-vm','open-setup-terms','open-vm-setup','vm-instructions','enroll-vm','activate-vm','stop-vm','open-devices','check-native-setup','read-vm-control','start-vm','restart-vm','read-resources','save-resources','stop-for-resources'].includes(action)||
+  !['save','connect-provider','oauth-provider','enroll-vm','save-resources','create-vm','open-setup-terms'].includes(action)&&input!==undefined)throw Error('Unknown development action');
  if(deps.accountsOnly&&!['state','detect-accounts','save','connect-provider','oauth-provider'].includes(action))throw Error('This development run is limited to model accounts');
  if(action==='save')parseCustomerLocalDraft(input);
  if(action==='oauth-provider')parseCustomerOAuthAccountRequest(input);
  if(action==='connect-provider'&&(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).sort().join(',')!=='provider,source'||(input as Record<string,unknown>).provider!=='codex'||(input as Record<string,unknown>).source!=='new-login'))throw Error('Codex login required');
  if(action==='save-resources')parseCustomerVmResources(input,customerVmResourceLimits(os.cpus().length,os.totalmem()));
+ const creation=action==='create-vm'?parseComputerSetupInput(input,'mac'):undefined;
+ const termUrl=action==='open-setup-terms'?computerSetupTermUrl(input,'mac'):undefined;
  assertDevelopment();if(closed)throw Error('Development computer has closed');
  if(action==='state'){
   const record=await consumer.current(),runtime=controller.getStatus();
@@ -162,6 +165,7 @@ async function request(request:unknown){
  }
  assertIdle();busy=true;
  try{
+  if(action==='open-setup-terms'){await shell.openExternal(termUrl!);return{opened:true};}
   if(action==='detect-accounts'){const principal=await owner();detectedAccounts=await detectCustomerAccounts({principal,assertLive:assertOwner,signal:cancellation.signal});modelAccounts=[];for(const provider of customerOAuthProviders){if(!accounts.listExisting(principal.installationId).some(account=>account.provider===provider))continue;recordModelAccount({provider,status:'unavailable',models:[]});try{recordModelAccount(await accounts.oauthAccount(principal,provider,'refresh',cancellation.signal,assertOwner));}catch{await assertOwner(principal);cancellation.signal.throwIfAborted();}}return{success:true};}
   if(action==='save'){const draft=parseCustomerLocalDraft(input),principal=await owner();for(const provider of draft.providers){if(provider==='codex')continue;recordModelAccount({provider,status:'unavailable',models:[]});const view=await accounts.oauthAccount(principal,provider,'refresh',cancellation.signal,assertOwner);recordModelAccount(view);if(view.status!=='connected'||!view.models.length||(draft.primaryProvider===provider&&!view.models.some(model=>model.id===draft.model)))throw Error('Choose an available model from your connected account');}return await configuration.save(input);}
   if(action==='oauth-provider'){const inputValue=parseCustomerOAuthAccountRequest(input);recordModelAccount({provider:inputValue.provider,status:'unavailable',models:[]});const result=await accounts.oauthAccount(await owner(),inputValue.provider,inputValue.mode,cancellation.signal,assertOwner);recordModelAccount(result);return result;}
@@ -169,7 +173,7 @@ async function request(request:unknown){
    const decision=await dialog.showMessageBox(deps.window(),{type:'question',message:'Sign in to Codex for this development VM?',detail:'The existing official Codex login flow stores a separate encrypted development copy. Existing guest logins stay unchanged.',buttons:['Cancel','Sign in'],cancelId:0,defaultId:0});
    if(decision.response!==1)throw Error('Sign-in cancelled');await accounts.signInCodex(await owner(),cancellation.signal,assertOwner);detectedAccounts=[{provider:'codex',status:'available',source:'protected-local-login'}];return{success:true};
   }
-  if(action==='create-vm'){assertDevelopmentVendorBootstrapSource(resources);return await consumer.create();}
+  if(action==='create-vm'){assertDevelopmentVendorBootstrapSource(resources);return await consumer.create(creation!.resources);}
   if(action==='check-native-setup'){await guestRuntime.validate();return{success:true};}
   if(action==='open-devices'){if(!product?.isLive?.())throw Error('Finish connecting the development mini computer first');await deps.show(false);return{opened:true};}
   const record=await consumer.current();if(!record)throw Error('Create the development VM first');
