@@ -195,6 +195,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     detectAccounts:async () => {
       await live();
       if (!deps.accounts) return customerLocalProviders.map(provider=>({provider,status:'unavailable' as const}));
+      const saved=await custody.savedState();
+      if(saved.state!=='setup')return deps.accounts.detect();
       const state=await runtime.state();
       return deps.accounts.detect(state==='enrolled'?(await runtime.getConnection()).enrollment.guestHardwareId:undefined);
     },
