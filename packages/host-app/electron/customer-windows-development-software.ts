@@ -54,7 +54,8 @@ if(!(Test-Path -LiteralPath $preserved)){
    $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$process.ProcessId)
    if($handle.HasExited){continue}
    if(!$current -or $current.CreationDate -ne $process.CreationDate -or $current.ExecutablePath -cne $process.ExecutablePath){throw 'Development application process changed'}
-   $owned=Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid;if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){throw 'Foreign application process preserved'}
+   try{$owned=Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid}catch{if($handle.HasExited){continue};throw}
+   if($owned.ReturnValue -ne 0 -or $owned.Sid -cne $sid.Value){if($handle.HasExited){continue};throw 'Foreign application process preserved'}
    # Stopping the supervisor can close a child after the identity readback.
    # Accept only that held process's confirmed exit; preserve a live failure.
    try{$handle.Kill()}catch{if(!$handle.HasExited){throw 'Development application stop remains unconfirmed'}}
