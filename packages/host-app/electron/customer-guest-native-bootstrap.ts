@@ -124,7 +124,8 @@ process.stdin.on('end',()=>{try{
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
  prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
- prepareCustomerGuestBrowser(chrome.app,false);
+ // Both setup paths prepare Chrome policy after the original first-login
+ // assistant has settled; checking forced preferences before login can fail.
  ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);
  // This program already runs beneath the original installed signed Node. Reuse
  // its existing AX custody only during setup; never add this to capture watches.
