@@ -1,3 +1,4 @@
+import { resolveCustomerGuestNativePluginAssets } from './customer-native-plugin-assets';
 import { customerGuestBrowserBootstrapSource } from '../../../../../../host-app/electron/customer-guest-browser-bootstrap';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,25 +16,28 @@ const execute = promisify(execFile);
 
 const EXTENSION = 'hehggadaopoacecdllhhajmbjkdcmajg';
 const UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
+// A generation requests installation once; subsequent readiness reads only
+// inspect the official diagnostic and never rewrite explicit disabled settings.
+const installationRequested = new Set<string>();
 
 /** Active guest startup, shared by local Dev and installed production. Physical
  * host windows without this runtime's enrolled guest owner do no installation. */
-export async function ensureConfiguredNativeBrowserExtension(): Promise<void> {
+export async function ensureConfiguredNativeBrowserExtension(expectedAgentId?: string): Promise<boolean> {
   const storage = container.resolve(FileStorageManager);
   const managed = await resolveKeyBoundEmployeeScope(storage, getLocalSessionDeviceId());
   const owner = readCustomerGuestLocalOwner();
   const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
   const agentId = managed?.agentId ?? (owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) ? configuration?.agentId : undefined);
-  if (!agentId) return;
-  const source = [PathManager.getCodexConfigDir(), path.join(os.userInfo().homedir, '.codex')]
-    .find(candidate => fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js')));
+  if (!agentId || expectedAgentId !== undefined && agentId !== expectedAgentId) return false;
+  const source = [owner ? resolveCustomerGuestNativePluginAssets() : undefined, PathManager.getCodexConfigDir(), path.join(os.userInfo().homedir, '.codex')]
+    .find((candidate): candidate is string => typeof candidate === 'string' && fs.existsSync(path.join(candidate, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js')));
   if (!source) throw new Error('Native browser installation assets are not provisioned.');
-  await ensureNativeBrowserExtension(source, agentId);
+  return ensureNativeBrowserExtension(source, agentId);
 }
 
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
-export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<void> {
+export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
   let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean };
@@ -50,11 +54,11 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     status = JSON.parse(String(failure.stdout));
   }
   if (status.browserFamily !== 'chrome' || status.extensionId !== EXTENSION ||
-      typeof status.installed !== 'boolean' || typeof status.enabled !== 'boolean')
+      typeof status.installed !== 'boolean' || typeof status.enabled !== 'boolean' || status.enabled && !status.installed)
     throw new Error('Native browser extension diagnostic identity differs.');
   if (status.installed) {
     if (!status.enabled) console.warn('[NativeBrowserSetup] Existing extension is disabled; its setting was preserved.');
-    return;
+    return status.enabled === true;
   }
   const storage = container.resolve(FileStorageManager);
   const deviceId = getLocalSessionDeviceId();
@@ -63,6 +67,9 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
   const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
   if (managed?.agentId !== agentId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.agentId !== agentId))
     throw new Error('Original native browser setup owner is unavailable.');
+  const requestKey = JSON.stringify([source, agentId, owner ?? deviceId]);
+  if (installationRequested.has(requestKey)) return false;
+  installationRequested.add(requestKey);
   if (process.platform === 'darwin' && managed) {
     const script = `import os,pwd,sys,json,plistlib,tempfile,subprocess
 uid=int(sys.argv[1]); user=pwd.getpwuid(uid).pw_name
@@ -123,4 +130,5 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
     await policy;
   } else throw new Error('Automatic native extension setup is unavailable on this platform.');
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');
+  return false;
 }
