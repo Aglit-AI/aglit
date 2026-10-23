@@ -410,7 +410,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     write(statusFile, state);
   };
   const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
-  if(!recordedDefinition)applyPackagePipeline(target,directory,git(directory,['rev-parse','HEAD']),config);
+  if(!recordedDefinition||recovery.commandSuccessor)applyPackagePipeline(target,directory,recovery.commandSuccessor?.nextSource||git(directory,['rev-parse','HEAD']),config);
   let buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
@@ -680,7 +680,9 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               storage.assertCapacity(storage.configuration(currentContext.target.directory,config.stateDirectory));
               let successor;
               try{
-                successor=await freshBuild.admitLatestCommandSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit:nextSource,
+                const successorTarget={...originalTarget};
+                applyPackagePipeline(successorTarget,currentContext.target.directory,nextSource,config);
+                successor=await freshBuild.admitLatestCommandSuccessor({config,target:successorTarget,journal:buildJournal,signature:releaseSignature(config,successorTarget),recoveryJournal,packageSourceCommit:nextSource,
                   publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
               }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
               ordinarySuccessor=successor?.ordinary;
