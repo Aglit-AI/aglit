@@ -84,3 +84,14 @@ keychain reset, credential replacement or ACL change. Preserve the service's
 other settings, restart it only when authorized and idle, remove the temporary
 check job, and verify the subsequent real notarization operation. A successful
 history lookup establishes profile access, not app notarization or deployment.
+
+## Binary signing-key backups
+
+Before source deletion, follow the binary integrity checks in
+[deployer credential provisioning](../../../scripts/deploy/deployer-keychain.md#binary-backup-integrity-before-cloud-deletion).
+Plain `gcloud secrets versions access` stdout corrupts arbitrary binary bytes
+through UTF-8 conversion, even when captured as a Buffer. Use `--out-file` or
+verified API base64, and open the actual keystore with the existing password and
+match its private key to its certificate. Matching hashes of multiple copies
+alone do not prove the original was exported intact. Recover the same key from
+an authorized original; do not rotate an app's upload key to mask a bad backup.
