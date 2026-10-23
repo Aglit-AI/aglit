@@ -1,5 +1,6 @@
 /// <reference path="./native-assets.d.ts" />
 import windowsNativeChromeSettingsSource from '../../../scripts/deploy/windows-native-chrome-extension-settings.ps1';
+import windowsNativeChromeProfileSource from '../../../scripts/deploy/initialize-windows-native-chrome-profile.ps1';
 import {createHash} from 'node:crypto';
 import { customerWindowsCodexPackage } from './customer-windows-codex-package';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
@@ -70,6 +71,9 @@ ${windowsNativeChromeSettingsSource}
 } -Settings $nativeChromeSettings
 New-Item -Path $nativeChromePolicyPath -Force|Out-Null
 Set-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -Type String -Value ($nativeChromeSettings|ConvertTo-Json -Depth 20 -Compress)
+& {
+${windowsNativeChromeProfileSource}
+} -ChromePath $chrome
 $vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
 $vendorApps=@($vendorManifest.Package.Applications.Application)
 if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}

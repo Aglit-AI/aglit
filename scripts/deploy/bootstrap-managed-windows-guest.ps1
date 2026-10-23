@@ -1088,8 +1088,9 @@ do {
 
 Write-Output "[windows-bootstrap] installing managed Chrome file URL policy"
 $nativeChromeSettingsSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-native-chrome-extension-settings.ps1'))
+$nativeChromeProfileSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'initialize-windows-native-chrome-profile.ps1'))
 Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
-  param($NativeChromeSettingsSource)
+  param($NativeChromeSettingsSource,$NativeChromeProfileSource)
   $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
   foreach ($id in @('bbobmchijgohbkajmidhccpdgmdfinno', 'eachkimkigjndnpfnaonddkfhpmahpkf', 'iofbnhmcehcinljmjnjgmneadmpjchag')) {
     [void]$ids.Add($id)
@@ -1163,6 +1164,12 @@ Invoke-GuestCommandWithRetry -VmName $VmName -Credential $cred -ScriptBlock {
   $settings=& ([scriptblock]::Create($NativeChromeSettingsSource)) -Settings $settings
   Set-ItemProperty -Path $policyPath -Name ExtensionSettings -Type String -Value ($settings | ConvertTo-Json -Depth 20 -Compress)
   Write-Output ("Installed Chrome file URL policy for extension ids: {0}" -f (($ids.GetEnumerator() | Sort-Object) -join ', '))
-} -ArgumentList @($nativeChromeSettingsSource) -MaxAttempts 3 | Out-Null
+  $chrome=@(
+    (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+  )|Where-Object{Test-Path -LiteralPath $_ -PathType Leaf}|Select-Object -First 1
+  & ([scriptblock]::Create($NativeChromeProfileSource)) -ChromePath $chrome
+} -ArgumentList @($nativeChromeSettingsSource,$nativeChromeProfileSource) -MaxAttempts 3 | Out-Null
 
 Write-Output "[windows-bootstrap] managed Windows guest bootstrap complete"

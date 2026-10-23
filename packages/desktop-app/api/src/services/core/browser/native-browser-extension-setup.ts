@@ -1,3 +1,4 @@
+import windowsNativeChromeProfileSource from '../../../../../../../scripts/deploy/initialize-windows-native-chrome-profile.ps1';
 import { customerGuestBrowserBootstrapSource } from '../../../../../../host-app/electron/customer-guest-browser-bootstrap';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,6 +34,19 @@ export async function ensureConfiguredNativeBrowserExtension(): Promise<void> {
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<void> {
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
+  const storage = container.resolve(FileStorageManager);
+  const deviceId = getLocalSessionDeviceId();
+  const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
+  const owner = readCustomerGuestLocalOwner();
+  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
+  const setupOwnerAvailable = managed?.agentId === agentId || Boolean(owner && matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) && configuration?.agentId === agentId);
+  if (process.platform === 'win32' && !fs.existsSync(path.win32.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data/Default/Preferences'))) {
+    if (!setupOwnerAvailable) throw new Error('Original native browser setup owner is unavailable.');
+    const initialize = "& {\n" + windowsNativeChromeProfileSource + "\n} -ChromePath (Join-Path $env:ProgramFiles 'Google\\Chrome\\Application\\chrome.exe')";
+    execFileSync(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', initialize],
+      { timeout: 60000, maxBuffer: 4096, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
   let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean };
   try {
     const text = execFileSync(PathManager.getNodeExecutablePath(), [diagnostic, '--browser', 'chrome', '--json'],
@@ -51,13 +65,7 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     if (!status.enabled) console.warn('[NativeBrowserSetup] Existing extension is disabled; its setting was preserved.');
     return;
   }
-  const storage = container.resolve(FileStorageManager);
-  const deviceId = getLocalSessionDeviceId();
-  const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
-  const owner = readCustomerGuestLocalOwner();
-  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  if (managed?.agentId !== agentId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.agentId !== agentId))
-    throw new Error('Original native browser setup owner is unavailable.');
+  if (!setupOwnerAvailable) throw new Error('Original native browser setup owner is unavailable.');
   if (process.platform === 'darwin' && managed) {
     const script = `import os,pwd,sys,json,plistlib,tempfile,subprocess
 uid=int(sys.argv[1]); user=pwd.getpwuid(uid).pw_name
