@@ -113,6 +113,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const revision = saved?.revision ?? randomUUID();
   if (!saved) await deps.storage.put('customer-development-runtime-v1', record.vmId, { installationId: owner.installationId, vmId: record.vmId, revision });
   const identity = { kind: 'customer-local-guest-owner-v1', installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, enrollmentRevision: revision };
+  deps.progress('Preparing local development…');
   const packet = await captureDevelopmentSource(deps.signal);
   const sourceSha256 = createHash('sha256').update(JSON.stringify(packet.sourceManifest)).digest('hex');
   const selectionSha256 = createHash('sha256').update(JSON.stringify(deps.selection)).digest('hex');
