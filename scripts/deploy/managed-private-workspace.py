@@ -81,6 +81,35 @@ def tree(root, private=False):
     return rows, total, digest(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode())
 
 
+def runtime_occurrence(pid):
+    require(isinstance(pid, int) and not isinstance(pid, bool) and pid > 0,
+            'Original runtime PID is unavailable')
+    observed = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'lstart=,comm='],
+                              capture_output=True, timeout=5)
+    if observed.returncode == 1 and not observed.stdout and not observed.stderr:
+        return None
+    require(observed.returncode == 0 and not observed.stderr and len(observed.stdout) <= 8192,
+            'Native runtime occurrence is inaccessible')
+    row = observed.stdout.decode().strip().split(None, 5)
+    require(len(row) == 6 and row[5].startswith('/'), 'Native runtime occurrence is ambiguous')
+    try:
+        birth = time.mktime(time.strptime(' '.join(row[:5]), '%a %b %d %H:%M:%S %Y')) * 1000
+    except ValueError:
+        raise RuntimeError('Native runtime birth is unavailable')
+    return (birth, row[5])
+
+
+def require_closed_runtime_ports(generation):
+    ports = [generation.get('mainPort'), generation.get('remotePort')]
+    require(all(isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535
+                for port in ports) and len(set(ports)) == 2, 'Original runtime ports are unavailable')
+    for port in ports:
+        held = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', '-iTCP:' + str(port),
+                               '-sTCP:LISTEN'], capture_output=True, timeout=5)
+        require(held.returncode == 1 and not held.stdout and not held.stderr,
+                'Original runtime ports are not proved closed')
+
+
 def provider_classifier(app):
     """Read exactly one existing leaf from the selected owner's signed ASAR."""
     # Reuse the same closed metadata reader used by release admission. Its source
@@ -225,20 +254,47 @@ class WorkspacePreservation:
 
     def require_import_idle(self, selection):
         identity, selected, state, inventory = selection
-        require(inventory.get('untrackedRuntimeCount') == 0
-                and inventory.get('liveRuntimeCount') == 1 and not state.get('sessionPins'),
+        require(inventory.get('untrackedRuntimeCount') == 0 and not state.get('sessionPins'),
                 'Retained, pinned or untracked runtime work defers workspace import')
         generations = state['generations']
         generations = list(generations.values()) if isinstance(generations, dict) else generations
+        observed = inventory.get('generations')
+        require(isinstance(observed, list) and len(observed) == len(generations)
+                and len({row.get('id') for row in observed}) == len(observed)
+                and {row.get('id') for row in observed} == {row.get('id') for row in generations}
+                and all(isinstance(row.get('live'), bool) for row in observed)
+                and isinstance(inventory.get('liveRuntimeCount'), int)
+                and not isinstance(inventory.get('liveRuntimeCount'), bool)
+                and inventory['liveRuntimeCount'] == sum(row['live'] for row in observed),
+                'Runtime inventory counts are ambiguous')
+        by_id = {row['id']: row for row in observed}
+        closed = []
         for generation in generations:
-            pid = generation.get('pid')
-            if not isinstance(pid, int) or pid <= 0:
+            pid, reported = generation.get('pid'), by_id[generation['id']]
+            if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+                require(reported['live'] is False and generation.get('status') in ('stopped', 'failed'),
+                        'Retained runtime occurrence is unknown')
                 continue
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            occurrence = runtime_occurrence(pid)
+            if pid != selected['pid']:
+                require(generation.get('status') in ('stopped', 'failed'),
+                        'A retained native runtime defers workspace import')
+                if occurrence is not None:
+                    started, stopped = generation.get('startedAt'), generation.get('stoppedAt')
+                    require(reported['live'] is True and reported.get('pid') == pid
+                            and all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                                    and 0 < value < occurrence[0] for value in (started, stopped))
+                            and occurrence[1] != str(pathlib.Path(generation['appPath']) / 'Contents/MacOS/Aglit AI'),
+                            'Retained original runtime closure is ambiguous')
+                else:
+                    require(reported['live'] is False, 'Runtime occurrence changed during inspection')
+                require_closed_runtime_ports(generation)
+                closed.append((generation, occurrence))
                 continue
-            require(pid == selected['pid'], 'A retained native runtime defers workspace import')
+            require(occurrence is not None and generation['id'] == self.expected_active
+                    and reported['live'] is True and reported.get('pid') == pid
+                    and occurrence[1] == str(pathlib.Path(selected['appPath']) / 'Contents/MacOS/Aglit AI'),
+                    'Original selected native occurrence changed')
             port = generation.get('mainPort')
             require(isinstance(port, int) and not isinstance(port, bool) and 1024 <= port <= 65535,
                     'Runtime work ownership cannot be inspected')
@@ -297,11 +353,11 @@ vm.runInContext(`
 vm.runInContext(fs.readFileSync(0,'utf8'),context,{timeout:1000});
 if(!vm.runInContext('typeof module.exports.isProviderCliCommand==="function"',context,{timeout:1000}))throw Error('Native lineage utility unavailable');
 const snapshot=field=>{
-  const text=cp.execFileSync('/bin/ps',['-axo',`pid=,ppid=,lstart=,${field}=`],{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024});
+  const text=cp.execFileSync('/bin/ps',['-axo',`pid=,ppid=,uid=,lstart=,${field}=`],{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024});
   return text.split('\n').filter(Boolean).map(line=>{
-    const m=/^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(line);
+    const m=/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.+)$/.exec(line);
     if(!m)throw Error('Native lineage unavailable');
-    return{pid:Number(m[1]),parent:Number(m[2]),birth:m[3].replace(/\s+/g,' '),value:m[4]};
+    return{pid:Number(m[1]),parent:Number(m[2]),uid:Number(m[3]),birth:m[4].replace(/\s+/g,' '),value:m[5]};
   });
 };
 const rows=snapshot('command'),executables=snapshot('comm');
@@ -318,8 +374,17 @@ for(const pid of owners){
   const row=commands.get(pid),executable=byPid.get(pid);
   if(!row||!executable||row.parent!==executable.parent||row.birth!==executable.birth)throw Error('Native lineage occurrence changed');
 }
+const requireClosed=pid=>{
+  const observed=cp.spawnSync('/bin/ps',['-p',String(pid),'-o','pid='],{encoding:'utf8',timeout:5000});
+  if(observed.error||observed.signal||observed.status!==1||observed.stdout||observed.stderr)throw Error('Unmatched native occurrence remains live');
+};
+for(const row of executables)if(row.uid===process.getuid()&&!commands.has(row.pid))requireClosed(row.pid);
 let busy=false;
-for(const row of rows)if(owners.has(row.pid)){
+for(const row of rows)if(row.uid===process.getuid()){
+  const peer=byPid.get(row.pid);
+  if(!peer){requireClosed(row.pid);continue;}
+  if(peer.uid!==row.uid||peer.parent!==row.parent||peer.birth!==row.birth)throw Error('Native process occurrence changed');
+  if(/\/[^/]*aglit[^/]*\.app\/Contents\/MacOS\/(?:Aglit AI|Electron)$/i.test(peer.value)&&!roots.includes(row.pid))throw Error('Another native Aglit runtime defers import');
   const executable=byPid.get(row.pid).value;
   // macOS ps command text does not quote executable paths containing spaces.
   // Supply comm separately to the SAME signed classifier, using its quoted
@@ -333,11 +398,15 @@ for(const row of rows)if(owners.has(row.pid)){
 }
 console.log(JSON.stringify({busy}));
 '''
-        native = subprocess.run([str(node), '-e', script, json.dumps([selected['pid']])],
+        native = subprocess.run([str(node), '-e', script, json.dumps([selected['pid'], state['process']['pid']])],
                                 env={'PATH': '/usr/bin:/bin', 'HOME': str(pathlib.Path.home())},
                                 input=classifier, cwd=self.base, capture_output=True, timeout=12, check=True)
         require(len(native.stdout) <= 4096 and json.loads(native.stdout).get('busy') is False,
                 'Native provider lineage defers workspace import')
+        for generation, occurrence in closed:
+            require(runtime_occurrence(generation['pid']) == occurrence,
+                    'Retained native occurrence changed during inspection')
+            require_closed_runtime_ports(generation)
         require(self.selection()[0] == identity, 'Runtime owner changed before workspace import')
 
     def source(self, selected, entry):
