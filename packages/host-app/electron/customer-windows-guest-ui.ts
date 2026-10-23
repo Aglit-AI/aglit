@@ -29,7 +29,10 @@ class GuestChannels {
   private readonly channels = new Map<string, Duplex>();
   private pending = '';
   private ended = false;
-  constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void) {
+  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false,httpFailures:0,lastHttpFailure:null as string|null};
+  recordHttpFailure(error:NodeJS.ErrnoException){const code=error.code??'';this.progress.httpFailures++;this.progress.lastHttpFailure=/^[A-Z][A-Z0-9_]{1,64}$/.test(code)?code:'unclassified';this.report();}
+  private report(){try{this.observe?.({...this.progress,activeChannels:this.channels.size});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
+  constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void,private readonly observe?:(value:object)=>void) {
     lease.output.setEncoding('utf8');
     lease.output.on('data', (chunk:string) => {
       try {
@@ -41,7 +44,7 @@ class GuestChannels {
           this.receive(JSON.parse(line));
         }
         if(this.pending.length>65536)throw Error();
-      } catch { this.destroy();this.failed(); }
+      } catch { this.progress.invalidFrames++;this.report();this.destroy();this.failed(); }
     });
     lease.output.once('end',()=>{this.destroy();this.failed();});
     lease.output.once('error',()=>{this.destroy();this.failed();});
@@ -49,6 +52,7 @@ class GuestChannels {
   }
   private send(frame:Frame,done?:(error?:Error|null)=>void):void {
     if(this.ended){done?.(new Error('Guest view detached'));return;}
+    if(frame.kind==='open')this.progress.hostOpens++;if(frame.kind==='data')this.progress.hostBytes+=frame.data.length;this.report();
     const bytes=Buffer.from(JSON.stringify(frame)+'\n');
     if(this.lease.input.writableLength+bytes.length>8*1024*1024){this.destroy();this.failed();done?.(new Error('Guest view transport saturated'));return;}
     this.lease.input.write(bytes,()=>{bytes.fill(0);done?.();});
@@ -57,6 +61,7 @@ class GuestChannels {
     const v=value as Frame;
     if(!v||typeof v!=='object'||Array.isArray(v)||!channelPattern.test(v.channel)||!['opened','data','end','close'].includes(v.kind)||
       Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+    if(v.kind==='opened')this.progress.guestOpens++;if(v.kind==='data')this.progress.guestBytes+=v.data.length;this.report();
     const stream=this.channels.get(v.channel);if(!stream)return;
     if(v.kind==='data') {
       if(typeof v.data!=='string'||v.data.length>43692||! /^[A-Za-z0-9+/]+={0,2}$/.test(v.data))throw Error();
@@ -64,11 +69,16 @@ class GuestChannels {
       if(bytes.length>32768||bytes.toString('base64')!==v.data)throw Error();
       if(!stream.push(bytes))this.send({kind:'pause',channel:v.channel});
     }else if(v.kind==='end')stream.push(null);
-    else if(v.kind==='close'){this.channels.delete(v.channel);stream.destroy();}
+    else if(v.kind==='close'){
+      this.channels.delete(v.channel);
+      // A native remoting batch can deliver data and close before HTTP's next-tick
+      // socket listener attaches. Drain buffered response bytes before teardown.
+      stream.push(null);stream.end();
+    }
     else stream.emit('connect');
   }
   connect():Duplex {
-    if(this.ended||this.channels.size>=32)throw new Error('Guest view transport unavailable');
+    if(this.ended||this.channels.size>=32)throw Object.assign(new Error('Guest view transport unavailable'),{code:this.ended?'AGLIT_GUEST_VIEW_DETACHED':'AGLIT_GUEST_CHANNEL_LIMIT'});
     const channel=randomUUID(),self=this;
     const stream=new Duplex({allowHalfOpen:true,readableHighWaterMark:65536,writableHighWaterMark:65536,
       read(){self.send({kind:'resume',channel});},
@@ -85,10 +95,10 @@ class GuestChannels {
     Object.assign(stream,{setNoDelay:()=>stream,setKeepAlive:()=>stream,setTimeout:()=>stream,ref:()=>stream,unref:()=>stream});
     stream.on('error',()=>{});this.channels.set(channel,stream);this.send({kind:'open',channel});return stream;
   }
-  destroy():void {if(this.ended)return;this.ended=true;for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
+  destroy():void {if(this.ended)return;this.ended=true;this.progress.closed=true;this.report();for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
 }
 
-export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease):Promise<{
+export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease,observe?:(value:object)=>void):Promise<{
   url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
   requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>;
 }> {
@@ -115,7 +125,7 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     await renewing;lease.sdkToken.fill(0);
     await lease.close();
   })();
-  const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});});
+  const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});},observe);
   const armExpiry=()=>{clearTimeout(expiry);expiry=setTimeout(()=>{void detach().catch(()=>{});},Math.max(0,expiresAt-Date.now()));expiry.unref();};
   armExpiry();
   if(lease.renewSdkToken){
@@ -196,11 +206,14 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     try {
       if(!await authorize(req.headers)){res.writeHead(401);res.end();return;}
       const upstream=request({host:'127.0.0.1',port:49117,path:req.url,method:req.method,
-        headers:guestHeaders(req.method??'GET',req.url??'/',req.headers),
+        // Browser keep-alive belongs to the Host connection. Each native HTTP
+        // channel owns one request; retaining guest keep-alive exhausts the
+        // bounded multiplexor and prevents subsequent chat/stream requests.
+        headers:{...guestHeaders(req.method??'GET',req.url??'/',req.headers),connection:'close'},
         createConnection:()=>channels.connect() as Socket},response=>{
           res.writeHead(response.statusCode??502,response.headers);response.pipe(res);
         });
-      upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+      upstream.on('error',error=>{channels.recordHttpFailure(error);if(!res.headersSent)res.writeHead(502);res.end();});
       req.on('aborted',()=>upstream.destroy());res.on('close',()=>upstream.destroy());req.pipe(upstream);
     }catch{res.writeHead(403);res.end();}
   });

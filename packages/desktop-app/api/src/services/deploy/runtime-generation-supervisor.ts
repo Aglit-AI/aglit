@@ -1686,7 +1686,7 @@ const runProcess = async (
   options: { timeoutMs?: number; successExitCodes?: number[] } = {}
 ): Promise<void> =>
   new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const stderrChunks: Buffer[] = [];
     const stdoutChunks: Buffer[] = [];
     let settled = false;
@@ -4058,6 +4058,7 @@ export class RuntimeGenerationSupervisor {
         });
       }
       child = spawn(launchCommand.command, launchCommand.args, {
+      windowsHide: true,
       cwd: path.dirname(executablePath),
       env: {
         ...generationEnvironment,
@@ -5340,8 +5341,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
       await this.waitForGenerationReady(id, PROMOTE_TIMEOUT_MS);
       await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-      await this.verifyCandidateMcp(id, undefined, 'candidate');
-      await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
+      // A fresh ordinary source checkout must be able to serve its setup UI
+      // before an agent is authorized. Agent execution and desktop capture
+      // retain their own authorization; starting dev grants neither capability.
+      // Enrolled guests still prove their real agent and capture before handoff.
+      if (isManagedRuntimeSupervisor() || this.getCustomerGuestService()) {
+        await this.verifyCandidateMcp(id, undefined, 'candidate');
+        await this.verifyDesktopCaptureReadyBeforePromotion(id, previous?.id ?? null);
+      }
       await this.promoteGeneration(id);
       const publisherRelease = resolvePersistentPublisherRelease(this.appPath, resolvedEntry);
       if (publisherRelease && this.options.persistentPublisherLifecycle) {
@@ -5956,6 +5963,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
               .join(path.delimiter),
           },
           stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
         }
       );
       const pending = new Map<

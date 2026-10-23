@@ -29,12 +29,15 @@ export const customerWindowsCodexRelease = {
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
  * Never receives accounts, configuration files, permission grants or readiness claims.
  * Both platform bootstraps use the same code; no managed deployment helper is run. */
+let nativeAssetGuardCount=0;
 export const customerNativePublicAssetsSource = (windowsNativePipeSource+String.raw`
+let customerNativePublicAssetsStage=0,customerNativePublicAssetsGuard=-1;
 function prepareCustomerNativePublicAssets(input) {
+ customerNativePublicAssetsStage=1;
  const currentMacRelease = ${JSON.stringify(customerMacCodexRelease)};
  const currentWindowsRelease = ${JSON.stringify(customerWindowsCodexRelease)};
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
- const fail=()=>{throw Error('Reviewed private guest native assets required')};
+ const fail=guard=>{customerNativePublicAssetsGuard=guard;throw Error('Reviewed private guest native assets required')};
  if(!input||Object.keys(input).sort().join(',')!=='profile,resources,vendorVersion'||!['darwin','win32'].includes(process.platform)||
    (process.platform==='darwin'&&process.arch!=='arm64')||(process.platform==='win32'&&process.arch!=='x64'))fail();
  const windows=process.platform==='win32',home=os.userInfo().homedir;
@@ -46,7 +49,7 @@ function prepareCustomerNativePublicAssets(input) {
  const ps=windows?path.join(process.env.SystemRoot||'','System32/WindowsPowerShell/v1.0/powershell.exe'):undefined;
  if(windows&&(!process.env.SystemRoot||!path.isAbsolute(ps)))fail();
  const powershell=(source,data)=>run(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',source],JSON.stringify(data));
- const native=windows?JSON.parse(powershell("$ErrorActionPreference='Stop';if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox'){throw 'Enrolled guest required'};$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{profile=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\\profile');resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{})):
+ const native=windows?JSON.parse(powershell("$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -cne 'VirtualBox' -and !($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation')){throw 'Enrolled guest required'};$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{profile=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\\profile');resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{})):
   {profile:path.join(home,'Library/Application Support/Aglit Customer Guest/profile'),resources:input.resources,version:input.vendorVersion};
  if(!same(input.profile,native.profile)||!same(input.resources,native.resources)||input.vendorVersion!==native.version||!path.isAbsolute(input.resources))fail();
  const profile=native.profile,resources=native.resources,app=path.dirname(path.dirname(resources));
@@ -62,6 +65,7 @@ function prepareCustomerNativePublicAssets(input) {
   else{run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',app]);run('/usr/sbin/spctl',['--assess','--type','execute',app]);
    if(run('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(app,'Contents/Info.plist')])!==native.version)fail();}};
  verifyVendor();
+ customerNativePublicAssetsStage=2;
  const uid=process.getuid?.(),privatePaths=new Set(),createdWindowsPaths=new Set();
  const inspect=(file,directory,privatePath)=>{const st=fs.lstatSync(file);if(st.isSymbolicLink()||!same(fs.realpathSync(file),file)||(directory?!st.isDirectory():!st.isFile()))fail();
   // Store public assets can be hardlinked into the native app cache. Their
@@ -83,18 +87,35 @@ function prepareCustomerNativePublicAssets(input) {
  const bytes=file=>{const before=inspect(file,false,false);if(before.size>16*1024*1024)fail();const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const held=fs.fstatSync(fd);if(held.ino!==before.ino||held.dev!==before.dev||held.size!==before.size)fail();const value=fs.readFileSync(fd),after=fs.fstatSync(fd),current=fs.lstatSync(file);
   if(value.length!==held.size||after.size!==held.size||after.mtimeMs!==held.mtimeMs||after.ctimeMs!==held.ctimeMs||current.ino!==held.ino||current.dev!==held.dev)fail();return value;}finally{fs.closeSync(fd);}};
  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+ customerNativePublicAssetsStage=3;
  const vendor=path.join(resources,'plugins/openai-bundled'),unified=path.join(vendor,'plugins/unified-computer-use'),chrome=path.join(vendor,'plugins/chrome');
+ // The Store can update its shell independently of these reviewed native assets.
+ // Admit that registered signed app only when every critical public byte and
+ // both plugin versions still match an already reviewed asset set.
+ if(windows&&!reviewed){
+  const manifests=['unified-computer-use','chrome'].map(name=>JSON.parse(bytes(path.join(vendor,'plugins',name,'.codex-plugin/plugin.json'))));
+  reviewed=Object.values(versions).find(candidate=>manifests.every(manifest=>manifest.version===candidate.plugin)&&
+   digest(bytes(path.join(modulesForWindows(),'@oai/browser-desktop/scripts/browser-service.mjs')))===candidate.browser&&
+   digest(bytes(path.join(chrome,'extension-host/windows/x64/extension-host.exe')))===candidate.host&&
+   digest(bytes(path.join(chrome,'scripts/installManifest.mjs'))) === (candidate.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6')&&
+   digest(bytes(path.join(chrome,'scripts/browser-client.mjs'))) === (candidate.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e'));
+ }
  if(!reviewed)fail();
+ function modulesForWindows(){return path.join(resources,'cua_node/bin/node_modules');}
+ customerNativePublicAssetsStage=10;
  for(const name of ['unified-computer-use','chrome']){const manifest=JSON.parse(bytes(path.join(vendor,'plugins',name,'.codex-plugin/plugin.json')));if(manifest.name!==name||manifest.version!==reviewed.plugin)fail();}
  const modules=path.join(resources,windows?'cua_node/bin/node_modules':'cua_node/lib/node_modules'),node=path.join(resources,windows?'cua_node/bin/node.exe':'cua_node/bin/node');
  const repl=path.join(resources,windows?'cua_node/bin/node_repl.exe':'cua_node/bin/node_repl'),entry=path.join(modules,'@oai/cua-repl/bin/cua-repl.mjs');
  const sky=path.join(modules,windows?'@oai/sky/bin/windows/codex-computer-use.exe':'@oai/sky/Codex Computer Use.app');
  let cli=path.join(resources,windows?'codex.exe':'codex-cli/CodexCLI.app/Contents/MacOS/codex');if(!windows&&!fs.existsSync(cli))cli=path.join(resources,'codex-cli/bin/codex');
+ customerNativePublicAssetsStage=11;
  for(const file of [node,repl,entry,cli])inspect(file,false,false);inspect(sky,!windows,false);
+ customerNativePublicAssetsStage=12;
  if(digest(bytes(path.join(modules,'@oai/browser-desktop/scripts/browser-service.mjs')))!==reviewed.browser)fail();
  const hostRelative=windows?'extension-host/windows/x64/extension-host.exe':'extension-host/macos/arm64/ChatGPT for Chrome';
  const expected={'scripts/installManifest.mjs':reviewed.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6','scripts/browser-client.mjs':reviewed.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',[hostRelative]:reviewed.host,
   ...(reviewed.browserService?{'scripts/browser-service.mjs':reviewed.browserService}:{})};
+ customerNativePublicAssetsStage=13;
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(chrome,relative)))!==hash)fail();
  if(!windows)run('/usr/bin/codesign',['--verify','--strict','-R','=identifier "extension-host" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',path.join(chrome,hostRelative)]);
  // Inventory only the admitted signed public plugin subtree, never the provider home.
@@ -128,6 +149,7 @@ function prepareCustomerNativePublicAssets(input) {
    for(const collection of [privatePaths,checkedDirectories])for(const file of Array.from(collection))if(file===stage||file.startsWith(stage+path.sep)){collection.delete(file);collection.add(destination+file.slice(stage.length));}
    inspect(destination,true,true);return destination;
   }finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}};
+ customerNativePublicAssetsStage=14;
  const root=directory(profile,'codex-home/.codex'),marketParent=directory(root,'.tmp/bundled-marketplaces'),cacheParent=directory(root,'plugins/cache/openai-bundled/unified-computer-use');
 
  // Store updates replace public plugins. Preserve a reviewed previous tree and
@@ -138,6 +160,7 @@ function prepareCustomerNativePublicAssets(input) {
   const previous=Object.values(versions).find(v=>v.plugin===a.version&&digest(bytes(path.join(base,'plugins/chrome/extension-host/windows/x64/extension-host.exe')))===v.host&&digest(bytes(path.join(base,'plugins/chrome/scripts/installManifest.mjs'))) === (v.installManifest||'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6')&&digest(bytes(path.join(base,'plugins/chrome/scripts/browser-client.mjs'))) === (v.browserClient||'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e'));
   if(!previous)fail();return previous;
  };
+ customerNativePublicAssetsStage=4;
  const existingMarket=path.join(marketParent,'openai-bundled');
  if(windows&&fs.existsSync(existingMarket)){
   inspect(existingMarket,true,true);const previous=previousReview(existingMarket);
@@ -150,13 +173,16 @@ function prepareCustomerNativePublicAssets(input) {
    for(const collection of [privatePaths,checkedDirectories])for(const file of Array.from(collection))if(file===existingMarket||file.startsWith(existingMarket+path.sep)){collection.delete(file);collection.add(preserved+file.slice(existingMarket.length));}
   }
  }
+ customerNativePublicAssetsStage=5;
  installTree(vendor,marketParent,'openai-bundled');
+ customerNativePublicAssetsStage=6;
  const nativePipe=windows?readWindowsNativePipe({resources,pluginVersion:reviewed.plugin}):{};
  installTree(unified,cacheParent,reviewed.plugin,config=>{if(!config||Object.keys(config).join(',')!=='mcpServers'||!config.mcpServers||Object.keys(config.mcpServers).join(',')!=='cua_repl')fail();const server=config.mcpServers.cua_repl;
   server.command=node;server.args=[entry];server.enabled=true;server.env_vars=[];
   server.env={NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS:'1000',NODE_REPL_NODE_MODULE_DIRS:modules,NODE_REPL_NODE_PATH:node,NODE_REPL_TRUSTED_CODE_PATHS:root+path.delimiter+modules,CODEX_HOME:root,
    BROWSER_USE_AVAILABLE_BACKENDS:'chrome',BROWSER_USE_TINYSKY_ENABLED:'1',BROWSER_USE_CODEX_APP_BUILD_FLAVOR:'prod',BROWSER_USE_CODEX_APP_VERSION:native.version,
    NODE_REPL_TRUSTED_SERVICES:JSON.stringify({browser:'@oai/browser-desktop/service',sky:'@oai/sky/service'}),SKY_CUA_SERVICE_PATH:sky,CODEX_CLI_PATH:cli,CUA_REPL_NODE_REPL_PATH:repl,CUA_REPL_ENABLED_SURFACES:'browser,computer',...nativePipe};return config;});
+ customerNativePublicAssetsStage=7;
  const hostRoot=directory(profile,'native-browser-host/chrome-'+reviewed.plugin);
  for(const relative of Object.keys(expected)){directory(hostRoot,path.posix.dirname(relative));write(path.join(hostRoot,relative),bytes(path.join(chrome,relative)),true,!windows&&relative===hostRelative);}
  const host=path.join(hostRoot,hostRelative),hostConfig={schemaVersion:1,channel:'prod',browserClientPath:path.join(hostRoot,'scripts/browser-client.mjs'),codexCliPath:cli,nodePath:node,nodeReplPath:repl,proxyHost:'127.0.0.1',proxyPort:0};
@@ -164,6 +190,7 @@ function prepareCustomerNativePublicAssets(input) {
  // Register Chrome only; never write browser account/profile/preferences or restart it.
  const manifest={allowed_origins:['chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/','chrome-extension://odlomjlbamekndcpllcnffbgeohgkmjh/'],description:'ChatGPT browser native messaging host',name:'com.openai.codexextension',path:host,type:'stdio'};
  let manifestPath;
+ customerNativePublicAssetsStage=8;
  if(windows){const dir=directory(profile,'native-browser-host/registration');manifestPath=path.join(dir,'com.openai.codexextension.json');
   const target=Buffer.from(JSON.stringify(manifest,null,2)+'\n');
   if(fs.existsSync(manifestPath)&&!bytes(manifestPath).equals(target)){
@@ -180,7 +207,24 @@ function prepareCustomerNativePublicAssets(input) {
    }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
   }else write(manifestPath,target);
 
-  powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('');if($old -cne $r.path){throw 'Existing native Chrome registration preserved'}}else{New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath});
+
+  const registration=JSON.parse(powershell("$ErrorActionPreference='Stop';$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$value=$null;if(Test-Path -LiteralPath $key){$value=(Get-Item -LiteralPath $key).GetValue('')};[pscustomobject]@{path=$value;official=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenAI\\extension\\com.openai.codexextension.json')}|ConvertTo-Json -Compress",{}));
+  let previousRegistration=registration.path;
+  if(previousRegistration!==null&&previousRegistration!==manifestPath){
+   if(typeof previousRegistration!=='string'||previousRegistration!==registration.official)fail();
+   const before=inspect(previousRegistration,false,false),previousBytes=bytes(previousRegistration),previous=JSON.parse(previousBytes.toString('utf8'));
+   const cache=path.join(home,'.codex/plugins/cache/openai-bundled/chrome/latest'),alias=fs.lstatSync(cache),resolved=fs.realpathSync(cache);
+   const old=Object.values(versions).find(value=>same(resolved,path.join(path.dirname(cache),value.plugin)));
+   const known={allowed_origins:manifest.allowed_origins,name:manifest.name,path:path.join(cache,hostRelative),type:manifest.type,
+    ...(Object.hasOwn(previous,'description')?{description:manifest.description}:{})};
+   const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+   if(!old||!alias.isSymbolicLink()||canonical(previous)!==canonical(known))fail();
+   let parent=home;for(const part of ['.codex','plugins','cache','openai-bundled','chrome',old.plugin,...path.posix.dirname(hostRelative).split('/')]){parent=path.join(parent,part);inspect(parent,true,false);}
+   const oldHost=path.join(resolved,hostRelative);inspect(oldHost,false,false);if(digest(bytes(oldHost))!==old.host)fail();
+   const current=inspect(previousRegistration,false,false),now=fs.lstatSync(cache);
+   if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(previousRegistration).equals(previousBytes)||now.ino!==alias.ino||now.ctimeMs!==alias.ctimeMs||!same(fs.realpathSync(cache),resolved))fail();
+  }
+  powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$old=$null;if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('')};if($old -cne $r.previous){throw 'Existing native Chrome registration preserved'};if($old -cne $r.path){New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath,previous:previousRegistration});
  }else{
   let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
   manifestPath=path.join(dir,'com.openai.codexextension.json');
@@ -267,9 +311,11 @@ function prepareCustomerNativePublicAssets(input) {
    }finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
   }
  }
+ customerNativePublicAssetsStage=9;
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();
  if(!JSON.parse(bytes(manifestPath)).allowed_origins.includes('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')||JSON.parse(bytes(manifestPath)).path!==host)fail();
  return {prepared:true,pluginVersion:reviewed.plugin,credentialFilesCreated:false,nativeRuntimeHandoff:'unverified'};
 }
-`);
+`).replace(/\bfail\(\)/g,()=> 'fail('+(nativeAssetGuardCount++)+')');
+export const customerNativePublicAssetsGuardCount=nativeAssetGuardCount;

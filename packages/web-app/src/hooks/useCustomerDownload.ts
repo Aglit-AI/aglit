@@ -5,7 +5,7 @@ import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
 const HOST_RELEASE_REPOSITORY = 'Aglit-AI/host-app-release';
 const HOST_RELEASES_URL = `https://github.com/${HOST_RELEASE_REPOSITORY}/releases`;
 
-export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Only Available on Apple Silicon and Windows 11';
+export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Available on Apple Silicon Macs and Windows 11 Pro';
 
 export type CustomerDownloadState =
   | { kind: 'checking' | 'unsupported' | 'unavailable' | 'error' }
@@ -17,7 +17,7 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
     case 'checking': return 'Checking download availability…';
     case 'unavailable': return 'Download is not available yet. Please check again soon.';
     case 'error': return 'Download is temporarily unavailable. Please try again later.';
-    case 'ready': return null;
+    case 'ready': return state.platform === 'windows' ? 'Requires Windows 11 Pro.' : null;
   }
 }
 

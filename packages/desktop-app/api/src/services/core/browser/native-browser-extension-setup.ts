@@ -1,4 +1,5 @@
 import { resolveCustomerGuestNativePluginAssets } from './customer-native-plugin-assets';
+import windowsNativeChromeProfileSource from '../../../../../../../scripts/deploy/initialize-windows-native-chrome-profile.ps1';
 import { customerGuestBrowserBootstrapSource } from '../../../../../../host-app/electron/customer-guest-browser-bootstrap';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,11 +39,31 @@ export async function ensureConfiguredNativeBrowserExtension(expectedAgentId?: s
   return ensureNativeBrowserExtension(source, agentId);
 }
 
+async function requireNativeBrowserInstallationOwner(agentId: string) {
+  const storage = container.resolve(FileStorageManager);
+  const deviceId = getLocalSessionDeviceId();
+  const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
+  const owner = readCustomerGuestLocalOwner();
+  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
+  if (managed?.agentId !== agentId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.agentId !== agentId))
+    throw new Error('Original native browser setup owner is unavailable.');
+  return { managed, owner };
+}
+
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
+  if (process.platform === 'win32' && !fs.existsSync(path.win32.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data/Default/Preferences'))) {
+    await requireNativeBrowserInstallationOwner(agentId);
+    const initialize = "& {\n" + windowsNativeChromeProfileSource + "\n} -ChromePath (Join-Path $env:ProgramFiles 'Google\\Chrome\\Application\\chrome.exe')";
+    const initialized = execute(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', initialize],
+      { timeout: 60000, maxBuffer: 4096, windowsHide: true });
+    initialized.child.stdin?.end();
+    await initialized;
+  }
   let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean; selectedProfileDirectory?: string;
     profiles?: { profileDirectory?: string; extensionId?: string; installed?: boolean; registered?: boolean; enabled?: boolean; disabled?: boolean }[] };
   try {
@@ -74,15 +95,9 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     if (!selected.registered) return false;
     throw new Error('Native browser extension diagnostic identity differs.');
   }
-  const storage = container.resolve(FileStorageManager);
-  const deviceId = getLocalSessionDeviceId();
-  const managed = await resolveKeyBoundEmployeeScope(storage, deviceId);
-  const owner = readCustomerGuestLocalOwner();
-  const configuration = owner ? await storage.get<{ agentId?: string }>('customer-local-guest-configuration-v1', 'agent') : null;
-  if (managed?.agentId !== agentId && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration, owner) || configuration?.agentId !== agentId))
-    throw new Error('Original native browser setup owner is unavailable.');
-  const requestKey = JSON.stringify([source, agentId, owner ?? deviceId]);
-  if (installationRequested.has(requestKey)) return false;
+  const {managed,owner}=await requireNativeBrowserInstallationOwner(agentId);
+  const requestKey=JSON.stringify([source,agentId,owner??getLocalSessionDeviceId()]);
+  if(installationRequested.has(requestKey))return false;
   if (process.platform === 'darwin' && managed) {
     const script = `import os,pwd,sys,json,plistlib,tempfile,subprocess
 uid=int(sys.argv[1]); user=pwd.getpwuid(uid).pw_name
@@ -136,11 +151,20 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
     bootstrap.child.stdin?.end();
     await bootstrap;
   } else if (process.platform === 'win32' && (managed || owner)) {
-    const script = `$ErrorActionPreference='Stop';$p='HKCU:\\Software\\Policies\\Google\\Chrome';$s=@{};if(Test-Path $p){$v=(Get-ItemProperty -Path $p -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings;if($v){$o=ConvertFrom-Json $v;foreach($k in $o.PSObject.Properties){$s[$k.Name]=$k.Value}}};$r=$s['${EXTENSION}'];if($r -and $r.installation_mode -in @('blocked','removed')){throw 'Explicit extension restriction preserved'};if(!$r -and $s['*'].installation_mode -eq 'blocked'){throw 'Explicit extension restriction preserved'};if(!$r){$r=[pscustomobject]@{}};Add-Member -InputObject $r -NotePropertyName installation_mode -NotePropertyValue force_installed -Force;Add-Member -InputObject $r -NotePropertyName update_url -NotePropertyValue '${UPDATE_URL}' -Force;$s['${EXTENSION}']=$r;New-Item -Path $p -Force|Out-Null;Set-ItemProperty -Path $p -Name ExtensionSettings -Type String -Value ($s|ConvertTo-Json -Depth 20 -Compress)`;
-    const policy = execute(path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000, maxBuffer: 4096, windowsHide: true });
-    policy.child.stdin?.end();
-    await policy;
+    // Host/managed bootstrap owns machine policy. The ordinary desktop user
+    // must never rewrite the protected Policies registry to start a tool.
+    const powershell = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    const policy = "$ErrorActionPreference='Stop';$ready=$false;foreach($p in @('HKLM:\\Software\\Policies\\Google\\Chrome','HKCU:\\Software\\Policies\\Google\\Chrome')){if(!(Test-Path $p)){continue};$raw=(Get-ItemProperty -Path $p -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings;if(!$raw){continue};$settings=ConvertFrom-Json $raw;$entry=$settings.hehggadaopoacecdllhhajmbjkdcmajg;if($entry.installation_mode -in @('blocked','removed')){throw 'Explicit extension restriction preserved'};if($entry.installation_mode -eq 'force_installed' -and $entry.update_url -ceq 'https://clients2.google.com/service/update2/crx'){$ready=$true}};if(!$ready){throw 'Finish official Chrome setup through the Host app'};[Console]::Write('configured')";
+    const checked=execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', policy],
+      { timeout: 15000, maxBuffer: 4096, encoding: 'utf8', windowsHide: true });
+    checked.child.stdin?.end();
+    if((await checked).stdout.trim()!=='configured')
+      throw new Error('Official native browser policy is unavailable.');
+    const initialize = "& {\n" + windowsNativeChromeProfileSource + "\n} -ChromePath (Join-Path $env:ProgramFiles 'Google\\Chrome\\Application\\chrome.exe') -EnsureRunning";
+    const initialized=execute(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', initialize],
+      { timeout: 60000, maxBuffer: 4096, windowsHide: true });
+    initialized.child.stdin?.end();
+    await initialized;
   } else throw new Error('Automatic native extension setup is unavailable on this platform.');
   installationRequested.add(requestKey);
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');

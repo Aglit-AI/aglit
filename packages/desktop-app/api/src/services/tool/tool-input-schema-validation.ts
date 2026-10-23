@@ -148,6 +148,10 @@ const validateExecutionEnvelope = (
   return actionArgs;
 };
 
+/** Call only after generated input validation; retain action fields for narrower native scopes. */
+export const omitToolExecutionEnvelope = (args: Record<string, unknown>): Record<string, unknown> =>
+  validateExecutionEnvelope(args, []);
+
 const matchesType = (value: unknown, type: string): boolean => {
   switch (type) {
     case 'object':

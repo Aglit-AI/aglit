@@ -18,7 +18,7 @@ import { createCustomerNativeBrowserAuthority } from './customer-native-browser-
  * Its native caller supplies the broker capability; full actual owner/account/SDK
  * session and browser policy checks remain inside the worker before dispatch. */
 export async function createCustomerMacGuestModelWorker(deps: {
-  profile: string; codexCliPath: string; nodePath: string; geminiWorkerPath: string; fleetPublicKeys: readonly string[];
+  profile: string; codexCliPath: string; nodePath: string; geminiWorkerPath: string;
   signal: AbortSignal;
   /** Stable native broker revalidates its private token/socket and original owner. Never a request/role boolean. */
   admitBrokerRequest(request: IncomingMessage): Promise<void>;
@@ -100,7 +100,7 @@ export async function createCustomerMacGuestModelWorker(deps: {
       signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]) });
     if (!response.ok) throw new Error('Actual configured guest session required');
     const value = await response.json(); await live();
-    if (Object.keys(value).sort().join(',') !== 'local_installation_id,sessionId' || value.local_installation_id !== owner.installationId || value.sessionId !== sessionId)
+    if (!value || typeof value !== 'object' || Object.keys(value).sort().join(',') !== 'local_installation_id,sessionId' || !('local_installation_id' in value) || value.local_installation_id !== owner.installationId || !('sessionId' in value) || value.sessionId !== sessionId)
       throw new Error('Native guest session scope differs');
     return { ownerId: owner.installationId, sessionId };
   };
@@ -153,7 +153,7 @@ export async function createCustomerMacGuestModelWorker(deps: {
       node: deps.nodePath, workerPath: deps.geminiWorkerPath, ownerId: owner.installationId, model: selection.model,
       assertOwner: live, authorizeGuestSession: authorize, credential: selected.credential, rotateCredential: selected.rotate }) : await createCustomerLocalInference({
       ownerId: owner.installationId, accountId: selection.accountId, provider: selection.provider, model: selection.model,
-      codexCliPath: deps.codexCliPath, assertOwner: live, isManagedHost: () => false, fleetPublicKeys: deps.fleetPublicKeys,
+      codexCliPath: deps.codexCliPath, assertOwner: live, isManagedHost: () => false,
       credential: selected.credential, rotateCredential: selected.rotate, authorizeGuestSession: authorize }); })();
     await starting; await live(); if (closed || deps.signal.aborted) throw new Error('Guest worker revoked during startup');
     return Object.freeze({ kind: 'customer-mac-guest-model-worker-v1' as const, handle, close,

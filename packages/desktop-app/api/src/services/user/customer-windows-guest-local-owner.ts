@@ -1,32 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {readCustomerWindowsOwnerFacts} from './customer-windows-owner-verifier';
 
 import type { CustomerWindowsGuestLocalOwner } from '../../../../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 export type { CustomerWindowsGuestLocalOwner } from '../../../../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const nativeOwnerScript=String.raw`
-$ErrorActionPreference='Stop'
-$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$home=[Environment]::GetFolderPath('LocalApplicationData')
-$parent=Join-Path $home 'Aglit Customer Guest'
-$profile=Join-Path $parent 'profile'
-$file=Join-Path $profile 'native-local-owner.json'
-if(!(Test-Path -LiteralPath $file)){[Console]::Write('null');exit 0}
-$computer=Get-CimInstance Win32_ComputerSystem
-$hardware=(Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant()
-if($computer.Model -ne 'VirtualBox'){throw 'Local Windows guest required'}
-foreach($p in @($parent,$profile,$file)){
- $item=Get-Item -LiteralPath $p -Force
- if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native guest profile required'}
- $acl=Get-Acl -LiteralPath $p
- if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$acl.AreAccessRulesProtected){throw 'Private native guest profile required'}
- foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
-  if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native guest profile required'}
- }
-}
-[pscustomobject]@{sid=$sid;hardware=$hardware;profile=$profile;file=$file}|ConvertTo-Json -Compress
-`;
 
 /** Private SDK composition only. Kernel SID/VM proof never grants backend membership. */
 export function readCustomerWindowsGuestLocalOwner(expectedProfile?:string):Readonly<CustomerWindowsGuestLocalOwner>|null {
@@ -35,8 +13,7 @@ export function readCustomerWindowsGuestLocalOwner(expectedProfile?:string):Read
   if(!systemRoot||!/^[A-Za-z]:\\[^\r\n]+$/.test(systemRoot))throw new Error('Native Windows guest required');
   let facts:{sid:string;hardware:string;profile:string;file:string}|null;
   try {
-    facts=JSON.parse(execFileSync(path.win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-      ['-NoLogo','-NoProfile','-NonInteractive','-Command',nativeOwnerScript],{encoding:'utf8',timeout:10000,maxBuffer:4096,windowsHide:true}));
+    facts=readCustomerWindowsOwnerFacts() as typeof facts;
   }catch{throw new Error('Private native Windows guest ownership unavailable');}
   if(facts===null)return null;
   if(!facts||Object.keys(facts).sort().join(',')!=='file,hardware,profile,sid'||!/^S-1-5-21-(\d+-){3}\d+$/.test(facts.sid)||

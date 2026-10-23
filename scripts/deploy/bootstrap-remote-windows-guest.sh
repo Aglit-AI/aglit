@@ -275,6 +275,8 @@ echo "Bootstrap host: $SSH_HOST"
 echo "VM: $VM_NAME"
 echo "Uploading Windows guest bootstrap script to ${SSH_HOST}:${REMOTE_BOOTSTRAP_PATH}"
 "${SCP_CMD[@]}" "$REMOTE_BOOTSTRAP_SCRIPT" "${SSH_HOST}:${REMOTE_BOOTSTRAP_SCP_PATH}"
+"${SCP_CMD[@]}" "$ROOT_DIR/scripts/deploy/windows-native-chrome-extension-settings.ps1" "${SSH_HOST}:$(to_scp_remote_path "${REMOTE_HOME_WINDOWS}\windows-native-chrome-extension-settings.ps1")"
+"${SCP_CMD[@]}" "$ROOT_DIR/scripts/deploy/windows-guest-power-settings.ps1" "${SSH_HOST}:$(to_scp_remote_path "${REMOTE_HOME_WINDOWS}\windows-guest-power-settings.ps1")"
 REMOTE_GH_INSTALLER_PATH="${REMOTE_HOME_WINDOWS}\\install-managed-github-cli.ps1"
 "${SCP_CMD[@]}" "$ROOT_DIR/scripts/deploy/install-managed-github-cli.ps1" "${SSH_HOST}:$(to_scp_remote_path "$REMOTE_GH_INSTALLER_PATH")"
 

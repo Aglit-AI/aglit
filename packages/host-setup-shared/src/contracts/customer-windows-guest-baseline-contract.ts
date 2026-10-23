@@ -12,6 +12,11 @@ export type CustomerWindowsGuestBaseline = CustomerWindowsGuestArchive & (
   | Readonly<{kind:'aglit-customer-windows-native-baseline-v1';gitBinary:string;gitSha256:string;
       runtimeReleaseKeyId:string;runtimeReleasePublicKey:string;runtimeReleaseFeedUrl:string}>
 );
+/** Local software only; never a public release, signing acceptance or guest readiness claim. */
+export type CustomerWindowsDevelopmentGuestBaseline = Omit<CustomerWindowsGuestArchive,'url'|'signingPolicy'> & Readonly<{
+  kind:'aglit-development-windows-guest-v1';url?:never;signingPolicy?:never;
+}>;
+type WindowsGuestBaseline = CustomerWindowsGuestBaseline | CustomerWindowsDevelopmentGuestBaseline;
 const sha=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 // This one official vendor resource is public CA certificates, byte-identical
 // to its selected ca-bundle.crt. Every other PEM/private-key path remains denied.
@@ -111,15 +116,25 @@ export function windowsBaselineRelativePath(value:unknown):value is string {
 }
 /** Real release-owner pins only. Routing/public keys are never enrollment authority. */
 export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindowsGuestBaseline {
+  const parsed=parseWindowsGuestBaseline(value,false);
+  if(parsed.kind==='aglit-development-windows-guest-v1')throw Error('Public Windows baseline required');
+  return parsed;
+}
+export function parseCustomerWindowsDevelopmentGuestBaseline(value:unknown):CustomerWindowsDevelopmentGuestBaseline {
+  const parsed=parseWindowsGuestBaseline(value,true);
+  if(parsed.kind!=='aglit-development-windows-guest-v1')throw Error('Local development baseline required');
+  return parsed;
+}
+function parseWindowsGuestBaseline(value:unknown,development:boolean):WindowsGuestBaseline {
   const archive=!!value&&typeof value==='object'&&'kind' in value&&value.kind==='aglit-customer-windows-native-archive-v2';
-  const keys=archive?'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version':'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version';
+  const keys=development?'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,sourceCommit,supervisor,version':archive?'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version':'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version';
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys)throw Error('Reviewed Windows native baseline unavailable');
-  const v=value as CustomerWindowsGuestBaseline;
-  if((!archive&&v.kind!=='aglit-customer-windows-native-baseline-v1')||v.platform!=='win32'||v.arch!=='x64'||v.signingPolicy!=='unsigned-user-accepted'||v.fastGitUpdates!==false||
+  const v=value as WindowsGuestBaseline;
+  if((development?v.kind!=='aglit-development-windows-guest-v1':(!archive&&v.kind!=='aglit-customer-windows-native-baseline-v1'))||v.platform!=='win32'||v.arch!=='x64'||(!development&&v.signingPolicy!=='unsigned-user-accepted')||v.fastGitUpdates!==false||
     typeof v.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(v.sourceCommit)||typeof v.version!=='string'||!/^\d+\.\d+\.\d+$/.test(v.version)||
     !Number.isSafeInteger(v.bytes)||v.bytes<65536||v.bytes>8589934592||![v.sha256,v.baselineFingerprint,v.codexSha256].every(sha)||
-    typeof v.url!=='string'||
-    !/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/releases\/download\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.zip$/.test(v.url)||
+    (!development&&(typeof v.url!=='string'||
+    !/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\/releases\/download\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.zip$/.test(v.url)))||
     v.launcher!=='Aglit AI.exe'||v.supervisor!=='resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'||
     !windowsBaselineRelativePath(v.codexBinary)||!/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(v.codexBinary)||
     !Array.isArray(v.files)||v.files.length<13||v.files.length>20000)throw Error('Closed separately pinned Windows native baseline required');
@@ -134,13 +149,13 @@ export function parseCustomerWindowsGuestBaseline(value:unknown):CustomerWindows
   }
   const files=new Map<string,Readonly<{path:string;bytes:number;sha256:string}>>();let total=0;
   for(const row of v.files){if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||!windowsBaselineRelativePath(row.path)||files.has(row.path.toLowerCase())||
-    !windowsBaselineFileBytes(row.path,row.bytes)||!sha(row.sha256)||row.bytes===0&&row.sha256!==emptySha||
+    !(windowsBaselineFileBytes(row.path,row.bytes)||(development&&row.path==='resources/workspaces/.keep'&&row.bytes===0))||!sha(row.sha256)||row.bytes===0&&row.sha256!==emptySha||
     row.path===publicGitCa&&(row.bytes!==185311||row.sha256!==publicGitCaSha)||
     row.path===publicPythonCa&&(row.bytes!==299427||row.sha256!==publicPythonCaSha))throw Error('Exact native baseline file closure required');
     total+=row.bytes;if(total>17179869184)throw Error('Native baseline expansion budget exceeded');files.set(row.path.toLowerCase(),Object.freeze({...row}));}
   for(const file of [v.launcher,v.supervisor,'resources/app.asar','resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json',
     'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe','resources/app.asar.unpacked/dist-electron/runtime/node.exe','resources/chrome-extension/manifest.json',
-    'resources/customer-fleet-public-keys.json',
+    ...(!development?['resources/customer-fleet-public-keys.json']:[]),
     ...(legacy?['resources/app.asar.unpacked/dist-electron/runtime/git/portable-git.json',legacy.gitBinary]:[]),
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-windows-guest-worker.js',
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-gemini-worker.js',v.codexBinary])

@@ -1,4 +1,5 @@
 import type { CustomerHostVmControlState } from '../contracts/customer-host-vm-control';
+import type { ComputerSetupInput } from '../contracts/customer-computer-setup';
 import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
 import type { CustomerOAuthAccountRequest, CustomerOAuthAccountView } from '../contracts/customer-oauth-account';
 import type { components } from '@aglit-ai/types';
@@ -26,7 +27,8 @@ export type CustomerSetupBridge = {
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
   connectProvider(input: { provider: 'codex' | 'grok' | 'gemini' | 'claude'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
-  createVm(): Promise<unknown>;
+  createVm(input: ComputerSetupInput): Promise<unknown>;
+  openSetupTerms?(input: { term: string }): Promise<unknown>;
   openVmSetup(): Promise<{ vmId: string }>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
   enrollVm(input: { sshUser: string }): Promise<unknown>;
@@ -65,7 +67,8 @@ export type CustomerLocalSetupBridge = {
   installVmEngine(): Promise<unknown>;
   openWindowsDownload(): Promise<unknown>;
   enrollWindowsVm(): Promise<unknown>;
-  createVm(): Promise<unknown>;
+  createVm(input: ComputerSetupInput): Promise<unknown>;
+  openSetupTerms?(input: { term: string }): Promise<unknown>;
   openVmSetup(): Promise<{ vmId: string }>;
   getVmInstructions(): Promise<{ publicKey: string; command: string; instructions: string }>;
   enrollVm(input: { sshUser: string }): Promise<unknown>;

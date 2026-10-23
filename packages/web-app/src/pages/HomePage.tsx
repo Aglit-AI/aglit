@@ -2876,7 +2876,7 @@ function MarketingHomePage() {
             <small>AN AI COMPUTER OF ITS OWN</small>
             <h2>A mini computer for Mac and Windows.</h2>
             <p>
-              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC
+              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC
               with an Intel or AMD processor.
               Your AI can use its browser, files, and apps while you keep working on your own computer.
             </p>
@@ -2884,7 +2884,7 @@ function MarketingHomePage() {
           <div className="home-platforms-deck" aria-label="Supported computers">
             {[
               ['01', 'Apple Silicon Mac', 'MAC APPS + BROWSER', '⌘'],
-              ['02', 'Windows 11', 'WINDOWS APPS + BROWSER', '⊞'],
+              ['02', 'Windows 11 Pro', 'WINDOWS APPS + BROWSER', '⊞'],
             ].map(([index, name, detail, mark], platformIndex) => (
               <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
                 <header>

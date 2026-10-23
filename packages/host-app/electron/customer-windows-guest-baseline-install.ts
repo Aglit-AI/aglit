@@ -26,19 +26,21 @@ export function customerWindowsGuestArchivePath():string {
 }
 
 /** Guest-only immutable archive acquisition. No host software or account is copied. */
-export const customerWindowsInstallNativeBaseline=String.raw`
+function windowsInstallBaselineProgram(development:boolean):string { return String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cnotin @('baseline,owner','archivePath,baseline,owner')){throw 'Closed native baseline request required'}
 $b=$r.baseline
-$baselineKeys=if($b.kind -ceq 'aglit-customer-windows-native-archive-v2'){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version'}else{'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version'}
-if((@($b.PSObject.Properties.Name|Sort-Object)-join ',') -cne $baselineKeys -or $b.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2') -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or $b.signingPolicy -cne 'unsigned-user-accepted' -or $b.fastGitUpdates -isnot [bool] -or $b.fastGitUpdates){throw 'Closed native baseline required'}
-if($b.bytes -lt 65536 -or $b.bytes -gt 8GB -or $b.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $b.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $b.version -notmatch '^\d+\.\d+\.\d+$' -or $b.url -cnotmatch '^https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip$' -or $b.launcher -cne 'Aglit AI.exe' -or $b.supervisor -cne 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'){throw 'Pinned public Windows native baseline required'}
+$development=${development?'$true':'$false'}
+if($development -and !$r.archivePath){throw 'Transferred local development archive required'}
+$baselineKeys=if($development){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,sourceCommit,supervisor,version'}elseif($b.kind -ceq 'aglit-customer-windows-native-archive-v2'){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version'}else{'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version'}
+if((@($b.PSObject.Properties.Name|Sort-Object)-join ',') -cne $baselineKeys -or $(if($development){$b.kind -cne 'aglit-development-windows-guest-v1'}else{$b.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2')}) -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or (!$development -and $b.signingPolicy -cne 'unsigned-user-accepted') -or $b.fastGitUpdates -isnot [bool] -or $b.fastGitUpdates){throw 'Closed native baseline required'}
+if($b.bytes -lt 65536 -or $b.bytes -gt 8GB -or $b.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $b.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $b.version -notmatch '^\d+\.\d+\.\d+$' -or (!$development -and $b.url -cnotmatch '^https://github\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.zip$') -or $b.launcher -cne 'Aglit AI.exe' -or $b.supervisor -cne 'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js'){throw 'Pinned public Windows native baseline required'}
 function Relative($name){if($name -isnot [string] -or $name.Length -gt 512 -or !$name -or $name -match '[\\:\x00-\x1f\x7f<>"|?*]'){throw 'Canonical archive leaf required'};foreach($part in $name.Split('/')){if(!$part -or $part -in @('.','..') -or $part -match '[. ]$' -or $part -match '^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)'){throw 'Canonical archive component required'}}}
 $expected=New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
 $directories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 $total=0L
-$emptyPaths=@(${windowsBaselineEmptyFilePaths.map(file=>"'"+file+"'").join(',')})
+$emptyPaths=@(${[...windowsBaselineEmptyFilePaths,...(development?['resources/workspaces/.keep']:[])].map(file=>"'"+file+"'").join(',')})
 foreach($row in @($b.files)){
  if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256'){throw 'Closed archive file pin required'};Relative $row.path
  if($expected.ContainsKey($row.path) -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $row.bytes -lt 0 -or $row.bytes -gt 8GB -or $row.bytes -eq 0 -and ($row.path -cnotin $emptyPaths -or $row.sha256 -cne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')){throw 'Actual native file pins required'}
@@ -47,7 +49,7 @@ foreach($row in @($b.files)){
 }
 if($expected.Count -lt 13 -or $expected.Count -gt 20000){throw 'Bounded native baseline closure required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-if((Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Original enrolled guest required'}
+if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Original enrolled guest required'}
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile';$application=Join-Path $parent 'application'
 function PrivateDirectory($file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Original private native directory required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Original private native directory required'}}}
 foreach($file in @($parent,$profile,$application)){PrivateDirectory $file}
@@ -74,8 +76,8 @@ try{
   if($status -in @(301,302,303,307,308)){$next=$response.Headers['Location'];$response.Dispose();$response=$null;if(!$next -or $redirect -eq 4){throw 'Pinned archive redirect unavailable'};$url=([Uri]::new($uri,$next)).AbsoluteUri;continue};break
  }
  if(!$response -or [int]$response.StatusCode -ne 200 -or $response.ContentEncoding -and $response.ContentEncoding -cne 'identity' -or $response.ContentLength -ge 0 -and $response.ContentLength -ne $b.bytes){throw 'Actual pinned archive download required'}
- $input=$response.GetResponseStream();$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20)
- try{while(($count=$input.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$input.Dispose();$response.Dispose()}
+ $downloadStream=$response.GetResponseStream();$buffer=New-Object byte[] 65536;$size=0L;$deadline=[DateTime]::UtcNow.AddMinutes(20)
+ try{while(($count=$downloadStream.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$downloadStream.Dispose();$response.Dispose()}
  if($size -ne $b.bytes){throw 'Actual baseline archive size differs'};$output.Flush($true)
 }finally{$output.Dispose()}
 }
@@ -87,18 +89,21 @@ try{
  if($zip.Entries.Count -gt 40000){throw 'Bounded archive entry closure required'}
  $seen=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
  $seenDirectories=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
- foreach($entry in $zip.Entries){$name=$entry.FullName;if($name.EndsWith('/')){$name=$name.TrimEnd('/');Relative $name;if(!$directories.Contains($name) -or !$seenDirectories.Add($name) -or $entry.Length -ne 0){throw 'Unexpected archive directory'};continue};Relative $name
+ foreach($entry in $zip.Entries){$name=$entry.FullName.Replace('\','/');if($name.EndsWith('/')){$name=$name.TrimEnd('/');Relative $name;if(!$directories.Contains($name) -or !$seenDirectories.Add($name) -or $entry.Length -ne 0){throw 'Unexpected archive directory'};continue};Relative $name
   if(!$expected.ContainsKey($name) -or !$seen.Add($name) -or $entry.Length -ne $expected[$name].bytes -or (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or ($entry.ExternalAttributes -band 0x400)){throw 'Unexpected archive native file'}
  }
  if($seen.Count -ne $expected.Count){throw 'Incomplete baseline archive'}
- foreach($entry in $zip.Entries){if($entry.FullName.EndsWith('/')){continue};$name=$entry.FullName;$target=Join-Path $application ($name.Replace('/','\'))
+ foreach($entry in $zip.Entries){$name=$entry.FullName.Replace('\','/');if($name.EndsWith('/')){continue};$target=Join-Path $application ($name.Replace('/','\'))
   if(Test-Path -LiteralPath $target){$st=Get-Item -LiteralPath $target -Force;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $entry.Length -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected[$name].sha256){throw 'Existing baseline software preserved'};continue}
   $at=$application;$parts=$name.Split('/');for($i=0;$i -lt $parts.Length-1;$i++){$at=Join-Path $at $parts[$i];if(!(Test-Path -LiteralPath $at)){[void][IO.Directory]::CreateDirectory($at)};$st=Get-Item -LiteralPath $at -Force;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original baseline directory required'}}
   $source=$entry.Open();$dest=[IO.File]::Open($target,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-  try{$buffer=New-Object byte[] 65536;$written=0L;while(($count=$source.Read($buffer,0,$buffer.Length)) -gt 0){$written+=$count;if($written -gt $expected[$name].bytes){throw 'Native archive file expansion exceeded'};$dest.Write($buffer,0,$count)};if($written -ne $expected[$name].bytes){throw 'Actual extracted file size differs'};$dest.Flush($true)}finally{$dest.Dispose();$source.Dispose()}
+  try{$buffer=New-Object byte[] 65536;$written=0L;while(($count=$source.Read($buffer,0,$buffer.Length)) -gt 0){$written+=$count;if($written -gt $expected[$name].bytes){throw 'Native archive file expansion exceeded'};$dest.Write($buffer,0,$count)};if($written -ne $expected[$name].bytes){throw 'Actual extracted file size differs'};$dest.Flush()}finally{$dest.Dispose();$source.Dispose()}
   if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected[$name].sha256){throw 'Extracted native baseline bytes differ'}
  }
 }finally{$zip.Dispose();$zipFile.Dispose()}
 # Retain the exact archive and partials on failure; no broad cleanup or readiness claim.
 [Console]::Write('installed')
-`;
+`; }
+export const customerWindowsInstallNativeBaseline=windowsInstallBaselineProgram(false);
+/** Called only by the explicitly unpackaged development composition. */
+export const customerWindowsInstallDevelopmentBaseline=()=>windowsInstallBaselineProgram(true);

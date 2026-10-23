@@ -4,7 +4,7 @@ import {PassThrough} from 'node:stream';
 import {createHash,randomBytes,verify} from 'node:crypto';
 import type {CustomerManagedWindowsVBoxEnrollment} from '../../host-setup-shared/src/contracts/customer-managed-windows-vbox';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import type {CustomerWindowsGuestCustody} from './customer-windows-guest-custody';
+import type {CustomerWindowsCustody} from './customer-windows-guest-custody';
 import {runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {managedWindowsGuestAdmission,customerWindowsManagedGuestUiRelay} from './customer-windows-managed-guest-program';
@@ -124,7 +124,7 @@ function signedGrant(value:unknown,e:Readonly<CustomerManagedWindowsVBoxEnrollme
 
 /** Called only inside the existing runtime's private password callback after
  * administrative and actual sealed/native ownership have independently matched. */
-export async function openManagedWindowsVBoxProductUi(deps:{custody:CustomerWindowsGuestCustody;owner:Readonly<CustomerWindowsGuestLocalOwner>;
+export async function openManagedWindowsVBoxProductUi(deps:{custody:CustomerWindowsCustody;owner:Readonly<CustomerWindowsGuestLocalOwner>;
  enrollment:Readonly<CustomerManagedWindowsVBoxEnrollment>;nodeSha256:string;passwordFile:string;user:CustomerWindowsGuestUser;signal:AbortSignal;assertLive():Promise<void>;releaseCustody():Promise<void>;renewGrant(challenge:string):Promise<string>}){
  deps.signal.throwIfAborted();await deps.assertLive();
  const paths=await deps.custody.ownedPaths(),record=await deps.custody.ownerRecord(),e=deps.enrollment;

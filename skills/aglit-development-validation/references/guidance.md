@@ -59,6 +59,12 @@ If opening Chrome returns a Problem Reporter or crash dialog instead of a browse
   - `Ctrl+B z`: zoom pane
   - `Ctrl+B d`: detach
 
+### Native Host VM development
+
+- Use the Host package's real `pnpm run dev` entry with an isolated original VM/profile. Windows VM lifecycle checks require a Hyper-V-authorized token; a successfully rendered unelevated Host is not proof of VM access. Keep shells hidden and retain the development supervisor.
+- Stop a background Host through its native window lifecycle or the existing supervisor IPC message `aglit-host-development-quit-v1`. Do not use CDP `Page.close` to stop it: destroying the renderer before VM cleanup was observed to strand the controller after a successful VM save. Recover only the exact owned process after proving the original VM's preservation; keep unrelated services running.
+- For Windows OAuth-backed dispatch, exercise SDK credential publication and reads under the actual limited guest task token. POSIX `0600` does not establish Windows ACLs; publishing an inherited-ACL replacement caused the worker to deny session authorization while independent SDK HTTP checks returned 200. Keep the native owner/SYSTEM protection at the atomic writer, then verify real chat and tool execution separately.
+
 ### Lean VM Dev
 
 - On a 16 GB physical Mac, an 8 GB managed VM beside the official 4 GB minimum customer guest caused sustained memory churn and stopped the isolated test VM even after its desktop stream became live. Count the physical OS, source compiler and Vite renderer as well as guest allocations. Keep the memory guard enabled and do not lower an official guest below its declared minimum. Use an authorized temporary allocation only after real work drains, preserve the original disk/identity and held native jobs, and restore the managed VM's intended allocation after validation. Stage native packaging and local guest acceptance separately when both do not fit.
@@ -249,3 +255,9 @@ For runtime-supervisor or runtime-generation-supervisor changes, use `pnpm --dir
 This is a compilation boundary, not a fully independent remote-access service: the supervisor still uses Electron capture and shared API code. Changes to those broader dependencies require the corresponding build. Signed releases and rollout verification still use the authorized release path. Do not substitute these two files into a running signed application.
 
 Nx API and Electron outputs are scoped separately so restoring API build artifacts cannot restore an old desktop main bundle. The supervisor-only target is uncached until its transitive inputs have a complete independent dependency manifest.
+
+### Windows native browser and result durability
+
+A fresh Chrome installation has no Preferences file. Initialize the real profile with the shared Windows Chrome initializer before running the official extension checker. Host and managed bootstrap own machine policy; the ordinary Desktop runtime verifies that policy and waits for the official extension instead of writing the protected Policies registry. Keep Chrome launches within the original VM and reuse its existing browser process.
+
+Exercise durable tool-result writes under the actual guest limited token. A 219-character receipt target passed path normalization but its longer temporary sibling failed in Windows FileStream, leaving tools executed without readable result files. Compact target-bound staging names passed both direct replacement and the normal write fence under elevated and limited guest tokens. Preserve atomic replacement, original ACLs, mutation fences and failed-write evidence; a successful host-side write or GetFullPath check does not prove the guest write path. Use a fresh product chat after repair and verify actual result reads and browser/computer behavior.
