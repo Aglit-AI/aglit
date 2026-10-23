@@ -72,6 +72,13 @@ export async function inspectExecutedCustomerNativeRuntime(agentId: string, sess
 
 type ManagedCaptureConsent = {
   status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
+  cleanupFailure?: {
+    code: 'EPERM' | 'EACCES' | 'EINVAL' | 'other';
+    stage: 'starting' | 'watching' | 'completing' | 'deadline';
+    requestedSignal: 'SIGTERM' | 'SIGKILL';
+    childExitedAtSignal: boolean; childExitCode: number | null;
+    childSignal: 'SIGTERM' | 'SIGKILL' | 'SIGHUP' | 'SIGALRM' | 'other' | null;
+  };
 };
 type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent>; complete: () => Promise<ManagedCaptureConsent> };
 // Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
@@ -114,6 +121,8 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
   let child: ChildProcessWithoutNullStreams | undefined;
   let deadline: NodeJS.Timeout | undefined, killTimer: NodeJS.Timeout | undefined;
   let failure: string | undefined;
+  let deadlineExpired = false;
+  let cleanupFailure: Omit<NonNullable<ManagedCaptureConsent['cleanupFailure']>, 'childExitCode' | 'childSignal'> | undefined;
   let resolveDone!: (result: ManagedCaptureConsent) => void;
   const done = new Promise<ManagedCaptureConsent>(resolve => { resolveDone = resolve; });
   const finish = (result: ManagedCaptureConsent) => {
@@ -121,13 +130,29 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     finished = true;
     if (deadline) clearTimeout(deadline);
     if (killTimer) clearTimeout(killTimer);
-    resolveDone(result);
+    const exitCode = child?.exitCode;
+    const signal = child?.signalCode;
+    resolveDone(cleanupFailure ? { ...result, cleanupFailure: { ...cleanupFailure,
+      childExitCode: typeof exitCode === 'number' && Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255 ? exitCode : null,
+      childSignal: !signal ? null : signal === 'SIGTERM' || signal === 'SIGKILL' || signal === 'SIGHUP' || signal === 'SIGALRM' ? signal : 'other',
+    } } : result);
   };
-  const signalOwnedGroup = (signal: NodeJS.Signals) => {
+  const signalOwnedGroup = (signal: 'SIGTERM' | 'SIGKILL') => {
     // close, rather than Python's exit, confirms inherited pipes/children settled.
     if (child?.pid && !finished) {
       try { process.kill(-child.pid, signal); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = 'Consent helper cleanup failed.'; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ESRCH') {
+          cleanupFailure ??= {
+            code: code === 'EPERM' || code === 'EACCES' || code === 'EINVAL' ? code : 'other',
+            stage: deadlineExpired ? 'deadline' : completionRequested ? 'completing' : ready ? 'watching' : 'starting',
+            requestedSignal: signal,
+            childExitedAtSignal: child.exitCode !== null || child.signalCode !== null,
+          };
+          failure = 'Consent helper cleanup failed.';
+        }
+      }
     }
   };
   const stop = () => {
@@ -199,6 +224,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
         } else finish({ status: 'failed', error: 'Managed native capture consent verification failed.' });
       });
       deadline = setTimeout(() => {
+        deadlineExpired = true;
         failure = 'Managed native capture consent handler exceeded its bounded lifetime.';
         void stop();
       }, 35_000);
