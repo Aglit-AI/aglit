@@ -241,7 +241,9 @@ export class CodexNativeControlService {
     item: NativeRecord, timestamp: number, record = true): Promise<NativeControlProjection | undefined> {
     const started = performance.now();
     const result = nativeRecord(item.result); const meta = nativeRecord(result._meta);
-    const observation = this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
+    const windowsCapture = meta['aglit/windowsNativeCapture'] != null;
+    const observation = windowsCapture ? this.cua.observe(result) :
+      this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
     if (!observation) return;
     const executionId = `${context.invocationId}:${String(item.id)}`;
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];
@@ -302,7 +304,7 @@ export class CodexNativeControlService {
         fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
       }
     }
-    const browser = nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
+    const browser = !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
     const target = observation.frameTarget && accepted.has(observation.frameTarget.key)
       ? observation.frameTarget : observation.targets.find(t => accepted.has(t.key));
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
