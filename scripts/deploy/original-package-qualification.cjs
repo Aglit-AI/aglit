@@ -19,7 +19,7 @@ function registryEmployee(source,employeeId,nativePlatform,channel){
  const matches=registry.filter(row=>row.employeeId===employeeId);need(matches.length===1);
  const employee=matches[0],fixed=nativePlatform==='win'?{deviceId:'ecc0ab8810cb1ebf',host:'allens-windows.tailnet.ts.net',hostBinding:'89a8789a-a446-7914-ad3d-d843ae4e4089',owner:'S-1-5-21-1778931381-4266543411-850914771-1001'}:{deviceId:'6274c588cc041450',host:'allens-macbook-pro.tailnet.ts.net',hostBinding:'5945f500-1e21-577a-b356-ac3c6654a236',owner:'501'};
  need(employee.deviceId===fixed.deviceId&&(employee.rolloutHostDns||employee.dns)===fixed.host&&employee.platform===(nativePlatform==='win'?'win':'mac'));
- const plan=require('./package-pipeline-config.cjs').packageConfig(root,'packages/host-app',source);
+ const plan=require('../../packages/pipeline-app/scripts/package-pipeline-config.cjs').packageConfig(root,'packages/host-app',source);
  const command=channel==='canary'?'deploy:verify-canary':'deploy:verify-production';
  const nodes=plan?.nodes.filter(node=>node.workflow&&node.command===command&&node.platform===process.platform&&node.employeeId===employeeId);
  need(nodes?.length===1,'Frozen Host verification workflow and employee required');
