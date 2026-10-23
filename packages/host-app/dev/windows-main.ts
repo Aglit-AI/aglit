@@ -26,6 +26,8 @@ process.env.NODE_ENV = 'development';
 async function start() {
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-module')&&process.argv.includes('--background')){console.log(JSON.stringify({kind:'aglit-development-module-ready-v1'}));app.exit(0);return;}
   const operation = windowsDevelopmentOperation(process.argv);
+  const accountsOnly=process.argv.includes('--accounts-only');
+  if(accountsOnly&&operation)throw Error('Account settings development cannot start mini computer setup');
   console.log('Host development: admitting private profile');
   const selected = await configureWindowsDevelopment();
   console.log('Host development: profile admitted');
@@ -71,7 +73,7 @@ async function start() {
   }
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
-  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div></body></html>';
+  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+accountsOnly+'"></div></body></html>';
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
     response.setHeader('cache-control', 'no-store');
