@@ -324,7 +324,7 @@
 				LastUpgradeCheck = 1130;
 				TargetAttributes = {
 					13B07F861A680F5B00A75B9A = {
-						DevelopmentTeam = 8DVJD3J343;
+						DevelopmentTeam = JXF6MR68Q8;
 						LastSwiftMigration = 1250;
 						ProvisioningStyle = Automatic;
 						SystemCapabilities = {
@@ -332,11 +332,11 @@
 						};
 					};
 					LIVE005000000000000001 = {
-						DevelopmentTeam = 8DVJD3J343;
+						DevelopmentTeam = JXF6MR68Q8;
 						ProvisioningStyle = Automatic;
 					};
 					NOTIF005000000000000001 = {
-						DevelopmentTeam = 8DVJD3J343;
+						DevelopmentTeam = JXF6MR68Q8;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -623,7 +623,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 392;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				ENABLE_BITCODE = NO;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -662,7 +662,7 @@
 				CODE_SIGN_ENTITLEMENTS = AglitAI/AglitAI.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 392;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				INFOPLIST_FILE = AglitAI/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -819,7 +819,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 392;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VoiceLiveActivity/Info.plist;
@@ -836,7 +836,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivityV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -863,7 +863,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 392;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = VoiceLiveActivity/Info.plist;
@@ -879,7 +879,7 @@
 				MARKETING_VERSION = 1.2.0;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivityV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -904,7 +904,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 392;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = NotificationService/Info.plist;
@@ -920,7 +920,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationService;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationServiceV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -947,7 +947,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 392;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 8DVJD3J343;
+				DEVELOPMENT_TEAM = JXF6MR68Q8;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = NotificationService/Info.plist;
@@ -962,7 +962,7 @@
 				MARKETING_VERSION = 1.2.0;
 				MTL_FAST_MATH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
-				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationService;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationServiceV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

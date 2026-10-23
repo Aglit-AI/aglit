@@ -147,7 +147,7 @@ function pendingIntents(root) {
 }
 function smallAuditOutput(root) {
   if (!uuid.test(path.basename(root)) || !fs.lstatSync(root).isDirectory()) return false;
-  const allowed = new Set(['.aglit-ios-package-upload.json', '.aglit-release-output.json', 'DistributionSummary.plist', 'ExportOptions.plist', 'Packaging.log', 'ai.aglit.mobile.NotificationService.signing.plist', 'ai.aglit.mobile.VoiceLiveActivity.signing.plist', 'ai.aglit.mobile.signing.plist', 'compiled-resources.json']);
+  const allowed = new Set(['.aglit-ios-package-upload.json', '.aglit-release-output.json', 'DistributionSummary.plist', 'ExportOptions.plist', 'Packaging.log', 'ai.aglit.mobile.NotificationService.signing.plist', 'ai.aglit.mobile.VoiceLiveActivity.signing.plist', 'ai.aglit.mobile.NotificationServiceV2.signing.plist', 'ai.aglit.mobile.VoiceLiveActivityV2.signing.plist', 'ai.aglit.mobile.signing.plist', 'compiled-resources.json']);
   const queue = [{ file: root, log: false }]; let count = 0, bytes = 0n;
   while (queue.length) {
     const { file, log } = queue.pop(), s = fs.lstatSync(file, { bigint: true });
