@@ -15,6 +15,18 @@ export interface CustomerHostComputer {
   readonly controls: CustomerHostVmControlState;
 }
 
+/** Native-only vendor media selected by an independently admitted OS owner.
+ * It grants neither a Windows license nor access to an existing computer. */
+export interface CustomerHostInstallationMedia {
+  readonly platform: CustomerHostPlatform;
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+export interface CustomerHostInstallationMediaAdapter {
+  selectInstallationMedia(signal: AbortSignal): Promise<CustomerHostInstallationMedia | null>;
+}
+
 /** Main-process migration target for both platform implementations.
  * Each operation must resolve the computer in this OS owner's native catalog.
  * Implementations retain existing enrollment, credential and process custody.

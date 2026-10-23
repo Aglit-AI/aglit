@@ -1,3 +1,4 @@
+import {runCustomerPublicQualification} from './customer-public-qualification-driver';
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
@@ -378,7 +379,7 @@ async function startController() {
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
-    setup = mountCustomerSetup({ storage, accounts, registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
+    setup = mountCustomerSetup({ storage, accounts, qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
@@ -402,7 +403,7 @@ async function startController() {
 
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') {
-    const originalSetup: ReturnType<typeof mountCustomerWindowsFirstPartySetup> = mountCustomerWindowsFirstPartySetup({ registerIpc: false,
+    const originalSetup: ReturnType<typeof mountCustomerWindowsFirstPartySetup> = mountCustomerWindowsFirstPartySetup({ registerIpc: false,qualification:downloadObserver.qualification,
       window: () => window.isDestroyed() ? null : window, origin,
       active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
       onGuestReady: async connection => { const selected=!computers||computers.current().setup===originalSetup; if(selected)nativeSdk.revoke(); const old=product; product=undefined; await old?.detach?.(); product=connection; if(selected)await showPrimary(); },
@@ -444,6 +445,7 @@ async function startController() {
       if (!allowed() || updating || closing || quitting || standby&&!standby.active()) throw Error('Original Host window required');
       await assertHostOwner(); if (!allowed()) throw Error('Original Host window changed');
       const request = parseCustomerHostComputersRequest(input);
+      if(request.action!=='list'&&await downloadObserver.qualification())throw Error('Original public qualification owns the selected computer');
       if (request.action === 'list') return computers!.list();
       if (request.action === 'create') return computers!.create();
       if (request.action === 'select') return computers!.select(request.computerId);
@@ -521,6 +523,20 @@ async function startController() {
     else if(standby&&process.platform==='darwin'&&setup&&'standbyHostUpdate' in setup){await setup.standbyHostUpdate(standby.ticket.requestId);}
     else if(process.platform==='darwin'&&setup&&'continueHostUpdate' in setup&&await setup.continueHostUpdate()){/* Same running factory VM, genuine native owner rebind. */}
     else { await showPrimary(true); if(setup&&'openReadyProductUi' in setup){const resumed=await setup.openReadyProductUi();if(resumed){product=resumed;await showPrimary();}} }
+    const qualification=await downloadObserver.qualification();
+    if(qualification){
+      if(adopted||standby||!setup)throw Error('Fresh original customer qualification required');
+      const qualifiedSetup=setup;
+      const qualificationWindow=()=>{
+        if(updating||closing||quitting||computers&&computers.current().setup!==qualifiedSetup)throw Error('Original public qualification setup changed');
+        return window;
+      };
+      await runCustomerPublicQualification({qualification,window:qualificationWindow,invoke:async(request:unknown)=>{
+        await qualification.assert();qualificationWindow();
+        const result=await qualifiedSetup.invokeQualification(request);
+        await qualification.assert();qualificationWindow();return result;
+      }});
+    }
     if(process.platform==='win32'&&managedVBox&&managedVBoxRuntime){
       try{releaseCheck=await mountWindowsReleaseCheck({profile:app.getPath('userData'),resources:process.resourcesPath,version:app.getVersion(),assertOwner:assertHostOwner,
         available:()=>Boolean(product&&!updating&&!closing&&!quitting&&!window.isDestroyed()),verifyManaged:input=>verifyManagedWindowsPublicRelease(managedVBoxRuntime,managedVBox.binding,input)});}catch{console.warn('Native managed release verification unavailable');}

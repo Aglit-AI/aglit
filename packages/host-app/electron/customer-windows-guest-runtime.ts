@@ -446,7 +446,7 @@ export class CustomerWindowsGuestRuntime {
     const output=await this.run(WINDOWS_RELEASE_GUEST_NATIVE,{owner:enrollment,nodeSha256:node.sha256,program:Buffer.from(program).toString('base64'),data:{...data,owner:enrollment}},undefined,440000);
     await this.assertEnrolledVm(v.vmId);return parseCustomerWindowsPublicReleaseToolsProof(JSON.parse(output));
    },
-   readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;producerSourceCommit:string;since:number;viewer?:object})=>{
+   readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;producerSourceCommit:string;since:number;viewer?:object;requireIdle?:true})=>{
     await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
     const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
     if(!node)throw Error('Original admitted guest Node required');

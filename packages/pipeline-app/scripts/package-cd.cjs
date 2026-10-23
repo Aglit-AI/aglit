@@ -85,7 +85,8 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
   delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
-  if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId))throw Error('Closed selected employee required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;}
+  delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
+  if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
   const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();

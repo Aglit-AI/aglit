@@ -7,7 +7,7 @@ const {spawn,execFileSync,spawnSync}=require('node:child_process');
 const contract=require('../../packages/host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 const {canonical,hash}=contract;
 const {processIdentity,hashFile}=require('../../packages/host-setup-shared/src/native/customer-download-process.cjs');
-const {readMaintenance}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
+const {readMaintenance,rootDirectory}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
 const need=(x,message='Original final installer native acceptance required')=>{if(!x)throw Error(message);};
 const closed=(x,keys)=>need(x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===keys.slice().sort().join(','));
 const samePath=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -33,6 +33,11 @@ function write(file,value){
  try{fs.writeFileSync(fd,canonical(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
 function context(args,physical=false){
+ if(args?.family==='original-package-cd'){
+  closed(args,['family','reference']);need(physical,'Original PackageCD qualification requires the original physical host');
+  closed(args.reference,['operationPath','operationSha256']);
+  return require('./original-package-qualification.cjs').read(args.reference);
+ }
  closed(args,['config','job','qualificationDirectory','producer','inputSha256','releaseDirectory','inspectionReceipt']);
  const {config,job,producer,qualificationDirectory,inputSha256,releaseDirectory,inspectionReceipt}=args;
  need(['darwin','win32'].includes(process.platform)&&process.arch===(process.platform==='darwin'?'arm64':'x64'));
@@ -66,10 +71,15 @@ function context(args,physical=false){
  const core={sourceCommit:job.sha,sourceTree,platform,versionString:candidate.versionString,inputSha256,installerSha256:candidate.installerSha256,installerBytes:candidate.installerBytes,inspectionReceiptSha256:candidate.inspectionReceiptSha256,assets:candidate.assets};
  return{...args,physical,root,platform,sourceTree,outputs,candidate,inspection,receipt,installer,acceptanceRoot,inputRoot,recordRoot,core,coreSha256:hash(canonical(core))};
 }
+function qualificationChannel(ctx,requested){
+ if(ctx.family!=='original-package-cd')return requested;
+ need(['canary','stable'].includes(ctx.channel)&&(!requested||requested===ctx.channel),'Original public qualification channel changed');
+ return ctx.channel;
+}
 function activeScope(ctx){
  const active=readMaintenance(),scope=active.receipt,c=scope.candidate;
  need(scope.phase==='active'&&c.jobId===ctx.job.id&&c.resourceId===ctx.job.resourceId&&c.sourceCommit===ctx.job.sha&&c.sourceTree===ctx.sourceTree&&c.versionString===ctx.candidate.versionString&&c.inputSha256===ctx.inputSha256&&c.installerSha256===ctx.candidate.installerSha256,'Exact original administrative candidate window required');
- const worker=processIdentity(process.pid);closed(ctx.candidate.worker,['nativePid','nativeBirthDigest','executableSha256']);
+ const worker=processIdentity(process.pid);if(!ctx.physical)closed(ctx.candidate.worker,['nativePid','nativeBirthDigest','executableSha256']);
  need(scope.coordinator.pid===process.pid&&scope.coordinator.birthDigest===worker.birthDigest&&scope.coordinator.executableSha256===hashFile(worker.executable)&&(ctx.physical||ctx.candidate.worker.nativePid===process.pid&&ctx.candidate.worker.nativeBirthDigest===worker.birthDigest&&ctx.candidate.worker.executableSha256===scope.coordinator.executableSha256),'Actual native coordinator must retain qualification custody');
  const helper=path.join(ctx.root,'scripts/deploy/customer-qualification-maintenance-'+(ctx.platform==='mac'?'mac.py':'windows.ps1'));
  need(scope.helperSourceSha256===hashFile(helper),'Reviewed administrative helper source changed');return active;
@@ -178,29 +188,33 @@ async function publicInstaller(ctx,channel,download=false){
  ctx.installer=file;ctx.publicDownload={...proof,sha256:hash(privateBytes(proofFile))};return ctx;
 }
 async function collect(args,physical=false,publicChannel){
- const ctx=context(args,physical);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
+ const ctx=context(args,physical);publicChannel=qualificationChannel(ctx,publicChannel);directory(ctx.acceptanceRoot,true);directory(ctx.inputRoot,true);directory(ctx.recordRoot,true);
  if(fs.existsSync(path.join(ctx.recordRoot,'receipt.json'))){await admit(args,physical,publicChannel);return;}
  if(publicChannel){activeScope(ctx);await publicInstaller(ctx,publicChannel,true);}
  // An uncertain original intent is never deleted, refreshed or automatically replayed.
  const active=activeScope(ctx),scope=active.receipt;
  write(path.join(ctx.recordRoot,'intent.json'),{kind:'aglit-native-final-installer-acceptance-intent-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,startedAt:Date.now()});
+ const hostArguments=publicChannel?['--aglit-public-qualification']:[];
+ // Intent is inherited by NSIS's first Host child. The installed Host admits
+ // it only through its original native maintenance/package/profile capability.
+ const launchOptions=publicChannel?{env:{...process.env,AGLIT_CUSTOMER_PUBLIC_QUALIFICATION:'1'}}:{};
  let trace,installerLaunch,firstLauncher,installerObservation=null;
  if(ctx.platform==='mac'){
   await installMac(ctx,active);activeScope(ctx);
-  firstLauncher=await launch('/usr/bin/open',['-W','-n',scope.appPath]);
+  firstLauncher=await launch('/usr/bin/open',['-W','-n',scope.appPath,...(publicChannel?['--args',...hostArguments]:[])],launchOptions);
  }else{
   need(!fs.existsSync(scope.appPath)&&!fs.existsSync(scope.profilePath),'Original Windows app/profile must be checkpointed first');
   need(ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted'?ctx.config.allowUnsignedWindows===true:Boolean(ctx.receipt.publisher),'Existing explicit Windows signing policy required');
   require('./customer-windows-signature.cjs').admitWindowsSignature(ctx.installer,ctx.receipt.publisher,ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted');
   trace=await require('./customer-download-windows-process-trace.cjs').start();
-  installerLaunch=await launch(ctx.installer,[]);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
+  installerLaunch=await launch(ctx.installer,['--no-desktop-shortcut'],launchOptions);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
  }
  let first,traceReceipt;
  try{first=await observeRun(ctx,scope,'first',firstLauncher,trace);}finally{if(trace)traceReceipt=await trace.close();}
  if(installerLaunch){const exit=await settled(installerLaunch);need(exit.code===0&&!exit.signal,'Original NSIS installer closure unconfirmed');const roots=traceReceipt.rows.filter(row=>row.pid===installerLaunch.identity.pid);need(roots.length===1,'Actual original NSIS kernel start required');installerObservation={kind:'aglit-native-final-installer-launch-v1',identity:installerLaunch.identity,installerSha256:ctx.candidate.installerSha256,launchedAt:installerLaunch.started,rootStart:roots[0],closedAt:exit.closedAt,exitCode:exit.code};}
  else{const exit=await settled(firstLauncher);need(exit.code===0&&!exit.signal,'Original LaunchServices open did not settle');}
  activeScope(ctx);installed(scope,ctx.receipt);
- const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath]):await launch(path.join(scope.appPath,'Aglit AI.exe'),[]);
+ const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath,...(publicChannel?['--args',...hostArguments]:[])],launchOptions):await launch(path.join(scope.appPath,'Aglit AI.exe'),hostArguments,launchOptions);
  const second=await observeRun(ctx,scope,'reopen',secondLauncher);const exit=await settled(secondLauncher);need(exit.code===0&&!exit.signal,'Ordinary original host reopen closure unconfirmed');
  contract.complete(second.journal.rows);const guestRows=second.journal.rows.filter(e=>e.event==='guest'),vendor=guestRows[0].kind==='aglit-customer-native-product-event-v2';
  need(guestRows.every(row=>(row.kind==='aglit-customer-native-product-event-v2')===vendor)&&(!vendor||ctx.platform==='mac'),'Native guest acceptance families differ');
@@ -212,8 +226,15 @@ async function collect(args,physical=false,publicChannel){
  write(path.join(ctx.recordRoot,'native-observation.json'),{kind:vendor?'aglit-native-final-installer-observation-v2':'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,...dependency,...(publicChannel?{publicDownloadSha256:ctx.publicDownload.sha256}:{}),checkedAt});
  // The root maintenance owner, not this producer, restores the original profile,
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
- const deadline=Date.now()+30*60000;let restored;
- while(Date.now()<deadline){try{restored=readMaintenance(scope.scopeId);if(restored.receipt.phase==='restored')break;}catch(error){if(error.code!=='ENOENT')throw error;}await sleep(3000);}
+ const terminalPath=path.join(rootDirectory(),'receipts',scope.scopeId+'.json');let restored;
+ console.log(JSON.stringify({kind:'aglit-native-public-qualification-restore-ready-v1',scopeId:scope.scopeId,nativeEventJournalSha256:second.journal.sha256}));
+ if(ctx.family==='original-package-cd'&&ctx.platform==='win'){activeScope(ctx);require('./original-package-qualification.cjs').dispatchWindowsMaintenance(ctx,'restore');}
+ for(;;){
+  try{fs.lstatSync(terminalPath);}catch(error){if(error.code!=='ENOENT')throw error;await sleep(3000);continue;}
+  // Only actual absence is pending. Once present, every native ACL/owner,
+  // source, candidate and journal check remains mandatory and fails closed.
+  restored=readMaintenance(scope.scopeId);need(restored.receipt.phase==='restored');break;
+ }
  need(restored?.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===second.journal.sha256,'Actual original-scope restoration and native journal preservation required');
  need(canonical(restored.receipt.candidate)===canonical(scope.candidate)&&restored.receipt.checkpointSha256===scope.checkpointSha256&&restored.receipt.helperSourceSha256===scope.helperSourceSha256);
  const worker=processIdentity(process.pid);
@@ -238,7 +259,7 @@ function admitInstallerLineage(ctx,observation,receipt,events){
  const first=runs[0].identity,leaf=lineage.get(first.pid);need(lineage.has(native.pid)&&leaf&&leaf.parentPid===first.ppid&&Math.abs(leaf.startedAt-Date.parse(first.birth))<=1000&&leaf.startedAt>=installer.rootStart.startedAt&&leaf.startedAt<=launches[0].payload.startedAt,'Original NSIS-to-first-host native lineage required');
 }
 async function admit(args,physical=false,publicChannel){
- const ctx=context(args,physical);directory(ctx.recordRoot);
+ const ctx=context(args,physical);publicChannel=qualificationChannel(ctx,publicChannel);directory(ctx.recordRoot);
  if(publicChannel)await publicInstaller(ctx,publicChannel);
  const receiptBytes=privateBytes(path.join(ctx.recordRoot,'receipt.json')),r=JSON.parse(receiptBytes);
  closed(r,['version','kind','coreSha256','scopeId','observationSha256','eventsSha256','restoredReceiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);

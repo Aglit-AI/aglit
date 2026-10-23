@@ -1,3 +1,6 @@
+import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
+import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
+import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import fs from 'node:fs';
@@ -27,6 +30,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   origin: string;
   profile?: string;
   registerIpc?: boolean;
+  qualification?():Promise<CustomerDownloadQualification|null>;
   active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
@@ -34,6 +38,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   const profile = deps.profile ?? app.getPath('userData');
   let closed = false;
+  let qualificationOperation:CustomerDownloadQualification|undefined;
+  const qualificationConsent=async()=>{
+    if(!qualificationOperation)return false;
+    if(await deps.qualification?.()!==qualificationOperation)throw Error('Original native qualification changed');
+    await qualificationOperation.assert();return true;
+  };
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
@@ -43,20 +53,22 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const assertRuntime = () => {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
-  const assertWindow = () => {
+  const assertWindow = (allowQualification=true) => {
     assertRuntime();
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
-    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
       throw new Error('Open local setup to continue');
     return window;
   };
   const choices = createCustomerWindowsSetupStorage({ profile, assertRuntime, protectedStorage: safeStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
+  const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
   const accounts = createCustomerWindowsAccounts({ profile, home: app.getPath('home'),
     assertRuntime, protectedStorage: safeStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
     assertImportConsent: async (providers, vmId) => {
+      if(await qualificationConsent()){assertWindow();return;}
       const result = await dialog.showMessageBox(assertWindow(), { type: 'question', title: 'Use your AI accounts?',
         message: 'Copy your selected AI accounts to this mini computer?',
         detail: `Copy ${providers.join(', ')} to ${vmId} over its verified private guest connection. Aglit reads only the standard login files for this Windows user, stores an encrypted local copy, and preserves the original logins. Credentials never appear here.`,
@@ -110,6 +122,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return configured;
     },
     assertConsent: async (action, vmId) => {
+      if(await qualificationConsent()){assertWindow();if(action!=='install-windows-in-mini-computer'||await installationMedia.licenseConfirmed())return;}
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
       const descriptions = {
         'install-mini-computer-engine': ['Install the mini computer engine?', 'Download the verified free Oracle VirtualBox base package. Windows guides you through its installer and driver permissions. No Extension Pack is installed.'],
@@ -128,6 +141,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
+    installationMedia,
     selectWindowsIso: async () => {
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
         properties: ['openFile'], filters: [{ name: 'Windows installation image', extensions: ['iso'] }] });
@@ -152,11 +166,18 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     } finally { window.webContents.removeListener('destroyed', abort); }
   };
   const handleRequest = async (event: IpcMainInvokeEvent, request: unknown) => {
-    const window = assertWindow();
+    const window = assertWindow(false);
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
-        !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
+        !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action))
       throw new Error('Native setup requires its own main frame');
+    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
+    return executeRequest(request);
+  };
+  const executeRequest=async(request:unknown)=>{
+    if(qualificationOperation)await qualificationConsent();
+    const window=assertWindow();
+    if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid Windows setup request');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
         !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
@@ -275,6 +296,43 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const dispose = () => { closed = true; signIn?.abort();activation?.abort(); setup.cancel(); if (deps.registerIpc !== false) ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, vmControls: setup.vmControls, dispose, handleRequest,
+    async invokeQualification(request:unknown){
+      const qualification=await deps.qualification?.();
+      if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
+      await qualification.assert();
+      if(qualificationOperation||signIn||activation)throw Error('Finish the current setup step before qualification');
+      setup.assertSelectionIdle();
+      const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
+      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup','stop-vm'].includes(action as string))throw Error('Unsupported native qualification action');
+      qualificationOperation=qualification;
+      try{
+        if(action==='stop-vm'){
+          if(!Object.values(qualification.progress()).every(Boolean))throw Error('Complete original public proof before stopping its guest');
+          const state=await setup.getState(),draft=await choices.readReady(),vmId=state.vm.vmId;
+          if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.agentId)throw Error('Original configured qualification guest required');
+          await setup.assertEnrolledVm(vmId);await qualification.assert();
+          const connection=await setup.getConnection();
+          for(;;){
+            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
+            if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
+            const observed=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit:qualification.sourceCommit,since:0,requireIdle:true});
+            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
+            if(acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.readReady()))throw Error('Original qualification choices changed');
+            if(acceptanceContract.matches(CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA,observed)){
+              if(observed.providerInvocations===0&&observed.webRtcSessions===0||observed.hostReadStartedAt>observed.hostReadCompletedAt||observed.hostReadCompletedAt>Date.now()||observed.hostReadCompletedAt-observed.hostReadStartedAt>60000)throw Error('Original native drain projection is inconsistent');
+              // Only the closed authenticated known-busy projection retries.
+              // Unknown work, transport failures and revoked custody still deny.
+              await new Promise<void>(resolve=>setTimeout(resolve,1000));continue;
+            }
+            if(observed.runtime?.agentId!==state.vm.configuration.agentId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks)throw Error('Original completed qualification work required');
+            break;
+          }
+          await setup.assertEnrolledVm(vmId);await qualification.assert();
+          if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
+        }
+        return await executeRequest(request);
+      }finally{qualificationOperation=undefined;}
+    },
     catalogStorage: choices.catalogStorage,
     assertSelectionIdle() { if (signIn || activation) throw Error('Finish the current setup step first'); setup.assertSelectionIdle(); },
     async describeComputer() {
