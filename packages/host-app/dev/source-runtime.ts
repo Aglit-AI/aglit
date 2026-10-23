@@ -1,6 +1,7 @@
 import type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { startHostSourceServices } from './host-source-services';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
 
@@ -184,6 +185,71 @@ process.stdin.on('end',async()=>{let phase='source';try{
 }catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
 `;
 
+// The lease is the active original development renderer/capture session. EOF
+// closes only this SSH/Node/Python chain; no watcher survives Host disposal.
+const sourceCaptureConsent = String.raw`
+import json, os, runpy, select, sys
+from pathlib import Path
+module = runpy.run_path(sys.argv[1])
+request = json.loads(sys.stdin.buffer.readline(4097))
+if not isinstance(request, dict) or sorted(request) != ['enrollmentRevision','hostBinding','installationId','vmId']:
+    raise RuntimeError('Closed original capture lease required')
+owner_file, owner_bytes, _, requirement = module['customer_guest_capture_scope']()
+owner = json.loads(owner_bytes)
+if any(owner.get(key) != value for key, value in request.items()):
+    raise RuntimeError('Original capture lease changed')
+module['verify_permissions'](Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+    [('kTCCServiceScreenCapture', module['HELPER_BUNDLE_ID'], requirement)])
+parent = os.getppid()
+count = 0
+print(json.dumps({'kind':'aglit-development-capture-watch-ready-v1'}), flush=True)
+while True:
+    if os.getppid() != parent or owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Original capture lease changed')
+    readable, _, _ = select.select([sys.stdin.buffer], [], [], 0.5)
+    if readable:
+        if os.read(sys.stdin.fileno(), 1):
+            raise RuntimeError('Closed capture lease input required')
+        print(json.dumps({'kind':'aglit-development-capture-watch-completed-v1','allowedCaptureDialogs':count}), flush=True)
+        break
+    result = module['resolve_managed_capture_prompts'](customer_capture=True)
+    count += result['allowedCaptureDialogs']
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Original capture lease changed')
+`;
+
+async function startSourceCaptureConsent(deps: {
+ node:string;ssh:readonly string[];destination:string;signal:AbortSignal;assertLive():Promise<void>;
+ owner:{installationId:string;hostBinding:string};vmId:string;revision:string;
+}, failed:()=>void) {
+ await deps.assertLive();deps.signal.throwIfAborted();
+ const script=['Library/Application Support/Aglit Host Development/sources',deps.vmId,'workspace/scripts/deploy/managed-macos-tcc.py'];
+ const program='const file=require("node:path").join(require("node:os").homedir(),...'+JSON.stringify(script)+');const child=require("node:child_process").spawn("/usr/bin/python3",'+JSON.stringify(['-c',sourceCaptureConsent])+'.concat(file),{stdio:"inherit"});child.once("error",()=>{process.exitCode=1});child.once("close",code=>{process.exitCode=code??1});';
+ const child=spawn('/usr/bin/ssh',[...deps.ssh,deps.destination,deps.node+' -e '+shellQuote(program)],{stdio:'pipe'});
+ let stopped=false,ready=false,completed=false,exitCode:number|null=null,output='',rejectReady!:(error:Error)=>void,resolveReady!:()=>void;
+ const readiness=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
+ const settled=new Promise<void>(resolve=>child.once('close',code=>{
+  exitCode=code;rejectReady(new Error('Original development capture consent unavailable'));
+  if(!stopped)failed();resolve();
+ }));
+ child.on('error',()=>rejectReady(new Error('Original development capture consent unavailable')));
+ child.stdout.on('data',data=>{
+  output+=data.toString();if(output.length>4096){child.stdin.end();rejectReady(new Error('Closed capture consent response required'));return;}
+  let end:number;while((end=output.indexOf('\n'))>=0){const line=output.slice(0,end);output=output.slice(end+1);try{const event=JSON.parse(line);
+   if(!ready&&Object.keys(event).join(',')==='kind'&&event.kind==='aglit-development-capture-watch-ready-v1'){ready=true;resolveReady();}
+   if(event.kind==='aglit-development-capture-watch-completed-v1'&&Object.keys(event).sort().join(',')==='allowedCaptureDialogs,kind'&&Number.isSafeInteger(event.allowedCaptureDialogs)&&event.allowedCaptureDialogs>=0)completed=true;
+  }catch{/* Only closed readiness metadata leaves this helper. */}}
+ });
+ child.stderr.resume();
+ const close=async()=>{stopped=true;deps.signal.removeEventListener('abort',abort);child.stdin.end();await settled;if(exitCode!==0||!completed)throw Error('Original capture consent cleanup unavailable');};
+ const abort=()=>{void close().catch(failed);};deps.signal.addEventListener('abort',abort,{once:true});
+ child.stdin.on('error',()=>{/* Native close reports the failure without exposing guest output. */});
+ child.stdin.write(JSON.stringify({...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision})+'\n');
+ if(deps.signal.aborted)abort();
+ try{await readiness;deps.signal.throwIfAborted();await deps.assertLive();return{close};}
+ catch(error){await close();throw error;}
+}
+
 export async function startDevelopmentSourceRuntime(deps: {
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
@@ -197,12 +263,14 @@ export async function startDevelopmentSourceRuntime(deps: {
   if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
+  let consent:Awaited<ReturnType<typeof startSourceCaptureConsent>>|undefined;
   try {
+  consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
   const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
-  return services;
-  }catch(error){await services.close();throw error;}
+  return{close:async()=>{try{await consent?.close();}finally{await services.close();}}};
+  }catch(error){try{await consent?.close();}finally{await services.close();}throw error;}
 }
