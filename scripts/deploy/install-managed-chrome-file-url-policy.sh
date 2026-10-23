@@ -122,6 +122,7 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         mcx = (domain, merge_policy(values))
 
     changed = False
+    mcx_source_changed = False
     for policy_path, before, payload in policies:
         if before == payload:
             continue
@@ -157,6 +158,7 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                capture_output=True, check=True)
                 domain = {**domain, key: expected_setting}
                 changed = True
+                mcx_source_changed = True
         reread = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
                                 capture_output=True, check=True)
         actual = plistlib.loads(reread.stdout).get("com.google.Chrome")
@@ -167,10 +169,13 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         # Do not invalidate an unchanged source underneath a running Chrome.
         # Its long-lived CFPreferences view can lose the forced values while
         # caches restart, causing Chrome to remove a policy-installed extension.
-        if changed:
+        if mcx_source_changed:
             subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
                            capture_output=True, check=True)
-    if changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
+    # MCX owns the effective source on VirtualMac. macOS can remove/rebuild its
+    # derived global plist, so repairing that cache is not a source transition.
+    effective_source_changed = mcx_source_changed if mcx is not None else changed
+    if effective_source_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
                         ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
             result = subprocess.run(command, capture_output=True, timeout=10)
