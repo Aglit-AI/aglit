@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
+import { isCustomerHostGuestView } from '../../api/customer-host-transport';
 import { getApiUrl } from '../../config/api';
 import {
   DEFAULT_USER_NOTIFICATION_PREFERENCES,
@@ -878,6 +879,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Refresh setup status
   const refreshSetupStatus = useCallback(async () => {
+    if (isCustomerHostGuestView()) return;
     const runtime = getRemoteRuntime();
     if (runtime.enabled && !runtime.authReady) {
       return;
@@ -898,6 +900,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Fetch user settings on mount
   useEffect(() => {
+    if (isCustomerHostGuestView()) return;
     const runtime = getRemoteRuntime();
     if (runtime.enabled && !runtime.authReady) {
       return;

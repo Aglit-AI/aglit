@@ -138,6 +138,10 @@ async function main(){
  }
  receiptFiles.unchanged(state,originalReceipt);
  if(verificationChannel){
+  if(process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID!==undefined){
+   await require('../../../scripts/deploy/original-package-qualification.cjs').verifyPublished(verificationChannel,process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID);
+   receiptFiles.unchanged(state,originalReceipt);
+  }
   const verification=spawnSync(process.execPath,[path.join(root,'scripts/deploy/verify-package-release-cohort.cjs'),'--package','host-app','--channel',verificationChannel,'--build-receipt',state],{cwd:root,stdio:'inherit',env:process.env});
   if(verification.error||verification.status!==0)throw Error('Required Host '+verificationChannel+' cohort verification failed; saved build is retained.');
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();

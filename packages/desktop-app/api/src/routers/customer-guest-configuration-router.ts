@@ -16,6 +16,7 @@ export function createCustomerGuestConfigurationRouter(service: CustomerGuestCon
         if (Object.keys(req.query).length || !input || typeof input !== 'object' || Array.isArray(input))
           throw new LocalHostTargetError(400, 'invalid_guest_configuration');
         const keys = Object.keys(input).sort().join(',');
+        if (keys === 'action' && input.action === 'browser-readiness') return res.json(await service.browserReadiness());
         if (keys === 'action' && input.action === 'authorize') return res.json(await service.authorize());
         if (keys !== 'action,employeeName,grantId,model,provider,systemPrompt' || input.action !== 'configure' ||
             typeof input.grantId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.grantId) ||

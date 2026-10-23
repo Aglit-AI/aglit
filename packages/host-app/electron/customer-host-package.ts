@@ -1,6 +1,8 @@
 import {windowsProfileAcl} from './customer-windows-profile-acl';
+import { selectCustomerHostNamespace } from '../../host-setup-shared/src/contracts/customer-host-environment';
 import fs from 'node:fs';
 import path from 'node:path';
+import { userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { customerWindowsPowerShellEnvironment } from './customer-windows-native';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
@@ -8,6 +10,11 @@ import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
+let configuredNamespace: ReturnType<typeof selectCustomerHostNamespace> | undefined;
+export function customerHostNamespace() {
+  if (!configuredNamespace) throw Error('Original configured Host namespace required');
+  return configuredNamespace;
+}
 let profileWasAbsent = false;
 export function customerHostConfiguredProfile(): string | undefined { return configuredProfile; }
 /** A native pre-creation observation, never a caller's fresh-install flag. */
@@ -17,7 +24,8 @@ export function customerHostProfileCreationWitness() {
 }
 /** Before any Windows logging/storage creation. Creates only the exact native
  * user's new host directory; an existing directory must already be private. */
-export function prepareWindowsCustomerHostProfile(profile:string):void {
+export function prepareWindowsCustomerHostProfile(profile:string,qualificationScopeId?:string):void {
+  if(qualificationScopeId!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(qualificationScopeId))throw Error('Original qualification scope required');
   if(process.platform!=='win32')throw new Error('Native Windows customer profile required');
   if(!process.env.SystemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot))throw new Error('Native Windows system directory required');
   const source=String.raw`
@@ -27,7 +35,9 @@ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $parent=[Environment]::GetFolderPath('ApplicationData')
 $nativeHome=[Environment]::GetFolderPath('UserProfile')
 if(!$parent -or !$nativeHome -or $parent -notmatch '^[A-Za-z]:\\' -or $nativeHome -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($parent) -ine (Join-Path $nativeHome 'AppData\Roaming')){throw 'Canonical native Windows roaming profile required'}
-$expected=Join-Path $parent 'Aglit Customer Host'
+$profileName='Aglit Customer Host'
+if($null -ne $r.scopeId){if($r.scopeId -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Fixed native qualification profile required'};$profileName+=' Qualification '+$r.scopeId}
+$expected=Join-Path $parent $profileName
 if([IO.Path]::GetFullPath($r.path) -ine $expected){throw 'Exact native customer profile required'}
 $ancestor=$parent
 while($ancestor){$item=Get-Item -LiteralPath $ancestor -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical native profile parents required'};$next=[IO.Path]::GetDirectoryName($ancestor);if($next -eq $ancestor){break};$ancestor=$next}
@@ -63,7 +73,7 @@ foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.Security
 [Console]::Write('private')
 `;
   const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
+    ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile,...(qualificationScopeId?{scopeId:qualificationScopeId}:{})}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
   if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
 }
 export function isPrivateCustomerProfile(profile: string): boolean {
@@ -179,6 +189,23 @@ export function assertFreshCustomerProfileEnvironment() {
     throw error;
   }
 }
+/** The fixed installed Canary bundle is a persistent launch selector only.
+ * Actual guest ownership and installed artifact admission remain independent. */
+function customerMacRootInstallFlavor(): 'canary' | undefined {
+  const bundle=path.resolve(process.resourcesPath,'../..');
+  if(path.basename(bundle)!=='Aglit AI Canary.app')return;
+  const supported=[path.join('/Applications','Aglit AI Canary.app'),path.join(userInfo().homedir,'Applications','Aglit AI Canary.app')];
+  const executable=path.join(bundle,'Contents/MacOS/Aglit AI'),resources=path.join(bundle,'Contents/Resources');
+  if(!supported.includes(bundle)||process.execPath!==executable||process.resourcesPath!==resources||
+    fs.realpathSync(executable)!==executable||fs.realpathSync(resources)!==resources)throw Error('Canonical installed Canary application required');
+  for(const directory of [bundle,path.join(bundle,'Contents'),path.join(bundle,'Contents/MacOS'),resources]){
+    const stat=fs.lstatSync(directory);
+    if(!stat.isDirectory()||stat.isSymbolicLink()||![0,process.getuid!()].includes(stat.uid)||(stat.mode&0o022))throw Error('Original Canary installation custody required');
+  }
+  const file=fs.lstatSync(executable);
+  if(!file.isFile()||file.isSymbolicLink()||file.nlink!==1||![0,process.getuid!()].includes(file.uid)||(file.mode&0o022))throw Error('Original Canary executable required');
+  return 'canary';
+}
 export function configureCustomerHostProfile(app: {
   isPackaged: boolean;
   getPath(name: string): string;
@@ -195,21 +222,34 @@ export function configureCustomerHostProfile(app: {
     return false;
   try {
     assertFreshCustomerProfileEnvironment();
-    const miniComputer = customerMiniComputerArgument(process.argv);
-    app.setName(CUSTOMER_HOST_PROFILE_NAME);
-    // Select the dedicated OS profile before shared storage imports initialize.
-    const root = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
-    // Additional profiles must have been created by this native owner's
-    // collection. A selector cannot manufacture, adopt or reset a profile.
-    const profile = miniComputer ? customerMiniComputers(root, () => {
-      if (!isPrivateCustomerProfile(root)) throw Error('Original native Host owner required');
-    }).read(miniComputer).profile : root;
+    const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
+    const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin' ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
+      process.platform === 'darwin' ? customerMacRootInstallFlavor() : undefined);
+    app.setName(namespace.profileName);
+    // Freeze the root namespace before admitting any native child selector.
+    let qualificationScopeId:string|undefined;
+    const root=path.join(app.getPath('appData'),namespace.profileName);
+    let profile=root;
+    if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
+      const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
+      const {hashFile}=require('../../host-setup-shared/src/native/customer-download-process.cjs');
+      const scope=readMaintenance().receipt;
+      if(scope.originalState==='existing-customer'){
+        const expected=path.join(app.getPath('appData'),CUSTOMER_HOST_PROFILE_NAME+' Qualification '+scope.scopeId);
+        if(scope.phase!=='active'||scope.profilePath!==expected||path.resolve(process.execPath)!==path.join(scope.appPath,'Aglit AI.exe')||
+          hashFile(process.execPath)!==scope.candidate.executableSha256||hashFile(path.join(process.resourcesPath,'app.asar'))!==scope.candidate.asarSha256||
+          hashFile(path.join(process.resourcesPath,'customer-host-entry.json'))!==scope.candidate.entrySha256)throw Error('Actual root-admitted public qualification required');
+        profile=expected;qualificationScopeId=scope.scopeId;
+      }
+    }
+    if(miniComputer){
+      if(qualificationScopeId)throw Error('Original qualification cannot select another computer');
+      profile=customerMiniComputers(root,()=>{if(!isPrivateCustomerProfile(root))throw Error('Original native Host owner required');}).read(miniComputer).profile;
+    }
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32') {
-      if(!miniComputer)prepareWindowsCustomerHostProfile(profile);
-      else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');
-    } else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    if(process.platform==='win32'){if(!miniComputer)prepareWindowsCustomerHostProfile(profile,qualificationScopeId);else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');}
+    else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
       Object.assign(error, { code: 'AGLIT_CUSTOMER_PROFILE_DENIED' });
@@ -223,6 +263,7 @@ export function configureCustomerHostProfile(app: {
     process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
     process.env.AGLIT_CUSTOMER_VM_ONLY_HOST = '1';
     configuredProfile = profile;
+    configuredNamespace = namespace;
     return true;
   } catch (cause) {
     const error = new Error('Customer profile initialization denied');

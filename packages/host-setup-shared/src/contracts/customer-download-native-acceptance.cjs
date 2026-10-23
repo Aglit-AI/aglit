@@ -69,4 +69,12 @@ function complete(values){
  }
  return values;
 }
-module.exports={schema,hash,canonical,matches,event,createEvent,chain,complete,vendorGuest};
+function completeFresh(values){
+ complete(values);
+ for(const runtime of values.filter(value=>value.event==='runtime')){
+  const proof=runtime.payload.nativeToolChecks;
+  need(matches(schema.$defs.freshNativeTools,proof,schema)&&runtime.payload.provider==='codex'&&proof.sessionId===runtime.payload.sessionId&&proof.terminal.nonceSha256===proof.nonceSha256&&new Set([proof.browser.executionId,proof.computer.executionId,proof.terminal.executionId]).size===3);
+ }
+ return values;
+}
+module.exports={schema,hash,canonical,matches,event,createEvent,chain,complete,completeFresh,vendorGuest};

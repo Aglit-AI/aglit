@@ -1,3 +1,4 @@
+import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
 import { acquireCustomerWindowsIso } from './customer-windows-iso';
@@ -32,6 +33,8 @@ export interface CustomerWindowsSetupDependencies {
   assertRuntime(): void;
   assertConsent(action:'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
+  /** Main-only independently admitted vendor media; no renderer path selector. */
+  installationMedia?:CustomerHostInstallationMediaAdapter;
   /** Native shell.openExternal, only this factory's fixed Microsoft HTTPS page. */
   openExternal(url:string):Promise<void>;
   onDownloadProgress?(downloadedBytes:number):void;
@@ -63,6 +66,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     },
     selectWindowsImage: async () => {
       await live();
+      const signal=operation?.signal;if(!signal)throw Error('Owned native media setup required');
+      const media=await deps.installationMedia?.selectInstallationMedia(signal);
+      await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');return{path:media.path,sha256:media.sha256};}
       const file = imageSource === 'downloaded' ? await deps.selectWindowsIso() : await acquireCustomerWindowsIso({
         profile: deps.profile, assertRuntime: deps.assertRuntime, assertLive: async () => { await live(); },
         signal: operation!.signal, progress: bytes => { downloadedBytes = bytes; deps.onDownloadProgress?.(bytes); },
@@ -155,6 +161,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   })().finally(() => { stopping = undefined; });
   return {
     vmControls,
+    assertSelectionIdle() { if (operation) throw Error('Finish the current computer action first'); },
     progress: () => activationPhase,
     async getState():Promise<CustomerWindowsSetupState> {
       const facts = await live();

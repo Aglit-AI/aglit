@@ -37,7 +37,7 @@ export function developmentGuestRuntime(deps:{profile:string;resources:string;co
      const draft=await deps.configuration.readReady(),owner=await deps.owner();
      if(!draft.primaryProvider||draft.primaryProvider!==current.provider||!draft.model)throw Error('Connect the selected development account before finishing setup');
      await hostServices?.close();hostServices=undefined;
-     hostServices=await startDevelopmentSourceRuntime({rpc,node:current.node,ssh:current.ssh,destination:current.destination,signal,assertLive:live,owner:{installationId:owner.installationId,hostBinding:owner.hostBinding},
+     hostServices=await startDevelopmentSourceRuntime({packet:current.packet,rpc,node:current.node,ssh:current.ssh,destination:current.destination,signal,assertLive:live,owner:{installationId:owner.installationId,hostBinding:owner.hostBinding},
       vmId:current.record.vmId,revision:current.revision,provider:current.provider,browserAccountId:current.browserAccountId,accountId:current.accountId,model:draft.model});
      const selected=await configureCustomerGuest({rpc:(source,data)=>rpc(current.node+' -e '+shellQuote(source),Buffer.from(JSON.stringify(data))),
       signal,isClosed:()=>closed,assertLive:live,assertOwner:deps.owner,ownerId:owner.installationId,localInstallationId:owner.installationId,
@@ -58,7 +58,7 @@ if(!response.ok)throw Error();const output=await response.text();if(Buffer.byteL
   validation=parseCustomerNativeValidation(JSON.parse(await connection.rpc(connection.node+' -e '+shellQuote(source),Buffer.from(JSON.stringify({action})))),connection.installationId);
   if(validation.state==='validated'&&configuration)configuration={...configuration,state:'ready'};
  }
- return{authority,setPrerequisites(value:Prerequisites){deps.assertDevelopment();prepared=value;},hasPrerequisites(){return Boolean(prepared);},
+ return{authority,sourceUiOrigin(){deps.assertDevelopment();return closed?undefined:hostServices?.sourceUiOrigin();},setPrerequisites(value:Prerequisites){deps.assertDevelopment();prepared=value;},hasPrerequisites(){return Boolean(prepared);},
   async state(){if(validation?.state==='validating')await check('status');return{configuration,nativeValidation:validation};},
   async validate(){await check('start');},async dispose(){closed=true;connection=undefined;await hostServices?.close();hostServices=undefined;}};
 }

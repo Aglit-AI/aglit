@@ -4,6 +4,7 @@ import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-ma
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
@@ -123,18 +124,34 @@ process.stdin.on('end',()=>{try{
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
  prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
- prepareCustomerGuestBrowser(chrome.app);
- ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);` : ''}
+ // Both setup paths prepare Chrome policy after the original first-login
+ // assistant has settled; checking forced preferences before login can fail.
+ ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);
+ // This program already runs beneath the original installed signed Node. Reuse
+ // its existing AX custody only during setup; never add this to capture watches.
+ const firstLogin=JSON.parse(run('/usr/bin/python3',[permissions,'--settle-customer-first-login-only']));
+ if(firstLogin.success!==true||![0,1].includes(firstLogin.settledFirstLoginAssistants))throw Error('Native first-login setup unavailable');
+ if(prepareCustomerGuestBrowser(chrome.app).launch!=='requested')throw Error('Native first-login setup unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
-}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
+}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
 `; }
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
 export const customerGuestDevelopmentNativeBootstrapProgram = nativeBootstrapProgram(false);
+
+// OpenSSH bounds a command packet to 256 KiB. Keep reviewed public program bytes
+// compressed in argv; the original private identity continues to arrive on stdin.
+function compressedNativeBootstrap(program:string):string {
+  const bytes=Buffer.from(program,'utf8');
+  const compressed=gzipSync(bytes,{level:9}).toString('base64');
+  return `eval(require('node:zlib').gunzipSync(Buffer.from('${compressed}','base64'),{maxOutputLength:${bytes.length}}).toString('utf8'))`;
+}
+export const customerGuestNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestNativeBootstrapProgram);
+export const customerGuestDevelopmentNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestDevelopmentNativeBootstrapProgram);
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
 export async function bootstrapCustomerGuestNative(deps: {
@@ -158,7 +175,7 @@ export async function bootstrapCustomerGuestNative(deps: {
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options, 'bootstrap'),
-      `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram)],
+      `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram)],
       { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
     let output = ''; let exceeded = false;
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 4096) { exceeded = true; child.kill(); } });

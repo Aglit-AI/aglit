@@ -151,22 +151,23 @@ export class CustomerGuestNativeReadinessAuthority {
     return challenge.status.state !== 'revoked';
   }
   async status(): Promise<CustomerGuestNativeReadinessStatus> {
+    // A prior completed proof never masks a different live invocation (or live
+    // ambiguity). Only the native resolver may select the active session.
+    const sessionId = await this.resolveSession();
+    if (sessionId === null) return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'choose-one-chat' });
+    if (sessionId) {
+      await this.authorize(sessionId);
+      const challenge = this.challenges.get(sessionId);
+      if (!challenge) return this.publicStatus({ state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' });
+      await this.assertCurrent(challenge);
+      return this.publicStatus(challenge.status);
+    }
     const agentId = await this.configuredAgent();
     const validated = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId && challenge.status.state === 'validated');
     if (validated.length === 1) { await this.assertCurrent(validated[0]); return this.publicStatus(validated[0].status); }
-    const sessionId = await this.resolveSession();
-    if (!sessionId) {
-      if (sessionId === null) return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'choose-one-chat' });
-      const agentId = await this.configuredAgent();
-      const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
-      if (existing.length === 1) { await this.assertCurrent(existing[0]); return this.publicStatus(existing[0].status); }
-      return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'start-chat' });
-    }
-    await this.authorize(sessionId);
-    const challenge = this.challenges.get(sessionId);
-    if (!challenge) return this.publicStatus({ state: 'waiting-for-native-onboarding', sessionId, reason: 'start-chat' });
-    await this.assertCurrent(challenge);
-    return this.publicStatus(challenge.status);
+    const existing = [...this.challenges.values()].filter(challenge => challenge.agentId === agentId);
+    if (existing.length === 1) { await this.assertCurrent(existing[0]); return this.publicStatus(existing[0].status); }
+    return this.publicStatus({ state: 'waiting-for-native-onboarding', reason: 'start-chat' });
   }
   async start(): Promise<CustomerGuestNativeReadinessStatus> {
     const sessionId = await this.resolveSession();
@@ -186,6 +187,9 @@ export class CustomerGuestNativeReadinessAuthority {
     const challenge: Challenge = { ...current, sessionId, expiresAt: Date.now() + 15 * 60_000,
       createHash: digest(createCode), captureHash: digest(captureCode), url, sawCreate: false,
       status: { state: 'validating', sessionId, reason: 'browser-action-pending' } };
+    // A newly authorized live validation supersedes this configured agent's
+    // completed history, so cold-reopen evidence cannot resolve an old session.
+    for (const [id, prior] of this.challenges) if (id !== sessionId && prior.agentId === current.agentId) this.challenges.delete(id);
     this.challenges.set(sessionId, challenge);
     try {
       if (!await this.assertCurrent(challenge)) return this.publicStatus(challenge.status);
@@ -193,7 +197,7 @@ export class CustomerGuestNativeReadinessAuthority {
       const result = await container.resolve(ToolsProviderService).executeTool('p1_chat', {
         action: 'queue_message', agent_id: current.agentId, session_id: sessionId,
         resume_inactive_session: false, focus: false,
-        message: 'Validate native browser setup inside this VM in this same conversation. Keep normal approvals. Use your native cua_repl js tool (or p1_codex_browser execute with Claude). Run the following two JavaScript calls exactly, separately and in order; read the native documentation returned by the first before the second. Do not alter the code, substitute screenshots, reuse existing user tabs, or retry a failed mutation. If a permission or API is unavailable, report that actual blocker. Leave the disposable validation tab visible for review.\nFirst call:\n' + createCode + '\nSecond call:\n' + captureCode,
+        message: 'Validate native browser setup inside this VM in this same conversation. Keep normal approvals. Use your native cua_repl js tool (or p1_codex_browser execute with Claude). Run the following two JavaScript calls exactly, separately and in order; read the native documentation returned by the first before the second. Do not alter the code, substitute screenshots, reuse existing user tabs, or retry a failed mutation. If a permission or API is unavailable, report that actual blocker. Leave the disposable validation tab visible for review. After the browser capture, use the native computer tool to capture an actual nonblank app screenshot, and prefer the canonical p1_terminal tool to print exactly AGLIT_FRESH_TERMINAL_' + nonce + ' with exit status zero. Do not substitute model prose or a browser screenshot for either result. Finish with a normal reply only after all actual tools complete.\nFirst call:\n' + createCode + '\nSecond call:\n' + captureCode,
       }, { id: randomUUID(), agentId: current.agentId, sessionId, metadata: { userInitiated: true } });
       if (result.isError) challenge.status = { state: 'waiting-for-native-onboarding', sessionId, reason: 'browser-action-rejected' };
       await this.assertCurrent(challenge);

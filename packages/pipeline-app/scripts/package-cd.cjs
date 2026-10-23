@@ -80,10 +80,13 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
+  delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
+  delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
+  if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
   const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();
@@ -91,7 +94,12 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
 
 function stageScript(stage,target) {
   const step=target?.pipelinePlan?.steps.find(value=>value.id===stage);
-  if(step){if(!step.script)throw Error('Agent workflow requires the device task runtime');return step.script;}
+  if(step){
+    if(!step.script)throw Error('Agent workflow requires the device task runtime');
+    if(step.employeeId&&(target.package!=='packages/host-app'||!['deploy:verify-canary','deploy:verify-production'].includes(step.script)||step.platform!==process.platform))
+      throw Error('Selected employee step requires the registered task runtime or original physical Host qualifier');
+    return step.script;
+  }
   return stage === 'default' ? 'deploy' : `deploy:${stage}`;
 }
 function applyPackagePipeline(target,directory,sourceCommit,config){
@@ -277,7 +285,7 @@ async function writeReport(config) {
         value.phase='attention';
         value.stage=state.stage||'build';
       }
-      if (currentBuildSources.has(target.id) && !current.record) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (currentBuildSources.has(target.id) && (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state')) value.buildCurrentSource = currentBuildSources.get(target.id);
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;
@@ -390,7 +398,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -502,6 +510,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
+      if(target.pipelinePlan?.steps[0]?.employeeId)stageScript('build',target);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build');
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
@@ -559,7 +568,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -584,6 +593,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
 function canRequeueBuild(current) {
   return current.record?.status === 'blocked' && current.record.reason === 'native-work-active';
 }
+function canObserveBuildSelection(current) {
+  return !current.record || canRequeueBuild(current) || current.record.status==='blocked'&&current.record.reason==='stale-state';
+}
 async function observeTargets(config, targets, stopped, writable) {
   const observed = [], recoveries = new Map(), builds = new Map();
   let failed = false;
@@ -599,7 +611,7 @@ async function observeTargets(config, targets, stopped, writable) {
       const [gates,recovery,build] = await Promise.all([
         Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),
         readRecovery(config,target),
-        buildJournal && (!current.record || canRequeueBuild(current)) ? readBuildCurrent(config,target) : undefined,
+        buildJournal && canObserveBuildSelection(current) ? readBuildCurrent(config,target) : undefined,
       ]);
       gateReports.set(target.id,gates); recoveries.set(target.id,recovery); builds.set(target.id,build);
       // The coordinator reads live worker state; it never overwrites it with an
@@ -657,11 +669,12 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             if(outcome.retried||outcome.hold)continue;
           }
           const buildRequest=builds.get(target.id);
-          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext)) && !recoveryJournal.deferred(target.id)) {
-            if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
+          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || buildRequest.expectedBuildRevision!==undefined&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
+            const buildGate=await readGate(config,target,'build');
+            if ((buildRequest.expectedBuildRevision===undefined ? buildGate.enabled!==true : buildGate.enabled!==false||buildGate.revision!==buildRequest.expectedBuildRevision) || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
             packageWorkAttempted=true;targetWorkAttempted=true;
-            await freshBuild.admitBuild({config,target,request:buildRequest,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
+            await freshBuild.admitBuild({config,target,request:buildRequest,buildGate,assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
             currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
             await publishReport(config);
             if (!currentContext.record) continue;
@@ -771,7 +784,7 @@ async function publishReadOnlyStatus(config,targets) {
     await Promise.all(targets.map(async target=>{
       const current=targetContext(config,target);
       const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
-        freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
+        freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
       gateReports.set(target.id,gates);
     }));
     await publishReport(config);

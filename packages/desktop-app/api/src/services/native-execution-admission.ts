@@ -228,6 +228,9 @@ export class NativeExecutionAdmission {
       signature += JSON.stringify([stamp, generation, scope]);
     }
     stage='final-settings-epoch';
+    // Native ownership checks can outlive the settings cache. Refresh through
+    // its normal read before comparing epochs; actual writes still revoke it.
+    await this.settings.getSettings();
     if ((needsNativeProof ? this.profileStamp() : this.storage.userDataPath) !== profile ||
         this.settings.getExecutionSettingsEpoch() !== beforeSettingsEpoch)
       throw new NativeExecutionAdmissionError();

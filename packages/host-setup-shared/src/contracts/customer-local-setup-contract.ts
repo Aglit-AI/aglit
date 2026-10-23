@@ -136,6 +136,8 @@ export interface CustomerLocalSetupState {
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {
+    /** Explicit native stop intent, exposed only after the original VM is confirmed stopped. */
+    manuallyStopped?: boolean;
     state: 'new' | 'creating' | 'setup' | 'enrolled';
     creationRetryAvailable?: boolean;
     vmId?: string;

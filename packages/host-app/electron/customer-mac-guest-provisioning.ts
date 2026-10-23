@@ -1,3 +1,4 @@
+import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -21,7 +22,7 @@ export interface CustomerGuestActivation {
   install(sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void>;
   /** Disconnects owned transports. A source-owned explicit Stop may also stop
    * the original guest; failed vendor reconnects preserve its running work. */
-  close(intent?:'user-stop'): Promise<void>;
+  close(intent?:CustomerHostVmCloseIntent): Promise<void>;
   /** Requires the actual already-armed native factory lifetime. */
   detachForHostUpdate?():Promise<void>;
   completeHostUpdate?():Promise<void>;
@@ -34,6 +35,10 @@ export interface CustomerGuestActivation {
 export interface CustomerGuestOwnedVm {
   privateAddress(signal: AbortSignal): Promise<string>;
   stopOriginal(): Promise<void>;
+  /** Authenticated OS shutdown; failure must preserve the running VM. */
+  shutdownOriginal?(): Promise<void>;
+  /** Native state save; unsupported/error must never fall back to shutdown. */
+  suspendOriginal?(): Promise<void>;
 }
 export interface CustomerGuestAuthority {
   resolve(options: Readonly<LocalMacGuestOptions>): Promise<CustomerGuestActivation>;

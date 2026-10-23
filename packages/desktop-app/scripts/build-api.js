@@ -235,7 +235,7 @@ try {
   const sharedWorkerOutput = path.join(electronDistDir, 'public-api/src/worker');
   fs.rmSync(sharedWorkerOutput, { recursive: true, force: true });
   const sharedWorkerBuild = await require('esbuild').build({
-    loader: { '.py': 'text' },
+    loader: { '.py': 'text', '.ps1': 'text' },
     metafile: true,
     entryPoints: sharedWorkerEntries.map(entry => path.join(sharedWorkerRoot, `${entry}.ts`)),
     outbase: sharedWorkerRoot,

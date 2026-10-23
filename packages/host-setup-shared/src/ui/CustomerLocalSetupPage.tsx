@@ -1,3 +1,4 @@
+import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
 import { customerProviderImages } from './customerProviderImages';
@@ -15,13 +16,24 @@ import { customerOAuthUnsupportedProviders, type CustomerOAuthAccountView, type 
 const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
-const buttonLayout = 'min-h-11 rounded-lg border border-neutral-200 px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
+const buttonLayout = 'min-h-12 rounded-xl border border-neutral-200 px-5 py-3 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
-const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
+const primaryButton = `${buttonLayout} border-neutral-950 bg-neutral-950 text-white hover:border-neutral-800 hover:bg-neutral-800`;
 const oauthLabels: Record<CustomerOAuthProvider, string> = { grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
+
+function SetupComputerMark() {
+  return <svg aria-hidden="true" viewBox="0 0 72 72" className="mx-auto h-[72px] w-[72px]" fill="none">
+    <rect x="1" y="1" width="70" height="70" rx="21" fill="#f5f7fa" />
+    <rect x="17" y="21" width="38" height="27" rx="5" fill="white" stroke="#182230" strokeWidth="1.5" />
+    <path d="M23 42h26M31 53h10M36 48v5" stroke="#182230" strokeWidth="1.5" strokeLinecap="round" />
+    <path d="M27 29h8M27 34h18" stroke="#98a2b3" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>;
+}
 
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
+  const hostComputers = typeof window === 'undefined' ? undefined :
+    (window as unknown as { electronAPI?: { hostComputers?: CustomerHostComputersBridge } }).electronAPI?.hostComputers;
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
@@ -50,6 +62,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
   const automaticActivation = useRef(false);
+  const automaticOpen = useRef(false);
   const automaticEnrollment = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
@@ -79,6 +92,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       }
       if (cancelled) return;
       if (current.draft) setDraft(current.draft);
+      if (current.vm.manuallyStopped === true) return;
       // A configured computer keeps its guest account; host detection is for new setup.
       if(current.vm.selectionLocked && current.vm.configuration?.agentId)return;
       if (current.vm.configuration?.state === 'bootstrapping' ||
@@ -225,15 +239,26 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
   useEffect(() => {
+    if (embedded || accountsOnly || initializing || !bridge || busy || error ||
+        state?.vm.runtime?.state !== 'ready' || automaticOpen.current) return;
+    automaticOpen.current = true;
+    void run('Opening your mini computer…', () => bridge.openDevices());
+  }, [embedded, accountsOnly, initializing, bridge, busy, error, state?.vm.runtime?.state]);
+  useEffect(() => {
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
-        actionBusy.current || actionCancelled.current || state?.vm.configuration?.state === 'ready' && state.vm.nativeValidation?.state === 'validated') return;
+        actionBusy.current || actionCancelled.current || (state?.platform.os==='windows'
+          ? state?.vm.configuration?.state==='ready'&&state.vm.nativeValidation?.state==='validated'
+          : state?.vm.runtime?.state==='ready'||state?.vm.runtime?.state==='starting'||state?.vm.runtime?.state==='recovering'||
+            state?.vm.configuration?.state==='bootstrapping'||state?.vm.manuallyStopped===true||
+            state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error')) return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', '', '', ''];
-  const centeredProgress=!embedded&&(progressing||step===3&&!error)&&(step===0||step===3);
+  const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
+  const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
   const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
   const progressLabel=stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
@@ -243,10 +268,23 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed');
+  if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    <div className="w-full max-w-sm space-y-6 text-center">
+      <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>
+      <div className="flex justify-center gap-3">
+        <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
+          onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
+        {hostComputers && <button type="button" className={button} disabled={busy || initializing}
+          onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
+      </div>
+      {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    </div>
+  </main>;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
   if (!embedded && step === 3 && !busy && finishingFailed) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight">Setup paused</h1>
+      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">Setup paused</h1>
       <p role="alert" className="text-sm leading-6 text-neutral-600">{error || 'Your mini computer couldn’t finish setup. Try again to continue.'}</p>
       <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
       {(!draftComplete || requiresConfigurationSave)
@@ -258,7 +296,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-md space-y-6 text-center">
       <CustomerProgressRing />
-      <h1 className="text-2xl font-semibold">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
+      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
       <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
       <button className={button} disabled={!bridge || stopping || initializing && !state}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>
@@ -270,11 +308,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
       `}</style>
-      <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-sm"} space-y-8 text-center`}>
+      <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
       {!embedded && <header className="space-y-4 text-center">
+        {step === 0 && !initializing && !centeredProgress && !busy && <div className="pb-3"><SetupComputerMark /></div>}
         {(initializing || centeredProgress || busy || progressing && step !== 1) && <CustomerProgressRing />}
-        <h1 className="text-2xl font-semibold">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
-        <p hidden={!centeredProgress && !descriptions[step]} role={centeredProgress?'status':undefined} className="text-sm leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
+        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
+        <p hidden={!centeredProgress && !descriptions[step]} role={centeredProgress?'status':undefined} className="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
       </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
@@ -298,14 +337,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         </div>}
         {(state?.vm.state === 'new' || state?.vm.creationRetryAvailable || vendorSetup && state?.vm.state === 'setup') && <div className="space-y-3">
           {state?.resourceOffer && creationAllocation && (state.vm.state === 'new' || state.vm.creationRetryAvailable) && <ComputerSetupAdvancedSettings offer={state.resourceOffer} value={creationAllocation} disabled={busy} onChange={setCreationResources} />}
-          <div className="space-y-4 border-y border-[#e4e7ec] py-5 text-sm text-[#475467]">
+          <div className="space-y-4 rounded-2xl bg-[#f7f8fa] p-5 text-left text-sm text-[#475467]">
             <p className="font-medium text-[#182230]">Software license terms</p>
-            <ul className="list-disc space-y-1 pl-5">{terms.documents.map(document => <li key={document.id}>
-              <a className="underline" href={document.url} target="_blank" rel="noreferrer" onClick={event => {
+            <ul className="space-y-2.5">{terms.documents.map(document => <li key={document.id}>
+              <a className="flex items-center justify-between gap-4 rounded-sm text-[#344054] underline decoration-[#d0d5dd] underline-offset-4 hover:decoration-[#344054] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4" href={document.url} target="_blank" rel="noreferrer" onClick={event => {
                 if (bridge?.openSetupTerms) { event.preventDefault(); void run('Opening license terms…', () => bridge.openSetupTerms!({ term: document.id })); }
-              }}>{document.label}</a>
+              }}><span>{document.label}</span><svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-[#667085]" fill="none"><path d="M9 3h4v4M13 3 7 9M6 3H3v10h10v-3" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /></svg></a>
             </li>)}</ul>
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 leading-6"><input type="checkbox" checked={termsAccepted} disabled={busy} onChange={event => setTermsAccepted(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-neutral-950" />
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 border-t border-[#e4e7ec] pt-4 leading-6"><input type="checkbox" checked={termsAccepted} disabled={busy} onChange={event => setTermsAccepted(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-neutral-950" />
               <span>I accept these software license terms for this mini computer.</span></label>
           </div>
           <button className={`${primaryButton} w-full`}
@@ -374,7 +413,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
       <section hidden={step !== 1} className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
-        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Name your AI</h2>
+        {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Name your AI</h2>}
         <fieldset disabled={!editable} className="space-y-8">
           <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
@@ -383,7 +422,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         </fieldset>
       </section>
       <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
-        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Choose an AI provider</h2>
+        {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Choose an AI provider</h2>}
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
         <fieldset disabled={!editable} className="space-y-7">
           <div className="space-y-2">
