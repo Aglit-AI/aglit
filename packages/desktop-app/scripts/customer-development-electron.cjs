@@ -1,6 +1,8 @@
 'use strict';
 // Customer source development only. Public installers retain their strict bundle admission.
-const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
+// Inspect physical installer bytes, never Electron's virtual ASAR filesystem.
+const fs=process.versions.electron?require('original-fs'):require('node:fs');
+const path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const reviewed=require('./customer-dev-electron-v43.4.1-darwin-arm64.json');
 const {developmentEntryBytes,updateDevInfoPlist}=require('./prepare-dev-electron-dist');
 const appName='Aglit AI (Dev)',bundleId='ai.aglit-dev.desktop',team='8DVJD3J343';
