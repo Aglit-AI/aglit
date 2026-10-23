@@ -83,7 +83,7 @@ const consumer=new CustomerMacVendorConsumer({profile,resources,signal:cancellat
 const guestRuntime=developmentGuestRuntime({profile,resources,consumer,owner,configuration,signal:cancellation.signal,assertDevelopment});
 const controller=new LocalMacGuestController(()=>{for(const listener of invalidations)listener();deps.changed();},guestRuntime.authority);
 const publish=(active:Awaited<ReturnType<LocalMacGuestController['start']>>)=>{
- product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
+ product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready'&&Boolean(guestRuntime.sourceUiOrigin()),onInvalidated:listener=>{invalidations.add(listener);return()=>{invalidations.delete(listener);};}};
  deps.changed();
 };
 type ActivationState={version:1;installationId:string;vmId:string;state:'failed'|'cleared'|'stopped';reason:'prerequisites'|'runtime'|null};
