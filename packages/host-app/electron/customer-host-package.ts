@@ -1,4 +1,5 @@
 import {windowsProfileAcl} from './customer-windows-profile-acl';
+import { selectCustomerHostNamespace } from '../../host-setup-shared/src/contracts/customer-host-environment';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -8,6 +9,11 @@ import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
+let configuredNamespace: ReturnType<typeof selectCustomerHostNamespace> | undefined;
+export function customerHostNamespace() {
+  if (!configuredNamespace) throw Error('Original configured Host namespace required');
+  return configuredNamespace;
+}
 let profileWasAbsent = false;
 export function customerHostConfiguredProfile(): string | undefined { return configuredProfile; }
 /** A native pre-creation observation, never a caller's fresh-install flag. */
@@ -199,10 +205,11 @@ export function configureCustomerHostProfile(app: {
   try {
     assertFreshCustomerProfileEnvironment();
     const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
-    app.setName(CUSTOMER_HOST_PROFILE_NAME);
-    // Select the dedicated OS profile before shared storage imports initialize.
+    const namespace=configuredNamespace??selectCustomerHostNamespace(process.platform==='darwin'?process.env.AGLIT_PUBLIC_RELEASE_URL:undefined);
+    app.setName(namespace.profileName);
+    // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;
-    const root=path.join(app.getPath('appData'),CUSTOMER_HOST_PROFILE_NAME);
+    const root=path.join(app.getPath('appData'),namespace.profileName);
     let profile=root;
     if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
       const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
@@ -237,6 +244,7 @@ export function configureCustomerHostProfile(app: {
     process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
     process.env.AGLIT_CUSTOMER_VM_ONLY_HOST = '1';
     configuredProfile = profile;
+    configuredNamespace = namespace;
     return true;
   } catch (cause) {
     const error = new Error('Customer profile initialization denied');
