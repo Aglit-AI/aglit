@@ -1,3 +1,4 @@
+import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { customerProviderImages } from './customerProviderImages';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
@@ -19,6 +20,8 @@ const oauthLabels: Record<CustomerOAuthProvider, string> = { grok: 'Grok', muse:
 
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
+  const hostComputers = typeof window === 'undefined' ? undefined :
+    (window as unknown as { electronAPI?: { hostComputers?: CustomerHostComputersBridge } }).electronAPI?.hostComputers;
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
@@ -250,8 +253,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>
-      <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
-        onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
+      <div className="flex justify-center gap-3">
+        <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
+          onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
+        {hostComputers && <button type="button" className={button} disabled={busy || initializing}
+          onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
+      </div>
       {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     </div>
