@@ -81,6 +81,11 @@ const denialReasons = new Map([
   ['Original approval chat required', 'pending_approval_chat_denied'],
 ]);
 
+/** A scoped native caller supplied arguments outside the generated action schema. */
+export class CustomerGuestToolInputError extends Error {
+  constructor() { super('Native tool input does not match the generated action schema'); }
+}
+
 /** Backend diagnostics expose only closed reason codes, never exception text or record data. */
 export function customerGuestConsoleDenialReason(error: unknown): string {
   return error instanceof Error ? denialReasons.get(error.message) ?? 'scope_denied_unknown' : 'scope_denied_unknown';
@@ -114,7 +119,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(operationId==='getUserSettings'){
       if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
     }else{
-      const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;
+      const schema=Object.entries(RUNTIME_API_ROUTE_DEFS).find(([name])=>name===operationId)?.[1].requestBodySchema;
       const field=(schema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined)?.preferredUIMode;
       if(!schema||schema.additionalProperties!==false||!field||field.type!=='string'||!Array.isArray(field.enum)||
          !req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).sort().join(',')!=='preferredUIMode'||
@@ -257,15 +262,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
-      if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+      if(params.agentId!==receipt.agentId)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
          !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
-      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
-      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native text reply required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
@@ -287,6 +288,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           throw Error('Original native Codex invocation changed');
       };
       await assertNativeCustomerControl();
+      if(!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+        throw new CustomerGuestToolInputError();
+      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native text reply required');
       if(payload.params.name==='p1_todo'&&toolAction==='mark_done'){
         const proof=payload.params.arguments.proof;
         // Completion may reference this chat's assets or an owned source execution,

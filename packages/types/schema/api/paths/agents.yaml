@@ -64,3 +64,9 @@
             application/json:
               schema:
                 $ref: '#/components/schemas/CallToolResponse'
+        '400':
+          description: The action input does not match its generated tool schema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
