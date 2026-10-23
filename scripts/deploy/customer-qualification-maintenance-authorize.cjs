@@ -123,21 +123,40 @@ try{
 }finally{$parents.Dispose();[Array]::Clear($request,0,$request.Length)}
 `;
 function authorizeOriginalWindows(request){
- if(process.platform!=='darwin'||!Buffer.isBuffer(request)||request.length<1||request.length>16384)throw Error('Original Windows operator request required');
+ if(!['darwin','win32'].includes(process.platform)||!Buffer.isBuffer(request)||request.length<1||request.length>16384)throw Error('Original Windows operator request required');
+ if(process.platform==='win32')require('../../packages/pipeline-app/src/original-windows-launch-context.cjs').assertOriginalWindowsLimitedHost();
  const parsed=JSON.parse(request.toString('utf8'));validate(parsed,contract.$defs.request);
  if(parsed.platform!=='win'||parsed.candidate.resourceId!=='customer-download-win'||parsed.original.deviceId!=='ecc0ab8810cb1ebf'||parsed.owner.sid!=='S-1-5-21-1778931381-4266543411-850914771-1001'||parsed.owner.hostBinding.toLowerCase()!=='89a8789a-a446-7914-ad3d-d843ae4e4089')throw Error('Original Windows native binding required');
  const file=path.join(__dirname,'customer-qualification-maintenance-windows.ps1'),before=fs.lstatSync(file);
- if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>262144||before.uid!==process.getuid()||before.mode&0o022||fs.realpathSync(file)!==file)throw Error('Reviewed private maintenance source required');
+ if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>262144||process.platform==='darwin'&&(before.uid!==process.getuid()||before.mode&0o022)||fs.realpathSync(file)!==file)throw Error('Reviewed private maintenance source required');
+ const nativeSource=process.platform==='win32'?require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([file])[0]:null;
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let source;
  try{source=fs.readFileSync(fd);const stamp=v=>[v.dev,v.ino,v.size,v.uid,v.mode,v.nlink,v.mtimeMs,v.ctimeMs].join(':');if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Reviewed source changed');}finally{fs.closeSync(fd);}
- const sha256=crypto.createHash('sha256').update(source).digest('hex');if(sha256!==contract['x-aglit-maintenance-helper-sources'].win)throw Error('Reviewed native helper source pin differs');
+ const sha256=crypto.createHash('sha256').update(source).digest('hex');
+ if(nativeSource){const after=require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([file])[0];if(nativeSource.sha256!==sha256||nativeSource.bytes!==source.length||JSON.stringify(nativeSource)!==JSON.stringify(after))throw Error('Reviewed native source changed');}
+ if(sha256!==contract['x-aglit-maintenance-helper-sources'].win)throw Error('Reviewed native helper source pin differs');
  const packet=JSON.stringify({program:windowsBootstrap,helper:require('node:zlib').gzipSync(source).toString('base64'),request:request.toString('base64'),sha256});
  // Keep the Windows native command line below cmd.exe's limit. The fixed
  // maintained operator program and source travel in one bounded stdin packet.
  const reader=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$length=[int][Console]::In.ReadLine();if($length -lt 1 -or $length -gt 500000){throw 'Bounded fixed maintenance packet required'};$buffer=New-Object char[] $length;$at=0;while($at -lt $length){$n=[Console]::In.Read($buffer,$at,[Math]::Min(4096,$length-$at));if($n -lt 1){throw 'Complete fixed packet required'};$at+=$n};$packet=(-join $buffer)|ConvertFrom-Json;. ([ScriptBlock]::Create($packet.program))`;
  const command='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(reader,'utf16le').toString('base64');
- const result=spawnSync('/usr/bin/ssh',['-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','allen@aglit.ai',command],{input:Buffer.from(packet.length+'\n'+packet),maxBuffer:131072});
+ const ssh=process.platform==='win32'?path.win32.join('C:/Windows','System32/OpenSSH/ssh.exe'):'/usr/bin/ssh';
+ let nativeSsh;
+ if(process.platform==='win32'){
+  // A fixed filename is not native custody. Unknown OS ownership/link layouts
+  // remain held by the existing strict reader; never weaken it for this route.
+  try{nativeSsh=require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([ssh])[0];}
+  catch{throw Error('Original Windows native SSH custody unavailable; preserve the request without new access grants');}
+ }
+ const admission=String.raw`$ErrorActionPreference='Stop';$i=[Security.Principal.WindowsIdentity]::GetCurrent();$p=[Security.Principal.WindowsPrincipal]::new($i);if($i.User.Value -cne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or !$p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID -ine '89a8789a-a446-7914-ad3d-d843ae4e4089'){throw 'Original native authorization required'};[Console]::Write('original-windows-native-operator-v1')`;
+ // The existing client occurrence must prove key+known-host admission before
+ // sending a modifying helper. A Mac credential or Pipeline DPAPI is no proof.
+ const probe=spawnSync(ssh,['-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','allen@aglit.ai','powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(admission,'utf16le').toString('base64')],{maxBuffer:16384});
+ if(probe.error||probe.status!==0||probe.stdout.toString('utf8')!=='original-windows-native-operator-v1')throw Error('Existing original Windows SSH credential or known-host admission unavailable; preserve the request without installing credentials');
+ if(nativeSsh&&JSON.stringify(nativeSsh)!==JSON.stringify(require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([ssh])[0]))throw Error('Original native SSH occurrence changed');
+ const result=spawnSync(ssh,['-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10','allen@aglit.ai',command],{input:Buffer.from(packet.length+'\n'+packet),maxBuffer:131072});
  if(result.error||result.status!==0)throw Error('Original Windows native maintenance held; preserve existing state and inspect the owned operation');
+ if(nativeSsh&&JSON.stringify(nativeSsh)!==JSON.stringify(require('./customer-controller-windows-custody.cjs').admitWindowsArtifactFiles([ssh])[0]))throw Error('Original native SSH occurrence changed');
  const value=JSON.parse(result.stdout.toString('utf8'));validate(value,contract.$defs.receipt);
  if(value.scopeId!==parsed.scopeId||value.platform!=='win'||value.owner.sid!==parsed.owner.sid||value.owner.hostBinding.toLowerCase()!==parsed.owner.hostBinding.toLowerCase()||value.helperSourceSha256!==sha256)throw Error('Original native maintenance response differs');
  return{receipt:value,helperSourceSha256:sha256};

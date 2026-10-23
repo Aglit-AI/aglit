@@ -200,6 +200,17 @@ function prepareWindowsMaintenance(reference){
  console.log(JSON.stringify({kind:'aglit-original-package-cd-qualification-ready-v1',reference,requestPath:file,requestSha256:files.read(file).sha256,scopeId:request.scopeId,coordinator:request.coordinator,windowsLicenseConfirmationRequired:true}));
  return ctx;
 }
+function dispatchWindowsMaintenance(ctx,action){
+ need(ctx.family==='original-package-cd'&&ctx.platform==='win'&&['checkpoint','restore'].includes(action));
+ const current=read(ctx.operationReference);need(same(current.operation,ctx.operation),'Original qualification operation changed');
+ const original=evidence(path.join(path.dirname(ctx.operationReference.operationPath),'maintenance-request.json')),request=original.value;
+ const employee=current.operation.employee,candidate={jobId:current.job.id,resourceId:current.job.resourceId,sourceCommit:current.job.sha,sourceTree:current.sourceTree,versionString:current.candidate.versionString,inputSha256:current.inputSha256,installerSha256:current.candidate.installerSha256,...current.operation.hostFiles};
+ need(request.action==='checkpoint'&&request.scopeId===current.operation.id&&same(request.candidate,candidate)&&same(request.owner,{sid:employee.owner,hostBinding:employee.hostBinding})&&request.original.deviceId===employee.deviceId&&request.original.deviceFingerprint===employee.publicKeyFingerprint&&same(request.coordinator,{pid:current.operation.coordinator.pid,birthDigest:current.operation.coordinator.birthDigest,executableSha256:current.operation.coordinatorExecutableSha256}),'Original fixed maintenance request changed');
+ files.unchanged(original.file,original.original);
+ const result=require('./customer-qualification-maintenance-authorize.cjs').authorizeOriginalWindows(Buffer.from(JSON.stringify({...request,action})+'\n'));
+ need(result.receipt.scopeId===current.operation.id&&result.receipt.phase===(action==='checkpoint'?'active':'restored')&&result.receipt.candidate.inputSha256===current.inputSha256&&result.receipt.candidate.installerSha256===current.candidate.installerSha256,'Original fixed maintenance outcome differs');
+ return result;
+}
 async function awaitWindowsMaintenance(ctx){
  const {readMaintenance,rootDirectory}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');
  const activePath=path.join(rootDirectory(),'active.json');
@@ -212,7 +223,7 @@ async function awaitWindowsMaintenance(ctx){
 }
 async function verifyPublished(channel,employeeId){
  const reference=await begin(await publishedRequest(channel,employeeId));
- if(platform()==='win')await awaitWindowsMaintenance(prepareWindowsMaintenance(reference));
+ if(platform()==='win'){const ctx=prepareWindowsMaintenance(reference);dispatchWindowsMaintenance(ctx,'checkpoint');await awaitWindowsMaintenance(ctx);}
  // The collector retains this actual process occurrence throughout genuine
  // public download/install, automatic setup, native tools and ordinary reopen.
  await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
@@ -221,3 +232,5 @@ async function verifyPublished(channel,employeeId){
 module.exports.publishedRequest=publishedRequest;
 module.exports.verifyPublished=verifyPublished;
 module.exports.prepareWindowsMaintenance=prepareWindowsMaintenance;
+
+module.exports.dispatchWindowsMaintenance=dispatchWindowsMaintenance;

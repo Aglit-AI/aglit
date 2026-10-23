@@ -228,6 +228,7 @@ async function collect(args,physical=false,publicChannel){
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
  const terminalPath=path.join(rootDirectory(),'receipts',scope.scopeId+'.json');let restored;
  console.log(JSON.stringify({kind:'aglit-native-public-qualification-restore-ready-v1',scopeId:scope.scopeId,nativeEventJournalSha256:second.journal.sha256}));
+ if(ctx.family==='original-package-cd'&&ctx.platform==='win'){activeScope(ctx);require('./original-package-qualification.cjs').dispatchWindowsMaintenance(ctx,'restore');}
  for(;;){
   try{fs.lstatSync(terminalPath);}catch(error){if(error.code!=='ENOENT')throw error;await sleep(3000);continue;}
   // Only actual absence is pending. Once present, every native ACL/owner,
