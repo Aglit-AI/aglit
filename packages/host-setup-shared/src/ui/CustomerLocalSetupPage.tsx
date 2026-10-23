@@ -334,7 +334,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
       </section>}
       <section hidden={step !== 1} className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
-        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Name your AI</h2>
+        {embedded && <h2 className="text-2xl font-semibold tracking-tight">Name your AI</h2>}
         <fieldset disabled={!editable} className="space-y-8">
           <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
             value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
@@ -343,7 +343,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         </fieldset>
       </section>
       <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
-        <h2 className={embedded ? "text-2xl font-semibold tracking-tight" : "sr-only"}>Choose an AI provider</h2>
+        {embedded && <h2 className="text-2xl font-semibold tracking-tight">Choose an AI provider</h2>}
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
         <fieldset disabled={!editable} className="space-y-7">
           <div className="space-y-2">
