@@ -178,11 +178,18 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const toolResultReads=new Set<string>();
   const completionProofReads=new Set<string>();
   let managedCustomTool: { id: string; args: Record<string, unknown> } | undefined;
+  let nativeDevicePreview = false;
   const sources:Record<string,unknown>[]=[params,req.query];
   if(operationId==='readSessionAsset'){
     // Bind authority to the reference itself, not merely caller-supplied selectors.
     const asset=parseSessionAssetReference(req.body?.reference);
-    if(asset.agentId!==undefined&&asset.agentId!==receipt.agentId ||
+    // This fixed cached image belongs to the authenticated original device, not a
+    // chat or root-agent identity. Keep arbitrary files and live capture out of it.
+    nativeDevicePreview=asset.agentId==='root-agent'&&asset.sessionId==='device-latest-frame'&&
+      asset.assetPath.join('/')==='desktop/latest.png'&&asset.query.captureMode==='cached'&&
+      Object.keys(asset.query).every(key=>['captureMode','devicePreviewVersion','t'].includes(key))&&
+      Object.keys(req.body).every(key=>['reference','sessionId'].includes(key));
+    if(!nativeDevicePreview&&asset.agentId!==undefined&&asset.agentId!==receipt.agentId ||
        req.body.agentId!==undefined&&req.body.agentId!==receipt.agentId ||
        req.body.sessionId!==undefined&&req.body.sessionId!==asset.sessionId)
       throw Error('Original guest asset scope required');
@@ -414,6 +421,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const nativeRtc=nativeDesktopRtcOperations.has(operationId) && selectedRtc?.chatSessionId===desktopSessionId &&
       selectedRtc.agentId===receipt.agentId && params.sessionId===desktopSessionId;
     for(const sessionId of sessions){
+      if(nativeDevicePreview&&sessionId==='device-latest-frame')continue;
       if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc)||nativeDesktopPresentation&&sessionId===params.sessionId)continue;
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
         authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
