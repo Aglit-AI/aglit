@@ -364,7 +364,9 @@ export class CodexComputerService {
         });
         relayBaseUrl = customerBrowser.proxyBaseUrl;
     }
-    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
+    // Passive event logging must not replace the native plugin with a
+    // version-specific diagnostic adapter.
+    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_SKY_DIAGNOSTICS === '1';
     if (localBrowser || relayBaseUrl || skyDiagnostics) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
