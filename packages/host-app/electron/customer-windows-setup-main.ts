@@ -1,4 +1,5 @@
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
+import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
 import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -311,9 +312,21 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
           if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.agentId)throw Error('Original configured qualification guest required');
           await setup.assertEnrolledVm(vmId);await qualification.assert();
           const connection=await setup.getConnection();
-          const observed=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit:qualification.sourceCommit,since:0,requireIdle:true});
-          if(observed.runtime.agentId!==state.vm.configuration.agentId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks||
-            acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.readReady()))throw Error('Original completed qualification work required');
+          for(;;){
+            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
+            if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
+            const observed=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit:qualification.sourceCommit,since:0,requireIdle:true});
+            assertWindow();await qualificationConsent();await setup.assertEnrolledVm(vmId);
+            if(acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.readReady()))throw Error('Original qualification choices changed');
+            if(acceptanceContract.matches(CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA,observed)){
+              if(observed.providerInvocations===0&&observed.webRtcSessions===0||observed.hostReadStartedAt>observed.hostReadCompletedAt||observed.hostReadCompletedAt>Date.now()||observed.hostReadCompletedAt-observed.hostReadStartedAt>60000)throw Error('Original native drain projection is inconsistent');
+              // Only the closed authenticated known-busy projection retries.
+              // Unknown work, transport failures and revoked custody still deny.
+              await new Promise<void>(resolve=>setTimeout(resolve,1000));continue;
+            }
+            if(observed.runtime?.agentId!==state.vm.configuration.agentId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks)throw Error('Original completed qualification work required');
+            break;
+          }
           await setup.assertEnrolledVm(vmId);await qualification.assert();
           if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
         }
