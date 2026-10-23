@@ -204,7 +204,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   function connectSelectedProvider(provider: CustomerLocalProvider) {
     if (!aiChoicesEditable || accountAvailable(provider) || providerUnsupported(provider)) return;
     if (provider !== 'codex') { connectOAuth(provider, 'connect'); return; }
-    if (guestCodexPreserved || state?.platform.os !== 'mac' || !bridge?.connectProvider) return;
+    if (guestCodexPreserved || !bridge?.connectProvider) return;
     void run('Signing in to Codex…', async () => {
       await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
       if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
@@ -410,12 +410,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             </div>
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
-              {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? state?.platform.os === 'mac' && bridge?.connectProvider ?
+              {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
                 <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => connectSelectedProvider('codex')}>Connect OpenAI</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
                 <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider}
                   onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{`Connect ${providerLabels[draft.primaryProvider]}`}</button>)}
             </div>}
-            {draft.primaryProvider === 'codex' && !selectedAvailable && state?.platform.os !== 'mac' && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
+            {draft.primaryProvider === 'codex' && !selectedAvailable && !bridge?.connectProvider && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
           </div>
           {selectedAvailable && models.length > 0 && <label className="aglit-setup-step mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100"
             disabled={!aiChoicesEditable || !selectedAvailable || !models.length} value={draft.model ?? ''}
