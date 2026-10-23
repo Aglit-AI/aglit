@@ -237,7 +237,7 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
       },
       install: async (sshArgs, destination, signal) => {
         await assertLive();
-        if (JSON.stringify(sshArgs) !== JSON.stringify(customerGuestSshOptions(options)))
+        if (JSON.stringify(sshArgs) !== JSON.stringify(customerGuestSshOptions(options, 'bootstrap')))
           throw new Error('Original managed SSH custody required');
         const address = await activation.ownedVm!.privateAddress(signal);
         if (destination !== `${options.sshUser}@${address}`) throw new Error('Original managed guest destination required');
