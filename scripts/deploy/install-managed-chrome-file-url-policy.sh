@@ -81,19 +81,52 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         return {**payload, "ExtensionSettings": {**settings, extension_id: record or expected},
                 "ExtensionInstallForcelist": force_list if entry in force_list else [*force_list, entry]}
 
-    def verify_policy_path(filename):
-        import stat
-        parent = os.path.dirname(filename)
-        for directory in ("/Library", "/Library/Managed Preferences", parent):
-            if os.path.lexists(directory):
-                info = os.lstat(directory)
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-                    raise ValueError("Original managed Chrome policy directory required")
-        if os.path.lexists(filename):
-            info = os.lstat(filename)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
-                    or info.st_mode & 0o022 or info.st_size > 1024 * 1024):
-                raise ValueError("Original managed Chrome policy file required")
+    # MCX creates a root-only user cache. Permission denied is not absence;
+    # inspect both fixed Chrome locations without changing their permissions.
+    policy_reader = r'''import os, pwd, stat, sys
+uid = int(os.environ['SUDO_UID'])
+if uid <= 0:
+    raise ValueError('Original login user required')
+user = pwd.getpwuid(uid).pw_name
+filename = sys.argv[1]
+if filename not in ('/Library/Managed Preferences/com.google.Chrome.plist',
+                    '/Library/Managed Preferences/' + user + '/com.google.Chrome.plist'):
+    raise ValueError('Original Chrome policy location required')
+try:
+    for directory in dict.fromkeys(('/Library', '/Library/Managed Preferences', os.path.dirname(filename))):
+        info = os.lstat(directory)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise ValueError('Original Chrome policy directory required')
+    fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    raise SystemExit(44)
+try:
+    before = os.fstat(fd)
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != 0 or before.st_nlink != 1
+            or before.st_mode & 0o022 or before.st_size > 1024 * 1024):
+        raise ValueError('Original Chrome policy file required')
+    data = b''
+    while len(data) <= 1024 * 1024:
+        chunk = os.read(fd, 1024 * 1024 + 1 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    stamp = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_mode, s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+    if (len(data) != before.st_size or stamp(before) != stamp(os.fstat(fd))
+            or stamp(before) != stamp(os.lstat(filename))):
+        raise ValueError('Original Chrome policy changed during observation')
+    sys.stdout.buffer.write(data)
+finally:
+    os.close(fd)
+'''
+
+    def read_policy(filename):
+        observed = subprocess.run(['sudo', '-n', '/usr/bin/python3', '-c', policy_reader, filename],
+                                  capture_output=True)
+        if observed.returncode == 44 and not observed.stdout and not observed.stderr:
+            return None
+        observed.check_returncode()
+        return plistlib.loads(observed.stdout)
 
     policy_phase = "policy-paths"
     # Validate every existing restriction before the first policy mutation.
@@ -102,12 +135,8 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
         "/Library/Managed Preferences/com.google.Chrome.plist",
         os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist"),
     ):
-        verify_policy_path(policy_path)
-        payload = {}
-        if os.path.exists(policy_path):
-            with open(policy_path, "rb") as handle:
-                payload = plistlib.load(handle)
-        policies.append((policy_path, payload, merge_policy(payload)))
+        payload = read_policy(policy_path)
+        policies.append((policy_path, payload, merge_policy(payload if payload is not None else {})))
 
     # Chrome needs a managed preference source, not merely a plist on disk.
     # On the original guest use the local user's MCX domain, preserving all
@@ -135,29 +164,9 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                 values[key] = setting["value"]
         mcx = (domain, merge_policy(values))
 
-    policy_phase = "policy-write"
     changed = False
     mcx_source_changed = False
-    for policy_path, before, payload in policies:
-        if before == payload:
-            continue
-        with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
-            temporary.write(plistlib.dumps(payload, sort_keys=True))
-            temporary.flush()
-            verify_policy_path(policy_path)
-            current = {}
-            if os.path.exists(policy_path):
-                with open(policy_path, "rb") as handle:
-                    current = plistlib.load(handle)
-            if current != before:
-                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
-            subprocess.run(["sudo", "-n", "install", "-d", "-m", "755", os.path.dirname(policy_path)], check=True)
-            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
-                            temporary.name, policy_path], check=True)
-        with open(policy_path, "rb") as handle:
-            if plistlib.load(handle) != payload:
-                raise RuntimeError("Native Codex Chrome bootstrap readback failed")
-        changed = True
+    refreshed = False
     if mcx is not None:
         policy_phase = "managed-write"
         domain, payload = mcx
@@ -196,6 +205,35 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
             policy_phase = "managed-refresh"
             subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
                            capture_output=True, check=True)
+            refreshed = True
+
+    # mcxrefresh removes the global cache and regenerates the protected user
+    # cache. Preserve the latter; materialize the global policy only afterwards.
+    if mcx is not None:
+        policy_phase = "source-continuity"
+        latest = subprocess.run(["/usr/bin/dscl", ".", "-mcxexport", user_record, "com.google.Chrome"],
+                                capture_output=True, check=True)
+        if plistlib.loads(latest.stdout).get("com.google.Chrome") != expected_domain:
+            raise RuntimeError("Concurrent native Chrome management change is preserved")
+    policy_phase = "policy-write"
+    user_policy = read_policy(policies[1][0])
+    merge_policy(user_policy if user_policy is not None else {})
+    policy_path, before, payload = policies[0]
+    current = read_policy(policy_path)
+    if current != before and not (refreshed and current is None):
+        raise RuntimeError("Concurrent managed Chrome policy change is preserved")
+    if current != payload:
+        with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
+            temporary.write(plistlib.dumps(payload, sort_keys=True))
+            temporary.flush()
+            if read_policy(policy_path) != current:
+                raise RuntimeError("Concurrent managed Chrome policy change is preserved")
+            subprocess.run(["sudo", "-n", "/bin/mkdir", "-p", "-m", "755", os.path.dirname(policy_path)], check=True)
+            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
+                            temporary.name, policy_path], check=True)
+        if read_policy(policy_path) != payload:
+            raise RuntimeError("Native Codex Chrome bootstrap readback failed")
+        changed = True
     # MCX owns the effective source on VirtualMac. macOS can remove/rebuild its
     # derived global plist, so repairing that cache is not a source transition.
     effective_source_changed = (mcx_source_changed or refresh_before_launch) if mcx is not None else changed
