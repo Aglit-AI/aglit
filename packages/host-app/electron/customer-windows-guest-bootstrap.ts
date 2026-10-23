@@ -423,6 +423,9 @@ function PreserveIncomplete($file,$name){
   $script:resumeZip=[IO.Compression.ZipArchive]::new($script:resumeArchive,[IO.Compression.ZipArchiveMode]::Read,$true)
  }
  $entry=$script:resumeZip.GetEntry($name.Replace('\','/'))
+ $windowsEntry=$script:resumeZip.GetEntry($name)
+ if($entry -and $windowsEntry -and ![object]::ReferenceEquals($entry,$windowsEntry)){throw 'Unambiguous resume archive required'}
+ if(!$entry){$entry=$windowsEntry}
  if(!$entry -or $file.Length -ge $entry.Length){return $false}
  $input=$entry.Open();$hash=[Security.Cryptography.SHA256]::Create()
  try{
