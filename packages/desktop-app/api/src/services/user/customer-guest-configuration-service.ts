@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ensureConfiguredNativeBrowserExtension } from '../core/browser/native-browser-extension-setup';
+import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -50,7 +50,14 @@ export class CustomerGuestConfigurationService {
       : receipt && 'ownerId' in receipt && receipt.version === 1 && receipt.ownerId === owner.principal.ownerId &&
         receipt.ownerEmail === owner.principal.ownerEmail && /^[0-9a-f-]{36}$/.test(receipt.agentId);
     if (!receipt || !bound()) throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
-    const ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId);
+    let ready: boolean;
+    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId); }
+    catch (error) {
+      // A failed native attempt is a recovery state, never pending progress.
+      // Return a closed error; do not expose native stderr or alter restrictions.
+      throw new LocalHostTargetError(409, error instanceof NativeBrowserExtensionDisabledError
+        ? 'guest_browser_extension_disabled' : 'guest_browser_setup_failed');
+    }
     const current = await this.owner();
     const latest = owner.kind === 'local-os'
       ? await this.storage.get<LocalReceipt>(localDatabase, 'agent')

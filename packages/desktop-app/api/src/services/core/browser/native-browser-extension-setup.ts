@@ -19,6 +19,9 @@ const UPDATE_URL = 'https://clients2.google.com/service/update2/crx';
 // A generation requests installation once; subsequent readiness reads only
 // inspect the official diagnostic and never rewrite explicit disabled settings.
 const installationRequested = new Set<string>();
+export class NativeBrowserExtensionDisabledError extends Error {
+  constructor() { super('Existing native browser extension is disabled; its setting was preserved.'); }
+}
 
 /** Active guest startup, shared by local Dev and installed production. Physical
  * host windows without this runtime's enrolled guest owner do no installation. */
@@ -40,7 +43,8 @@ export async function ensureConfiguredNativeBrowserExtension(expectedAgentId?: s
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
-  let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean };
+  let status: { browserFamily?: string; extensionId?: string; installed?: boolean; enabled?: boolean; selectedProfileDirectory?: string;
+    profiles?: { profileDirectory?: string; extensionId?: string; installed?: boolean; registered?: boolean; enabled?: boolean; disabled?: boolean }[] };
   try {
     const inspection = execute(PathManager.getNodeExecutablePath(), [diagnostic, '--browser', 'chrome', '--json'],
       { encoding: 'utf8', timeout: 10000, maxBuffer: 65536, windowsHide: true,
@@ -57,8 +61,18 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
       typeof status.installed !== 'boolean' || typeof status.enabled !== 'boolean' || status.enabled && !status.installed)
     throw new Error('Native browser extension diagnostic identity differs.');
   if (status.installed) {
-    if (!status.enabled) console.warn('[NativeBrowserSetup] Existing extension is disabled; its setting was preserved.');
-    return status.enabled === true;
+    if (status.enabled) return true;
+    const profiles = Array.isArray(status.profiles) ? status.profiles.filter(profile =>
+      profile.profileDirectory === status.selectedProfileDirectory && profile.extensionId === EXTENSION) : [];
+    const selected = profiles.length === 1 ? profiles[0] : undefined;
+    if (!selected || selected.installed !== true || selected.enabled !== false ||
+        typeof selected.registered !== 'boolean' || typeof selected.disabled !== 'boolean')
+      throw new Error('Native browser extension diagnostic identity differs.');
+    if (selected.disabled) throw new NativeBrowserExtensionDisabledError();
+    // Store files can precede Chrome's normal preference registration. Preserve
+    // that pending state, while an actual disable is a closed recovery error.
+    if (!selected.registered) return false;
+    throw new Error('Native browser extension diagnostic identity differs.');
   }
   const storage = container.resolve(FileStorageManager);
   const deviceId = getLocalSessionDeviceId();
@@ -69,7 +83,6 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
     throw new Error('Original native browser setup owner is unavailable.');
   const requestKey = JSON.stringify([source, agentId, owner ?? deviceId]);
   if (installationRequested.has(requestKey)) return false;
-  installationRequested.add(requestKey);
   if (process.platform === 'darwin' && managed) {
     const script = `import os,pwd,sys,json,plistlib,tempfile,subprocess
 uid=int(sys.argv[1]); user=pwd.getpwuid(uid).pw_name
@@ -129,6 +142,7 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
     policy.child.stdin?.end();
     await policy;
   } else throw new Error('Automatic native extension setup is unavailable on this platform.');
+  installationRequested.add(requestKey);
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');
   return false;
 }
