@@ -196,6 +196,22 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   }
 
   const guestCodexPreserved = state?.vm.codexAccountCopy === 'copying' || state?.vm.codexAccountCopy === 'ready';
+  function connectSelectedProvider(provider: CustomerLocalProvider) {
+    if (!aiChoicesEditable || accountAvailable(provider) || providerUnsupported(provider)) return;
+    if (provider !== 'codex') { connectOAuth(provider, 'connect'); return; }
+    if (guestCodexPreserved || state?.platform.os !== 'mac' || !bridge?.connectProvider) return;
+    void run('Signing in to Codex…', async () => {
+      await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
+      if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
+    });
+  }
+  function selectProvider(provider: CustomerLocalProvider) {
+    const connected = accountAvailable(provider);
+    setDraft(current => ({ ...current, primaryProvider: provider,
+      providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider])] : current.providers.filter(accountAvailable),
+      model: current.primaryProvider === provider ? current.model : defaultModelFor(provider) }));
+    if (!connected) connectSelectedProvider(provider);
+  }
   const models = modelsFor(draft.primaryProvider);
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
   const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration || state.draft ? 3 : 1 : 0;
@@ -342,44 +358,40 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
                 const current = choices.indexOf(document.activeElement as HTMLButtonElement);
                 const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 :
                   (current + (event.key === 'ArrowLeft' ? -1 : 1) + choices.length) % choices.length;
-                choices[next].focus(); choices[next].click();
+                choices[next].focus();
               }}>
               {orderedProviders.map(provider => {
                 const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
                 return <button key={provider.id} type="button" role="radio" aria-checked={selected}
-                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
+                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', enabled' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
                   disabled={!aiChoicesEditable} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
-                  onClick={() => setDraft(current => ({ ...current, primaryProvider: provider.id,
-                    providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider.id])] : current.providers.filter(accountAvailable),
-                    model: current.primaryProvider === provider.id ? current.model : defaultModelFor(provider.id) }))}>
+                  onClick={() => selectProvider(provider.id)}>
                   {provider.id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
                   <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
                   <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
+                  <span className="flex h-4 items-center">{connected && <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span>}</span>
                 </button>;
               })}
               <button type="button" role="radio" aria-checked={false} aria-label="Custom endpoint, coming later" disabled title="Custom endpoints are not available yet"
                 className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-transparent px-1 py-5 text-xs text-neutral-400">
                 <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6" className="h-8 w-8" aria-hidden="true"><path d="m11 10-6 6 6 6m10-12 6 6-6 6M18 7l-4 18" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                <span className="font-medium">Custom</span>
+                <span className="font-medium">Custom</span><span className="h-4" aria-hidden="true" />
               </button>
             </div>
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
               {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? state?.platform.os === 'mac' && bridge?.connectProvider ?
-                <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => void run('Signing in to Codex…', async () => {
-                  await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
-                  if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
-                })}>Connect OpenAI</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
+                <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => connectSelectedProvider('codex')}>Connect OpenAI</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
                 <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider}
                   onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{`Connect ${providerLabels[draft.primaryProvider]}`}</button>)}
             </div>}
             {draft.primaryProvider === 'codex' && !selectedAvailable && state?.platform.os !== 'mac' && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
           </div>
-          <label className="mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100"
+          {selectedAvailable && models.length > 0 && <label className="aglit-setup-step mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100"
             disabled={!aiChoicesEditable || !selectedAvailable || !models.length} value={draft.model ?? ''}
             onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
             <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Connect an account to choose a model'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
-          </select></label>
+          </select></label>}
           <details className="mx-auto max-w-sm text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
             <label className="block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2"
               rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
