@@ -41,6 +41,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const actionCancelled = useRef(false);
   const automaticPreparation = useRef(false);
   const automaticActivation = useRef(false);
+  const automaticOpen = useRef(false);
   const automaticEnrollment = useRef(false);
   useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
@@ -219,6 +220,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     ? state.draft || state.vm.configuration ? 3 : 2 : currentStep;
   const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
+  useEffect(() => {
+    if (embedded || accountsOnly || initializing || !bridge || busy || error ||
+        state?.vm.runtime?.state !== 'ready' || automaticOpen.current) return;
+    automaticOpen.current = true;
+    void run('Opening your mini computer…', () => bridge.openDevices());
+  }, [embedded, accountsOnly, initializing, bridge, busy, error, state?.vm.runtime?.state]);
   useEffect(() => {
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
