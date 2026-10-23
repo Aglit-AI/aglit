@@ -148,7 +148,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
    signing.prepareUnsignedContainer({destination:app,workspace:source,compiledRuntime:data.compiledRuntime,fleet:privateJson(path.join(source,'aglit-development-fleet-exclusions.json')),sourceRoot:source});
    const alias=path.join(path.dirname(app),'Electron.app');try{if(!fs.lstatSync(alias).isSymbolicLink())throw Error('Original development executable alias required');fs.unlinkSync(alias)}catch(error){if(error.code!=='ENOENT')throw error;}
    fs.symlinkSync('Aglit AI (Dev).app',alias);
-   phase='first-login-assistant';
+   notify('first-login-assistant');
    run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
    const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
    if(!chrome)throw Error('Original canonical guest browser required');

@@ -73,8 +73,8 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         while ((end = progressBuffer.indexOf('\n')) >= 0) {
           const line = progressBuffer.slice(0,end); progressBuffer = progressBuffer.slice(end+1);
           try { const value = JSON.parse(line);
-            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start'].includes(value.phase))
-              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':'Connecting your AI…');
+            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start','first-login-assistant'].includes(value.phase))
+              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':value.phase==='first-login-assistant'?'Finishing macOS setup…':'Connecting your AI…');
             if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
                 ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase))
               deps.progress(customerNativeBootstrapPhaseLabel(value.phase));
