@@ -5,11 +5,13 @@ Invoked only by the enrolled Mac deploy adapter, with its source-bound public
 registry entry and expected active generation. Never edits a signed app or an
 existing workspace reference. An uncertain import is journaled, never replayed.
 """
+import errno
 import hashlib
 import json
 import os
 import pathlib
 import re
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -108,6 +110,12 @@ def require_closed_runtime_ports(generation):
                                '-sTCP:LISTEN'], capture_output=True, timeout=5)
         require(held.returncode == 1 and not held.stdout and not held.stderr,
                 'Original runtime ports are not proved closed')
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=1):
+                raise RuntimeError('Original runtime loopback port remains open')
+        except OSError as error:
+            require(error.errno == errno.ECONNREFUSED,
+                    'Original runtime loopback closure is ambiguous')
 
 
 def provider_classifier(app):
