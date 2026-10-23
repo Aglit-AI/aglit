@@ -9,6 +9,7 @@ const schema=require('./original-package-qualification.schema.json');
 const root=path.resolve(__dirname,'../..'),uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const need=(v,message='Original PackageCD qualification provenance unavailable')=>{if(!v)throw Error(message);};
 const same=(a,b)=>contract.canonical(a)===contract.canonical(b);
+const buildAssets=receipt=>receipt.assets.map(({name,size,sha256})=>({name,size,sha256}));
 const platform=()=>process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 function evidence(file){const original=files.read(file);need(original);return{file,original,value:JSON.parse(original.bytes)};}
 function registryEmployee(source,employeeId,nativePlatform,channel){
@@ -58,7 +59,7 @@ function sourceEvidence(request,retained){
  const repo='Aglit-AI/host-app-release'+(request.channel==='canary'?'-canary':'');
  need(pub.kind==='aglit-package-publication-stage-v1'&&pub.version===1&&pub.packageName==='host-app'&&pub.platform===nativePlatform&&pub.sourceRoot===root&&pub.requestedSource===source&&pub.releaseVersion===built.version&&pub.originalDirectory===built.directory&&same(pub.originalAssets,built.assets)&&['published','cleanup-deferred','cleaned'].includes(pub.state)&&pub.publication?.published===true&&pub.publication.repository===repo&&pub.publication.sourceCommit===source&&pub.publication.version===built.version&&pub.publication.platform===nativePlatform&&/^[a-f0-9]{64}$/.test(pub.publication.publicSnapshotSha256),'Actual completed original publication required');
  const receipt=require('./github-package-contract.cjs').parseReceipt(request.receipt),receiptHash=files.hash(Buffer.from(JSON.stringify(receipt)+'\n'));
- need(receipt.package==='host-app'&&receipt.platform===nativePlatform&&receipt.sourceCommit===source&&receipt.version===built.version&&same(receipt.assets,built.assets)&&pub.assets?.some(row=>row.name==='github-release-'+nativePlatform+'.json'&&row.sha256===receiptHash),'Public receipt differs from original sealed publication');
+ need(receipt.package==='host-app'&&receipt.platform===nativePlatform&&receipt.sourceCommit===source&&receipt.version===built.version&&same(buildAssets(receipt),built.assets)&&pub.assets?.some(row=>row.name==='github-release-'+nativePlatform+'.json'&&row.sha256===receiptHash),'Public receipt differs from original sealed publication');
  const native=nativeInput(built,selected,operation,retained?.evidence[4].file);
  return{source,nativePlatform,employee,selected,built,operation,archived,publication,native,receipt,receiptHash};
 }
@@ -130,7 +131,7 @@ async function publishedRequest(channel,employeeId){
  need(response.ok&&response.body,'Exact published Host receipt unavailable');
  const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;need(size<=65536,'Bounded public Host receipt required');chunks.push(Buffer.from(chunk));}
  const receipt=require('./github-package-contract.cjs').parseReceipt(JSON.parse(Buffer.concat(chunks).toString('utf8')));
- need(receipt.sourceCommit===built.source&&receipt.version===built.version&&receipt.platform===built.platform&&same(receipt.assets,built.assets),'Published Host bytes differ from selected original build');
+ need(receipt.sourceCommit===built.source&&receipt.version===built.version&&receipt.platform===built.platform&&same(buildAssets(receipt),built.assets),'Published Host bytes differ from selected original build');
  const namespace=path.join(os.homedir(),'.aglit-ai/release-artifacts/.package-publication-staging');files.directory(namespace,true);
  const names=fs.readdirSync(namespace);need(names.length<=256,'Use the exact retained publication operation; capsule lookup bound reached');
  const candidates=[];
