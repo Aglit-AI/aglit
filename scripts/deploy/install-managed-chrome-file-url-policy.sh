@@ -164,17 +164,74 @@ if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
                                       for key in ("ExtensionInstallForcelist", "ExtensionSettings")}}
         if actual != expected_domain:
             raise RuntimeError("Native Codex Chrome managed-source readback failed")
-        # A cold login can restore Chrome before macOS loads this user's MCX
-        # source. Persisted values being unchanged does not prove the running
-        # browser has received them. Refresh only after the full source readback.
-        subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
-                       capture_output=True, check=True)
-    if (changed or mcx is not None) and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
+        # Do not invalidate an unchanged source underneath a running Chrome.
+        # Its long-lived CFPreferences view can lose the forced values while
+        # caches restart, causing Chrome to remove a policy-installed extension.
+        if changed:
+            subprocess.run(["sudo", "-n", "/usr/bin/mcxrefresh", "-n", policy_user],
+                           capture_output=True, check=True)
+    if changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
         for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
                         ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
             result = subprocess.run(command, capture_output=True, timeout=10)
             if result.returncode not in (0, 1):
                 raise RuntimeError("Native Codex Chrome preference refresh failed")
+    # Verify the original login user's effective source through the same native
+    # API Chrome uses, not merely the persisted MCX/plist representation.
+    import ctypes
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    pointer = ctypes.c_void_p
+    cf.CFStringCreateWithCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringCreateWithCString.restype = pointer
+    cf.CFPreferencesAppSynchronize.argtypes = [pointer]
+    cf.CFPreferencesAppSynchronize.restype = ctypes.c_bool
+    cf.CFPreferencesCopyAppValue.argtypes = [pointer, pointer]
+    cf.CFPreferencesCopyAppValue.restype = pointer
+    cf.CFPreferencesAppValueIsForced.argtypes = [pointer, pointer]
+    cf.CFPreferencesAppValueIsForced.restype = ctypes.c_bool
+    cf.CFPropertyListCreateData.argtypes = [pointer, pointer, ctypes.c_long, ctypes.c_ulong, pointer]
+    cf.CFPropertyListCreateData.restype = pointer
+    cf.CFDataGetLength.argtypes = [pointer]
+    cf.CFDataGetLength.restype = ctypes.c_long
+    cf.CFDataGetBytePtr.argtypes = [pointer]
+    cf.CFDataGetBytePtr.restype = pointer
+    cf.CFRelease.argtypes = [pointer]
+    application = cf.CFStringCreateWithCString(None, b"com.google.Chrome", 0x08000100)
+    if not application:
+        raise RuntimeError("Native Codex Chrome effective source unavailable")
+    try:
+        if not cf.CFPreferencesAppSynchronize(application):
+            raise RuntimeError("Native Codex Chrome effective source unavailable")
+        effective = {}
+        for name in ("ExtensionInstallForcelist", "ExtensionSettings"):
+            key = cf.CFStringCreateWithCString(None, name.encode("ascii"), 0x08000100)
+            value = data = None
+            try:
+                if not key or not cf.CFPreferencesAppValueIsForced(key, application):
+                    raise RuntimeError("Native Codex Chrome effective source is not mandatory")
+                value = cf.CFPreferencesCopyAppValue(key, application)
+                if not value:
+                    raise RuntimeError("Native Codex Chrome effective source is missing")
+                data = cf.CFPropertyListCreateData(None, value, 100, 0, None)
+                size = cf.CFDataGetLength(data) if data else 0
+                if not 0 < size <= 1024 * 1024:
+                    raise RuntimeError("Native Codex Chrome effective source is invalid")
+                effective[name] = plistlib.loads(ctypes.string_at(cf.CFDataGetBytePtr(data), size))
+            finally:
+                for reference in (data, value, key):
+                    if reference:
+                        cf.CFRelease(reference)
+        effective_settings = effective["ExtensionSettings"]
+        effective_list = effective["ExtensionInstallForcelist"]
+        effective_record = effective_settings.get(extension_id) if isinstance(effective_settings, dict) else None
+        if (not isinstance(effective_record, dict)
+                or any(effective_record.get(key) != value for key, value in expected.items())
+                or not isinstance(effective_list, list) or effective_list.count(entry) != 1
+                or any(not isinstance(value, str) or (value.split(";", 1)[0] == extension_id and value != entry)
+                       for value in effective_list)):
+            raise RuntimeError("Native Codex Chrome effective source did not match")
+    finally:
+        cf.CFRelease(application)
     print(json.dumps({"nativeCodexPolicyInstalled": True, "changed": changed,
                       "browserAcceptanceRequired": True}))
     raise SystemExit(0)
