@@ -287,25 +287,28 @@ export class CustomerMacVendorConsumer {
     }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
   }
   private async verifySavedState(record:VendorRecord) {
-    if(!await this.deps.storage.get(namespace,'saved-state')){
-      const pending=await this.deps.storage.get<{kind:string;recordSha256:string;pid:number;birth:string}>(namespace,'pending-suspension');
-      if(pending){
-        if(Object.keys(pending).sort().join(',')!=='birth,kind,pid,recordSha256'||pending.kind!=='customer-vendor-pending-suspension-v1'||pending.recordSha256!==vendorDigest(JSON.stringify(record))||!Number.isSafeInteger(pending.pid)||pending.pid<1||!pending.birth)throw Error('Original pending suspension required');
-        await this.scope(record,await this.deps.owner());
-        if(record.state!=='enrolled')throw Error('Original enrolled mini computer required');
-        await this.finishSuspension(record,pending.pid,pending.birth);
-      }
-    }
+    await this.scope(record);await this.configuration(record);
     const saved=await this.savedState(record),receipt=await this.deps.storage.get<{
       kind:string;vmId:string;configurationSha256:string;stateStamp:string;diskStamp:string;nvramStamp:string;
     }>(namespace,'saved-state');
-    if(!saved||!receipt||Object.keys(receipt).sort().join(',')!=='configurationSha256,diskStamp,kind,nvramStamp,stateStamp,vmId'||
-        receipt.kind!=='customer-vendor-saved-state-v1'||receipt.vmId!==record.vmId||
-        receipt.configurationSha256!==record.configurationSha256||stamp(saved)!==receipt.stateStamp||
-        stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img')))!==receipt.diskStamp||
-        stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'nvram.bin')))!==receipt.nvramStamp)
-      throw Error('The saved mini computer needs original native verification');
-    await this.configuration(record);
+    const pending=await this.deps.storage.get<{kind:string;recordSha256:string;pid:number;birth:string}>(namespace,'pending-suspension');
+    if(pending&&(Object.keys(pending).sort().join(',')!=='birth,kind,pid,recordSha256'||pending.kind!=='customer-vendor-pending-suspension-v1'||pending.recordSha256!==vendorDigest(JSON.stringify(record))||!Number.isSafeInteger(pending.pid)||pending.pid<1||!pending.birth))throw Error('Original pending suspension required');
+    const matches=saved&&receipt&&Object.keys(receipt).sort().join(',')==='configurationSha256,diskStamp,kind,nvramStamp,stateStamp,vmId'&&
+      receipt.kind==='customer-vendor-saved-state-v1'&&receipt.vmId===record.vmId&&
+      receipt.configurationSha256===record.configurationSha256&&stamp(saved)===receipt.stateStamp&&
+      stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img')))===receipt.diskStamp&&
+      stamp(await fs.promises.lstat(path.join(this.vmDirectory(record),'nvram.bin')))===receipt.nvramStamp;
+    if(matches){
+      // Completion may have committed the receipt and unloaded launchd before
+      // clearing its journal. The valid native receipt is already authoritative.
+      if(pending)await this.deps.storage.put(namespace,'pending-suspension',null);
+      return;
+    }
+    if(!saved||!pending||record.state!=='enrolled')throw Error('The saved mini computer needs original native verification');
+    // A consumed earlier save can leave a stale receipt. Only the exact durable
+    // pre-signal intent may replace it after its original native exit settles.
+    await this.finishSuspension(record,pending.pid,pending.birth);
+    await this.verifySavedState(record);
   }
   async readLifecycle(record?:VendorRecord):Promise<CustomerHostVmLifecycleState> {
     record??=await this.current();if(!record)throw Error('Create your mini computer first');
@@ -420,7 +423,9 @@ export class CustomerMacVendorConsumer {
         if(!/^\s*last exit code = 0\s*$/m.test(text))throw Error('Native mini computer suspension did not complete');
         const held=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'disk.img'),path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'nvram.bin'),path.join(this.vmDirectory(record),'state.vzvmsave')],undefined,{allowFailure:true});
         if(held.status===1&&!held.stdout.length)break;
-        if(held.status!==0)throw Error('Mini computer disk ownership is unavailable');
+        // With multiple paths lsof can report one unmatched path (status 1)
+        // while another still has holders. Both statuses mean wait for closure.
+        if(![0,1].includes(held.status)||!/^([1-9][0-9]*\n)+$/.test(held.stdout.toString('ascii')))throw Error('Mini computer disk ownership is unavailable');
         await new Promise(resolve=>setTimeout(resolve,250));
       }
       if(!await this.savedState(record))throw Error('Native mini computer saved state is unavailable');
