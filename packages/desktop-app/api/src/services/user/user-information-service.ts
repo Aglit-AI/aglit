@@ -444,13 +444,7 @@ export class UserInformationService {
   }
 
   hasPaidPlan(user: User | null | undefined, nowMs = Date.now()): boolean {
-    if (!user || !user.plan || user.plan === 'Free') {
-      return false;
-    }
-    if (typeof user.planExpirationDate === 'number' && user.planExpirationDate <= nowMs) {
-      return false;
-    }
-    return true;
+    return Object.values(user?.mobileSubscriptions ?? {}).some(record => Boolean(record?.active && record.expiresAt > nowMs));
   }
 
   async claimAnywhereAccessShareUnlock(

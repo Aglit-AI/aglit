@@ -173,7 +173,8 @@
           "sounds": [],
           "enableBackgroundRemoteNotifications": true
         }
-      ]
+      ],
+      "expo-iap"
     ]
   }
 }
