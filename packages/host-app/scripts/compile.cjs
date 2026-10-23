@@ -17,7 +17,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
 function sourceAllowed(relative){
  // The native OAuth account client is shared with the guest; other proxy-service source stays outside the Host.
  if(relative==='packages/model-proxy-service/src/oauth-proxy-library.ts')return true;
- if(['scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh'].includes(relative))return true;
+ if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
  if(relative==='packages/desktop-app/scripts/utils/build-info-fingerprint.js')return true;
  if(['public-release-selection.cjs','public-update-poll-journal.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json'].some(name=>relative==='scripts/deploy/'+name))return true;
@@ -116,7 +116,7 @@ async function build(output){
   })();snapshotLoads.set(real,loading);}snapshot=await loading;}
   return snapshot;
  };
- const snapshotPlugin=allowed=>({name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json|py|sh)$/},async args=>{const snapshot=await readSnapshot(args.path,allowed),real=fs.realpathSync(args.path);return{contents:snapshot.bytes.toString('utf8'),resolveDir:path.dirname(real),loader:real.endsWith('.py')||real.endsWith('.sh')?'text':real.endsWith('.json')?'json':real.endsWith('.tsx')?'tsx':real.endsWith('.ts')?'ts':'js'};});}});
+ const snapshotPlugin=allowed=>({name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json|ps1|py|sh)$/},async args=>{const snapshot=await readSnapshot(args.path,allowed),real=fs.realpathSync(args.path);return{contents:snapshot.bytes.toString('utf8'),resolveDir:path.dirname(real),loader:real.endsWith('.py')||real.endsWith('.ps1')||real.endsWith('.sh')?'text':real.endsWith('.json')?'json':real.endsWith('.tsx')?'tsx':real.endsWith('.ts')?'ts':'js'};});}});
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
  let physical;

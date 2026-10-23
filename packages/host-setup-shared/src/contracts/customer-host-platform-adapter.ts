@@ -87,6 +87,16 @@ function ready(setup: CustomerLocalSetupState): boolean {
     setup.vm.nativeValidation?.state === 'validated';
 }
 
+/** A configured guest can open its product UI to perform native onboarding.
+ * This does not promote installation to validated readiness. */
+export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): boolean {
+  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
+    ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
+    setup.vm.runtime?.state === 'ready' &&
+    (!setup.vm.nativeValidation ||
+      ['waiting-for-native-onboarding', 'validating', 'validated'].includes(setup.vm.nativeValidation.state));
+}
+
 /** One platform-neutral continuation: reuse login or OAuth, bootstrap, then public UI.
  * A successful installer/script exit alone never completes setup.
  */
@@ -101,12 +111,14 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
-  if (!ready(setup)) {
+  if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
     await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);
     setup = await adapter.getSetupState(computerId, signal);
     signal.throwIfAborted();
   }
   if (!ready(setup)) {
+    if (canOpenCustomerHostProduct(setup)) await adapter.selectComputer(computerId, signal);
+    signal.throwIfAborted();
     progress('needs-attention');
     return { computerId, state: 'needs-attention', setup };
   }
