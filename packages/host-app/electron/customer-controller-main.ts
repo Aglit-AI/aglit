@@ -31,6 +31,7 @@ import http from 'node:http';
 import { app, BrowserWindow, dialog, Menu, powerMonitor, ipcMain } from 'electron';
 import { createCustomerHostComputers } from './customer-host-computers';
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
+import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from './customer-windows-computer-context';
 import { parseCustomerHostComputersRequest } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import { configureCustomerHostProfile, isCustomerControllerPackage } from './customer-host-package';
 import { isCustomerHostRuntime } from './customer-host-runtime';
@@ -182,7 +183,7 @@ async function startController() {
   window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   let product: CustomerHostProductConnection | undefined;
-  let computers: ReturnType<typeof createCustomerHostComputers<CustomerMacComputerContext>> | undefined;
+  let computers: ReturnType<typeof createCustomerHostComputers<CustomerMacComputerContext | CustomerWindowsComputerContext>> | undefined;
   const selectedProduct = () => computers ? computers.current().connection() : product;
   let releaseCheck:Awaited<ReturnType<typeof mountWindowsReleaseCheck>>|undefined;
   const productOrigin=()=>selectedProduct()?new URL(selectedProduct()!.url).origin:undefined;
@@ -286,8 +287,8 @@ async function startController() {
   const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,identity:chatIdentity}):undefined;
   const downloadObserver=createCustomerDownloadObserver({resourcesPath:process.resourcesPath,adopted,window:()=>window,assertOwner:assertHostOwner,
     owner:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId},
-    assertCleanup:async()=>{if(setup&&'assertDownloadCleanup' in setup)await setup.assertDownloadCleanup();},
-    read:async(since,producerSourceCommit,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,producerSourceCommit,viewer);}});
+    assertCleanup:async()=>{const current=process.platform==='win32'&&computers?computers.current().setup:setup;if(current&&'assertDownloadCleanup' in current)await current.assertDownloadCleanup();},
+    read:async(since,producerSourceCommit,viewer)=>{const current=process.platform==='win32'&&computers?computers.current().setup:setup;if(!current)throw Error('Actual fresh customer setup required');return current.readDownloadObservation(since,producerSourceCommit,viewer);}});
   const nativeSdk=mountCustomerHostSdk({profile:app.getPath('userData'),window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,active:()=>!standby||standby.active(),
     recover:async()=>{managedRecovery?.retry();managedWindowsRecovery?.retry();},
     connect:managed||managedVBox?async()=>{
@@ -398,7 +399,45 @@ async function startController() {
           show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); }, changed: () => { invalidateChat(); nativeSdk.invalidateChat(); } }); return context; },
       });
     }
-    ipcMain.handle('customer-first-party-setup', (event, request) => (computers?.current().setup ?? originalSetup).handleRequest(event, request));
+
+  } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
+  } else if (process.platform === 'win32') {
+    const originalSetup: ReturnType<typeof mountCustomerWindowsFirstPartySetup> = mountCustomerWindowsFirstPartySetup({ registerIpc: false,
+      window: () => window.isDestroyed() ? null : window, origin,
+      active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
+      onGuestReady: async connection => { const selected=!computers||computers.current().setup===originalSetup; if(selected)nativeSdk.revoke(); const old=product; product=undefined; await old?.detach?.(); product=connection; if(selected)await showPrimary(); },
+      onGuestDisconnected: async () => { if(!computers||computers.current().setup===originalSetup)nativeSdk.revoke(); const old=product; product=undefined; await old?.detach?.(); } });
+    setup = originalSetup;
+    const original: CustomerWindowsComputerContext = { setup: originalSetup, connection: () => product,
+      assertSelectionIdle: () => originalSetup.assertSelectionIdle(), describe: () => originalSetup.describeComputer(),
+      show: async () => {
+        if (!product?.isLive?.()) {
+          const old=product; product=undefined; await old?.detach?.();
+          if ((await originalSetup.describeComputer()).controls.state === 'running') product=await originalSetup.openReadyProductUi()??undefined;
+        }
+        await showPrimary(!product?.isLive?.());
+      }, shutdown: () => originalSetup.shutdownComputer(), dispose: async () => {} };
+    computers = createCustomerHostComputers({ profile: app.getPath('userData'), storage: originalSetup.catalogStorage,
+      original, assertOwner: assertHostOwner, selected: () => { invalidateChat(); nativeSdk.revoke(); },
+      privateDirectory: async (directory, create) => {
+        await assertHostOwner();
+        if (!create) await fs.promises.lstat(directory); // Existing paths must never be silently recreated.
+        await ensureCustomerWindowsPrivateDirectory(directory, create);
+        await assertHostOwner();
+      },
+      open: async profile => { let context: CustomerWindowsComputerContext;
+        context = openCustomerWindowsComputerContext({ profile, origin, window: () => window,
+          active: () => !updating&&!closing&&!quitting&&(!standby||standby.active()),
+          show: async setupPage => { if (computers?.current() === context) await showPrimary(setupPage); },
+          changed: () => { if (computers?.current() === context) { invalidateChat(); nativeSdk.invalidateChat(); } } });
+        return context;
+      },
+    });
+    // Admit persisted contexts before update polling, so an unopened second VM
+    // cannot be omitted from the existing multi-computer update fence.
+    await computers.list();
+  } else throw new Error('Supported native host required');
+  if (setup) ipcMain.handle('customer-first-party-setup', (event, request) => (computers?.current().setup ?? setup!).handleRequest(event, request));
     if (computers) ipcMain.handle('customer-host-computers-v1', async (event, input) => {
       const allowed = () => event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame &&
         [entry, CUSTOMER_HOST_CONSOLE_ORIGIN].some(value => value === event.senderFrame?.url || value === new URL(event.senderFrame!.url).origin);
@@ -410,14 +449,11 @@ async function startController() {
       if (request.action === 'select') return computers!.select(request.computerId);
       return computers!.shutdown(request.computerId);
     });
-  } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
-  } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();product=connection;await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
-  else throw new Error('Supported native host required');
   const vmControlJournal = createCustomerHostVmControlJournal({ profile: app.getPath('userData'), storage: safeStorage,
     assertOwner: assertHostOwner, prepareWindowsDirectory: ensureCustomerWindowsPrivateDirectory });
   const vmControl = startCustomerHostVmControl({
-    connection: () => product ?? null,
-    controls: () => setup?.vmControls,
+    connection: () => (process.platform === 'win32' ? selectedProduct() : product) ?? null,
+    controls: () => process.platform === 'win32' && computers ? computers.current().setup.vmControls : setup?.vmControls,
     active: () => !adopted && !updating && !closing && !quitting && (!standby || standby.active()),
     claim: receipt => vmControlJournal.claim(receipt),
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),
@@ -491,7 +527,7 @@ async function startController() {
     }else if(process.platform==='win32'&&setup&&'verifyPublicRelease' in setup){
       const originalSetup=setup;
       try{releaseCheck=await mountWindowsReleaseCheck({profile:app.getPath('userData'),resources:process.resourcesPath,version:app.getVersion(),assertOwner:assertHostOwner,
-        available:()=>Boolean(product&&!updating&&!closing&&!quitting&&!window.isDestroyed()),verify:input=>originalSetup.verifyPublicRelease(input)});}catch{console.warn('Native public release verification unavailable');}
+        available:()=>Boolean(product&&!computers?.hasAdditionalComputers()&&!updating&&!closing&&!quitting&&!window.isDestroyed()),verify:input=>originalSetup.verifyPublicRelease(input)});}catch{console.warn('Native public release verification unavailable');}
     }
     if(standby){
       await standby.activate({identity:generationIdentity,...(['factory-customer','vendor-customer'].includes(standby.ticket.mode)?{commitNative:()=>controller.completeWarmHostUpdate()}:{}),ready:async()=>{

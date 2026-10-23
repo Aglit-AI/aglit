@@ -20,3 +20,12 @@ export function parseCustomerHostComputersRequest(input: unknown): CustomerHostC
     return value as CustomerHostComputersRequest;
   throw Error('Closed computer action required');
 }
+
+export function parseCustomerHostComputerCatalog(input: unknown): { version: 1; ids: string[] } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Original computer catalog required');
+  const value = input as Record<string, unknown>;
+  if (Object.keys(value).sort().join(',') !== 'ids,version' || value.version !== 1 || !Array.isArray(value.ids) ||
+      new Set(value.ids).size !== value.ids.length || value.ids.some(id => typeof id !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))) throw Error('Original computer catalog required');
+  return { version: 1, ids: value.ids as string[] };
+}

@@ -6,7 +6,7 @@ import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-s
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
 import { isCustomerHostRuntime } from './customer-host-runtime';
@@ -25,11 +25,14 @@ const actions = ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 
 export function mountCustomerWindowsFirstPartySetup(deps: {
   window(): BrowserWindow | null;
   origin: string;
+  profile?: string;
+  registerIpc?: boolean;
   active?:()=>boolean;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
   onGuestDisconnected?:()=>Promise<void>;
 }) {
   const entry = new URL('/setup/local-employee', deps.origin).href;
+  const profile = deps.profile ?? app.getPath('userData');
   let closed = false;
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
@@ -48,9 +51,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Open local setup to continue');
     return window;
   };
-  const choices = createCustomerWindowsSetupStorage({ profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage });
+  const choices = createCustomerWindowsSetupStorage({ profile, assertRuntime, protectedStorage: safeStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
-  const accounts = createCustomerWindowsAccounts({ profile: app.getPath('userData'), home: app.getPath('home'),
+  const accounts = createCustomerWindowsAccounts({ profile, home: app.getPath('home'),
     assertRuntime, protectedStorage: safeStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
     assertImportConsent: async (providers, vmId) => {
@@ -62,7 +65,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
   });
   setup = createCustomerWindowsSetup({
-    profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
+    profile, assertRuntime, protectedStorage: safeStorage, accounts,
     assertControlActive: () => { assertRuntime(); if (deps.active?.() === false) throw Error('Original Host VM control is inactive'); },
     connectGuest: async connection => { assertRuntime(); await deps.onGuestReady?.(await connection.openProductUi()); },
     disconnectGuest: async () => { assertRuntime(); await deps.onGuestDisconnected?.(); },
@@ -148,7 +151,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       validationVmId = vmId;
     } finally { window.webContents.removeListener('destroyed', abort); }
   };
-  ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
+  const handleRequest = async (event: IpcMainInvokeEvent, request: unknown) => {
     const window = assertWindow();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
@@ -254,7 +257,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       await deps.onGuestDisconnected?.(); return setup.stopVm();
     }
     throw new Error('Windows setup step unavailable');
-  });
+  };
+  if (deps.registerIpc !== false) ipcMain.handle('customer-first-party-setup', handleRequest);
   const readDownloadObservation = async (since:number,producerSourceCommit:string,viewer?:object) => {
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
@@ -268,9 +272,17 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { closed = true; signIn?.abort();activation?.abort(); setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
+  const dispose = () => { closed = true; signIn?.abort();activation?.abort(); setup.cancel(); if (deps.registerIpc !== false) ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
-  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose,
+  return { platform: 'windows' as const, vmControls: setup.vmControls, dispose, handleRequest,
+    catalogStorage: choices.catalogStorage,
+    assertSelectionIdle() { if (signIn || activation) throw Error('Finish the current setup step first'); setup.assertSelectionIdle(); },
+    async describeComputer() {
+      const state = await setup.getState(), draft = await choices.read();
+      return { name: draft?.employeeName ?? 'New employee', controls: state.vm.state === 'enrolled' ? await setup.vmControls.state() :
+        { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } };
+    },
+    async shutdownComputer() { await setup.vmControls.execute('stop'); },
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');

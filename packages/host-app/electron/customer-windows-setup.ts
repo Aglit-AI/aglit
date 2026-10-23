@@ -148,6 +148,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   return {
     vmControls,
+    assertSelectionIdle() { if (operation) throw Error('Finish the current computer action first'); },
     async getState():Promise<CustomerWindowsSetupState> {
       await live();
       const platform = await inspectCustomerHostPlatform();
