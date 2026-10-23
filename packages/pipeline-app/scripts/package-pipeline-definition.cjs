@@ -22,7 +22,7 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','runner','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
@@ -52,8 +52,9 @@ function parsePipelineConfig(value) {
       }
     }
     if (item.runner !== undefined) {
-      object(item.runner, ['platform'], 'runner');
+      object(item.runner, ['platform','employeeId'], 'runner');
       if (!['darwin','win32','linux'].includes(item.runner.platform)) throw Error('Invalid pipeline runner platform');
+      if (item.runner.employeeId !== undefined && (typeof item.runner.employeeId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(item.runner.employeeId))) throw Error('Invalid pipeline runner employee');
     }
     if (item.workflows !== undefined) {
       if (!Array.isArray(item.workflows) || item.workflows.length > 16) throw Error('Invalid pipeline workflows');
@@ -82,22 +83,24 @@ function parsePipelineConfig(value) {
  * Workflows are sequential commands belonging to their enclosing stage. */
 function compilePipelineConfig(input) {
   const config = parsePipelineConfig(input), nodes = [];
-  function sequence(items, scope, predecessors, platform) {
+  function sequence(items, scope, predecessors, platform, employeeId) {
     let tail = predecessors;
     for (const item of items) {
       if (Object.hasOwn(item, 'parallel')) {
         tail = Object.entries(item.parallel).flatMap(([name, children]) =>
-          sequence(children, scope ? scope + '/' + name : name, tail, platform));
+          sequence(children, scope ? scope + '/' + name : name, tail, platform, employeeId));
       } else {
         platform = item.runner?.platform ?? platform;
+        employeeId = item.runner ? item.runner.employeeId : employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
         nodes.push({key, branch:scope, stageId:item.id, command:item.command,
-          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:[...tail], ...(platform ? {platform} : {})});
+          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:[...tail], ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
         tail = [key];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
+          const workflowPlatform=workflow.runner?.platform ?? platform, workflowEmployee=workflow.runner ? workflow.runner.employeeId : employeeId;
           nodes.push({key:workflowKey, branch:scope, stageId:item.id, workflow:true,
-            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(platform ? {platform} : {})});
+            ...(workflow.command ? {command:workflow.command} : {agent:workflow.agent}), name:workflow.name ?? workflow.id, retry:workflow.retry ?? 'manual', needs:[...tail], ...(workflowPlatform ? {platform:workflowPlatform} : {}), ...(workflowEmployee ? {employeeId:workflowEmployee} : {})});
           tail = [workflowKey];
         }
       }

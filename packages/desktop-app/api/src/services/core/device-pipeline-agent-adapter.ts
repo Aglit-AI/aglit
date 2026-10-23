@@ -6,7 +6,7 @@ import { TaskRunEnqueueService } from '../task/task-run-enqueue-service';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import { FileStorageManager } from './file-storage-manager';
 import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
-import { getManagedWorkspaceAgent } from '../workspace/workspace-service';
+import { getManagedWorkspaceAgent, getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { hasProviderInvocationOwnerForSession } from '../chat/chat-orchestrator-service';
@@ -15,7 +15,7 @@ import { readTaskRunActivity } from '../task/task-run-activity';
 type PipelineAgentTask = { taskId: string; runId: string; sessionId?: string; status?: string; nativeStatus?: string; agentId?: string; workspaceId?: string; deviceId?: string };
 type PipelineAgentAdmission = {
   instruction: string; admissionKey: string; pipelineId: string; runId: string;
-  commandId: string; sourceCommit: string; configRevision: string; cwd: string;
+  commandId: string; sourceCommit: string; configRevision: string; cwd: string; node?: {employeeId?:string};
 };
 
 /** Agent workflows use the same durable admission and outcomes as local tasks.
@@ -32,6 +32,11 @@ export function createDevicePipelineAgentAdapter(dependencies: DependencyContain
       const deviceId=getLocalSessionDeviceId();
       const owner=await resolveKeyBoundEmployeeScope(storage,deviceId);
       if(!owner)throw new Error('Unique enrolled device pipeline owner unavailable');
+      if(input.node?.employeeId!==undefined){
+        const assignments=await getManagedWorkspaceDeviceAssignments(storage,owner.workspaceId,deviceId);
+        const selected=assignments.filter(entry=>entry.employeeId===input.node!.employeeId);
+        if(selected.length!==1||selected[0].primaryLaptopDeviceId!==deviceId||selected[0].agentId!==owner.agentId)throw Error('Selected registered employee must execute on its original laptop');
+      }
       const agent=await getManagedWorkspaceAgent(storage,owner.workspaceId,owner.agentId);
       if(!agent)throw new Error('Registered pipeline employee agent unavailable');
       const message = [

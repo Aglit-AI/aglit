@@ -36,6 +36,32 @@ authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
 runtime state, device identities and historical release artifact directories.
 
 
+## Employee execution
+
+Package stages and command or agent workflows may select an employee:
+
+```yaml
+workflows:
+  - id: verify-canary
+    name: Fresh Windows setup
+    agent: Verify the public installer and a fresh computer through the actual Host.
+    runner:
+      platform: win32
+      employeeId: employee-ecc0ab8810cb1ebf
+```
+
+The selector resolves only within the controller's original key-bound workspace.
+The selected employee runs on its registered laptop. Remote execution still needs
+that destination owner's existing repository/pipeline authorization and binding,
+including when both employees use the same platform. Unknown assignments or a
+different bound destination are held. A workflow inherits its enclosing stage's
+runner; specifying a new runner replaces that employee selection.
+
+The original command-only PackageCD runner cannot execute employee-selected steps
+or agent workflows. It rejects these definitions instead of dropping the selector
+and running them on another employee. Qualify the registered device task runtime
+before enabling such workflows; existing frozen command runs remain unchanged.
+
 ## Dashboard reads
 
 Package CD retains the manifest package name in each target's local release state.

@@ -98,6 +98,9 @@
                 "automatic"
               ],
               "default": "manual"
+            },
+            "runner": {
+              "$ref": "#/$defs/runner"
             }
           }
         },
@@ -139,6 +142,9 @@
                 "automatic"
               ],
               "default": "manual"
+            },
+            "runner": {
+              "$ref": "#/$defs/runner"
             }
           }
         }
@@ -166,20 +172,7 @@
           "pattern": "^[a-z0-9][a-z0-9:-]{0,127}$"
         },
         "runner": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "platform"
-          ],
-          "properties": {
-            "platform": {
-              "enum": [
-                "darwin",
-                "win32",
-                "linux"
-              ]
-            }
-          }
+          "$ref": "#/$defs/runner"
         },
         "url": {
           "type": "string",
@@ -272,6 +265,27 @@
             "$ref": "#/$defs/parallel"
           }
         ]
+      }
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "darwin",
+            "win32",
+            "linux"
+          ]
+        },
+        "employeeId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+          "description": "Routing selector for an employee in the original key-bound workspace. Requires existing native destination authorization; never grants access."
+        }
       }
     }
   }
