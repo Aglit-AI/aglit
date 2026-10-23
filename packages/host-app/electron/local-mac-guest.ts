@@ -387,7 +387,7 @@ export class LocalMacGuestController {
     await this.assertActivation(generation);
     await this.activation!.install(customerGuestSshOptions(options, 'bootstrap'), `${options.sshUser}@${guestIp}`, this.cancellation!.signal);
     await this.assertActivation(generation);
-    this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
+    this.socketDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-')));
     fs.chmodSync(this.socketDirectory, 0o700);
     const socketPath = path.join(this.socketDirectory, 'api.sock');
     const sourceUiSocket = this.activation!.sourceDevelopment ? path.join(this.socketDirectory, 'source-ui.sock') : undefined;
