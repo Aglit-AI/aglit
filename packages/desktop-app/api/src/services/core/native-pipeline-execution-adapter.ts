@@ -41,7 +41,7 @@ export function createNativePipelineExecutionAdapter(options: {
     const assignments=await getManagedWorkspaceDeviceAssignments(store,owner.workspaceId,deviceId);
     const matches=assignments.filter(entry=>entry.employeeId===node.employeeId);
     if(matches.length!==1)throw Error('Unique registered pipeline employee unavailable');
-    return {workspaceId:owner.workspaceId,...matches[0]};
+    return {...matches[0],workspaceId:owner.workspaceId};
   }
 
   async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown): Promise<Record<string, unknown>> {
