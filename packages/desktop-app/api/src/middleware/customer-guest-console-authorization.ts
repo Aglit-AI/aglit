@@ -79,6 +79,7 @@ const denialReasons = new Map([
   ['Tool result changed before admission', 'tool_result_changed_before_admission'],
   ['Original pending approval required', 'pending_approval_missing'],
   ['Original approval chat required', 'pending_approval_chat_denied'],
+  ['Original native reply proof required', 'reply_proof_scope_denied'],
 ]);
 
 /** A scoped native caller supplied arguments outside the generated action schema. */
@@ -292,8 +293,17 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         throw new CustomerGuestToolInputError();
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
          Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
-      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native text reply required');
+      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
+        if(Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','proof','response_intent','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native text reply required');
+        // Proof can reuse only this original chat's canonical media. The normal
+        // proof resolver still verifies the actual asset and native file custody.
+        const proof=payload.params.arguments.proof;
+        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined){
+          const asset=parseSessionAssetReference(proof[key]);
+          if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||/[?#]/.test(proof[key]))
+            throw Error('Original native reply proof required');
+        }
+      }
       if(payload.params.name==='p1_todo'&&toolAction==='mark_done'){
         const proof=payload.params.arguments.proof;
         // Completion may reference this chat's assets or an owned source execution,
