@@ -750,14 +750,15 @@ export function useTerminalStream({
       return;
     }
 
+    const nativeHostScope = runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView();
     const requiresRemoteScope =
       isPublicRemoteTerminalSurface() ||
       isRemoteTerminalSurface ||
       Boolean(explicitScope.deviceId);
     const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
     if (
-      requiresRemoteScope &&
-      (!explicitScope.deviceId?.trim() ||
+      (requiresRemoteScope || nativeHostScope) &&
+      ((!nativeHostScope && !explicitScope.deviceId?.trim()) ||
         !sessionId.trim() ||
         !explicitAgentId)
     ) {
@@ -765,7 +766,7 @@ export function useTerminalStream({
       console.warn('[TerminalStream] Refusing input without explicit remote terminal scope');
       return;
     }
-    const inputScope = requiresRemoteScope
+    const inputScope = requiresRemoteScope || nativeHostScope
       ? {
           ...buildRemoteDeviceAuthQuery(explicitScope),
           sessionId: sessionId.trim(),
