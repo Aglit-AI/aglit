@@ -64,7 +64,19 @@ process.stdin.on('end',async()=>{try{
  const occurrence=cp.execFileSync('/bin/ps',['-p',pids[0],'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim();
  const executable=cp.execFileSync('/bin/ps',['-p',pids[0],'-o','comm='],{encoding:'utf8',maxBuffer:4096}).trim();
  const node=path.join(root,'runtime/node-v25.6.0-darwin-arm64/bin/node');
- if(![node,path.join(app,'Contents/MacOS/Electron')].includes(executable))throw Error();
+ const image=path.join(app,'Contents/MacOS/Electron'),alias=path.join(path.dirname(app),'Electron.app');
+ if(executable===node){if(fs.realpathSync(node)!==node)throw Error();}
+ else{
+  const aliasImage=path.join(alias,'Contents/MacOS/Electron');
+  if(executable!==image&&executable!==aliasImage)throw Error();
+  if(executable===aliasImage){
+   const link=fs.lstatSync(alias);
+   if(!link.isSymbolicLink()||link.uid!==uid||link.nlink!==1||fs.readlinkSync(alias)!=='Aglit AI (Dev).app'||fs.realpathSync(alias)!==app)throw Error('Original development executable alias required');
+  }
+  // Both accepted spellings must resolve to the same already verified signed
+  // container image; a different app or arbitrary symlink grants no custody.
+  if(fs.realpathSync(image)!==image||fs.realpathSync(executable)!==image)throw Error();
+ }
  let ancestor=pids[0];for(let depth=0;ancestor!==launcher&&depth<16;depth++){
   const row=cp.execFileSync('/bin/ps',['-p',ancestor,'-o','uid=,ppid='],{encoding:'utf8',maxBuffer:256}).trim().split(/\s+/);
   if(row.length!==2||row[0]!==String(uid)||!/^\d+$/.test(row[1])||Number(row[1])<2)throw Error();ancestor=row[1];

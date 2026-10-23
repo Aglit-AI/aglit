@@ -116,7 +116,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const sourceSha256 = createHash('sha256').update(JSON.stringify(packet.sourceManifest)).digest('hex');
   const selectionSha256 = createHash('sha256').update(JSON.stringify(deps.selection)).digest('hex');
   type Resume = {kind:'aglit-development-prerequisites-v1';identity:typeof identity;sourceSha256:string;selectionSha256:string;compiledRuntime:string;provider:'codex';accountId:string;browserAccountId:string;native:object};
-  const previous = await deps.storage.get<Resume>('customer-development-prerequisites-v1', record.vmId);
+  const previous = await deps.storage.get<Resume>('customer-development-runtime-v1', record.vmId+':prerequisites');
   if(previous && (Object.keys(previous).sort().join(',')!=='accountId,browserAccountId,compiledRuntime,identity,kind,native,provider,selectionSha256,sourceSha256' ||
       previous.kind!=='aglit-development-prerequisites-v1'||JSON.stringify(previous.identity)!==JSON.stringify(identity)||previous.provider!=='codex'||
       !/^[a-f0-9-]{36}$/.test(previous.accountId)||previous.browserAccountId!==previous.accountId||
@@ -175,7 +175,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   if(primaryProvider==='codex'&&deps.selection.providers.length===1&&browserAccountId===accountId){
     const {state,chrome,codex,microphoneCable}=native;
     await live();
-    await deps.storage.put('customer-development-prerequisites-v1',record.vmId,{kind:'aglit-development-prerequisites-v1',identity,sourceSha256,selectionSha256,compiledRuntime:packet.compiledRuntime,
+    await deps.storage.put('customer-development-runtime-v1',record.vmId+':prerequisites',{kind:'aglit-development-prerequisites-v1',identity,sourceSha256,selectionSha256,compiledRuntime:packet.compiledRuntime,
       provider:primaryProvider,accountId,browserAccountId,native:{state,chrome,codex,microphoneCable}});
   }
   return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
