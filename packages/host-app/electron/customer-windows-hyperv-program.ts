@@ -3,7 +3,7 @@ export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Sto
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
 Closed $r 'action,options,record,root'
-if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','stop','resources')){throw 'Known native Hyper-V operation required'}
+if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','stop','resources','grow-disk')){throw 'Known native Hyper-V operation required'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
 $computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
@@ -64,6 +64,21 @@ $vm=Get-VM -Id ([guid]$owner.hypervId)
 if($vm.Name -cne ('aglit-'+$owner.vmId) -or $vm.Generation -ne 2 -or !(TestOriginalConfigurationLocation $vm.ConfigurationLocation)){throw 'Original private Hyper-V VM required'}
 $drives=@(Get-VMHardDiskDrive -VM $vm)
 if($drives.Count -ne 1 -or [IO.Path]::GetFullPath($drives[0].Path) -ine $disk){throw 'Original Hyper-V disk required'}
+if($r.action -ceq 'grow-disk'){
+ Closed $r.options 'additionalBytes'
+ $additional=$r.options.additionalBytes
+ if(($additional -isnot [long] -and $additional -isnot [int]) -or $additional -lt 1GB -or $additional -gt 32GB -or $additional%1GB -ne 0 -or $vm.State -ne 'Running' -or $drives[0].ControllerType -ne 'SCSI'){throw 'Bounded online native disk growth required'}
+ foreach($at in @((Join-Path $r.root 'machines'),$folder,$disk)){if((Get-Item -LiteralPath $at -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Original native disk paths required'}}
+ if((Get-Item -LiteralPath $disk -Force).LinkType -eq 'HardLink'){throw 'Single native virtual disk required'}
+ $before=Get-VHD -Path $disk
+ if($before.VhdFormat -ne 'VHDX' -or $before.VhdType -ne 'Dynamic' -or $before.ParentPath -or $before.Size+$additional -gt 64TB){throw 'Original dynamic native disk required'}
+ if(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($disk))).AvailableFreeSpace -lt $additional+8GB){throw 'Free host storage before expanding the mini computer'}
+ $next=[long]$before.Size+$additional
+ Resize-VHD -Path $disk -SizeBytes $next
+ $after=Get-VHD -Path $disk
+ if($after.Size -ne $next -or $after.DiskIdentifier -ne $before.DiskIdentifier){throw 'Original disk expansion unconfirmed'}
+ Result @{previousBytes=$before.Size;sizeBytes=$after.Size};exit
+}
 if($r.action -ceq 'inspect'){
  Closed $r.options 'kind'
  $memory=Get-VMMemory -VM $vm;$cpu=Get-VMProcessor -VM $vm
