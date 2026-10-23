@@ -65,7 +65,7 @@ export function boundBackgroundDevelopment(window: BrowserWindow, profile: strin
       const ready = await window.webContents.executeJavaScript("Boolean([...document.querySelectorAll('section input, section button')].some(control => control.getClientRects().length && !control.matches(':disabled')) || document.querySelector('[role=\"alert\"]'))").catch(() => false);
       if (!ready && Date.now() < captureDeadline) { capture = setTimeout(() => { void captureSetup(); }, 2000); return; }
       if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
-      await window.webContents.capturePage().then(image => {
+      await window.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true}).then(image => {
         if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
         const file = path.join(profile, 'development-setup-' + Date.now() + '.png');
         fs.writeFileSync(file, image.toPNG(), { flag: 'wx', mode: 0o600 });

@@ -101,7 +101,7 @@ async function start() {
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
   const window = new BrowserWindow({ title: 'Aglit Host Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
