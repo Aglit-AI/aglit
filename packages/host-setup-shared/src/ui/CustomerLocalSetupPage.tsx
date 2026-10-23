@@ -329,7 +329,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               <span id="customer-provider-label" className="text-sm">AI provider</span>
               {initializing && <span role="status" className="text-xs text-neutral-500">Checking accounts…</span>}
             </div>
-            <div role="radiogroup" aria-labelledby="customer-provider-label" className="flex min-w-0 gap-2 overflow-x-auto pb-1"
+            <div role="radiogroup" aria-labelledby="customer-provider-label" className="flex min-w-0 gap-2 overflow-x-auto pb-1 pt-3"
               onKeyDown={event => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                 const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]:not(:disabled)'));
@@ -343,11 +343,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               {orderedProviders.map(provider => {
                 const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
                 return <button key={provider.id} type="button" role="radio" aria-checked={selected}
-                  aria-label={`${provider.id === 'codex' ? 'ChatGPT' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
+                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', connected' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
                   disabled={!aiChoicesEditable} className={`relative flex min-w-[80px] flex-1 flex-col items-center gap-2 rounded-xl border px-1 py-3 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
                   onClick={() => setDraft(current => ({ ...current, primaryProvider: provider.id,
                     providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider.id])] : current.providers.filter(accountAvailable),
                     model: current.primaryProvider === provider.id ? current.model : defaultModelFor(provider.id) }))}>
+                  {provider.id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
                   <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
                   <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
                   <span className={`flex h-4 items-center gap-1 text-[10px] ${connected ? 'text-neutral-600' : 'text-neutral-400'}`}>
