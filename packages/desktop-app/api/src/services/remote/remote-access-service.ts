@@ -4998,7 +4998,7 @@ export class RemoteAccessService extends EventEmitter {
       response = await fetch(url, {
         method,
         headers: buildAuthHeaders(initialAuthMode),
-        body: JSON.stringify(payload),
+        body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(payload),
         // Prevent deployments or network blips from hanging the worker indefinitely
         signal: AbortSignal.timeout(15000),
       });
@@ -5020,7 +5020,7 @@ export class RemoteAccessService extends EventEmitter {
         response = await fetch(url, {
           method,
           headers: buildAuthHeaders('bearer'),
-          body: JSON.stringify(payload),
+          body: method === 'GET' || method === 'HEAD' ? undefined : JSON.stringify(payload),
           signal: AbortSignal.timeout(15000),
         });
         verboseLog(`🔗 [Worker] Retry response status: ${response.status} ${response.statusText}`);
@@ -6814,6 +6814,18 @@ export class RemoteAccessService extends EventEmitter {
     return tunnelInfo;
   }
 
+  async hasAnywhereAccessSubscription(userId: string): Promise<boolean> {
+    const status = await this.callManagementService<{ userId: string; entitled: boolean }>('subscriptions/mobile', {}, 0, 'GET');
+    return status.userId === userId && status.entitled;
+  }
+
+  private async assertAnywhereAccessSubscription(userId: string): Promise<void> {
+    // Fleet connectors serve shared teams and retain their existing signed-device lifecycle.
+    if (this.isManagedRemoteAccessRuntime()) return;
+    if (!await this.hasAnywhereAccessSubscription(userId))
+      throw new RegistrationError('Anywhere Access requires an active App Store or Google Play subscription, or accepted team membership.', false);
+  }
+
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
     if (this.userRemoteAccessTunnelStartupPromise) {
       verboseLog('⏳ [UserRemoteAccess] Reusing in-flight tunnel startup');
@@ -6825,6 +6837,7 @@ export class RemoteAccessService extends EventEmitter {
         throw new Error('Remote access worker mode disabled on this instance');
       }
 
+      await this.assertAnywhereAccessSubscription(userId);
       const desiredPort = this.tunnelConfig.localPort;
       if (this.isSupervisedRuntimeGeneration()) {
         const provider = this.getTunnelProviderOrThrow();
@@ -7274,6 +7287,13 @@ export class RemoteAccessService extends EventEmitter {
     this.userRemoteAccessMonitorRunning = true;
 
     try {
+      try { await this.assertAnywhereAccessSubscription(userId); }
+      catch (error) {
+        await this.cleanupUserRemoteAccessTunnel();
+        await this.clearUserTunnelState(userId);
+        this.agentTunnelProvisioningAllowed = false;
+        throw error;
+      }
       this.logUserTunnelDiagnostics('monitor-start');
       if (!this.remoteGatewayReady) {
         verboseLog('[UserRemoteAccess] Remote gateway not ready; skipping heartbeat run');

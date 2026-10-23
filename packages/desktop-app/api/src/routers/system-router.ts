@@ -45,7 +45,6 @@ import {
 import { buildPersistentPublisherSupervisorUrl } from '../services/remote/persistent-publisher-supervisor';
 import { getLocalSdkAuthorizationHeaders } from '../services/sdk/local-sdk-authorization';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
-import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
 import {
@@ -236,7 +235,7 @@ export function createSystemRouter(
 
   const resolveAnywhereAccessEntitlement = async (
     userId: string,
-    accessToken: string | null
+    _accessToken: string | null
   ): Promise<{
     eligible: boolean;
     hasPaidPlan: boolean;
@@ -251,21 +250,10 @@ export function createSystemRouter(
     const user = userResponse?.user ?? null;
     const nowMs = Date.now();
 
-    const localPaidPlan = userService.hasPaidPlan(user, nowMs);
-    let hasPaidPlan = localPaidPlan;
-
-    if (accessToken) {
-      try {
-        const subscriptionService = container.resolve(SubscriptionProxyService);
-        const remotePaidPlan = await subscriptionService.checkUserHasPaidPlan(accessToken);
-        hasPaidPlan = remotePaidPlan || localPaidPlan;
-      } catch (error) {
-        console.warn(
-          '⚠️ [SystemSettings] Failed to resolve paid plan from subscription service:',
-          error instanceof Error ? error.message : error
-        );
-      }
-    }
+    let hasPaidPlan = false;
+    try {
+      hasPaidPlan = await container.resolve<RemoteAccessService>('RemoteAccessService').hasAnywhereAccessSubscription(userId);
+    } catch { hasPaidPlan = false; }
 
     const hasActiveShareUnlock = userService.hasActiveAnywhereAccessShareUnlock(user, nowMs);
     const shareUnlockClaimedAt =
@@ -283,10 +271,10 @@ export function createSystemRouter(
       : null;
 
     return {
-      eligible: hasPaidPlan || hasActiveShareUnlock,
+      eligible: hasPaidPlan,
       hasPaidPlan,
       hasActiveShareUnlock,
-      canClaimShareUnlock: !hasPaidPlan && !hasActiveShareUnlock && shareUnlockClaimedAt === null,
+      canClaimShareUnlock: false,
       shareUnlockExpiresAt,
       shareUnlockClaimedAt,
       shareUnlockPlatform,

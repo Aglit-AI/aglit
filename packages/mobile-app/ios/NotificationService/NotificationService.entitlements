@@ -4,12 +4,12 @@
 <dict>
   <key>com.apple.security.application-groups</key>
   <array>
-    <string>group.ai.aglit.mobile</string>
+    <string>group.ai.aglit.mobile.shared</string>
   </array>
   <key>keychain-access-groups</key>
   <array>
     <string>$(AppIdentifierPrefix)ai.aglit.mobile</string>
-    <string>$(AppIdentifierPrefix)group.ai.aglit.mobile</string>
+    <string>$(AppIdentifierPrefix)group.ai.aglit.mobile.shared</string>
   </array>
 </dict>
 </plist>

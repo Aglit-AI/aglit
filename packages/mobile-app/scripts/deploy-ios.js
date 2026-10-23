@@ -891,8 +891,8 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
 function resolveIosBundleIds(bundleId) {
   return {
     app: bundleId,
-    notificationService: `${bundleId}.NotificationService`,
-    voiceLiveActivity: `${bundleId}.VoiceLiveActivity`,
+    notificationService: `${bundleId}.NotificationServiceV2`,
+    voiceLiveActivity: `${bundleId}.VoiceLiveActivityV2`,
   };
 }
 
@@ -907,7 +907,7 @@ function buildProvisioningProfilesPlistEntries(profilesByBundleId) {
 
 function resolveSigningConfig() {
   const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
-  const teamId = process.env.APPLE_TEAM_ID || '8DVJD3J343';
+  const teamId = process.env.APPLE_TEAM_ID || 'JXF6MR68Q8';
   const requestedStyle = (process.env.IOS_SIGNING_STYLE || 'automatic').toLowerCase();
   if (requestedStyle !== 'automatic') {
     log(
@@ -1285,7 +1285,7 @@ function resolveUnsignedArchiveIdentifierPrefix(signingConfig, { readProfile = d
 }
 
 function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntitlements, extensionEntitlements, bundleId }) {
-  const appGroup = `group.${bundleId}`;
+  const appGroup = `group.${bundleId}.shared`;
   const applicationIdentifier = appEntitlements['application-identifier'];
   const suffix = `.${bundleId}`;
   const expectedPrefix = typeof applicationIdentifier === 'string' && applicationIdentifier.endsWith(suffix)
@@ -1300,7 +1300,7 @@ function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntit
     normalized(extensionPrefix) !== expectedPrefix ||
     !appEntitlements['keychain-access-groups']?.includes(accessGroup) ||
     !extensionEntitlements['keychain-access-groups']?.includes(accessGroup) ||
-    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.NotificationService`
+    extensionEntitlements['application-identifier'] !== `${expectedPrefix}${bundleId}.NotificationServiceV2`
   ) {
     throw new Error('Exported IPA AppIdentifierPrefix does not resolve to the signed shared keychain group');
   }
@@ -1537,8 +1537,8 @@ function signImportedArchive(archivePath, exportPath, signingConfig) {
   if (!signingConfig.hasDistributionProfiles || !signingConfig.distributionCertificate) throw new Error('Imported archive requires exact local signing profiles');
   const app = path.join(archivePath,'Products/Applications/AglitAI.app');
   const targets = [
-    {bundle:'ai.aglit.mobile.NotificationService',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
-    {bundle:'ai.aglit.mobile.VoiceLiveActivity',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
+    {bundle:'ai.aglit.mobile.NotificationServiceV2',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
+    {bundle:'ai.aglit.mobile.VoiceLiveActivityV2',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
     {bundle:'ai.aglit.mobile',app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
   ];
   const prefix = resolveUnsignedArchiveIdentifierPrefix(signingConfig);
@@ -1735,7 +1735,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
     if (
       extensionVersion !== appVersion ||
       extensionPoint !== 'com.apple.usernotifications.service' ||
-      extensionBundleId !== `${bundleId}.NotificationService`
+      extensionBundleId !== `${bundleId}.NotificationServiceV2`
     ) {
       throw new Error('Exported IPA Notification Service metadata does not match the app');
     }
@@ -1749,11 +1749,11 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
       bundleId,
     });
     const teamPrefix = String(appEntitlements['application-identifier'] || '').split('.')[0];
-    const appGroup = `group.${bundleId}`;
+    const appGroup = `group.${bundleId}.shared`;
     if (
       !teamPrefix ||
       extensionEntitlements['application-identifier'] !==
-        `${teamPrefix}.${bundleId}.NotificationService` ||
+        `${teamPrefix}.${bundleId}.NotificationServiceV2` ||
       !extensionEntitlements['com.apple.security.application-groups']?.includes(appGroup) ||
       !extensionEntitlements['keychain-access-groups']?.includes(`${teamPrefix}.${appGroup}`)
     ) {
@@ -2103,7 +2103,7 @@ async function ensureImportedArchiveDistributionProfiles() {
   const token = createAppStoreConnectJwt(config);
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning', resolveDefaultKeychainPath()], {encoding:'utf8'});
   if (identities.status !== 0) throw new Error('Local distribution identity is unavailable');
-  const fingerprints = [...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+ \(8DVJD3J343\)"/g)].map(m=>m[1].toLowerCase());
+  const fingerprints = [...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+ \(JXF6MR68Q8\)"/g)].map(m=>m[1].toLowerCase());
   const pinnedCertificate = (process.env.AGLIT_IOS_DISTRIBUTION_CERTIFICATE_SHA1 || '').trim().toLowerCase();
   if (pinnedCertificate && (!/^[a-f0-9]{40}$/.test(pinnedCertificate) || !fingerprints.includes(pinnedCertificate))) {
     throw new Error('Requested distribution certificate is not an installed signing identity');
@@ -2136,7 +2136,7 @@ async function ensureImportedArchiveDistributionProfiles() {
       if (!fs.readFileSync(file).equals(bytes)) throw new Error('Installed profile differs from Apple receipt');
     } else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
     const xml = decodeProvisioningProfile(file);
-    if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`8DVJD3J343.${bundleId}`) throw new Error('Downloaded profile validation failed');
+    if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`JXF6MR68Q8.${bundleId}`) throw new Error('Downloaded profile validation failed');
     if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !profileHasNfcTagReading(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
   }
   log('Exact App Store profiles verified against the existing local distribution identity.');
@@ -3509,7 +3509,7 @@ This command will:
 
 Requirements:
 - Xcode installed (with command line tools)
-- Apple Developer account (Team ID: 8DVJD3J343)
+- Apple Developer account (Team ID: JXF6MR68Q8)
 - Environment variables:
   * APPLE_ID - Your Apple ID email
   * APPLE_APP_SPECIFIC_PASSWORD - App-specific password from appleid.apple.com

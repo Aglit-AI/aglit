@@ -10,7 +10,6 @@ export {
   ManagementServiceConfig,
 } from './core/services/subdomain-management-service';
 // export { UserInformationService } from './user-information-service'; // Temporarily disabled due to missing types
-// export { SubscriptionService } from './subscription-service'; // Temporarily disabled due to missing types
 
 // Workers
 export { default as SubdomainManagementWorker } from './worker/subdomain-management-worker';

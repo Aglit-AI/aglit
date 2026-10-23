@@ -1,3 +1,4 @@
+import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 // Keep native build caches reusable across JavaScript-only revisions.
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -2910,6 +2911,7 @@ function AppContent(): React.JSX.Element {
   }
 
   return (
+    <MobileSubscriptionGate key={userEmail} client={invitationClient} onSignOut={handleReturnToSignIn}>
     <LinearGradient
       colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
       locations={[0, 0.48, 1]}
@@ -3028,6 +3030,7 @@ function AppContent(): React.JSX.Element {
         }}
       />
     </LinearGradient>
+    </MobileSubscriptionGate>
   );
 }
 

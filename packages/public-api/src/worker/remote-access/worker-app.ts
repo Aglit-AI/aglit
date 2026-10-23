@@ -1,3 +1,4 @@
+import { mobileSubscriptionStatus, type MobileBillingEnv } from '../mobile-subscription-service';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { requestKvMiddleware } from '../request-kv';
 import { persistRemoteSessionMapping } from './remote-session-mapping';
@@ -3093,6 +3094,12 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       visible = orderDevicesByHealthAndRecency(visible);
       const selectedDevice = deviceId ? devices.get(deviceId) ?? null : selectPrimaryDevice(visible);
       deviceId = selectedDevice?.deviceId ?? null;
+      if (!pipelineCatalog && deviceId && !MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase())) {
+        try {
+          const billing = await mobileSubscriptionStatus(env as unknown as MobileBillingEnv, { id: userId, email: viewer.email ?? '' });
+          if (!billing.entitled) return c.json({ error: 'subscription_required' }, 402);
+        } catch { return c.json({ error: 'subscription_verification_unavailable' }, 503); }
+      }
       const selectedRecord = deviceId ? [...records.entries()].find(([id]) => remoteDeviceIdsMatch(id, deviceId))?.[1] ?? null : null;
       return { deviceId, workspaceId, selectedDevice, selectedRecord, visibleDevices: visible, allowedDeviceIds: visible.map(device => device.deviceId), remoteSessionDeviceId };
     } catch {

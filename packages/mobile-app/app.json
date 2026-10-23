@@ -142,11 +142,11 @@
               "appExtensions": [
                 {
                   "targetName": "NotificationService",
-                  "bundleIdentifier": "ai.aglit.mobile.NotificationService"
+                  "bundleIdentifier": "ai.aglit.mobile.NotificationServiceV2"
                 },
                 {
                   "targetName": "VoiceLiveActivity",
-                  "bundleIdentifier": "ai.aglit.mobile.VoiceLiveActivity"
+                  "bundleIdentifier": "ai.aglit.mobile.VoiceLiveActivityV2"
                 }
               ]
             }
@@ -173,7 +173,8 @@
           "sounds": [],
           "enableBackgroundRemoteNotifications": true
         }
-      ]
+      ],
+      "expo-iap"
     ]
   }
 }

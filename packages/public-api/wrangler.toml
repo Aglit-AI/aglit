@@ -96,8 +96,8 @@ FACEBOOK_APP_ID = "1457037565868722"
 # APPLE_PRIVATE_KEY should be set as a secret via `wrangler secret put APPLE_PRIVATE_KEY`
 APPLE_CLIENT_ID = "ai.aglit.signin"
 APPLE_BUNDLE_ID = "ai.aglit.mobile"
-APPLE_TEAM_ID = "8DVJD3J343"
-APPLE_KEY_ID = "4RHC67W5TM"
+APPLE_TEAM_ID = "JXF6MR68Q8"
+APPLE_KEY_ID = "4CPP7PZ7NH"
 STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"
 STRIPE_ENTERPRISE_PRICE_ID = "price_1SDqGkEwtBHbiQViEw0ty6rd"
@@ -253,3 +253,12 @@ class_name = "SitesState"
 [[migrations]]
 tag = "private-sites-v1"
 new_sqlite_classes = ["SitesState"]
+
+# Store expiry stops account tunnels; billing data stays on USER_REGISTRY user objects.
+[[durable_objects.bindings]]
+name = "MOBILE_SUBSCRIPTION_EXPIRY"
+class_name = "MobileSubscriptionExpiryState"
+
+[[migrations]]
+tag = "mobile-subscription-expiry-v1"
+new_sqlite_classes = ["MobileSubscriptionExpiryState"]

@@ -62,7 +62,6 @@
     "@aglit-ai/types": "file:../types",
     "fflate": "^0.8.2",
     "hono": "^4.12.34",
-    "stripe": "^17.5.0",
     "@aglit-ai/team-app": "workspace:*",
     "@aglit-ai/pipeline-app": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*"
