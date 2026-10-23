@@ -101,9 +101,9 @@ process.stdin.on('end',async()=>{let phase='resume-owner';try{
   try{
    const response=await fetch('http://127.0.0.1:49117/health',{redirect:'error'});
    const health=await response.json();
-   if(!health||typeof health!=='object'||Array.isArray(health)||health.localGuestSafe===false)throw Error('Original development scope is not safe');
+   if(!health||typeof health!=='object'||Array.isArray(health))throw Error('Unknown development health state');
    if(response.status===503){
-    if(health.server!=='deploy-supervisor'||!['starting','unavailable'].includes(health.status)||health.localGuestSafe!==undefined)throw Error('Unknown development health state');
+    if(health.server!=='deploy-supervisor'||!['starting','unavailable'].includes(health.status)||health.runtimeReady!==false||health.localGuestSafe!==false)throw Error('Unknown development health state');
    }else{
     if(!response.ok||!['ok','starting','degraded'].includes(health.status)||health.localGuestSafe!==true)throw Error('Original development scope is not ready');
     ready=true;
