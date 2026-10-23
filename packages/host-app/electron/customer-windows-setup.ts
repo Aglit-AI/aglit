@@ -1,3 +1,4 @@
+import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
@@ -27,6 +28,8 @@ export interface CustomerWindowsSetupDependencies {
   assertRuntime(): void;
   assertConsent(action:'install-mini-computer-engine'|'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
+  /** Main-only independently admitted vendor media; no renderer path selector. */
+  installationMedia?:CustomerHostInstallationMediaAdapter;
   /** Native shell.openPath, called solely with a publisher/hash-verified target. */
   launchVendorInstaller(file:string):Promise<void>;
   /** Native shell.openExternal, only this factory's fixed Microsoft HTTPS page. */
@@ -64,6 +67,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     },
     selectWindowsImage: async () => {
       await live();
+      const signal=operation?.signal;if(!signal)throw Error('Owned native media setup required');
+      const media=await deps.installationMedia?.selectInstallationMedia(signal);
+      await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');return{path:media.path,sha256:media.sha256};}
       const file = await deps.selectWindowsIso();
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});

@@ -1,3 +1,4 @@
+import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
 import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
@@ -61,6 +62,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const choices = createCustomerWindowsSetupStorage({ profile, assertRuntime, protectedStorage: safeStorage });
   let setup: ReturnType<typeof createCustomerWindowsSetup>;
+  const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
   const accounts = createCustomerWindowsAccounts({ profile, home: app.getPath('home'),
     assertRuntime, protectedStorage: safeStorage,
     assertEnrolledVm: vmId => setup.assertEnrolledVm(vmId),
@@ -119,7 +121,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       return configured;
     },
     assertConsent: async (action, vmId) => {
-      if(await qualificationConsent()){assertWindow();return;}
+      if(await qualificationConsent()){assertWindow();if(action!=='install-windows-in-mini-computer'||await installationMedia.licenseConfirmed())return;}
       if (action === 'open-mini-computer' || action === 'stop-mini-computer') { assertWindow(); return; }
       const descriptions = {
         'install-mini-computer-engine': ['Install the mini computer engine?', 'Download the verified free Oracle VirtualBox base package. Windows guides you through its installer and driver permissions. No Extension Pack is installed.'],
@@ -138,6 +140,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
+    installationMedia,
     selectWindowsIso: async () => {
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
         properties: ['openFile'], filters: [{ name: 'Windows installation image', extensions: ['iso'] }] });

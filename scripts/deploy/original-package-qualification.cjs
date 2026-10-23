@@ -161,6 +161,26 @@ async function publishedRequest(channel,employeeId){
  const request={channel,employeeId,publicationEvidencePath:candidates.sort()[0],receipt};
  sourceEvidence(request);files.unchanged(selected.file,selected.original);return request;
 }
+/** Read-only proposal from the existing protected official-media catalog.
+ * The administrator helper independently proves exact vendor bytes before any
+ * checkpoint. An old operation's license acknowledgment is never replayed. */
+function proposeWindowsInstallationMedia(ctx){
+ const source=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$uuid=(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToLowerInvariant()
+if($sid -cne $r.sid -or $uuid -cne $r.hostBinding){throw 'Original media proposal owner required'}
+$sha=[Security.Cryptography.SHA256]::Create();try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($uuid)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+$root=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\employee-prepares'
+function Protected($file){$item=Get-Item -LiteralPath $file -Force;if(($item.Attributes -band 0x00441400) -ne 0){throw 'Local protected catalog required'};$acl=Get-Acl -LiteralPath $file;if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cnotin @('S-1-5-18','S-1-5-32-544') -or !$acl.AreAccessRulesProtected){throw 'Administrative media catalog required'};foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($ace.AccessControlType -eq 'Allow' -and ($ace.FileSystemRights -band [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership') -and $ace.IdentityReference.Value -cnotin @('S-1-5-18','S-1-5-32-544')){throw 'Administrative media catalog required'}};return $item}
+$null=Protected $root;$directories=@(Get-ChildItem -LiteralPath $root -Directory -Force);if($directories.Count -gt 16){throw 'Bounded original image catalog required'};$found=@()
+foreach($directory in $directories){if($directory.Name -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Known catalog operation required'};$null=Protected $directory.FullName;$file=Join-Path $directory.FullName 'plan.json';$planFile=Protected $file;if($planFile.PSIsContainer -or $planFile.Length -lt 1 -or $planFile.Length -gt 16384){throw 'Bounded media proposal required'};$plan=[IO.File]::ReadAllText($file)|ConvertFrom-Json
+if($plan.kind -cne 'aglit-managed-windows-employee-prepare-plan-v1' -or $plan.version -ne 1 -or $plan.operationId -cne $directory.Name -or $plan.deviceId -cne $r.deviceId -or $plan.runtimeSid -cne $sid -or $plan.hostBinding -cne $binding -or $plan.originalHostDns -cne $r.host -or $plan.publicKeyFingerprint -cne $r.fingerprint){continue}
+if($plan.image.sha256 -cne 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650' -or $plan.image.bytes -ne 9047330816L){continue}
+$image=Join-Path $directory.FullName 'windows11.iso';$item=Protected $image;if($item.PSIsContainer -or $item.Length -ne $plan.image.bytes){throw 'Exact proposed official image required'};$found+=@{path=$image;sha256=$plan.image.sha256;bytes=$plan.image.bytes}
+};if($found.Count -ne 1){throw 'One original official Windows image proposal required'};$found[0]|ConvertTo-Json -Compress`;
+ const employee=ctx.operation.employee;
+ const value=JSON.parse(require('node:child_process').execFileSync(path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{input:JSON.stringify({sid:employee.owner,hostBinding:employee.hostBinding,deviceId:employee.deviceId,host:employee.originalHostDns,fingerprint:employee.publicKeyFingerprint}),encoding:'utf8',maxBuffer:8192,windowsHide:true}));
+ need(Object.keys(value).sort().join(',')==='bytes,path,sha256'&&value.sha256==='bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650'&&value.bytes===9047330816&&path.win32.isAbsolute(value.path));return value;
+}
 function prepareWindowsMaintenance(reference){
  const ctx=read(reference);need(ctx.platform==='win'&&ctx.channel&&ctx.operation.hostFiles);
  const local=process.env.LOCALAPPDATA,roaming=process.env.APPDATA;need(typeof local==='string'&&path.isAbsolute(local)&&typeof roaming==='string'&&path.isAbsolute(roaming));
@@ -174,10 +194,10 @@ function prepareWindowsMaintenance(reference){
   original={kind:'existing-customer',deviceId:original.deviceId,deviceFingerprint:original.deviceFingerprint,installedSourceCommit:entry.sourceCommit};
  }
  const identity=processIdentity(process.pid);need(same(identity,ctx.operation.coordinator)&&hashFile(identity.executable)===ctx.operation.coordinatorExecutableSha256);
- const request={version:1,kind:'aglit-customer-qualification-maintenance-request-v1',action:'checkpoint',scopeId:ctx.operation.id,platform:'win',owner:{sid:ctx.operation.employee.owner,hostBinding:ctx.operation.employee.hostBinding},candidate:{jobId:ctx.job.id,resourceId:ctx.job.resourceId,sourceCommit:ctx.job.sha,sourceTree:ctx.sourceTree,versionString:ctx.candidate.versionString,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,...ctx.operation.hostFiles},original,coordinator:{pid:identity.pid,birthDigest:identity.birthDigest,executableSha256:ctx.operation.coordinatorExecutableSha256}};
+ const request={version:1,kind:'aglit-customer-qualification-maintenance-request-v1',action:'checkpoint',scopeId:ctx.operation.id,platform:'win',owner:{sid:ctx.operation.employee.owner,hostBinding:ctx.operation.employee.hostBinding},candidate:{jobId:ctx.job.id,resourceId:ctx.job.resourceId,sourceCommit:ctx.job.sha,sourceTree:ctx.sourceTree,versionString:ctx.candidate.versionString,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,...ctx.operation.hostFiles},original,coordinator:{pid:identity.pid,birthDigest:identity.birthDigest,executableSha256:ctx.operation.coordinatorExecutableSha256},windowsInstallationMedia:proposeWindowsInstallationMedia(ctx)};
  const maintenance=require('../../packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json');need(contract.matches(maintenance.$defs.request,request,maintenance));
  const file=path.join(path.dirname(reference.operationPath),'maintenance-request.json');files.exclusive(file,JSON.stringify(request)+'\n');
- console.log(JSON.stringify({kind:'aglit-original-package-cd-qualification-ready-v1',reference,requestPath:file,requestSha256:files.read(file).sha256,scopeId:request.scopeId,coordinator:request.coordinator}));
+ console.log(JSON.stringify({kind:'aglit-original-package-cd-qualification-ready-v1',reference,requestPath:file,requestSha256:files.read(file).sha256,scopeId:request.scopeId,coordinator:request.coordinator,windowsLicenseConfirmationRequired:true}));
  return ctx;
 }
 async function awaitWindowsMaintenance(ctx){

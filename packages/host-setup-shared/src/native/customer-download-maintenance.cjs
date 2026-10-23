@@ -45,7 +45,7 @@ function readMaintenance(scopeId){
  if(scopeId!==undefined)need(typeof scopeId==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(scopeId));
  const file=scopeId?path.join(rootDirectory(),'receipts',scopeId+'.json'):path.join(rootDirectory(),'active.json');
  const bytes=rootBytes(file),receipt=JSON.parse(bytes.toString('utf8'));need(matches(schema.$defs.receipt,receipt,schema));
- need(receipt.originalState===undefined||receipt.platform==='win');
+ need((receipt.originalState===undefined&&receipt.windowsInstallationMedia===undefined)||receipt.platform==='win');
  const owner=nativeOwner();need(receipt.platform===(process.platform==='darwin'?'mac':'win')&&receipt.owner.hostBinding.toLowerCase()===owner.hostBinding.toLowerCase()&&('uid'in owner?receipt.owner.uid===owner.uid:receipt.owner.sid===owner.sid));
  need(receipt.createdAt<=receipt.updatedAt&&receipt.updatedAt<=Date.now()&&receipt.helperSourceSha256===schema['x-aglit-maintenance-helper-sources']?.[receipt.platform]);
  if(receipt.phase==='active'){

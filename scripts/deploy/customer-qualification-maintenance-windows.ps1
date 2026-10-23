@@ -181,12 +181,13 @@ function Preserved-VmOccurrence([int]$nativePid,[string]$sid){
 }
 function Assert-Coordinator {Need (Same-Json (Native-Occurrence $requestValue.coordinator.pid $requestValue.owner.sid) $requestValue.coordinator)}
 
-# Request properties have no paths, commands, credentials or override switches.
+# Optional installation media is a read-only, exact official-byte source.
+# No request supplies writable paths, commands, credentials or override switches.
 $rawBuilder=[Text.StringBuilder]::new();$characters=New-Object char[] 4096
 while(($count=[Console]::In.Read($characters,0,$characters.Length)) -gt 0){Need ($rawBuilder.Length+$count -le 65536);$null=$rawBuilder.Append($characters,0,$count)}
 $rawRequest=$rawBuilder.ToString();[AglitQualificationCustody]::UniqueObjectKeys($rawRequest)
 $requestValue=$rawRequest|ConvertFrom-Json
-Closed $requestValue @('version','kind','action','scopeId','platform','owner','candidate','original','coordinator')
+$requestFields=@('version','kind','action','scopeId','platform','owner','candidate','original','coordinator');$hasWindowsMedia=$null -ne $requestValue.PSObject.Properties['windowsInstallationMedia'];if($hasWindowsMedia){$requestFields+='windowsInstallationMedia'};Closed $requestValue $requestFields
 Need ($requestValue.version -is [int] -and $requestValue.version -eq 1 -and $requestValue.kind -ceq 'aglit-customer-qualification-maintenance-request-v1' -and $requestValue.platform -ceq 'win' -and $requestValue.action -cin @('checkpoint','status','restore') -and (Uuid $requestValue.scopeId))
 Closed $requestValue.owner @('sid','hostBinding')
 Need ($requestValue.owner.sid -is [string] -and $requestValue.owner.sid -cmatch '^S-1-5-21-(?:[0-9]+-){3}[0-9]+$' -and ($callerSid -ceq $requestValue.owner.sid -or $callerSid -ceq 'S-1-5-18'))
@@ -206,6 +207,11 @@ if($customerBaseline){
 }
 Closed $requestValue.coordinator @('pid','birthDigest','executableSha256')
 Need ((Positive $requestValue.coordinator.pid) -and (Hex $requestValue.coordinator.birthDigest) -and (Hex $requestValue.coordinator.executableSha256))
+if($hasWindowsMedia){
+ $media=$requestValue.windowsInstallationMedia;$mediaFields=@('path','bytes','sha256');if($null -ne $media.PSObject.Properties['licenseAcknowledgment']){$mediaFields+='licenseAcknowledgment';$ack=$media.licenseAcknowledgment;Closed $ack @('version','kind','operationId','imageSha256','windowsLicenseConfirmed');Need ($ack.version -eq 1 -and $ack.kind -ceq 'aglit-managed-windows-employee-windows-license-acknowledgment-v1' -and $ack.operationId -ceq $requestValue.scopeId -and $ack.imageSha256 -ceq $media.sha256 -and $ack.windowsLicenseConfirmed -is [bool] -and $ack.windowsLicenseConfirmed)}
+ Closed $media $mediaFields
+ Need ($media.path -is [string] -and $media.path.Length -le 4096 -and $media.path -cmatch '^[A-Za-z]:\\[^\x00-\x1f\x7f]+\.iso$' -and !$media.path.Substring(3).Contains(':') -and [IO.Path]::GetFullPath($media.path) -ieq $media.path -and $media.bytes -eq 9047330816L -and $media.sha256 -ceq 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650')
+}
 $actualUuid=[string](Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID
 Need ($actualUuid -ieq $requestValue.owner.hostBinding)
 $profileKey=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'+$requestValue.owner.sid,$false)
@@ -476,7 +482,7 @@ function Restore-InstallerMetadata($metadata){
 
 function Publish-Receipt($checkpoint,[string]$checkpointHash,[string]$phase,$journal){
  $value=[ordered]@{version=1;kind='aglit-customer-qualification-maintenance-receipt-v1';scopeId=$requestValue.scopeId;platform='win';phase=$phase;owner=$requestValue.owner;candidate=$requestValue.candidate;coordinator=$requestValue.coordinator;profilePath=$scopePaths.profile;appPath=$scopePaths.app;checkpointSha256=$checkpointHash;helperSourceSha256=$helperHash;createdAt=$checkpoint.createdAt;updatedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();originalRestored=$phase -ceq 'restored';freshProfilePreserved=$phase -ceq 'restored' -and $null -ne $journal.freshProfile}
- if($customerBaseline){$value.originalState=$requestValue.original.kind}
+ if($customerBaseline){$value.originalState=$requestValue.original.kind};if($hasWindowsMedia){$value.windowsInstallationMedia=$requestValue.windowsInstallationMedia}
  if($phase -ceq 'restored' -and $null -ne $journal.nativeEventJournalSha256){$value.nativeEventJournalSha256=$journal.nativeEventJournalSha256}
  $file=if($phase -ceq 'active'){$activeFile}else{$terminalFile}
  $null=Write-Json $file $value $true $true;return [pscustomobject]$value
@@ -485,7 +491,7 @@ function Read-Receipt([string]$file,[string]$phase,[string]$checkpointHash){
  $value=Read-Json $file 3
  $fields=@('version','kind','scopeId','platform','phase','owner','candidate','coordinator','profilePath','appPath','checkpointSha256','helperSourceSha256','createdAt','updatedAt','originalRestored','freshProfilePreserved')
  if($null -ne $value.PSObject.Properties['nativeEventJournalSha256']){Need ($phase -ceq 'restored' -and (Hex $value.nativeEventJournalSha256));$fields+='nativeEventJournalSha256'}
- if($customerBaseline){$fields+='originalState';Need ($value.originalState -ceq $requestValue.original.kind)}
+ if($customerBaseline){$fields+='originalState';Need ($value.originalState -ceq $requestValue.original.kind)};if($hasWindowsMedia){$fields+='windowsInstallationMedia';Need (Same-Json $value.windowsInstallationMedia $requestValue.windowsInstallationMedia)}
  Closed $value $fields
  Need ($value.version -eq 1 -and $value.kind -ceq 'aglit-customer-qualification-maintenance-receipt-v1' -and $value.scopeId -ceq $requestValue.scopeId -and $value.platform -ceq 'win' -and $value.phase -ceq $phase -and $value.checkpointSha256 -ceq $checkpointHash -and $value.helperSourceSha256 -ceq $helperHash)
  foreach($field in @('owner','candidate','coordinator')){Need (Same-Json $value.$field $requestValue.$field)}
@@ -506,6 +512,7 @@ try{
   $maintenancePhase='checkpoint-admission'
   Need (!(Exists $activeFile) -and !(Exists $scopeDirectory) -and !(Exists $terminalFile));Assert-Coordinator
   foreach($name in @('appBackup','profileBackup','freshApp','freshProfile','enrollmentBackup')){Need (!(Exists $scopePaths[$name]))}
+  $mediaProof=$null;if($hasWindowsMedia){$mediaGuard=[AglitQualificationCustody+Chain]::new($media.path,$requestValue.owner.sid);try{$mediaProof=[AglitQualificationCustody]::Read($media.path,$false,$requestValue.owner.sid,0,17179869184L);Need ($mediaProof.bytes -eq $media.bytes -and $mediaProof.sha256 -ceq $media.sha256 -and ($mediaProof.attributes -band 0x00441000) -eq 0);$mediaGuard.Current()}finally{$mediaGuard.Dispose()}}
   $inventory=$null
   if($customerBaseline){Assert-InitialPathsAbsent;$inventory=Initial-Inventory;$installerMetadata=Installer-Metadata;if($existingCustomer){Assert-ConsumersClosed @($scopePaths.profile)}else{Assert-ConsumersClosed @($scopePaths.app,$scopePaths.profile)};Assert-InitialPathsAbsent;Assert-InitialInventory $inventory;$app=$null;$appProof=$null;$profileProof=$null;$vm=$null;$workers=@();$closedHost=$null;if($existingCustomer){$app=App-Admission $scopePaths.app $requestValue.original.installedSourceCommit;$appProof=Proof $scopePaths.app $true 0;$null=Proof $originalProfile $true 1;$closedHost=Quiesce-Original $app;Need (Same-Identity (Proof $scopePaths.app $true 0) $appProof);Assert-InitialInventory $inventory};Assert-Coordinator}
   else{
@@ -517,7 +524,7 @@ try{
   Need ((Same-Identity (Proof $scopePaths.profile $true 1) $profileProof) -and (Same-Identity (Proof $scopePaths.app $true 0) $appProof) -and (Same-Json (App-Admission $scopePaths.app $requestValue.original.installedSourceCommit) $app));Assert-Coordinator
   }
   [AglitQualificationCustody]::NewAdminDirectory($scopeDirectory,$requestValue.owner.sid,$false)
-  $checkpoint=[ordered]@{version=1;kind='aglit-customer-qualification-maintenance-checkpoint-v1';request=$requestValue;helperSourceSha256=$helperHash;createdAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();paths=$scopePaths;profile=$profileProof;app=$appProof;appAdmission=$app;vm=$vm;vmWorkers=$workers;closedHost=$closedHost};if($customerBaseline){$checkpoint.initialInventory=$inventory;$checkpoint.installerMetadata=$installerMetadata}
+  $checkpoint=[ordered]@{version=1;kind='aglit-customer-qualification-maintenance-checkpoint-v1';request=$requestValue;helperSourceSha256=$helperHash;createdAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();paths=$scopePaths;profile=$profileProof;app=$appProof;appAdmission=$app;vm=$vm;vmWorkers=$workers;closedHost=$closedHost};if($customerBaseline){$checkpoint.initialInventory=$inventory;$checkpoint.installerMetadata=$installerMetadata};if($hasWindowsMedia){$checkpoint.installationMedia=$mediaProof}
   $checkpointHash=Write-Json $checkpointFile $checkpoint $true
   $journal=[pscustomobject][ordered]@{version=1;checkpointSha256=$checkpointHash;phase='prepared';freshApp=$null;freshProfile=$null;nativeEventJournalSha256=$null}
   if($customerBaseline){$journal|Add-Member -NotePropertyName registryRestore -NotePropertyValue $null}
@@ -532,9 +539,9 @@ try{
  }else{
   $maintenancePhase='read-original-checkpoint'
   $null=Proof $scopeDirectory $true 2;$checkpoint=Read-Json $checkpointFile
-  $checkpointFields=@('version','kind','request','helperSourceSha256','createdAt','paths','profile','app','appAdmission','vm','vmWorkers','closedHost');if($customerBaseline){$checkpointFields+=@('initialInventory','installerMetadata')};Closed $checkpoint $checkpointFields
+  $checkpointFields=@('version','kind','request','helperSourceSha256','createdAt','paths','profile','app','appAdmission','vm','vmWorkers','closedHost');if($customerBaseline){$checkpointFields+=@('initialInventory','installerMetadata')};if($hasWindowsMedia){$checkpointFields+='installationMedia'};Closed $checkpoint $checkpointFields
   Need ($checkpoint.version -eq 1 -and $checkpoint.kind -ceq 'aglit-customer-qualification-maintenance-checkpoint-v1' -and $checkpoint.helperSourceSha256 -ceq $helperHash -and (Same-Json $checkpoint.paths $scopePaths))
-  foreach($field in @('version','kind','scopeId','platform','owner','candidate','original','coordinator')){Need (Same-Json $checkpoint.request.$field $requestValue.$field)}
+  $comparisonFields=@('version','kind','scopeId','platform','owner','candidate','original','coordinator');if($hasWindowsMedia){$comparisonFields+='windowsInstallationMedia'};Need (($null -ne $checkpoint.request.PSObject.Properties['windowsInstallationMedia']) -eq $hasWindowsMedia);foreach($field in $comparisonFields){Need (Same-Json $checkpoint.request.$field $requestValue.$field)}
   $checkpointHash=(Proof $checkpointFile $false 2).sha256;$journal=Read-Json $journalFile
   $journalFields=@('version','checkpointSha256','phase','freshApp','freshProfile','nativeEventJournalSha256');if($customerBaseline){$journalFields+='registryRestore'};Closed $journal $journalFields
   $phases=@('prepared','app-checkpoint-pending','profile-checkpoint-pending','enrollment-checkpoint-pending','active','app-preserve-pending','profile-preserve-pending','enrollment-restore-pending','profile-restore-pending','app-restore-pending','restored-pending','restored')
@@ -569,7 +576,11 @@ try{
       }
       Need ($null -eq $journal.$archive -or (Same-Identity $journal.$archive $found));$journal.$archive=$found
       $maintenancePhase=$key+'-preserve-pending';Save-Journal $maintenancePhase;Move-Original $scopePaths[$key] $scopePaths[$archive] $found $kind
-     }else{Need (!(Exists $scopePaths[$key+'Backup']))}
+     }elseif(Exists $scopePaths[$key+'Backup']){
+      # Cancellation before the public installer creates replacement files must
+      # still restore the exact original checkpoint, never strand its backup.
+      $originalProof=$checkpoint.$key;Need ($null -ne $originalProof -and (Same-Identity (Proof $scopePaths[$key+'Backup'] $true $kind) $originalProof))
+     }
     }elseif(Exists $scopePaths[$archive]){Need ($null -ne $journal.$archive -and (Same-Identity (Proof $scopePaths[$archive] $true $kind) $journal.$archive))}
    }
    if(!$customerBaseline){
