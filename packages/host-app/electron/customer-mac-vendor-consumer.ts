@@ -322,6 +322,33 @@ export class CustomerMacVendorConsumer {
     }
     return{state:'stopped',...capability};
   }
+  private manualStopBinding(record:VendorRecord) {
+    return {kind:'customer-vendor-manual-stop-v1',uid:record.owner.uid,installationId:record.owner.installationId,
+      hostBinding:record.owner.hostBinding,restoreId:record.restoreId,vmId:record.vmId};
+  }
+  async manuallyStopped(record:VendorRecord):Promise<boolean> {
+    await this.scope(record);
+    const saved=await this.deps.storage.get<unknown>(namespace,'manual-stop');
+    if(saved==null)return false;
+    if(!isDeepStrictEqual(saved,this.manualStopBinding(record)))throw Error('Original manual shutdown owner changed');
+    const lifecycle=await this.readLifecycle(record);await this.scope(record);
+    if(lifecycle.state!=='stopped'&&lifecycle.state!=='running')throw Error('Original manual shutdown state unavailable');
+    if(lifecycle.state==='running')return false;
+    await this.configuration(record);
+    const handles=await this.command('/usr/sbin/lsof',['-t','--',path.join(this.vmDirectory(record),'config.json'),path.join(this.vmDirectory(record),'disk.img')],undefined,{allowFailure:true});
+    if(handles.status!==1||handles.stdout.length)throw Error('Original manual shutdown disk custody unavailable');
+    await this.scope(record);return true;
+  }
+  /** A successful full controller start, never a viewer or incidental Tart launch. */
+  async completeExplicitStart(record:VendorRecord):Promise<void> {
+    await this.scope(record);
+    const saved=await this.deps.storage.get<unknown>(namespace,'manual-stop');
+    if(saved==null)return;
+    if(!isDeepStrictEqual(saved,this.manualStopBinding(record)))throw Error('Original manual shutdown owner changed');
+    await this.assertLive(record,await this.deps.owner());
+    if(!await this.runningPid(record))throw Error('Original mini computer start unavailable');
+    await this.deps.storage.put(namespace,'manual-stop',null);await this.scope(record);
+  }
   private async recoverSuspendMode(record:VendorRecord):Promise<VendorRecord> {
     if(this.suspendModeChange)return this.suspendModeChange;
     const operation=async()=>{
@@ -945,6 +972,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       if(!running&&!reportedPid&&handles.status===1&&!handles.stdout.length){
         if(job.status===0){const unloaded=await this.command('/bin/launchctl',['bootout',this.domain(record)],undefined,{allowFailure:true});
           if(unloaded.status!==0)throw Error('Stopped original VM job could not unload');}
+        await this.deps.storage.put(namespace,'manual-stop',this.manualStopBinding(record));await this.scope(record,owner);
         this.launches.delete(record.restoreId);this.pendingLaunches.delete(record.restoreId);return;
       }
       await new Promise(resolve=>setTimeout(resolve,250));

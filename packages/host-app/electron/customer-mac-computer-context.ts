@@ -45,6 +45,7 @@ export function openCustomerMacComputerContext(deps: {
     status: () => controller.getStatus(), guestModels: startCustomerGuestModelSelection,
     startGuest: async options => {
       const active = await controller.start(options);
+      await setup.custody.completeExplicitVendorStart(options);
       product = { url: active.url, token: active.token, isLive: () => controller.getStatus().state === 'ready' };
       deps.changed(); await deps.show(false); return { success: true, ...active.status };
     }, stopGuest: shutdown,

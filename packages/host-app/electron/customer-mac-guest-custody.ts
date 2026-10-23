@@ -627,6 +627,15 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     this.vendorIssued=undefined;this.vendorCleanup=undefined;this.vendorReopened=undefined;this.vendorWarm=undefined;
   }
   async suspendVendorGuestExplicitly():Promise<void>{await this.stopVendorGuestExplicitly('suspend');}
+  async completeExplicitVendorStart(options:LocalMacGuestOptions):Promise<void>{
+    const issued=this.vendorIssued;
+    if(!this.vendor)return;
+    if(!issued)throw Error('Original mini computer start unavailable');
+    if(issued.saved.options.vmId!==options.vmId)throw Error('Original mini computer start changed');
+    await this.assertLive(issued.saved);
+    await this.vendor.completeExplicitStart(issued.record);
+    await this.assertLive(issued.saved);
+  }
   async readVendorDownloadBootstrap(enrollment:NativeCustomerGuestEnrollment):Promise<string>{
     await this.assertLive(enrollment);
     if(!enrollment.vendorProvenance||!this.vendorIssued?.record.bootstrapReceipt)throw new Error('Original vendor bootstrap receipt required');
@@ -883,12 +892,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
     if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: this.vendor?'vendor':'factory' };
     if(this.vendor){
       const record=await this.vendor.current();if(!record)return{state:'new',setupMethod:'vendor'};
+      const manuallyStopped=record.state==='enrolled'&&await this.vendor.manuallyStopped(record);
       return{state:record.state==='enrolled'?'enrolled':this.busy?'creating':'setup',vmId:record.vmId,setupMethod:'vendor',
+        ...(manuallyStopped?{manuallyStopped:true}:{}),
         phase:record.state==='enrolled'?undefined:this.busy?this.progress?.phase:'Setup was interrupted. Your mini computer is preserved.',
         renewalRequired:!this.vendorIssued,...(this.vendorIssued?{configuration:this.configurationStates.get(this.vendorIssued.saved.revision)}:{})};
     }
