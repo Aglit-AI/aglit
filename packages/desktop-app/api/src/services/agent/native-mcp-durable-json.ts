@@ -127,7 +127,13 @@ function plan(target: string): Plan {
   }
   const directory = fs.lstatSync(path.dirname(target));
   if (!directory.isDirectory() || directory.isSymbolicLink()) throw new Error('Unknown replacement directory');
-  const nonce = randomUUID(), prefix = path.join(path.dirname(target), `.${path.basename(target)}.${nonce}`);
+  const nonce = randomUUID();
+  // Windows FileStream still limits staging paths on default installations.
+  // Bind short siblings to the target name without copying that long name.
+  const sibling = process.platform === 'win32'
+    ? '.json-' + sha(path.basename(target)).slice(0, 12) + '.' + nonce
+    : '.' + path.basename(target) + '.' + nonce;
+  const prefix = path.join(path.dirname(target), sibling);
   return { source: prefix + '.next.tmp', target, nonce, beforeSource: prefix + '.before.tmp', beforeTarget: prefix + '.before' };
 }
 function bytes(payload: string): Buffer {

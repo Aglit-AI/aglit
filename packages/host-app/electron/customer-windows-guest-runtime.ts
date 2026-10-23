@@ -313,12 +313,55 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false):Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false):Promise<object>{
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
+  if(inspectSdkDenials){
+   const probe=String.raw`
+$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if($sid -cne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId){throw 'Original enrolled guest required'}
+$root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile\logs\deploy-generations';$codes=@();$read=0;$markers=0
+$candidates=@(Get-ChildItem -LiteralPath $root -File|Where-Object {$_.Name -cmatch '^[A-Za-z0-9_.-]{1,240}\.(out|err)\.log$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 6)
+$profile=Split-Path -Parent (Split-Path -Parent $root)
+foreach($p in @((Join-Path $profile 'desktop-startup.log'),(Join-Path $profile 'logs\main.log'),(Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\logs\main.log'))){if(Test-Path -LiteralPath $p -PathType Leaf){$candidates+=Get-Item -LiteralPath $p -Force}}
+foreach($entry in $candidates){
+ $acl=Get-Acl -LiteralPath $entry.FullName
+ if(($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-32-544')){throw 'Original native log required'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native log required'}}
+ $f=[IO.File]::Open($entry.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+ try{[void]$f.Seek([Math]::Max(0,$f.Length-262144),[IO.SeekOrigin]::Begin);$text=[IO.StreamReader]::new($f).ReadToEnd();$read++;$markers+=[regex]::Matches($text,'Native console scope denied').Count;$codes+=@([regex]::Matches($text,'Native console scope denied[\s\S]{0,512}?["'']?reason["'']?\s*[:=]\s*["'']([a-z_]{1,80})["'']')|ForEach-Object {$_.Groups[1].Value})}finally{$f.Dispose()}
+}
+
+$receipts=@();$directories=@()
+if($r.agentId -cmatch '^[a-f0-9-]{36}$'){
+ foreach($sessions in @((Join-Path $profile 'sessions'),(Join-Path $profile ('agents\'+$r.agentId+'\sessions')))){
+  $exists=Test-Path -LiteralPath $sessions -PathType Container;$directories+=@{kind=if($sessions -like '*agents*'){'agent'}else{'top'};exists=$exists};if(!$exists){continue}
+  foreach($session in @(Get-ChildItem -LiteralPath $sessions -Directory|Where-Object {$_.Name -cmatch '^[a-f0-9-]{36}$'}|Sort-Object CreationTimeUtc -Descending|Select-Object -First 2)){
+   $tools=Join-Path $session.FullName 'tool-use';$toolsExist=Test-Path -LiteralPath $tools -PathType Container;$directories+=@{session=$session.Name;toolsExist=$toolsExist;files=if($toolsExist){@(Get-ChildItem -LiteralPath $tools -File|Select-Object -First 20).Count}else{0}};if(!$toolsExist){continue}
+   foreach($file in @(Get-ChildItem -LiteralPath $tools -File|Where-Object {$_.Name -cmatch '_[a-f0-9-]{36}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 6)){
+    if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 2097152){continue}
+    $record=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
+    $execution=[regex]::Match($file.Name,'_([a-f0-9-]{36})\.json$').Groups[1].Value
+    $receipts+=@{session=$session.Name;execution=$execution;devicePresent=($null -ne $record.deviceId);agentMatches=($record.metadata.agentId -ceq $r.agentId);isExecutingType=($record.metadata.isExecuting -is [bool]);fileNameMatches=($record.metadata.toolUseFileName -ceq $file.Name);filePathMatches=($record.metadata.toolUseFilePath -ieq $file.FullName);responseExecutionMatches=(!$record.response._meta.executionId -or $record.response._meta.executionId -ceq $execution);workspacePresent=($null -ne $record.workspaceId -or $null -ne $record.metadata.workspaceId)}
+   }
+  }
+ }
+}
+$chromePreferences=Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Google\Chrome\User Data\Default\Preferences') -PathType Leaf
+
+
+$pathProbe=@();$target=Join-Path $profile ('agents\'+$r.agentId+'\sessions\'+[guid]::NewGuid().ToString()+'\tool-use\2026-10-23T15-34-25Z_'+[guid]::NewGuid().ToString()+'.json');$nonce=[guid]::NewGuid().ToString()
+foreach($sample in @(@{kind='target';path=$target},@{kind='current-stage';path=(Join-Path (Split-Path -Parent $target) ('.'+[IO.Path]::GetFileName($target)+'.'+$nonce+'.before.tmp'))},@{kind='compact-stage';path=(Join-Path (Split-Path -Parent $target) ('.json-0123456789ab.'+$nonce+'.before.tmp'))})){
+ try{[void][IO.Path]::GetFullPath($sample.path);$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$true}}catch{$pathProbe+=@{kind=$sample.kind;length=$sample.path.Length;accepted=$false;nativeClass=$_.Exception.GetType().Name;innerClass=$_.Exception.InnerException.GetType().Name}}
+}
+
+@{kind='aglit-development-sdk-denials-v1';pathProbe=$pathProbe;chromePreferences=$chromePreferences;configuredAgent=$r.agentId;directories=$directories;receipts=$receipts;filesRead=$read;markers=$markers;codes=@($codes|Select-Object -Unique)}|ConvertTo-Json -Compress -Depth 5
+`;
+   return JSON.parse(await this.run(probe,{owner:v.enrollment,agentId:checkpoint.agentId},undefined,45000));
+  }
   if(identityOnly)return {kind:'aglit-development-chat-identity-v1',disk:JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand:false},new AbortController().signal,45000)),models:JSON.parse(await this.run(customerWindowsModelDiagnostics,{owner:v.enrollment,agentId:checkpoint.agentId,nodeSha256:this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe')?.sha256,canaryProbe:this.deps.developmentApplication.canaryDiagnostic?.(),inspectObserver,repairSdkPublication},new AbortController().signal,120000)),chatIdentity:await this.readChatIdentity().catch(()=>({unavailable:true}))};
   const source=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'

@@ -1,3 +1,5 @@
+import {replaceJsonFileDurably} from '../../desktop-app/api/src/services/agent/native-mcp-durable-json';
+import {writeSessionConfigFile} from '../../desktop-app/api/src/services/chat/session-config-utils';
 import {writeLocalSdkJson} from '../../desktop-app/api/src/services/sdk/local-sdk-json';
 import {CustomerWindowsInferenceCustody} from '../../desktop-app/electron/customer-windows-inference-custody';
 import {customerGuestServiceCustody} from '../../desktop-app/electron/customer-guest-service-custody';
@@ -29,6 +31,16 @@ void (async()=>{
   if(process.env.AGLIT_DIAGNOSTIC_SDK_PUBLICATION==='1'){phase='sdk-publication';const file=path.join(custody.profile,'ipc','sdk-ipc.json');writeLocalSdkJson(file,JSON.parse(fs.readFileSync(file,'utf8')));}
   let sdkCustody:{passed:boolean,error?:string};
   try{if(custody.owner.kind!=='customer-windows-local-guest-owner-v1')throw Error('Windows owner required');const workerCustody=new CustomerWindowsInferenceCustody(custody.profile,custody.owner);const bytes=workerCustody.read(path.join(custody.profile,'ipc','sdk-ipc.json'),16384);bytes.fill(0);sdkCustody={passed:true};}catch(error){sdkCustody={passed:false,error:error instanceof Error?error.message:undefined};}
+  const durableJsonProbes=[];const probeRoot=fs.mkdtempSync(path.join(custody.profile,'runtime','json-probe-'));
+  const basename='2026-10-23T15-34-25Z_00000000-0000-4000-8000-000000000000.json';
+  const padding=Math.max(1,219-probeRoot.length-basename.length-'\\tool-use\\'.length-1);
+  const parent=path.join(probeRoot,'x'.repeat(padding),'tool-use');fs.mkdirSync(parent,{recursive:true});
+  const target=path.join(parent,basename);
+  for(const kind of ['native','fenced'] as const){
+   try{if(kind==='native')await replaceJsonFileDurably(target,JSON.stringify({probe:true}));else await writeSessionConfigFile(target,{probe:true});durableJsonProbes.push({kind,passed:fs.existsSync(target),length:target.length});}
+   catch(error){durableJsonProbes.push({kind,passed:false,length:target.length,reason:error instanceof Error?error.message.slice(-1400):'native-write-unavailable'});}
+  }
+  if(durableJsonProbes.every(item=>item.passed)&&fs.realpathSync(probeRoot)===probeRoot&&probeRoot.startsWith(path.join(custody.profile,'runtime')+path.sep))fs.rmSync(probeRoot,{recursive:true});
   phase='registered-jobs';const records=await readProviderInvocationRegistry(path.join(custody.profile,'runtime','active-provider-invocations'));
   const own=records.filter(({record})=>record.agentId===agentId&&typeof record.sessionId==='string');
   const observations=[];
@@ -38,7 +50,7 @@ void (async()=>{
    const scope=scopeResponse.ok?await scopeResponse.json():null;
    observations.push({state:observed.state,scopeStatus:scopeResponse.status,scopeState:(scope as any)?.state});
   }
-  console.log(JSON.stringify({canary,processes:processes.length,generations:generations.length,matchingInvocations:own.length,observations,sdkCustody,sdkPublication:process.env.AGLIT_DIAGNOSTIC_SDK_PUBLICATION==='1',elapsedMs:Date.now()-started}));
+  console.log(JSON.stringify({canary,processes:processes.length,generations:generations.length,matchingInvocations:own.length,observations,sdkCustody,durableJsonProbes,sdkPublication:process.env.AGLIT_DIAGNOSTIC_SDK_PUBLICATION==='1',elapsedMs:Date.now()-started}));
  }catch(error){
   const nativePhase=(globalThis as any)[Symbol.for('aglit.native-canary-diagnostic-stage')];
   const failure=(globalThis as any)[Symbol.for('aglit.native-process-diagnostic-failure')];

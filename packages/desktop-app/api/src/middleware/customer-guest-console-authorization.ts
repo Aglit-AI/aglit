@@ -17,7 +17,7 @@ import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } fro
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { getManagedResourcesSnapshot, getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
-import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
+import { validateGeneratedToolInput, omitToolExecutionEnvelope } from '../services/tool/tool-input-schema-validation';
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
@@ -254,13 +254,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     const toolAction=payload.params.arguments.action;
     const nativeCustomerControl=!managed && (
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
-      payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
+      payload.params.name==='p1_system'&&['speak','wait','view_tool_result','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
       if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
-         Object.keys(payload.params.arguments).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native text reply required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
