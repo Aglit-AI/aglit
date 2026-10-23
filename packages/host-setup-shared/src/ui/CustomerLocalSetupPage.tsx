@@ -222,13 +222,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   useEffect(() => {
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
-        actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready') return;
+        actionBusy.current || actionCancelled.current || state?.vm.runtime?.state === 'ready' ||
+        state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') return;
     automaticActivation.current = true;
     void run('Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', '', '', ''];
-  const centeredProgress=!embedded&&(progressing||step===3&&!error)&&(step===0||step===3);
+  const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
+  const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const progressLabel=stopping?'Stopping setup…':state?.vm.phase==='installing-windows'?'Installing Windows…':state?.vm.phase||pending||'Preparing your mini computer…';
   // Active setup owns this view. Legacy recovery instructions remain available
   // only when work settles, including an idle login requirement or actual error.
