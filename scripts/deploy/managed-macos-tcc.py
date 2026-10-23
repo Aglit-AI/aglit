@@ -924,6 +924,30 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                             time.sleep(0.2)
                             continue
                         if first_login_actions or legacy_update_choice:
+                            # Closed lifecycle evidence only: never emit AX text,
+                            # field values, titles, paths or account information.
+                            known_actions = ('download-only', 'apple-account-options', 'apple-account-later',
+                                             'apple-account-skip', 'filevault-not-now', 'filevault-confirm-off', 'finish-assistant')
+                            known_panes = {
+                                'update': 'Update Mac Automatically',
+                                'appleAccount': 'Sign In to Your Apple Account',
+                                'appleAccountSkip': 'Are you sure you want to skip signing in with an Apple Account?',
+                                'fileVault': 'Your Mac is Ready for FileVault',
+                                'fileVaultOff': 'Mac Data Will Not Be Securely Encrypted',
+                            }
+                            role = text(focused, 'AXRole') if focused else ''
+                            print(json.dumps({
+                                'kind': 'aglit-customer-first-login-unmatched-v1',
+                                'actions': sorted(action for action in first_login_actions if action in known_actions),
+                                'focusedRole': role if role in ('AXWindow', 'AXSheet') else 'other' if focused else 'none',
+                                'inspectionComplete': bool(inspection_complete),
+                                'inspectedNodes': min(visited, 250),
+                                'secureInputPresent': bool(secure), 'inputPresent': bool(input_present),
+                                'menuPresent': bool(menu_open),
+                                'knownPanes': {name: heading in observed_texts for name, heading in known_panes.items()},
+                                'getStartedPresent': 'Get Started' in by_label,
+                                'keyboardOnly': set(by_label) == {'U.S.'},
+                            }, sort_keys=True), file=sys.stderr, flush=True)
                             raise RuntimeError('Optional initial assistant step unavailable')
                         return {'settledFirstLoginAssistants': 0}
                     break
