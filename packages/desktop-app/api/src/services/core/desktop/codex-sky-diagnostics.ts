@@ -71,8 +71,13 @@ export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diag
   if (createHash('sha256').update(fs.readFileSync(original)).digest('hex') !== (windowsCapture ? '789e3daf847da27432a816f51493a0ad452f36b67b40b99713c87bf662adb07d' : REVIEWED_SERVICE)) {
     throw new Error('Native diagnostic service version has not been reviewed.');
   }
-  if (windowsCapture && createHash('sha256').update(fs.readFileSync(path.join(roots[0],
-    '@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/computer_use_client_base.js'))).digest('hex') !== '617d8e6e18fdde25f06d4cba2c84c994e076e05f30a8c55d09e918401c48b171') {
+  // Reviewed Windows clients preserve native get_window_state identity and raw frames.
+  const reviewedWindowsClients = new Set([
+    '617d8e6e18fdde25f06d4cba2c84c994e076e05f30a8c55d09e918401c48b171',
+    '5e54867417cb120477455e069c2eb53b6513b8e076a06143d4d207cc8a293d95',
+  ]);
+  if (windowsCapture && !reviewedWindowsClients.has(createHash('sha256').update(fs.readFileSync(path.join(roots[0],
+    '@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/computer_use_client_base.js'))).digest('hex'))) {
     throw new Error('Native Windows capture implementation has not been reviewed.');
   }
   const ownDirectory = (relative: string): string => {
