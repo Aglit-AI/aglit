@@ -129,7 +129,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   if(resumed.state==='ready' && resume){
     const native=parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native));
     deps.progress('Reconnecting your AI…');
-    return {revision,native,provider:resume.provider,accountId:resume.accountId,browserAccountId:resume.browserAccountId,record,destination,ssh,node,rpc};
+    return {packet,revision,native,provider:resume.provider,accountId:resume.accountId,browserAccountId:resume.browserAccountId,record,destination,ssh,node,rpc};
   }
   if(resumed.state==='loaded')throw Error('Stop the original development runtime before changing its bootstrap or source');
   deps.progress('Preparing the development runtime…');
@@ -179,5 +179,5 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
     await deps.storage.put('customer-development-runtime-v1',record.vmId+':prerequisites',{kind:'aglit-development-prerequisites-v1',identity,sourceSha256,selectionSha256,compiledRuntime:packet.compiledRuntime,
       provider:primaryProvider,accountId,browserAccountId,native:{state,chrome,codex,microphoneCable}});
   }
-  return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
+  return { packet, revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
 }

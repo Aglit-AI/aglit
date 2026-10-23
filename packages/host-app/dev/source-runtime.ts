@@ -280,12 +280,13 @@ async function startSourceCaptureConsent(deps: {
 }
 
 export async function startDevelopmentSourceRuntime(deps: {
+  packet:Awaited<ReturnType<typeof captureDevelopmentSource>>;
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
   if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
-  const packet=await captureDevelopmentSource(deps.signal);
+  const packet=deps.packet;
   const resumed=await probeDevelopmentSourceRuntime({...deps,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},packet,
     account:{accountId:deps.accountId,browserAccountId:deps.browserAccountId,model:deps.model}});
   if(resumed.state==='loaded')throw Error('Original development resume proof unavailable');
