@@ -40,6 +40,18 @@ if(process.platform==='darwin')need(account.version===1&&account.state==='ready'
 else need(account.guestSid===owner.guestSid&&((account.kind==='customer-windows-provider-copy-v1'&&/^[a-f0-9]{64}$/.test(account.sha256))||(selection.provider==='claude'&&account.kind==='customer-windows-claude-import-v1'&&account.configSlot==='profile-claude'&&/^[a-f0-9]{64}$/.test(account.initialSha256))));
 const cfg=json('ipc/sdk-ipc.json');need(typeof cfg.token==='string'&&cfg.token.length>0);
 const sdk=async(route,body)=>{const r=await fetch('http://127.0.0.1:49117'+route,{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':cfg.token,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});need(r.ok);need(r.body);const reader=r.body.getReader(),chunks=[];let size=0;try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>8388608){await reader.cancel();throw Error('Bounded native SDK evidence required')}chunks.push(Buffer.from(next.value))}const raw=Buffer.concat(chunks);try{return JSON.parse(raw.toString('utf8'))}finally{raw.fill(0)}}finally{reader.releaseLock();for(const chunk of chunks)chunk.fill(0)}};
+// Fixed native qualification shutdown checks the existing runtime drain authority.
+// No renderer field or model assertion can make a busy guest idle.
+const readIdle=async()=>{
+ const value=await sdk('/system/deploy/drain-status');
+ need(value&&Object.keys(value).sort().join(',')==='activeProviderInvocations,activeProviderSessionIds,activeTaskRuns,activeWebRtcSessionIds,activeWebRtcSessions,generationId,providerTaskLinkages,success,timestamp,unknownProviderLinkages');
+ need(value.success===true&&value.activeProviderInvocations===0&&value.activeWebRtcSessions===0&&value.unknownProviderLinkages===0&&
+  ['activeProviderSessionIds','activeTaskRuns','activeWebRtcSessionIds','providerTaskLinkages'].every(k=>Array.isArray(value[k])&&value[k].length===0)&&
+  (value.generationId===null||typeof value.generationId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.generationId))&&
+  typeof value.timestamp==='string'&&Date.parse(value.timestamp)>=guestReadStartedAt&&Date.parse(value.timestamp)<=Date.now());
+ return value;
+};
+const idleBefore=data.requireIdle===true?await readIdle():undefined;
 const proof=await sdk('/customer-guest/session-authority',{action:'status'});
 need(proof.state==='validated'&&proof.reason==='verified'&&proof.local_installation_id===owner.installationId&&Number.isSafeInteger(proof.validatedAt)&&proof.validatedAt<=Date.now());
 const asset=/^\/session-assets\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/native-control\/browser\/([1-9][0-9]{0,15})\/([a-f0-9]{64})\.(png|jpg)$/.exec(proof.imageAssetUri);need(asset&&asset[2]===proof.sessionId);
@@ -178,6 +190,7 @@ need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
 need(dispatchSha256===digest(canonical({snapshot:json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
 for(const [relative,expected] of replyArtifacts){const b=bytes(relative,2097152);try{need(digest(b)===expected)}finally{b.fill(0)}}
+if(idleBefore){const after=await readIdle();need(after.generationId===idleBefore.generationId&&Date.parse(after.timestamp)>=Date.parse(idleBefore.timestamp));}
 for(const file of privateWindows)checkWindows(file);result.guestReadStartedAt=guestReadStartedAt;result.guestReadCompletedAt=Date.now();process.stdout.write(JSON.stringify(result));`;
 
 // A read whose closure is uncertain blocks further reads; it cannot accumulate

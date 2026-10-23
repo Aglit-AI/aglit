@@ -302,9 +302,23 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(qualificationOperation||signIn||activation)throw Error('Finish the current setup step before qualification');
       setup.assertSelectionIdle();
       const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
-      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup'].includes(action as string))throw Error('Unsupported native qualification action');
+      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup','stop-vm'].includes(action as string))throw Error('Unsupported native qualification action');
       qualificationOperation=qualification;
-      try{return await executeRequest(request);}finally{qualificationOperation=undefined;}
+      try{
+        if(action==='stop-vm'){
+          if(!Object.values(qualification.progress()).every(Boolean))throw Error('Complete original public proof before stopping its guest');
+          const state=await setup.getState(),draft=await choices.readReady(),vmId=state.vm.vmId;
+          if(state.vm.state!=='enrolled'||!vmId||!state.vm.configuration?.agentId)throw Error('Original configured qualification guest required');
+          await setup.assertEnrolledVm(vmId);await qualification.assert();
+          const connection=await setup.getConnection();
+          const observed=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit:qualification.sourceCommit,since:0,requireIdle:true});
+          if(observed.runtime.agentId!==state.vm.configuration.agentId||observed.runtime.sessionState!=='completed'||!observed.runtime.nativeToolChecks||
+            acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.readReady()))throw Error('Original completed qualification work required');
+          await setup.assertEnrolledVm(vmId);await qualification.assert();
+          if((await setup.getState()).vm.vmId!==vmId)throw Error('Original qualification guest changed');
+        }
+        return await executeRequest(request);
+      }finally{qualificationOperation=undefined;}
     },
     catalogStorage: choices.catalogStorage,
     assertSelectionIdle() { if (signIn || activation) throw Error('Finish the current setup step first'); setup.assertSelectionIdle(); },
