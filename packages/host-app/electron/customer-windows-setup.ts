@@ -250,7 +250,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     enrollVm:() => exclusive(async signal => {await runtime.enrollWhenReady(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
-    readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false) => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials),
+    readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'='complete') => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials,detail),
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');
@@ -316,6 +316,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
       await runtime.waitForEnrollment(signal);
     }),
+    retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),
     cancelAndStop,
     cancel:() => { operation?.abort(); },

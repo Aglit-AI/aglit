@@ -1,5 +1,5 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-const owner=String.raw`
+export const customerWindowsDevelopmentGuestOwner=String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $c=Get-CimInstance Win32_ComputerSystem
@@ -9,7 +9,7 @@ foreach($directory in @($parent,$profile)){$st=Get-Item -LiteralPath $directory 
 $markerFile=Join-Path $profile 'native-local-owner.json';[AglitPrivateGuestFile]::Verify($markerFile,$sid.Value,$false);$marker=Get-Content -LiteralPath $markerFile -Raw|ConvertFrom-Json
 foreach($key in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($marker.$key -cne $r.owner.$key){throw 'Original development enrollment changed'}}
 `;
-export const customerWindowsDevelopmentCopyIdentity=customerWindowsPrivateFilePrelude+owner+String.raw`
+export const customerWindowsDevelopmentCopyIdentity=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'nextSource,owner' -or $r.nextSource -cnotmatch '^[a-f0-9]{40}$'){throw 'Closed development copy inspection required'}
 $file=Join-Path $profile 'application-copy.json'
 if(!(Test-Path -LiteralPath $file)){
@@ -20,7 +20,7 @@ if(!(Test-Path -LiteralPath $file)){
 if((@($v.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'guestSid,installationId,kind,manifestSha256,sourceCommit,version,vmId' -or $v.kind -cne 'customer-windows-application-copy-v1' -or $v.installationId -cne $marker.installationId -or $v.vmId -cne $marker.vmId -or $v.guestSid -cne $sid.Value -or $v.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $v.manifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $v.version -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Original development copy required'}
 [Console]::Write((@{sourceCommit=$v.sourceCommit;version=$v.version;manifestSha256=$v.manifestSha256}|ConvertTo-Json -Compress))
 `;
-export const customerWindowsDevelopmentSoftwareRefresh=customerWindowsPrivateFilePrelude+owner+String.raw`
+export const customerWindowsDevelopmentSoftwareRefresh=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'next,owner,previous' -or (@($r.next.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'sourceCommit,version' -or $r.next.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $r.next.version -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Closed development software refresh required'}
 $p=$r.previous
 if((@($p.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'files,kind,manifestSha256,sourceCommit,version' -or $p.kind -cne 'aglit-development-windows-guest-v1' -or $p.sourceCommit -cnotmatch '^[a-f0-9]{40}$' -or $p.sourceCommit -ceq $r.next.sourceCommit -or $p.manifestSha256 -cnotmatch '^[a-f0-9]{64}$' -or $p.version -cnotmatch '^\d+\.\d+\.\d+$' -or @($p.files).Count -lt 13 -or @($p.files).Count -gt 20000){throw 'Pinned previous development software required'}
@@ -75,7 +75,7 @@ if(Test-Path -LiteralPath $record){if(Test-Path -LiteralPath $oldRecord){throw '
 [Console]::Write('refreshed')
 `;
 
-export const customerWindowsDevelopmentStartupObservation=customerWindowsPrivateFilePrelude+owner+String.raw`
+export const customerWindowsDevelopmentStartupObservation=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'owner'){throw 'Closed development startup observation required'}
 $tasks=@();foreach($name in @(('Aglit Mini Computer '+$marker.installationId),('Aglit Browser App '+$marker.installationId))){$t=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue;if($t){$info=$t|Get-ScheduledTaskInfo;$tasks+=@{name=$name;result=$info.LastTaskResult;lastRun=$info.LastRunTime.ToUniversalTime().ToString('o');state=[string]$t.State;principal=[string]$t.Principal.UserId;runLevel=[string]$t.Principal.RunLevel;logon=[string]$t.Principal.LogonType}}}
 $application=Join-Path $parent 'application';$processes=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($application+'\',[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object {@{pid=$_.ProcessId;parent=$_.ParentProcessId;session=$_.SessionId;created=$_.CreationDate.ToUniversalTime().ToString('o')}})
@@ -90,7 +90,7 @@ $logs=@();foreach($file in @((Join-Path $profile 'desktop-startup.log'),(Join-Pa
 @{kind='aglit-development-windows-startup-v1';guestHardwareId=$marker.guestHardwareId;guestSid=$sid.Value;sdkFilePresent=(Test-Path -LiteralPath (Join-Path $profile 'ipc\sdk-ipc.json'));tasks=$tasks;processes=$processes;logs=$logs}|ConvertTo-Json -Compress -Depth 6
 `;
 
-export const customerWindowsDevelopmentVendorObservation=customerWindowsPrivateFilePrelude+owner+String.raw`
+export const customerWindowsDevelopmentVendorObservation=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'owner'){throw 'Closed development vendor observation required'}
 $packages=@()
 foreach($p in @(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)){
@@ -102,6 +102,10 @@ foreach($p in @(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContin
   }
   $plugins=@();foreach($name in @('unified-computer-use','chrome')){$file=Join-Path $resources ('plugins\openai-bundled\plugins\'+$name+'\.codex-plugin\plugin.json');if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;if(!$st.PSIsContainer -and !($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $st.Length -le 65536){$m=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json;$plugins+=@{name=$m.name;version=$m.version}}}}
 
+  $captureFile=Join-Path $resources 'cua_node\bin\node_modules\@oai\sky\dist\project\cua\sky_js\src\targets\windows\internal\computer_use_client_base.js'
+  if(Test-Path -LiteralPath $captureFile -PathType Leaf){$captureItem=Get-Item -LiteralPath $captureFile -Force;if(!($captureItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $captureItem.Length -le 131072){$item.windowsCaptureImplementation=@{sha256=(Get-FileHash -LiteralPath $captureFile -Algorithm SHA256).Hash.ToLowerInvariant();source=([IO.File]::ReadAllText($captureFile))}}}
+  $browserFile=Join-Path $resources 'cua_node\bin\node_modules\@oai\browser-desktop\scripts\browser-service.mjs'
+  if(Test-Path -LiteralPath $browserFile -PathType Leaf){$bi=Get-Item -LiteralPath $browserFile -Force;if(!($bi.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $bi.Length -le 16MB){$bt=[IO.File]::ReadAllText($browserFile);$snippets=@{};foreach($needle in @('/aura/identity','async fetchBlocked(','requestHeadersVersion===1','Invalid request_headers policy.')){$at=$bt.IndexOf($needle,[StringComparison]::Ordinal);if($at -ge 0){$from=[Math]::Max(0,$at-120);$snippets[$needle]=$bt.Substring($from,[Math]::Min(950,$bt.Length-$from))}};$item.browserContract=@{sha256=(Get-FileHash -LiteralPath $browserFile -Algorithm SHA256).Hash.ToLowerInvariant();snippets=$snippets}}}
   $runtime=@();foreach($relative in @('cua_node\bin\node.exe','cua_node\bin\node_repl.exe','cua_node\bin\node_modules\@oai\cua-repl\bin\cua-repl.mjs','cua_node\bin\node_modules\@oai\sky\bin\windows\codex-computer-use.exe','codex.exe')){
    $file=Join-Path $resources $relative;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$runtime+=@{file=$relative;bytes=$st.Length;directory=$st.PSIsContainer;reparse=[bool]($st.Attributes -band [IO.FileAttributes]::ReparsePoint);linkType=[string]$st.LinkType;links=@($st.Target).Count}}else{$runtime+=@{file=$relative;missing=$true}}
   };$item.runtime=$runtime
