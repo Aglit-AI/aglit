@@ -14,6 +14,11 @@ export const getMessageIdentityKeys = (message: SessionMessage): string[] => {
   const persistedId = message.metadata?.messageId;
   if (typeof persistedId === 'string' && persistedId.trim()) keys.push(`id:${persistedId.trim()}`);
   if (clientMessageId) keys.push(`client:${clientMessageId}`);
+  // Persisted message_added events carry the canonical send receipt in metadata;
+  // history hydration promotes that same ID to clientMessageId later.
+  const persistedClientId = message.metadata?.clientMessageId;
+  if (typeof persistedClientId === 'string' && persistedClientId.trim())
+    keys.push(`client:${persistedClientId.trim()}`);
   if (toolUseId) keys.push(`tool:${toolUseId}`);
   return keys;
 };
