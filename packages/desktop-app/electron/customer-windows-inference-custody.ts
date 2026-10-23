@@ -106,8 +106,8 @@ export class CustomerWindowsInferenceCustody {
   // Only this process's private software-owned temporary account home is retired.
   fs.rmSync(home,{recursive:true});this.homes.delete(home.toLowerCase());
  }
- signer(storage:CustomerWindowsProtectedStorage,fleetPublicKeys:readonly string[]){
-  this.assertOwner();if(!storage.isEncryptionAvailable()||!fleetPublicKeys.length)throw new Error('Protected Windows model signer required');
+ signer(storage:CustomerWindowsProtectedStorage){
+  this.assertOwner();if(!storage.isEncryptionAvailable())throw new Error('Protected Windows model signer required');
   const root=this.directory(this.profile,'windows-model-signer');const file=path.win32.join(root,'inference-rsa.dpapi');
   if(!fs.existsSync(file)){
    if(fs.readdirSync(root).length)throw new Error('Existing signer identity preserved');
@@ -115,7 +115,7 @@ export class CustomerWindowsInferenceCustody {
    const encrypted=storage.encryptString(JSON.stringify({kind:'customer-windows-inference-signer-v1',owner:this.owner,pem}));try{this.writeNew(file,encrypted);}finally{encrypted.fill(0);}
   }
   const bytes=this.read(file,32768);let key:ReturnType<typeof createPrivateKey>|undefined;
-  try{const record=JSON.parse(storage.decryptString(bytes));if(!record||Object.keys(record).sort().join(',')!=='kind,owner,pem'||record.kind!=='customer-windows-inference-signer-v1'||JSON.stringify(record.owner)!==JSON.stringify(this.owner)||typeof record.pem!=='string')throw Error();key=createPrivateKey(record.pem);if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<3072)throw Error();const der=createPublicKey(key).export({format:'der',type:'spki'});for(const fleet of fleetPublicKeys)if(createPublicKey(fleet).export({format:'der',type:'spki'}).equals(der))throw Error();}catch{throw new Error('Exclusive Windows model signer required');}finally{bytes.fill(0);}
+  try{const record=JSON.parse(storage.decryptString(bytes));if(!record||Object.keys(record).sort().join(',')!=='kind,owner,pem'||record.kind!=='customer-windows-inference-signer-v1'||JSON.stringify(record.owner)!==JSON.stringify(this.owner)||typeof record.pem!=='string')throw Error();key=createPrivateKey(record.pem);if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<3072)throw Error();}catch{throw new Error('Exclusive Windows model signer required');}finally{bytes.fill(0);}
   const publicKey=createPublicKey(key!).export({format:'pem',type:'spki'}).toString();
   return{publicKey,sign:(canonical:string)=>{this.assertOwner();if(!key)throw new Error('Windows model signer revoked');return sign('RSA-SHA256',Buffer.from(canonical),key);},dispose:()=>{key=undefined;}};
  }

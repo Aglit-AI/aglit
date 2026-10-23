@@ -17,7 +17,7 @@ import type {CustomerWindowsProtectedStorage} from './customer-windows-inference
 export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string};
 /** Verified updateable guest worker only; the original installed supervisor owns
  * the singleton broker/token and drains this handle before releasing its generation. */
-export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;storage:CustomerWindowsProtectedStorage;fleetPublicKeys:readonly string[];codexCliPath:string;nodePath:string;geminiWorkerPath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>}){
+export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;storage:CustomerWindowsProtectedStorage;codexCliPath:string;nodePath:string;geminiWorkerPath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>}){
  if(deps.signal.aborted||typeof deps.admitBrokerRequest!=='function')throw new Error('Original native broker required');
  const owner=readCustomerWindowsGuestLocalOwner();if(!owner)throw new Error('Native Windows guest model enrollment required');
  const custody=new CustomerWindowsInferenceCustody(deps.profile,owner);
@@ -77,7 +77,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.signal.addEventListener('abort',abort,{once:true});if(deps.signal.aborted)abort();
  try{
  await assertOwner();
- if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer(deps.storage,deps.fleetPublicKeys);
+ if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer(deps.storage);
  dispatch=new LocalInferenceDispatch({sign:signer?.sign,resolveGrant:id=>{const grant=grants.get(id);return grant&&grant.expiresAt>Date.now()?{...grant}:null;}});
  inference=(selection.provider==='codex'||selection.provider==='grok')?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,

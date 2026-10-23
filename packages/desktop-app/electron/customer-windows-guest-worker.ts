@@ -3,7 +3,6 @@ import path from 'node:path';
 import { safeStorage } from 'electron';
 import { createCustomerWindowsGuestModelWorker as createWorker } from './customer-windows-guest-models';
 import { resolveCodexNativeCommand } from '../api/src/services/provider/codex-native-command';
-import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 import type { CustomerGuestWorkerComposition } from './customer-guest-service-contract';
 
 export function createCustomerWindowsGuestModelWorker(composition: CustomerGuestWorkerComposition) {
@@ -12,5 +11,5 @@ export function createCustomerWindowsGuestModelWorker(composition: CustomerGuest
   const command = resolveCodexNativeCommand(nodePath, [path.win32.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], process.env);
   if (command.command === nodePath || command.args.length) throw new Error('Reviewed native Windows guest Codex unavailable');
   return createWorker({ ...composition, profile: path.win32.join(os.homedir(), 'AppData', 'Local', 'Aglit Customer Guest', 'profile'), storage: safeStorage,
-    nodePath, codexCliPath: command.command, geminiWorkerPath: composition.geminiWorkerPath, fleetPublicKeys: readCustomerFleetPublicKeys() });
+    nodePath, codexCliPath: command.command, geminiWorkerPath: composition.geminiWorkerPath });
 }
