@@ -62,7 +62,7 @@ export function boundBackgroundDevelopment(window: BrowserWindow, profile: strin
       if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
       // Native custody probes can outlast initial rendering. Wait for this
       // setup page's controls or its error, without clicking or focusing it.
-      const ready = await window.webContents.executeJavaScript("Boolean(document.querySelector('section[aria-label=\"Mini computer setup\"] input, section[aria-label=\"Mini computer setup\"] button, [role=\"alert\"]'))").catch(() => false);
+      const ready = await window.webContents.executeJavaScript("Boolean([...document.querySelectorAll('section input, section button')].some(control => control.getClientRects().length && !control.matches(':disabled')) || document.querySelector('[role=\"alert\"]'))").catch(() => false);
       if (!ready && Date.now() < captureDeadline) { capture = setTimeout(() => { void captureSetup(); }, 2000); return; }
       if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
       await window.webContents.capturePage().then(image => {

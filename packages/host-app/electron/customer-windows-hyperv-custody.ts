@@ -149,9 +149,13 @@ export class CustomerWindowsHyperVCustody {
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}
  async growDisk(additionalBytes:number,signal:AbortSignal){
   if(!Number.isSafeInteger(additionalBytes)||additionalBytes<1024**3||additionalBytes>32*1024**3||additionalBytes%1024**3)throw Error('Bounded native disk growth required');
+  const trace=(phase:string)=>{if(process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-grow-stage.json'),JSON.stringify({kind:'aglit-development-disk-growth-stage-v1',phase,additionalBytes}),{mode:0o600});};
+  trace('original-record');
   const record=await this.record();if(!record)throw Error('Original Hyper-V disk required');
+  trace('native-execution');
   const result=JSON.parse(await this.execute('grow-disk',record,{additionalBytes},60000,signal));
   if(!Number.isSafeInteger(result.previousBytes)||!Number.isSafeInteger(result.sizeBytes)||result.sizeBytes-result.previousBytes!==additionalBytes)throw Error('Original disk growth unconfirmed');
+  trace('completed');
  }
  async readResources():Promise<CustomerVmResourceState>{const record=await this.record();if(!record)throw Error('Owned Hyper-V computer required');const result=JSON.parse(await this.execute('inspect',record));return{values:{cpuCount:result.cpuCount,memoryMiB:result.memoryMiB,display:null},limits:{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096},stopped:result.state==='Off',editable:false,revision:0,changeUnavailableReason:'native-restart-recovery-unavailable'};}
  async saveResources(value:unknown):Promise<CustomerVmResourceState>{parseCustomerVmResources(value,{...customerVmResourceLimits(os.cpus().length,os.totalmem()),memoryMinMiB:4096});throw Error('Hyper-V resource editing requires native transaction recovery');}

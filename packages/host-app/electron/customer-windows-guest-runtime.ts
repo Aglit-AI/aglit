@@ -562,7 +562,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    await trace('disk-inspected');
    if(before.freeBytes<required){
     if(!before.expandable)throw Error('Free space in the original mini computer before updating');
-    const additional=Math.ceil((required-before.freeBytes)/(4*1024**3))*4*1024**3;
+    const additional=Math.ceil((required-before.freeBytes)/(1024**3))*1024**3;
     if(additional>32*1024**3)throw Error('Mini computer update exceeds the native disk growth budget');
     await this.deps.custody.growDisk(additional,signal);
     await trace('virtual-disk-expanded');
