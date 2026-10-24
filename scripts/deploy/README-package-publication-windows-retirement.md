@@ -91,6 +91,21 @@ workspace sidecars, operations, audit records and inactive-retention proofs stay
 Intent and per-file durable journal precede completion and operation CAS. This
 does not claim a historical descendant census or absence of public side effects.
 
+A copied payload can outlive an original build pruned by earlier maintenance.
+The separate Windows `--inspect-orphaned` / `--apply-orphaned` modes take the
+same exact operation, original queue and physical-host bindings. They require
+the captured native retirement profile and original workspace/output identities,
+an original build path below the same source's release directory, and native
+absence of that original directory under held canonical ancestors. The complete
+copied asset set must still match every recorded size and SHA-256 and pass the
+same owner closure, current-use, exclusive-handle and kernel disposition checks.
+Partial copies, a reappearing original, unknown names or missing native custody
+remain blocked. The completion names the separate
+`closed-windows-copy-original-build-absent-v1` policy, records zero original
+files verified and the observed original-path absence; it never claims the
+original build was retained or verified. Only disposable copied files are
+removed, and all existing operation and publication evidence survives.
+
 The normal failed fresh publisher uses its existing one-use in-process token
 at the attention boundary and the same native current-use checks. The successful
 published-token path is unchanged. New Windows allocation refuses any remaining

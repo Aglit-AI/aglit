@@ -266,7 +266,9 @@ async function writeReport(config) {
     const reportContext=target=>freshBuild.context(config,target,reportJournal);
     const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b',reportJournal);
     const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804',reportJournal);
-    const recordedRecoveryReaderReady=deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
+    // The scoped Windows ingress uses the shared closed runner report contract.
+    // This runner has no public-api target from which to infer Mac reader adoption.
+    const recordedRecoveryReaderReady=config.report.runner===packageCdRunner.id||deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
       let current = reportContext(target), file = current.stateFile;
