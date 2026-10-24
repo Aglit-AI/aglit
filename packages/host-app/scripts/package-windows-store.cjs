@@ -30,7 +30,7 @@ async function build(mode){
  const identity=JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/windows-store-identity.json')));
  const appx=options(identity,mode),id=crypto.randomUUID(),releaseRoot=path.join(root,'release'),work=path.join(releaseRoot,'windows-store-'+id),resources=path.join(work,'resources');
  custody.createPrivateWindowsChild(releaseRoot,work);custody.createPrivateWindowsChild(work,resources);custody.createPrivateWindowsChild(resources,path.join(resources,'appx'));
- const icon=path.join(work,'source-icon.png'),iconBytes=execFileSync('git',['show',source+':assets/icons/icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ const icon=path.join(work,'source-icon.png'),iconBytes=execFileSync('git',['show',source+':assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  custody.writePrivateWindowsFile(icon,iconBytes);
  const ps=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
  need(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',ICON_SCRIPT],{input:JSON.stringify({source:icon,destination:path.join(resources,'appx')}),encoding:'utf8',windowsHide:true,timeout:30000}).trim()==='icons-ready','Native Aglit Store icons required');
