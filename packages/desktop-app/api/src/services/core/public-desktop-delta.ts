@@ -6,6 +6,7 @@ import {CancellationToken} from 'builder-util-runtime';
 import {GenericDifferentialDownloader} from 'electron-updater/out/differentialDownloader/GenericDifferentialDownloader';
 import {parseReceipt,publicReleaseUrl,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import type {NodeHttpExecutor} from './node-http-executor';
+import type {PublicDesktopTransferProgress} from './public-desktop-transfer';
 import {assertDesktopDownloadCapacity} from './public-desktop-download-capacity';
 
 export type PublicDesktopDeltaBaseline = {archivePath:string;receipt:ReleaseReceipt};
@@ -96,7 +97,7 @@ async function blockmap(repository:string,receipt:ReleaseReceipt,signal:AbortSig
  */
 export async function tryPublicDesktopZipDelta(input:{
   baseline:unknown;receipt:ReleaseReceipt;repository:string;profileRoot:string;
-  destination:string;executor:NodeHttpExecutor;
+  destination:string;executor:NodeHttpExecutor;onProgress?:(progress:PublicDesktopTransferProgress)=>void;onPayloadBytes?:(count:number)=>void;onAttemptStarted?:()=>void;
 }):Promise<boolean> {
   let oldFd:number|undefined,newFd:number|undefined,ownsOutput=false;
   let capacityTimer:ReturnType<typeof setInterval>|undefined,capacityFailed=false;
@@ -116,6 +117,8 @@ export async function tryPublicDesktopZipDelta(input:{
     try{fs.lstatSync(destination);return false;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
     oldFd=fs.openSync(oldFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
     await hashFile(oldFd,old.assets[1]);
+    assertDesktopDownloadCapacity(input.profileRoot,next.assets[1].size);
+    input.onAttemptStarted?.();
     const before=fs.fstatSync(oldFd),oldMap=await blockmap(repository,old,abort.signal),newMap=await blockmap(repository,next,abort.signal);
     // Opening /dev/fd duplicates our held, verified archive. The engine cannot
     // follow a later replacement of the baseline's on-disk pathname.
@@ -125,11 +128,18 @@ export async function tryPublicDesktopZipDelta(input:{
       catch{capacityFailed=true;abort.abort();cancellation.cancel();}
     },100);capacityTimer.unref?.();
     ownsOutput=true;
-    await new GenericDifferentialDownloader({size:next.assets[1].size,sha512:next.assets[1].sha512},input.executor,{
+    // Count received ZIP response bytes independently of throttled engine progress,
+    // including a partial failed range before the normal full-download fallback.
+    const measuredExecutor=Object.create(input.executor) as NodeHttpExecutor;
+    measuredExecutor.createRequest=(options,callback)=>input.executor.createRequest(options,response=>{
+      if(response.statusCode===200||response.statusCode===206)response.on('data',(bytes:Buffer)=>input.onPayloadBytes?.(bytes.length));
+      callback(response);
+    });
+    await new GenericDifferentialDownloader({size:next.assets[1].size,sha512:next.assets[1].sha512},measuredExecutor,{
       newUrl:new URL(repository+'/releases/download/v'+next.version+'/'+next.assets[1].name),
       oldFile:'/dev/fd/'+oldFd,newFile:destination,isUseMultipleRangeRequest:false,
       requestHeaders:{'User-Agent':'Aglit-Desktop-Updater'},cancellationToken:cancellation,
-      logger:{info:()=>{},warn:()=>{},error:()=>{}},
+      logger:{info:()=>{},warn:()=>{},error:()=>{}},onProgress:input.onProgress,
     }).download(oldMap,newMap);
     clearInterval(capacityTimer);capacityTimer=undefined;
     if(capacityFailed||abort.signal.aborted||!same(before,fs.fstatSync(oldFd)))throw Error('Delta baseline changed');

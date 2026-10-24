@@ -1,6 +1,7 @@
 import { getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { PathManager } from '../../utils/path-manager';
 import { reusePublicDesktopZipBaseline, tryPublicDesktopZipDelta } from './public-desktop-delta';
+import { publicDesktopTransfer } from './public-desktop-transfer';
 import { assertDesktopDownloadCapacity } from './public-desktop-download-capacity';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -210,6 +211,9 @@ export class AutoUpdaterService extends EventEmitter {
 
   private async downloadPublicUpdate(): Promise<void> {
     this.isDownloadingUpdate = true;
+    let transfer: ReturnType<typeof publicDesktopTransfer> | undefined;
+    let transferMethod: 'reuse' | 'delta' | 'full' = 'full';
+    let transferVerified = false;
     try {
       const { metadata, receipt } = await this.fetchPublicRelease();
       if (this.managedPublicUpdate && this.compareVersions(receipt.version, this.managedPublicUpdate.receipt.version) <= 0) return;
@@ -222,9 +226,13 @@ export class AutoUpdaterService extends EventEmitter {
       if (!asset || !inspected || inspected.size !== asset.size || !url) throw new Error('Exact inspected public ZIP required.');
       this.availableUpdateSizeBytes = inspected.size;
       if (!this.shouldAllowAutoDownload()) { await this.showManualDownloadDialog(); return; }
+      transfer = publicDesktopTransfer(PathManager.getUserDataPath(), receipt.version, inspected.size, progress => {
+        this.emit('download-progress', progress); this.sendToRenderer('update-download-progress', progress);
+      });
       const baseline = this.storageManager ? await this.storageManager.get('deploy', 'public-desktop-zip-baseline').catch(() => null) : null;
       const reusedZip = await reusePublicDesktopZipBaseline({ baseline, receipt, profileRoot: PathManager.getUserDataPath() });
       let zipPath = reusedZip;
+      if (reusedZip) transferMethod = 'reuse';
       if (!zipPath) {
       assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
       const updateRoot = path.join(PathManager.getUserDataPath(), 'deploy', 'managed-updates',
@@ -233,7 +241,8 @@ export class AutoUpdaterService extends EventEmitter {
       fs.mkdirSync(downloadDir, { recursive: true, mode: 0o700 });
       zipPath = path.join(downloadDir, inspected.name);
       const differential = await tryPublicDesktopZipDelta({ baseline, receipt, repository: desktopReleaseRepository(),
-        profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor });
+        profileRoot: PathManager.getUserDataPath(), destination: zipPath, executor: this.nodeHttpExecutor, onProgress: transfer.deltaProgress, onPayloadBytes: transfer.deltaPayload, onAttemptStarted: transfer.deltaAttemptStarted });
+      if (differential) transferMethod = 'delta';
       if (!differential) {
         assertDesktopDownloadCapacity(PathManager.getUserDataPath(), inspected.size);
         const response = await fetch(url, { headers: { Accept: 'application/octet-stream', 'User-Agent': 'Aglit-Desktop-Updater' },
@@ -243,6 +252,7 @@ export class AutoUpdaterService extends EventEmitter {
         const sha256 = crypto.createHash('sha256'), sha512 = crypto.createHash('sha512');
         const started = Date.now();
         const verify = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
+          transfer!.fullPayload(chunk.length);
           size += chunk.length;
           if (size > inspected.size) { callback(new Error('Public desktop ZIP exceeds its inspected size.')); return; }
           try { assertDesktopDownloadCapacity(PathManager.getUserDataPath(), chunk.length); }
@@ -250,7 +260,7 @@ export class AutoUpdaterService extends EventEmitter {
           sha256.update(chunk); sha512.update(chunk);
           const progress = { transferred: size, total: inspected.size, percent: size / inspected.size * 100,
             bytesPerSecond: size * 1000 / Math.max(1, Date.now() - started) };
-          this.emit('download-progress', progress); this.sendToRenderer('update-download-progress', progress);
+          transfer!.fullProgress(progress);
           callback(null, chunk);
         } });
         const destination = fs.createWriteStream(zipPath, { flags: 'wx', mode: 0o600 });
@@ -280,6 +290,7 @@ export class AutoUpdaterService extends EventEmitter {
         }
       }
       }
+      transferVerified = true;
       // A read-only cache hit must not overwrite a newer runtime's baseline.
       if (this.storageManager && !reusedZip) await this.storageManager.put('deploy', 'public-desktop-zip-baseline', { archivePath: zipPath, receipt })
         .catch(() => console.warn('[AutoUpdater] Verified ZIP retained without a persistent delta pointer.'));
@@ -289,7 +300,7 @@ export class AutoUpdaterService extends EventEmitter {
       this.emit('update-downloaded', { version: receipt.version });
       this.sendToRenderer('update-downloaded', { version: receipt.version });
     } catch (error) { this.emitUpdateError(this.toError(error)); }
-    finally { this.isDownloadingUpdate = false; }
+    finally { transfer?.finish(transferMethod, transferVerified); this.isDownloadingUpdate = false; }
     if (this.updateDownloaded && this.automaticInstallEnabled()) await this.tryAutomaticInstall();
   }
 
