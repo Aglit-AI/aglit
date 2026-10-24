@@ -109,6 +109,16 @@ function applyPackagePipeline(target,directory,sourceCommit,config){
   const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
   target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
 }
+function targetForRecovery(config,target,state){
+  const selected={...target};
+  if(['attention','build-failed'].includes(state.phase)||state.recovery?.status==='deferred'){
+    if(!/^[a-f0-9]{40}$/.test(state.sha||''))throw Error('Original recovery source required');
+    // Compare the original committed plan, including its source policy, before
+    // retry admission. Loading it inside release() is too late for this check.
+    applyPackagePipeline(selected,selected.directory,state.sha,config);
+  }
+  return selected;
+}
 
 function manifest(directory, packagePath, buildScript) {
   const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
@@ -677,6 +687,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext) && freshBuild.originalQueueContext(currentContext).record) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+          target=targetForRecovery(config,target,readState());
           const report = async recovery => {
             const state = readState(), next = parsePackageCdRecoveryStatus(recovery);
             const previous = state.recovery === undefined ? undefined : parsePackageCdRecoveryStatus(state.recovery);
@@ -1002,4 +1013,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline };
+module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };
