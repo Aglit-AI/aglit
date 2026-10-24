@@ -104,7 +104,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
  mac:{icon:defaults.mac.icon,target:defaults.mac.target,category:defaults.mac.category,hardenedRuntime:true,gatekeeperAssess:false,notarize:false,
   entitlements:path.join(__dirname,'resources/entitlements.customer-controller.plist'),entitlementsInherit:path.join(__dirname,'resources/entitlements.customer-controller.plist'),
-  extendInfo:{LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
+  extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:(vendor?vendorBootstrap:factory).signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));

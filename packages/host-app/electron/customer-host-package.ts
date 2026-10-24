@@ -225,7 +225,7 @@ export function configureCustomerHostProfile(app: {
     const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
     const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin' ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
       process.platform === 'darwin' ? customerMacRootInstallFlavor() : undefined);
-    app.setName(namespace.profileName);
+    app.setName('Aglit');
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;
     const root=path.join(app.getPath('appData'),namespace.profileName);

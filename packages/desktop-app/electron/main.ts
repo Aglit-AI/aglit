@@ -1420,7 +1420,7 @@ const emergencyKillAllAglitProcesses = async (): Promise<{
     cloudflaredTerminationAttempted,
     terminatedOtherAglitPids,
     selfTerminationScheduled: true,
-    message: 'Emergency kill switch activated. Aglit AI shutdown scheduled.',
+    message: 'Emergency kill switch activated. Aglit shutdown scheduled.',
   };
 };
 
@@ -1718,7 +1718,11 @@ try {
   // Set app name based on dev/prod mode for platform-standard userData paths
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
-  if (!configureCustomerHostProfile(app)) app.setName(`Aglit AI${appNameSuffix}`);
+  if (!configureCustomerHostProfile(app)) {
+    app.setName(`Aglit${appNameSuffix}`);
+    // Keep existing profiles when the visible app name changes.
+    app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
+  }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
@@ -4195,8 +4199,8 @@ const startSdkConsentServer = (): void => {
             buttons: ['Deny', 'Allow Once', 'Always Allow'],
             defaultId: 0,
             cancelId: 0,
-            title: 'Aglit AI Access Request',
-            message: `${displayName} wants to control Aglit AI on your computer.`,
+            title: 'Aglit Access Request',
+            message: `${displayName} wants to control Aglit on your computer.`,
             detail: `This can give full access to your computer and can be very dangerous. Only grant permission to trusted apps.\n\n${detailLines.join('\n')}`,
             noLink: true,
           });
@@ -4828,13 +4832,13 @@ const openNewChatFromTray = async (
   mode: 'text' | 'voice'
 ): Promise<void> => {
   if (isMacDemoModeHidden()) {
-    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    showTrayNotification('Aglit', 'Demo Mode is active. Press Escape 10 times to reveal it.');
     return;
   }
   try {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (isMCPOnly) {
-        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        showTrayNotification('Aglit', 'Chat UI is unavailable in MCP-only mode.');
         return;
       }
       await createWindow({ mode: 'local' });
@@ -4862,13 +4866,13 @@ const openNewChatFromTray = async (
     }
   } catch (error) {
     console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
-    showTrayNotification('Aglit AI', `Could not open ${mode} chat for ${agent.name}.`);
+    showTrayNotification('Aglit', `Could not open ${mode} chat for ${agent.name}.`);
   }
 };
 
 const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promise<void> => {
   if (isMacDemoModeHidden()) {
-    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    showTrayNotification('Aglit', 'Demo Mode is active. Press Escape 10 times to reveal it.');
     return;
   }
   const sessionId =
@@ -4876,7 +4880,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
       ? session.sessionId.trim()
       : '';
   if (!sessionId) {
-    showTrayNotification('Aglit AI', 'This session cannot be opened from the tray.');
+    showTrayNotification('Aglit', 'This session cannot be opened from the tray.');
     return;
   }
 
@@ -4891,7 +4895,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   try {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (isMCPOnly) {
-        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        showTrayNotification('Aglit', 'Chat UI is unavailable in MCP-only mode.');
         return;
       }
       await createWindow({ mode: 'local' });
@@ -4899,7 +4903,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
     await handleDeepLink(deepLinkUrl);
   } catch (error) {
     console.error('❌ [Tray] Failed to open active session from tray:', error);
-    showTrayNotification('Aglit AI', 'Could not open the selected session.');
+    showTrayNotification('Aglit', 'Could not open the selected session.');
   }
 };
 
@@ -4917,14 +4921,14 @@ const toggleTrayDesktopActionRecording = async (): Promise<void> => {
   try {
     await setTrayDesktopActionRecordingEnabled(targetEnabled);
     showTrayNotification(
-      'Aglit AI',
+      'Aglit',
       targetEnabled
         ? 'Recording desktop actions in the background. This can create a custom tool and a 1:1 custom skill.'
         : 'Stopped recording desktop actions.'
     );
   } catch (error) {
     console.error('❌ [Tray] Failed to toggle desktop action recording from tray:', error);
-    showTrayNotification('Aglit AI', 'Failed to update desktop action recording state.');
+    showTrayNotification('Aglit', 'Failed to update desktop action recording state.');
   }
 };
 
@@ -5411,7 +5415,7 @@ const refreshStatusTrayMenu = async () => {
   template.push({ type: 'separator' });
 
   template.push({
-    label: isMacDemoModeHidden() ? 'Demo Mode active. Press Escape 10x to reveal' : 'Show Aglit AI',
+    label: isMacDemoModeHidden() ? 'Demo Mode active. Press Escape 10x to reveal' : 'Show Aglit',
     enabled: !isMacDemoModeHidden(),
     click: () => {
       // Show dock icon if hidden
@@ -5424,7 +5428,7 @@ const refreshStatusTrayMenu = async () => {
 
   template.push({ type: 'separator' });
   template.push({
-    label: 'Quit Aglit AI',
+    label: 'Quit Aglit',
     click: () => {
       app?.quit?.();
     },
@@ -5463,7 +5467,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
   await refreshStatusTrayMenu();
 
   try {
-    showTrayNotification('Aglit AI', 'Activating Emergency Kill Switch...');
+    showTrayNotification('Aglit', 'Activating Emergency Kill Switch...');
     const fetch = await getFetch();
     const port = getServerPortNumber();
     const response = await fetch(`http://localhost:${port}/system/emergency-kill-switch`, {
@@ -5480,7 +5484,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
     }
   } catch (error) {
     console.error('❌ [Tray] Failed to activate emergency kill switch from tray:', error);
-    showTrayNotification('Aglit AI', 'Emergency Kill Switch failed. Check logs for details.');
+    showTrayNotification('Aglit', 'Emergency Kill Switch failed. Check logs for details.');
   } finally {
     emergencyKillSwitchInFlight = false;
     await refreshStatusTrayMenu();
@@ -5503,7 +5507,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit AI — Manage running sessions');
+  statusTray.setToolTip('Aglit — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -6081,7 +6085,7 @@ const registerAppLevelIpcHandlers = () => {
     const { status, url, token } = await localMacGuest.start(options);
     const guestOrigin = new URL(url).origin;
     const window = new BrowserWindow({
-      title: 'Aglit AI — Local Guest',
+      title: 'Aglit — Local Guest',
       width: 1280,
       height: 800,
       show: false,
@@ -9563,7 +9567,7 @@ async function initializeServices() {
 
                 // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
                 const normalizedTitle =
-                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
+                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit';
                 const normalizedBody =
                   typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
 
@@ -10782,7 +10786,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
+  const windowTitle = isDev ? 'Aglit (Dev)' : 'Aglit';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -10940,25 +10944,19 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
 
-  if (isDev) {
-    const applyDevTitle = (rawTitle?: string) => {
-      const baseTitle = rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit AI';
-      if (baseTitle.includes('(Dev)')) {
-        return baseTitle;
-      }
-      if (baseTitle.startsWith('Aglit AI')) {
-        return baseTitle.replace('Aglit AI', 'Aglit AI (Dev)');
-      }
-      return `${baseTitle} (Dev)`;
-    };
+  const applyAppTitle = (rawTitle?: string) => {
+    const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit')
+      .replace(/^Aglit AI(?=$|[\s—–:-])/, 'Aglit');
+    if (!isDev || baseTitle.includes('(Dev)')) return baseTitle;
+    if (baseTitle.startsWith('Aglit')) return baseTitle.replace('Aglit', 'Aglit (Dev)');
+    return `${baseTitle} (Dev)`;
+  };
 
-    mainWindow.on('page-title-updated', (event: Event, title: string) => {
-      event.preventDefault();
-      mainWindow?.setTitle(applyDevTitle(title));
-    });
-
-    mainWindow.setTitle(applyDevTitle(mainWindow.getTitle()));
-  }
+  mainWindow.on('page-title-updated', (event: Event, title: string) => {
+    event.preventDefault();
+    mainWindow?.setTitle(applyAppTitle(title));
+  });
+  mainWindow.setTitle(applyAppTitle(mainWindow.getTitle()));
 
   const allowProdDevtools = process.env.AGLIT_OPEN_DEVTOOLS === '1';
   const disableDevtoolsInProduction = !isDev && !allowProdDevtools;
