@@ -131,19 +131,10 @@ const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
 };
 
 const DefaultWorkspaceIcon = ({ className }: { className: string }) => (
-  <span
-    aria-hidden="true"
-    className={className}
-    style={{
-      WebkitMaskImage: 'url(/logo-icon.png)',
-      maskImage: 'url(/logo-icon.png)',
-      WebkitMaskRepeat: 'no-repeat',
-      maskRepeat: 'no-repeat',
-      WebkitMaskPosition: 'center',
-      maskPosition: 'center',
-      WebkitMaskSize: 'contain',
-      maskSize: 'contain',
-    }}
+  <img
+    src="/logo-icon.png"
+    alt=""
+    className={`${className} object-contain`}
   />
 );
 

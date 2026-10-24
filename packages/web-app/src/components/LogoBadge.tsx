@@ -14,8 +14,8 @@ export const LogoBadge = ({ variant = 'default', className = '' }: LogoBadgeProp
     : 'inline-flex items-center gap-2.5 rounded-full border border-black/12 bg-white px-3.5 py-1.5 text-black shadow-[0_10px_28px_rgba(0,0,0,0.06)] backdrop-blur-lg';
 
   const imageClasses = isHero
-    ? 'h-6 w-6 brightness-0 transition-transform duration-700 group-hover:scale-110'
-    : 'h-4 w-4 brightness-0';
+    ? 'h-6 w-6 object-contain transition-transform duration-700 group-hover:scale-110'
+    : 'h-4 w-4 object-contain';
 
   const textClasses = isHero
     ? 'text-sm font-semibold uppercase tracking-[0.42em] text-black'
