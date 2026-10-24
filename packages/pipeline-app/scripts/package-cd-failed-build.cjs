@@ -42,9 +42,10 @@ function targetForSignature(config,target,signature) {
     previous[key]=field;index++;
   }
   const policy=value[index];
-  if(policy&&typeof policy==='object'&&!Array.isArray(policy)&&Object.hasOwn(policy,'macPublicationSourcePolicy')){
-    if(Object.keys(policy).length!==1||policy.macPublicationSourcePolicy!=='finish-admitted'||process.platform!=='darwin'||
-       !['packages/desktop-app','packages/host-app'].includes(previous.package))throw Error('Original Mac source policy invalid');
+  if(policy&&typeof policy==='object'&&!Array.isArray(policy)&&['macPublicationSourcePolicy','windowsPublicationSourcePolicy'].some(key=>Object.hasOwn(policy,key))){
+    const key=process.platform==='darwin'?'macPublicationSourcePolicy':process.platform==='win32'?'windowsPublicationSourcePolicy':null;
+    if(Object.keys(policy).length!==1||key===null||policy[key]!=='finish-admitted'||
+       !['packages/desktop-app','packages/host-app'].includes(previous.package))throw Error('Original native source policy invalid');
     previous.pipelinePlan={sourcePolicy:'finish-admitted',steps:[]};index++;
   }
   const commands=value[index];
@@ -57,7 +58,7 @@ function targetForSignature(config,target,signature) {
          step.id!==ids[i]||typeof step.name!=='string'||!step.name.trim()||step.name.length>160||/[\x00-\x1f\x7f]/.test(step.name)||
          typeof step.script!=='string'||!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(step.script)||i===0&&step.script!==(previous.buildScript??'build'))throw Error('Original pipeline command metadata invalid');
       if(Object.hasOwn(step,'employeeId')||Object.hasOwn(step,'platform')){
-        if(previous.package!=='packages/host-app'||step.platform!=='darwin'||process.platform!=='darwin'||
+        if(previous.package!=='packages/host-app'||!['darwin','win32'].includes(step.platform)||step.platform!==process.platform||
            !['verify-canary','verify-production'].includes(step.id)||step.script!=='deploy:'+step.id||
            typeof step.employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(step.employeeId))throw Error('Original selected employee command invalid');
       }
