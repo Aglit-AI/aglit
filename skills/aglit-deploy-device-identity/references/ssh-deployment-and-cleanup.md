@@ -63,6 +63,8 @@ the same credential. Continue authorized independent deployment/cleanup while on
 boundary is unavailable. Report the exact failing boundary and verified alternatives;
 never describe a default password as a saved account credential.
 
+Large managed policy bundles belong in the existing stdin envelope, not the SSH command or process environment. A 316 KB command caused Miki's SSH server to reset the connection before Python started; the same four policy digests arrived intact with a 260-byte command and a 422 KB stdin envelope. After a disconnect, inspect original-host process closure, locks, guest generations and active supervisor before retrying; a completed host upload does not prove guest installation.
+
 ## Frozen release inputs
 
 Run the normal managed deploy orchestrator from the reviewed committed revision, under
