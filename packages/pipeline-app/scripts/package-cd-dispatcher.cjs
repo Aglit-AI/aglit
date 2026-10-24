@@ -133,7 +133,7 @@ function createDispatchJournal(stateDirectory) {
     !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind IN ('worker-admitted','source-admitted') OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(prior.owner,prior.id);
   function closedCommandPredecessor(owner,id,failedSource,targetId,failedAt,successfulPaused=false) {
       validatePackageOwner(owner);
-      if(successfulPaused&&(process.platform!=='darwin'||owner!=='desktop-app'))throw Error('Paused Mac Desktop publication required');
+      if(successfulPaused&&(process.platform!=='darwin'||!['desktop-app','host-app'].includes(owner)))throw Error('Paused Mac package publication required');
       if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
       const current=currentWorker(owner,id);
       // A sibling target may already have finished its frozen source in this
