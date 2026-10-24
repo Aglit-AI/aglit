@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+'use strict';
+// Produce a separate Store upload from the original, closed Host compilation.
+// Never selects an EXE receipt, publishes, installs, changes trust or claims QA.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawnSync,execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const root=path.resolve(__dirname,'../../..'),own=createRequire(path.join(root,'packages/host-app/package.json'));
+const need=(value,message)=>{if(!value)throw Error(message);};
+const custody=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
+const receipts=require('../../../scripts/deploy/package-build-receipt.cjs');
+const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
+const {options}=require('./windows-store-options.cjs');
+const ICON_SCRIPT="$ErrorActionPreference='Stop'\n$r=[Console]::In.ReadToEnd()|ConvertFrom-Json\nAdd-Type -AssemblyName System.Drawing\n$image=[Drawing.Image]::FromFile($r.source)\ntry {\n foreach($spec in @(@('StoreLogo.png',50,50),@('Square150x150Logo.png',150,150),@('Square44x44Logo.png',44,44),@('Wide310x150Logo.png',310,150))){\n  $file=Join-Path $r.destination $spec[0]\n  if(Test-Path -LiteralPath $file){throw 'New Store asset required'}\n  $bitmap=New-Object Drawing.Bitmap ([int]$spec[1]),([int]$spec[2])\n  $graphics=[Drawing.Graphics]::FromImage($bitmap)\n  try {\n   $graphics.Clear([Drawing.Color]::Transparent)\n   $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic\n   $size=[Math]::Min([int]$spec[1],[int]$spec[2])\n   $graphics.DrawImage($image,[int](($spec[1]-$size)/2),[int](($spec[2]-$size)/2),$size,$size)\n   $bitmap.Save($file,[Drawing.Imaging.ImageFormat]::Png)\n  } finally {$graphics.Dispose();$bitmap.Dispose()}\n }\n} finally {$image.Dispose()}\n[Console]::Write('icons-ready')\n";
+const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,timeout:30000}).trim();
+function run(file,args,env){const result=spawnSync(file,args,{cwd:root,env,stdio:'inherit',windowsHide:true});if(result.error)throw result.error;need(result.status===0&&!result.signal,'Original Store packaging command failed');}
+async function build(mode){
+ need(process.platform==='win32'&&process.arch==='x64','Native Windows x64 Store packaging required');
+ custody.admitCanonicalWindowsQueues(root);
+ const source=receipts.sourceHead(root),receiptPath=path.join(root,'.deploy-state/host-app-package.json');
+ const receiptBytes=custody.heldBytes(receiptPath,65536),built=JSON.parse(receiptBytes);
+ receipts.validateBuild(built,'host-app','win');
+ need(built.source===source&&built.windowsSigningPolicy==='unsigned-build-only','Current original unsigned native Host build required before Store packaging');
+ const suffix=path.basename(built.directory).match(/^customer-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/)?.[1];
+ need(suffix&&path.dirname(built.directory)===path.join(root,'release'),'Original Host build namespace required');
+ const admission=await native.admit({sourceRoot:root,source,packageName:'host-app',selector:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
+ try{
+ native.verifyBuild({sourceRoot:root,source,packageName:'host-app',buildReceiptPath:receiptPath,identity:admission.identity});
+ const actual=await receipts.assets(built.directory,built.version,'host-app','win');
+ need(JSON.stringify(actual)===JSON.stringify(built.assets),'Original Host package assets changed');
+ const identity=JSON.parse(fs.readFileSync(path.join(root,'packages/host-app/windows-store-identity.json')));
+ const appx=options(identity,mode),id=crypto.randomUUID(),releaseRoot=path.join(root,'release'),work=path.join(releaseRoot,'windows-store-'+id),resources=path.join(work,'resources');
+ custody.createPrivateWindowsChild(releaseRoot,work);custody.createPrivateWindowsChild(work,resources);custody.createPrivateWindowsChild(resources,path.join(resources,'appx'));
+ const icon=path.join(work,'source-icon.png'),iconBytes=execFileSync('git',['show',source+':assets/icons/icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ custody.writePrivateWindowsFile(icon,iconBytes);
+ const ps=path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe');
+ need(execFileSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',ICON_SCRIPT],{input:JSON.stringify({source:icon,destination:path.join(resources,'appx')}),encoding:'utf8',windowsHide:true,timeout:30000}).trim()==='icons-ready','Native Aglit Store icons required');
+ const output=path.join(releaseRoot,'customer-'+id),controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix,'customer-controller-build.json'),entry=path.join(releaseRoot,'github-build-'+suffix,'customer-controller-entry.json');
+ const env=native.environment(process.env,admission);
+ Object.assign(env,{NODE_ENV:'production',CSC_IDENTITY_AUTO_DISCOVERY:'false',AGLIT_CUSTOMER_WINDOWS_SIGNED:'0',AGLIT_CUSTOMER_ENTRY_MANIFEST:entry,AGLIT_CUSTOMER_CONTROLLER_BUILD:controller,AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_PACKAGE_RELEASE_VERSION:built.version,AGLIT_CUSTOMER_WINDOWS_STORE_MODE:mode,AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES:resources});
+ await admission.verify();
+ run(process.execPath,[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.windows-store.config.cjs'),'--win','appx','--x64'],env);
+ await admission.verify();
+ const name=appx.artifactName.replace('$'+'{version}',built.version),artifact=path.join(output,name),expectedPath=path.join(work,'expected-identity.json');
+ const expected=Object.fromEntries(['identityName','publisher','publisherDisplayName','displayName','applicationId'].map(key=>[key,appx[key]]));expected.version=built.version;
+ custody.writePrivateWindowsFile(expectedPath,Buffer.from(JSON.stringify(expected)+'\n'));
+ const inspection=JSON.parse(execFileSync('python',['-I','-B',path.join(__dirname,'inspect-windows-store-package.py'),artifact,path.join(output,'win-unpacked'),expectedPath],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
+ need(inspection.kind==='aglit-native-windows-store-byte-inspection-v1'&&inspection.storeSigned===false&&inspection.installed===false,'Actual native Store byte inspection required');
+ const proof=custody.admitWindowsArtifactFiles([artifact])[0];
+ need(custody.heldPrivateWindowsBytes(receiptPath,65536).equals(receiptBytes)&&receipts.sourceHead(root)===source,'Original Host source or build selector changed');
+ await admission.verify();
+ const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,storeSigned:false,published:false,installationVerified:false};
+ custody.writePrivateWindowsFile(path.join(work,'store-package.json'),Buffer.from(JSON.stringify(record,null,2)+'\n'));
+ console.log(JSON.stringify({output,artifact,record:path.join(work,'store-package.json'),storeSigned:false,published:false,installationVerified:false}));
+ }finally{await admission.verify();}
+}
+async function main(){
+ const args=process.argv.slice(2);
+ if(args.length===1&&args[0]==='--help'){console.log('Build a Store AppX from the current genuine native Host build. Optional --local-test creates an unsigned identity that cannot impersonate the Store package. No signing, publication, installation or trust changes.');return;}
+ need(process.platform==='win32'&&process.arch==='x64','Native Windows x64 Store packaging required');
+ if(args.length===2&&args[0]==='--native-build'&&['store','local-test'].includes(args[1]))return build(args[1]);
+ need(args.length===0||args.length===1&&args[0]==='--local-test','Use optional --local-test; unknown Store inputs are rejected');
+ const env={...process.env,AGLIT_LOW_RESOURCE_SERIALIZE:'1'};
+ for(const key of ['AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT','AGLIT_LOW_RESOURCE_ACTIVE','AGLIT_LOW_RESOURCE_LEASE_HELD','AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH','AGLIT_HEAVY_DEPLOY_LOCK_ROOT','AGLIT_DEPLOY_WORK_DIR','AGLIT_LOW_RESOURCE_LOCK_ROOT'])delete env[key];
+ run(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','host-app-store-package','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',args.length?'local-test':'store'],env);
+}
+if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
+module.exports={main};

@@ -177,16 +177,16 @@ async function start() {
     if (quitting) return;
     event.preventDefault(); if (closing) return; closing = true;
     void (async () => {
-      await setup.stopOriginalVm();
+      if(!accountsOnly)await setup.stopOriginalVm();
       sdk.dispose(); setup.dispose(); server.close();
       quitting = true; app.quit();
     })().catch(() => { closing = false; if (backgroundDevelopment) console.error('Owned mini computer cleanup remains unconfirmed'); else dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep development open and stop this mini computer through its native controls before quitting.'); });
   });
   window.on('close', event => { if (!quitting) { event.preventDefault(); app.quit(); } });
   app.on('window-all-closed', () => app.quit());
+  boundBackgroundDevelopment(window, selected.profile, entry);
   await window.loadURL(entry);
   if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
-  boundBackgroundDevelopment(window, selected.profile, entry);
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
 }
