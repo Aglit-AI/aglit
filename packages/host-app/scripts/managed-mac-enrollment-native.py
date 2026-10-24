@@ -152,13 +152,14 @@ if payload['action']=='commit':
   c['original_vm_processes'](value,vm,payload['vmProcesses'])
   c['assert_consumers_closed']([paths['app'],paths['profile']],v['uid'],payload['vmProcesses']['tart'],payload['vmProcesses']['virtualization'])
   fd=os.open(archive,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-  try:os.write(fd,oldraw);os.fsync(fd)
+  try:c['need'](os.write(fd,oldraw)==len(oldraw));os.fsync(fd)
   finally:os.close(fd)
   c['sync_directory'](p.parent)
+  c['need'](c['file_bytes'](archive,private=True)==oldraw)
   new={**old,'vmConfigCanonicalSha256':v['currentCanonicalConfigSha256']}
   fd,name=tempfile.mkstemp(prefix='.config-pin-recovery-',dir=p.parent)
   try:
-   os.fchmod(fd,stat.S_IMODE(before.st_mode));os.write(fd,c['encode'](new));os.fsync(fd);os.close(fd);fd=None
+   encoded=c['encode'](new);os.fchmod(fd,stat.S_IMODE(before.st_mode));c['need'](os.write(fd,encoded)==len(encoded));os.fsync(fd);os.close(fd);fd=None
    after=os.lstat(p);stamp=lambda s:(s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
    c['need'](stamp(before)==stamp(after) and c['file_bytes'](p)==oldraw and c['file_bytes'](config,v['uid'],65536,False)==raw)
    c['need'](time.time()<v['expiresAt']);os.replace(name,p);c['sync_directory'](p.parent)
