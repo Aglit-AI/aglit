@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus } = require('../src/package-cd-report.cjs');
+const { parsePackageCdRecoveryRequest, parsePackageCdRecoveryStatus, parsePipelineExecution } = require('../src/package-cd-report.cjs');
 
 const failureKey = request => createHash('sha256').update(JSON.stringify([
   request.targetId, request.sourceCommit, request.stage, request.failedAt,
@@ -188,4 +188,22 @@ async function consumeRecovery({ request, target, state, signature, sourceCommit
   return { retried: true, hold: failure === 'interrupted', failed: outcome === 'blocked' && failure !== 'source-changed' };
 }
 
-module.exports = { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest };
+// A successful publication retry remains historical. Only its exact private
+// claim can discharge the reported recovery at a later held QA boundary.
+function completedCanaryRecovery({state,target,journal,requested}) {
+  if(process.platform!=='darwin'||!['packages/desktop-app','packages/host-app'].includes(target.package))throw Error('Mac publication recovery required');
+  const status=parsePackageCdRecoveryStatus(state.recovery),record=journal.get(status.requestId),request=record&&storedRequest(record);
+  const execution=parsePipelineExecution(state.execution),attempts=execution.attempts,success=attempts.at(-1);
+  const failed=request&&attempts.filter(row=>row.stepId==='canary'&&row.status==='blocked'&&Number.isInteger(row.exitCode)&&row.exitCode!==0&&row.signal===null&&
+    Date.parse(row.completedAt)<=Date.parse(request.failedAt)&&Date.parse(request.failedAt)<=Date.parse(request.requestedAt)).at(-1);
+  if(status.status!=='completed'||status.reason!==undefined||!record||record.request_id!==status.requestId||record.status!=='completed'||record.reason!==null||record.resume_digest!==null||record.target_id!==target.id||
+      !request||request.requestId!==status.requestId||requestBytes(request)!==record.request_bytes||request.targetId!==target.id||request.sourceCommit!==state.sha||request.stage!=='canary'||request.failedAt!==state.failedAt||
+      request.requestedAt!==status.requestedAt||record.completed_at!==status.completedAt||JSON.stringify(journal.claimed(request))!==JSON.stringify(record)||
+      journal.deferred(target.id)||journal.unresolved(target.id)||requested&&requestBytes(parsePackageCdRecoveryRequest(JSON.stringify(requested)))!==record.request_bytes||
+      !failed||!success||success.stepId!=='canary'||success.status!=='succeeded'||success.exitCode!==0||success.signal!==null||failed.runId!==state.execution.run.id||success.runId!==state.execution.run.id||
+      !Number.isFinite(Date.parse(failed.startedAt))||Date.parse(failed.startedAt)>Date.parse(failed.completedAt)||
+      !Number.isFinite(Date.parse(success.startedAt))||Date.parse(request.requestedAt)>Date.parse(success.startedAt)||Date.parse(success.startedAt)>Date.parse(success.completedAt)||Date.parse(success.completedAt)>Date.parse(status.completedAt))throw Error('Exact completed Canary recovery required');
+  return {request,status:{...status},failedAttemptId:failed.id,successfulAttemptId:success.id,recordSha256:createHash('sha256').update(JSON.stringify(record)).digest('hex')};
+}
+
+module.exports = { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery };

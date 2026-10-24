@@ -135,6 +135,7 @@ const EDITABLE_APP_STORE_VERSION_STATES = new Set([
   'DEVELOPER_REJECTED',
   'REJECTED',
   'METADATA_REJECTED',
+  'INVALID_BINARY',
 ]);
 const APPROVED_OR_LIVE_APP_STORE_VERSION_STATES = new Set([
   'PENDING_APPLE_RELEASE',
@@ -2482,7 +2483,7 @@ async function waitForReviewSubmissionCancellation(token, appId) {
     await new Promise(resolve => setTimeout(resolve, interval));
   }
 
-  log('Timed out waiting for previous App Store review submission cancellation; continuing.');
+  throw new Error('Previous App Store review cancellation is unresolved; preserve the replacement build and retry after reconciliation.');
 }
 
 async function cancelSupersededReviewSubmissions(
@@ -3022,6 +3023,61 @@ async function ensureManualAppStoreRelease(token, versionId, buildId) {
   });
 }
 
+async function replaceOlderPendingAppStoreVersion({ token, config, version, build, buildId, observed, readWindow }) {
+  if (String(config.appId) !== '6754395814') throw new Error('Exact Aglit iOS application required');
+  const { planSupersession } = require('../../../scripts/deploy/ios-release-supersession.cjs');
+  const selected = { version, build: String(build), buildId };
+  const plan = planSupersession(observed, selected);
+  const oldBuild = (await ascRequest(token, `/appStoreVersions/${plan.pending.id}/build`)).data;
+  const oldBuildId = oldBuild?.id ?? null;
+  if (oldBuild !== null && (!oldBuildId || oldBuild.type !== 'builds')) throw new Error('Original pending build identity unavailable');
+  if (oldBuild && (!/^[1-9][0-9]*$/.test(oldBuild.attributes?.version || '') || BigInt(oldBuild.attributes.version) >= BigInt(selected.build))) throw new Error('Replacement native build must be newer than the pending build');
+  const assertOriginal = async () => {
+    const authorization = await authorizePipelineRelease();
+    if (authorization && (authorization.authorized !== true || authorization.submitForReview !== true || authorization.compileOnly === true)) throw new Error('Review replacement is not authorized by this release stage');
+    const current = planSupersession(await readWindow(), selected);
+    const linked = (await ascRequest(token, `/appStoreVersions/${plan.pending.id}/build`)).data;
+    if (JSON.stringify(current) !== JSON.stringify(plan) || (linked?.id ?? null) !== oldBuildId) throw new Error('Pending release changed; preserve its current submission');
+  };
+  const submissions = await listReviewSubmissions(token, config.appId, PENDING_REVIEW_SUBMISSION_STATES);
+  const matching = [];
+  for (const submission of submissions) {
+    const versions = await readReviewSubmissionVersions(token, submission.id);
+    if (!versions.some(item => item.id === plan.pending.id)) continue;
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(submission.id || '')) throw new Error('Exact review submission identity required');
+    if (versions.length !== 1 || versions[0].attributes?.platform !== 'IOS' || versions[0].attributes?.versionString !== plan.pending.version) throw new Error('Mixed or changed review submission must be preserved');
+    const items = await ascRequest(token, appendQuery(`/reviewSubmissions/${submission.id}/items`, { 'fields[reviewSubmissionItems]': 'appStoreVersion', limit: 200 }));
+    if (items.links?.next || !Array.isArray(items.data) || items.data.length !== 1 || items.data[0].relationships?.appStoreVersion?.data?.id !== plan.pending.id) throw new Error('A submission containing other review items must be preserved');
+    matching.push(submission);
+  }
+  if (matching.length > 1) throw new Error('Multiple active review submissions require reconciliation before replacement');
+  // The selected IPA has already uploaded and completed processing. All
+  // cancellation writes still use the normal per-request release authority.
+  for (const submission of matching) {
+    await assertOriginal();
+    log(`Replacing pending iOS release ${plan.pending.version} (${plan.pending.id}, submission=${submission.id}) with processed ${version} (${build}, buildId=${buildId}).`);
+    await ascRequest(token, `/reviewSubmissions/${submission.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ data: { type: 'reviewSubmissions', id: submission.id, attributes: { canceled: true } } }),
+    });
+  }
+  if (matching.length) await waitForReviewSubmissionCancellation(token, config.appId);
+  const authorization = await authorizePipelineRelease();
+  if (authorization && (authorization.authorized !== true || authorization.submitForReview !== true || authorization.compileOnly === true)) throw new Error('Review replacement authority changed');
+  const after = planSupersession(await readWindow(), selected);
+  if (after.pending.id !== plan.pending.id || after.pending.version !== plan.pending.version || !EDITABLE_APP_STORE_VERSION_STATES.has(after.pending.state)) throw new Error('Canceled release is not yet editable; preserve the processed replacement');
+  const linked = (await ascRequest(token, `/appStoreVersions/${plan.pending.id}/build`)).data;
+  if ((linked?.id ?? null) !== oldBuildId) throw new Error('Original pending build changed during cancellation');
+  // Reuse Apple's one editable release slot. Do not delete a version, its
+  // metadata or an uploaded build merely to create the next version number.
+  const updated = await ascRequest(token, `/appStoreVersions/${plan.pending.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ data: { type: 'appStoreVersions', id: plan.pending.id, attributes: { versionString: version } } }),
+  });
+  if (updated?.data?.id !== plan.pending.id || updated.data.attributes?.versionString !== version) throw new Error('Replacement App Store release slot was not confirmed');
+  return updated.data;
+}
+
 async function submitAppStoreVersionForReview(params) {
   const { version, build } = params;
   if (typeof globalThis.fetch !== 'function') {
@@ -3032,13 +3088,20 @@ async function submitAppStoreVersionForReview(params) {
   let token = createAppStoreConnectJwt(config);
   const readWindow=params.packageRelease?async editableVersionId=>{
     const reader=require('../../../scripts/deploy/ios-release-window.cjs');
-    const result=await reader.readReleaseWindow(reader.createReadOnlyClient(config),{version,build:String(build)},editableVersionId);
-    if(!result.eligible)throw new Error('App Store release waits for the existing version; no review was canceled');
-    return result;
+    return reader.readReleaseWindow(reader.createReadOnlyClient(config),{version,build:String(build)},editableVersionId);
   }:null;
+  // Processing is read-only and must finish before cancellation or metadata
+  // changes. A failed new build leaves the existing review untouched.
+  const processedBuild = await waitForProcessedBuild(
+    () => createAppStoreConnectJwt(config), config.appId, version, build
+  );
+  token = createAppStoreConnectJwt(config);
+  let replacementVersion;
   if(readWindow){
     const observed=await readWindow();
     if(observed.selected)return {state:observed.state,versionId:observed.versionId,buildId:observed.buildId,exactSelectedBuild:true};
+    if (observed.eligible && observed.editableVersionId) replacementVersion = { id: observed.editableVersionId };
+    else if (!observed.eligible) replacementVersion = await replaceOlderPendingAppStoreVersion({token,config,version,build,buildId:processedBuild.id,observed,readWindow});
   }
   const reconciliation = readWindow?{}:await reconcilePendingAppStoreReleases({
     token,
@@ -3081,18 +3144,16 @@ async function submitAppStoreVersionForReview(params) {
       alreadyComplete: true,
     };
   }
-  const appStoreVersion = await findOrCreateAppStoreVersion(token, config.appId, version,{preserveExisting:Boolean(readWindow)});
-  const processedBuild = await waitForProcessedBuild(
-    () => createAppStoreConnectJwt(config),
-    config.appId,
-    version,
-    build
-  );
+  const appStoreVersion = replacementVersion || await findOrCreateAppStoreVersion(token, config.appId, version,{preserveExisting:Boolean(readWindow)});
   token = createAppStoreConnectJwt(config);
-  if(readWindow)await readWindow(appStoreVersion.id);
+  if(readWindow && !(await readWindow(appStoreVersion.id)).eligible) throw new Error('App Store release changed before replacement attachment');
   await updateBuildExportCompliance(token, processedBuild.id);
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
+  if(readWindow){
+    const attached=await readWindow(appStoreVersion.id);
+    if(!attached.eligible||attached.buildId!==processedBuild.id)throw new Error('Exact replacement build was not confirmed');
+  }
   const authorization=await authorizePipelineRelease();
   let releaseType;
   if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);

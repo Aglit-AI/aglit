@@ -170,7 +170,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Customer VM custody directory must be private and owned');
   }
   private async digest(file: string, privateFile = false) {
-    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const physicalFs = require('original-fs') as typeof fs;
+    const handle = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
     try {
       const before = await handle.stat();
       if (!before.isFile() || (privateFile && (before.uid !== process.getuid?.() || (before.mode & 0o077))))

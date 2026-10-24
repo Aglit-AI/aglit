@@ -8,7 +8,7 @@ import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
 import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
-import { customerSetupFailureMessage } from './customerSetupFailureMessage';
+import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
@@ -19,6 +19,14 @@ const buttonLayout = 'min-h-12 rounded-xl border border-neutral-200 px-5 py-3 te
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} border-neutral-950 bg-neutral-950 text-white hover:border-neutral-800 hover:bg-neutral-800`;
 const oauthLabels: Record<CustomerOAuthProvider, string> = { grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
+
+function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-700' }: { failure: CustomerSetupFailureDetails; recovery?: string; className?: string }) {
+  return <div role="alert" className={className}>
+    <p>{failure.message}</p>
+    {recovery && <p className="mt-2">{recovery}</p>}
+    <p className="mt-2 select-text text-xs font-normal text-neutral-500">Error code: <code>{failure.code}</code></p>
+  </div>;
+}
 
 function SetupComputerMark() {
   return <svg aria-hidden="true" viewBox="0 0 72 72" className="mx-auto h-[72px] w-[72px]" fill="none">
@@ -41,7 +49,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerLocalProviders).map(id => ({ id, label: providerLabels[id] }));
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CustomerSetupFailureDetails | null>(null);
   const [instructions, setInstructions] = useState<{ command: string; instructions: string } | null>(null);
   const [sshUser, setSshUser] = useState('');
   const [selectedStep, setSelectedStep] = useState<number | null>(embedded ? 1 : null);
@@ -82,7 +90,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
   useEffect(() => {
     live.current = true;
-    if (!bridge) { setInitializing(false); setError('Local setup is unavailable. Open the installed Aglit app.'); return; }
+    if (!bridge) { setInitializing(false); setError(customerSetupFailureDetails(new Error('Local setup is unavailable. Open the installed Aglit app.'))); return; }
     let cancelled = false;
     setInitializing(true);
     setError(null);
@@ -90,7 +98,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       let current: CustomerLocalSetupState;
       try { current = await readState(() => !cancelled && live.current); }
       catch {
-        if (!cancelled) setError('Aglit couldn’t load setup. Try again.');
+        if (!cancelled) setError(customerSetupFailureDetails(new Error('Aglit couldn’t load setup. Try again.')));
         return;
       }
       if (cancelled) return;
@@ -112,7 +120,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           model: primaryProvider ? (current.primaryProvider === primaryProvider ? current.model : null) ?? preferredModel : null };
       });
     })().catch(() => {
-      if (!cancelled) setError('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.');
+      if (!cancelled) setError(customerSetupFailureDetails(new Error('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.')));
     }).finally(() => { if (!cancelled) setInitializing(false); });
     return () => { cancelled = true; live.current = false; };
   }, [bridge, loadAttempt]);
@@ -130,7 +138,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try { if (!cancelled) await readState(); }
-      catch { if (!cancelled && live.current) setError('Progress could not be refreshed. Reopen local setup to reconnect.'); }
+      catch { if (!cancelled && live.current) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       if (!cancelled) timer = setTimeout(() => void poll(), 2000);
     }
     timer = setTimeout(() => void poll(), 2000);
@@ -145,11 +153,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     try { await action(); }
     catch (failure) {
       failed = true;
-      if (live.current && !actionCancelled.current) setError(customerSetupFailureMessage(failure));
+      if (live.current && !actionCancelled.current) setError(customerSetupFailureDetails(failure));
     } finally {
       if (live.current) {
         try { await readState(); }
-        catch { if (!failed) setError('Progress could not be refreshed. Reopen local setup to reconnect.'); }
+        catch { if (!failed) setError(customerSetupFailureDetails(new Error('Progress could not be refreshed. Reopen local setup to reconnect.'))); }
       }
       actionBusy.current = false;
       if (live.current) setPending(null);
@@ -160,7 +168,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     stopBusy.current = true; actionCancelled.current = true;
     setStopping(true); setError(null);
     try { await bridge.stopVm(); }
-    catch { if (live.current) setError('Your mini computer could not stop. Reopen setup and try again.'); }
+    catch { if (live.current) setError(customerSetupFailureDetails(new Error('Your mini computer could not stop. Reopen setup and try again.'))); }
     finally {
       if (live.current) {
         try { await readState(); } catch { /* Preserve the stop error. */ }
@@ -283,14 +291,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
       </div>
       {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {error && <SetupFailureAlert failure={error} />}
     </div>
   </main>;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
   if (!embedded && step === 3 && !busy && finishingFailed) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <h1 className="text-[28px] font-semibold tracking-[-0.035em]">Setup paused</h1>
-      <p role="alert" className="text-sm leading-6 text-neutral-600">{error || 'Your mini computer couldn’t finish setup. Try again to continue.'}</p>
+      <SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />
       <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
       {(!draftComplete || requiresConfigurationSave)
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
@@ -414,8 +422,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           {(busy || state.vm.runtime?.state !== 'stopped') && <button className={button} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>}
         {state?.vm.configuration?.state === 'waiting-for-login' && <p role="status">Sign in with ChatGPT to continue setup.</p>}
-        {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <p role="alert">
-          {state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'}</p>}
+        {!busy && !error && (state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error') && <SetupFailureAlert failure={customerSetupFailureDetails(new Error(state.vm.runtime?.error ?? ''))}
+          recovery={state.vm.runtime?.state === 'stopped' ? 'Setup couldn’t finish. Try again.' : 'Setup couldn’t finish. Stop setup, then try again.'} />}
       </section>}
       <section hidden={step !== 1} className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
         {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Name your AI</h2>}
@@ -508,7 +516,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       {pending === 'Signing in to Codex…' && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {error && <SetupFailureAlert failure={error} />}
       </div>
     </main>
   );

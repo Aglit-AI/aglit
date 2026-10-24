@@ -1,12 +1,13 @@
 'use strict';
-// Read-only App Store admission. A different unfinished train is never canceled,
-// detached from its build, or replaced to make room for ordinary package CD.
+// Read-only App Store admission. Mutations belong to the exact-build submitter,
+// after replacement processing and an explicit older-pending-version plan.
 const crypto=require('node:crypto');
 const appId='6754395814',base='https://api.appstoreconnect.apple.com/v1';
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9-]{1,100}$/.test(value);
 const released=new Set(['READY_FOR_DISTRIBUTION','READY_FOR_SALE','REPLACED_WITH_NEW_VERSION','DEVELOPER_REMOVED_FROM_SALE','REMOVED_FROM_SALE']);
 const unfinished=new Set(['PREPARE_FOR_SUBMISSION','READY_FOR_REVIEW','DEVELOPER_REJECTED','WAITING_FOR_REVIEW','IN_REVIEW','REJECTED','METADATA_REJECTED','INVALID_BINARY','ACCEPTED','PENDING_DEVELOPER_RELEASE','PENDING_APPLE_RELEASE','PROCESSING_FOR_DISTRIBUTION','PROCESSING_FOR_APP_STORE','PREORDER_READY_FOR_SALE','WAITING_FOR_EXPORT_COMPLIANCE','PENDING_CONTRACT']);
 const submitted=new Set(['WAITING_FOR_REVIEW','IN_REVIEW','ACCEPTED','PENDING_DEVELOPER_RELEASE','PENDING_APPLE_RELEASE','PROCESSING_FOR_DISTRIBUTION','PROCESSING_FOR_APP_STORE','READY_FOR_DISTRIBUTION','READY_FOR_SALE']);
+const editable=new Set(['PREPARE_FOR_SUBMISSION','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED','INVALID_BINARY']);
 const need=value=>{if(!value)throw Error('App Store release eligibility unavailable');};
 function compare(left,right){
  const parts=value=>{need(typeof value==='string'&&/^\d+(?:\.\d+){0,2}$/.test(value));const numbers=value.split('.').map(Number);need(numbers.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=65535));while(numbers.length<3)numbers.push(0);return numbers;};
@@ -56,12 +57,14 @@ async function readReleaseWindow(request,selected,editableVersionId){
   need(build?.type==='builds'&&id(build.id)&&typeof build.attributes?.version==='string');
   if(build.attributes.version===selected.build)return {eligible:true,selected:true,versionId:target.id,buildId:build.id,state:target.state,baseline};
  }
- if(target&&target.id===editableVersionId&&target.state==='PREPARE_FOR_SUBMISSION'&&active.every(value=>value.id===target.id)&&(!baseline||compare(selected.version,baseline.version)>0)){
+ if(target&&(editableVersionId===undefined||target.id===editableVersionId)&&editable.has(target.state)&&active.every(value=>value.id===target.id)&&(!baseline||compare(selected.version,baseline.version)>0)){
   const build=(await request(base+'/appStoreVersions/'+target.id+'/build')).data;
-  need(build===null||build?.type==='builds'&&id(build.id)&&build.attributes?.version===selected.build);
-  return {eligible:true,selected:false,baseline};
+  // A canceled older build can remain attached while its editable slot advances.
+  // Admit a strictly newer native build so an interrupted replacement can resume.
+  need(build===null||build?.type==='builds'&&id(build.id)&&/^[1-9][0-9]*$/.test(build.attributes?.version||'')&&BigInt(build.attributes.version)<=BigInt(selected.build));
+  return {eligible:true,selected:false,editableVersionId:target.id,buildId:build?.id??null,baseline};
  }
- if(active.length)return {eligible:false,reason:'existing-app-store-version',baseline};
+ if(active.length)return {eligible:false,reason:'existing-app-store-version',baseline,pending:active};
  if(selected&&baseline&&compare(selected.version,baseline.version)<=0)return {eligible:false,reason:'app-store-version-ahead',baseline};
  return {eligible:true,selected:false,baseline};
 }

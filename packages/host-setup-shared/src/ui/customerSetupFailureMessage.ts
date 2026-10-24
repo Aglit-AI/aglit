@@ -1,25 +1,59 @@
-/** Only known public setup failures cross into the user-facing message. */
-export function customerSetupFailureMessage(failure: unknown): string {
-  const message = failure instanceof Error ? failure.message : '';
-  const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
-  if (matches('More Mac storage is needed to download and prepare this mini computer') ||
-      matches('More Mac storage is needed to continue setup'))
-    return 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.';
-  const download = 'The macOS download was interrupted. Retry setup to resume.';
-  if (matches(download)) return download;
-  const windowsDownload = 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.';
-  if (matches(windowsDownload)) return windowsDownload;
-  const terms = 'Current computer setup license acceptance required';
-  if (matches(terms) || matches('Accept the computer setup license terms first')) return 'Review and accept the software license terms for this mini computer, then try again.';
-  const memory = 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.';
-  if (matches(memory)) return memory;
-  if (matches('Unable to check mini computer memory use') ||
-      matches('Unable to check a running mini computer’s memory use'))
-    return 'Couldn’t check available memory. Try again after other mini computers finish starting.';
+const publicMessages = {
+  SETUP_STORAGE_REQUIRED: 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.',
+  SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
+  SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
+  SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
+  SETUP_MEMORY_REQUIRED: 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.',
+  SETUP_MEMORY_CHECK_FAILED: 'Couldn’t check available memory. Try again after other mini computers finish starting.',
+  SETUP_CODEX_REQUIRED: 'Install the official Codex app in Applications before signing in',
+  SETUP_PROVIDER_SIGN_IN_INCOMPLETE: 'Sign-in didn’t finish. Complete your provider login, then try connecting again.',
+  SETUP_PUBLISHER_VERIFICATION_FAILED: 'Aglit couldn’t verify the mini computer software. Install the latest official Aglit release, then try again.',
+  SETUP_SIGNATURE_CHECK_FAILED: 'Aglit couldn’t verify its app signature. Install the latest official Aglit release, then try again.',
+  SETUP_MACOS_SECURITY_CHECK_FAILED: 'Aglit couldn’t complete the macOS security check. Install the latest official Aglit release, then try again.',
+  SETUP_GUEST_ARCHIVE_CHANGED: 'The mini computer download changed during setup. Try again to get a verified copy.',
+  SETUP_NATIVE_OWNER_CHANGED: 'Setup lost its connection to this Mac. Reopen Aglit and try again. Your mini computer is preserved.',
+  SETUP_NATIVE_OPERATION_UNSETTLED: 'A setup verification step hasn’t finished closing. Keep Aglit open and wait before trying again.',
+  SETUP_LOCAL_APP_REQUIRED: 'Local setup is unavailable. Open the installed Aglit app.',
+  SETUP_STATE_UNAVAILABLE: 'Aglit couldn’t load setup. Try again.',
+  SETUP_ACCOUNT_CHECK_FAILED: 'We couldn’t check your AI accounts. You can still set up your mini computer and check again later.',
+  SETUP_PROGRESS_UNAVAILABLE: 'Progress could not be refreshed. Reopen local setup to reconnect.',
+  SETUP_STOP_FAILED: 'Your mini computer could not stop. Reopen setup and try again.',
+  ENOENT: 'A file or program needed for setup couldn’t be found. Install the latest official Aglit release, then try again.',
+  SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
+} as const;
 
-  const codex = 'Install the official Codex app in Applications before signing in';
-  if (matches(codex)) return codex;
-  if (matches('Provider sign-in did not complete'))
-    return 'Sign-in didn’t finish. Complete your provider login, then try connecting again.';
-  return 'Setup couldn’t finish. Try again.';
+export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages; message: string }>;
+
+/** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
+export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
+  const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
+  const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
+  const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
+    ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup']],
+    ['SETUP_MACOS_DOWNLOAD_INTERRUPTED', [publicMessages.SETUP_MACOS_DOWNLOAD_INTERRUPTED]],
+    ['SETUP_WINDOWS_DOWNLOAD_REQUIRED', [publicMessages.SETUP_WINDOWS_DOWNLOAD_REQUIRED]],
+    ['SETUP_TERMS_REQUIRED', ['Current computer setup license acceptance required', 'Accept the computer setup license terms first']],
+    ['SETUP_MEMORY_REQUIRED', [publicMessages.SETUP_MEMORY_REQUIRED]],
+    ['SETUP_MEMORY_CHECK_FAILED', ['Unable to check mini computer memory use', 'Unable to check a running mini computer’s memory use']],
+    ['SETUP_CODEX_REQUIRED', [publicMessages.SETUP_CODEX_REQUIRED]],
+    ['SETUP_PROVIDER_SIGN_IN_INCOMPLETE', ['Provider sign-in did not complete']],
+    ['SETUP_PUBLISHER_VERIFICATION_FAILED', ['Installed app changed or publisher admission unavailable; restart setup', 'Installed native guest publisher admission failed', 'VM publisher build differs from the installed app', 'Guest release signature rejected', 'Pinned bundled native guest archive required']],
+    ['SETUP_SIGNATURE_CHECK_FAILED', ['Customer setup command failed: codesign']],
+    ['SETUP_MACOS_SECURITY_CHECK_FAILED', ['Customer setup command failed: spctl']],
+    ['SETUP_GUEST_ARCHIVE_CHANGED', ['Publisher archive changed', 'Original vendor publisher artifact changed', 'Original factory publisher artifact changed', 'Customer VM publisher artifact changed', 'Bundled native guest archive changed']],
+    ['SETUP_NATIVE_OWNER_CHANGED', ['Owned native guest publisher required', 'Native guest publisher directory changed', 'Original Mac owner required', 'Original setup owner required', 'Original native process owner required']],
+    ['SETUP_NATIVE_OPERATION_UNSETTLED', ['Native guest publisher command did not settle', 'Owned native publisher command needs cleanup']],
+    ...(['SETUP_LOCAL_APP_REQUIRED', 'SETUP_STATE_UNAVAILABLE', 'SETUP_ACCOUNT_CHECK_FAILED', 'SETUP_PROGRESS_UNAVAILABLE', 'SETUP_STOP_FAILED'] as const).map(code => [code, [publicMessages[code]]] as const),
+  ];
+  const knownCause = causes.find(([, reasons]) => reasons.some(matches))?.[0];
+  // Electron drops native Error.code; accept only its exact first-party wrapper.
+  const nativeCode = failure instanceof Error ? Object.getOwnPropertyDescriptor(failure, 'code')?.value : undefined;
+  const missingFile = nativeCode === 'ENOENT' || /^Error invoking remote method 'customer-first-party-setup': Error: ENOENT(?:: |$)/.test(message);
+  const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
+  return { code, message: publicMessages[code] };
+}
+
+/** Retain the existing message-only API for callers that do not display a code. */
+export function customerSetupFailureMessage(failure: unknown): string {
+  return customerSetupFailureDetails(failure).message;
 }

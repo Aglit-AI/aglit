@@ -16,7 +16,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative==='packages/host-app/windows-store-identity.json')return true;
- // Exact native account clients are shared with the guest; other proxy-service source stays outside the Host.
+ // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
  if(['oauth-proxy-library.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
@@ -64,7 +64,7 @@ function compilationDiagnostic(error){
  const sourceName=value=>{
   if(typeof value!=='string'||value.length>2048)return null;
   const relative=(path.isAbsolute(value)?path.relative(repo,value):value).split(path.sep).join('/');
-  return relative.length<=512&&/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
+  return relative.length<=512&&(/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)||relative==='packages/model-proxy-service/src/codex-account-models.ts')&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
  };
  const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000?value:null;
  const bundle=Array.isArray(error?.errors)?error.errors.slice(0,8).map(item=>{
@@ -75,7 +75,7 @@ function compilationDiagnostic(error){
   const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
   const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
-  return {reason,source:sourceName(item?.location?.file),line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
+  return {reason,source:sourceName(item?.location?.file),guardSource:reason==='source-admission'?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
  const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
  const privacyReason=error?.code==='AGLIT_HOST_RELEASE_PRIVACY'?privacyReasons.find(reason=>error.message==='Host release privacy check rejected: '+reason)??null:null;
@@ -107,7 +107,7 @@ async function build(output){
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
  const readSnapshot=async(file,allowed)=>{
   const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
-  if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Error('Thin controller source denied');
+  if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Object.assign(Error('Thin controller source denied'),{guardSource:relative});
   let snapshot=snapshots.get(real);if(!snapshot){let loading=snapshotLoads.get(real);if(!loading){loading=(async()=>{const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
    if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
    try { const bytes=fs.readFileSync(fd);totalInput+=bytes.length;if(totalInput>134217728)throw Error('Compiler input budget exceeded');

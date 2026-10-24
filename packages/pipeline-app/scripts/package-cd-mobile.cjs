@@ -95,6 +95,17 @@ const artifactSelectedSource=Object.freeze({
 });
 const artifactSelectedIosSource=Object.freeze({...packagePreparedIosSource,...artifactSelectedSource});
 const artifactSelectedAndroidSource=Object.freeze({...packagePreparedAndroidSource,...artifactSelectedSource});
+// Explicitly admit the reviewed automatic older-pending iOS replacement closure.
+const supersedingAllocatedIosSource=Object.freeze({...artifactSelectedIosSource,
+  'packages/mobile-app/scripts/package-commands.cjs':'9d3fc7e0cfbe6917cf8e035e06d4a23e79d23f5da0617e12614245a56fff8afa',
+  'packages/mobile-app/scripts/package-receipt-custody.cjs':'6cd6e101ea3c9d31e21778af13af607109313f2e5c7a86cebe8beec3b9f8fa0c',
+  'scripts/deploy/package-build-dependencies.cjs':'f8fb7c308b1eb812fb739fda7ec5172c5fc821ccaa0cb9cb1912e4076ede4c03',
+  'packages/mobile-app/scripts/deploy-ios.js':'883c7e321ed87dd24526a5e2a72ec3284dbdcc123f2adbcf57abea54aa8b93cf',
+  'scripts/deploy/mobile-version-allocation.cjs':'7aa522a6deed4065e62c2c5acdf733bba21bc636b072b85b1adc14d23f286491',
+  'scripts/deploy/ios-release-window.cjs':'5f9f4c204a0e963ddb6dd7253db1643e2fa3cd362e32fc8a52b175ea1cf0f1b4',
+  'scripts/deploy/ios-release-supersession.cjs':'a693c9d0371e7396f1c3f739529ad49e3cc4e43ac79117c8a81581d92c385143',
+  'scripts/deploy/ios-release-supersession.schema.json':'3cc0e75e0ad46953198f1bcd2fa744c78e1430dbeba223a3648fa920c769adc9',
+});
 function sourceCapability(target,sourceCommit,read){
   if (target.package !== 'packages/mobile-app' || !/^[a-f0-9]{40}$/.test(sourceCommit || '')) return undefined;
   const platform = target.buildScript === 'build:ios' ? 'ios' : target.buildScript === 'build:android' ? 'android' : undefined;
@@ -105,7 +116,7 @@ function sourceCapability(target,sourceCommit,read){
       pkg.scripts?.['deploy:' + stagingStage] !== 'node scripts/package-commands.cjs ' + stagingStage + ' --' + platform) return undefined;
   let productionSupported = false;
   if (process.platform === 'darwin' && pkg.scripts?.['deploy:production'] === 'node scripts/package-commands.cjs production') {
-    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource,packagePreparedIosSource,artifactSelectedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource,packagePreparedAndroidSource,artifactSelectedAndroidSource];
+    const closures=platform==='ios'?[iosSource,continuousIosSource,allocatedIosSource,standaloneAllocatedIosSource,repeatableAllocatedIosSource,packagePreparedIosSource,artifactSelectedIosSource,supersedingAllocatedIosSource]:[androidSource,continuousAndroidSource,allocatedAndroidSource,standaloneAllocatedAndroidSource,packagePreparedAndroidSource,artifactSelectedAndroidSource];
     productionSupported=closures.some(closure=>{try{return Object.entries(closure).every(([file,digest])=>hash(read(file))===digest);}catch{return false;}});
   }
   return {version:1,platform,sourceCommit,stagingStage,productionStage:'production',productionSupported};

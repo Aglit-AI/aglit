@@ -34,7 +34,9 @@ async function allocateMobileVersion(root,source,platform){
  let baseline=null;
  if(platform==='ios'){
   const window=await readReleaseWindow(createAppleReadClient(operatorRoot(root)));
-  if(!window.eligible)throw Error('Existing App Store release must finish before a new mobile build');
+  // Building and TestFlight do not replace the App Store release. Reconcile
+  // its pending submission only after the new uploaded build is processed.
+  if(!window.eligible&&window.reason!=='existing-app-store-version')throw Error('App Store release eligibility unavailable');
   baseline=window.baseline;
  }
  if(previous){
