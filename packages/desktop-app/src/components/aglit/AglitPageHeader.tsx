@@ -91,24 +91,11 @@ export function AglitPageHeader({
 
       <div className={titleWrapperClassName}>
         {showIcon ? (
-          whiteIcon ? (
-            <span
-              aria-hidden="true"
-              className="h-5 w-5 shrink-0 bg-sky-400"
-              style={{
-                WebkitMaskImage: `url(${iconSrc})`,
-                maskImage: `url(${iconSrc})`,
-                WebkitMaskRepeat: 'no-repeat',
-                maskRepeat: 'no-repeat',
-                WebkitMaskPosition: 'center',
-                maskPosition: 'center',
-                WebkitMaskSize: 'contain',
-                maskSize: 'contain',
-              }}
-            />
-          ) : (
-            <img src={iconSrc} alt="" className="h-5 w-5 shrink-0 object-contain" />
-          )
+          <img
+            src={iconSrc}
+            alt=""
+            className={`h-5 w-5 shrink-0 object-contain${whiteIcon ? ' rounded-sm' : ''}`}
+          />
         ) : null}
         <div className={textBlockClassName}>
           <div className={titleRowClassName}>

@@ -1,3 +1,4 @@
+import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -334,10 +335,8 @@ export async function startOAuthProxyLibrary(deps: {
       return { id: item.id, name };
     }).filter(model => registered.has(model.id) && (!allowed || allowed.has(model.id)) && (!accountModels || accountModels.has(model.id)));
     await live();
-    // Initial Responses-harness screenshot checks passed these models. Prefer
-    // the faster passing model, only when the live account catalog admits it.
-    const defaultModel = deps.provider === 'grok' ? ['grok-4.7-build-fast', 'grok-4.7', 'grok-4.6']
-      .find(id => values.some(model => model.id === id)) ?? null : null;
+    // Rank only models admitted by this protected account and live provider routes.
+    const defaultModel = accountModelDefault(deps.provider, values);
     return { provider: deps.provider, status: 'connected', models: values, defaultModel };
   };
   try {

@@ -6,12 +6,11 @@ import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
-import { PROVIDER_MODELS, getDefaultModel } from '@aglit-ai/types';
 import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalProviders, type CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureMessage } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
-import { customerOAuthUnsupportedProviders, type CustomerOAuthAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
+import { customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
 const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
@@ -37,9 +36,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
   const [savedAccountDraft, setSavedAccountDraft] = useState<string | null>(null);
-  const [oauthAccounts, setOAuthAccounts] = useState<Partial<Record<CustomerOAuthProvider, CustomerOAuthAccountView>>>({});
-  const defaultModelFor = (provider: CustomerLocalProvider | null) => provider === 'codex' ? getDefaultModel('codex')?.id ?? null :
-    provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]?.defaultModel ?? null : null;
+  const [oauthAccounts, setOAuthAccounts] = useState<Partial<Record<CustomerLocalProvider, CustomerModelAccountView>>>({});
+  const defaultModelFor = (provider: CustomerLocalProvider | null) => provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]?.defaultModel ?? null : null;
   const providers = (state?.platform.os === 'mac' ? customerMacLocalProviders : customerLocalProviders).map(id => ({ id, label: providerLabels[id] }));
   const [pending, setPending] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -73,6 +71,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (shouldApply()) {
       setState(result);
       setOAuthAccounts(Object.fromEntries((result.modelAccounts ?? []).map(account => [account.provider, account])));
+      if (!result.vm.selectionLocked) setDraft(current => {
+        const account = result.modelAccounts?.find(account => account.provider === current.primaryProvider);
+        return account?.status === 'connected' && !account.models.some(model => model.id === current.model)
+          ? { ...current, model: account.defaultModel ?? null } : current;
+      });
     }
     return result;
   }
@@ -104,8 +107,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       setDraft(current => {
         const primaryProvider = current.primaryProvider && available.includes(current.primaryProvider) ? current.primaryProvider : available[0] ?? null;
         const account = detected.modelAccounts?.find(account => account.provider === primaryProvider);
-        const preferredModel = primaryProvider === 'codex' ? getDefaultModel('codex')?.id ?? null :
-          account?.status === 'connected' ? account.defaultModel ?? null : null;
+        const preferredModel = account?.status === 'connected' ? account.defaultModel ?? null : null;
         return { ...current, providers: available, primaryProvider,
           model: primaryProvider ? (current.primaryProvider === primaryProvider ? current.model : null) ?? preferredModel : null };
       });
@@ -186,8 +188,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const selectedAccountsAvailable = draft.providers.every(provider =>
     state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
-  const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider === 'codex' ? PROVIDER_MODELS.codex.map(model => model.id) :
-    provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
+  const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
   const draftComplete = draft.providers.length > 0 &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
     modelsFor(draft.primaryProvider).some(model => model === draft.model);
@@ -196,7 +197,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     provider === 'codex' ? state?.detectedAccounts.some(account => account.provider === provider && account.status === 'unavailable') ? 1 : 2 :
       oauthAccounts[provider]?.accountId ? 1 : 2;
   const orderedProviders = [...providers].sort((a, b) => accountPriority(a.id) - accountPriority(b.id));
-  const selectedOAuth = draft.primaryProvider && draft.primaryProvider !== 'codex' ? oauthAccounts[draft.primaryProvider] : undefined;
+  const selectedOAuth = draft.primaryProvider ? oauthAccounts[draft.primaryProvider] : undefined;
   const selectedAvailable = draft.primaryProvider !== null && accountAvailable(draft.primaryProvider);
   const modelName = (id: string) => selectedOAuth?.models.find(model => model.id === id)?.name ?? id;
   function connectOAuth(provider: CustomerOAuthProvider, mode: 'connect' | 'refresh') {
@@ -207,9 +208,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       const view = await bridge.oauthProvider!({ provider, mode });
       if (live.current) {
         setOAuthAccounts(current => ({ ...current, [provider]: view }));
-        if (mode === 'connect' && view.status === 'connected' && view.models.length)
+        if (view.status === 'connected' && view.models.length)
           setDraft(current => ({ ...current, providers: [...new Set([...current.providers, provider])],
-            primaryProvider: provider, model: current.primaryProvider === provider ? current.model ?? view.defaultModel ?? null : view.defaultModel ?? null }));
+            primaryProvider: mode === 'connect' ? provider : current.primaryProvider,
+            model: current.primaryProvider === provider && view.models.some(model => model.id === current.model) ? current.model :
+              mode === 'connect' || current.primaryProvider === provider ? view.defaultModel ?? null : current.model }));
       }
     });
   }
@@ -221,7 +224,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (guestCodexPreserved || !bridge?.connectProvider) return;
     void run('Signing in to Codex…', async () => {
       await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
-      if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: defaultModelFor('codex') }));
+      const refreshed = await readState();
+      const account = refreshed.modelAccounts?.find(value => value.provider === 'codex');
+      if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: account?.defaultModel ?? null }));
     });
   }
   function selectProvider(provider: CustomerLocalProvider) {

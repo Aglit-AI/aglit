@@ -20,6 +20,7 @@ const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
+const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const controller=require('./package-cd-controller.cjs');
@@ -68,6 +69,10 @@ function configAt(file) {
   return config;
 }
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
+function descendant(directory,source,next){
+  try{git(directory,['merge-base','--is-ancestor',source,next]);return true;}
+  catch(error){if(error.status===1)return false;throw error;}
+}
 function protectWorkspace(directory) {
   const root = fs.realpathSync(path.resolve(git(directory, ['rev-parse', '--show-toplevel'])));
   if (root !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
@@ -421,9 +426,18 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
-  const save = async () => { recorder?.syncStatus();write(statusFile, state); await publishReport(config); };
-  let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
-  let recoveredStage = false, superseded = false;
+  const initialState=fs.existsSync(statusFile)?fs.readFileSync(statusFile,'utf8'):'{}';
+  let state=JSON.parse(initialState);
+  const pausedCanary = !retry && sourcePolicy.pausedCanary(state,target);
+  let recoveredStage = false, superseded = false, preserveState = false;
+  let pausedSnapshot=pausedCanary&&receiptFiles.read(statusFile);
+  if(pausedCanary&&(!pausedSnapshot||!pausedSnapshot.bytes.equals(Buffer.from(initialState))))throw Error('Original paused state changed before observation');
+  const assertPausedState=()=>{try{if(!pausedSnapshot)throw Error('Original paused state unavailable');receiptFiles.unchanged(statusFile,pausedSnapshot);}catch(error){preserveState=true;throw error;}};
+  const persist=()=>{
+    if(pausedSnapshot)assertPausedState();write(statusFile,state);
+    if(pausedSnapshot)try{const next=receiptFiles.read(statusFile);if(!next||!next.bytes.equals(Buffer.from(JSON.stringify(state,null,2)+'\n')))throw Error('Paused state changed during persistence');pausedSnapshot=next;}catch(error){preserveState=true;throw error;}
+  };
+  const save = async () => { recorder?.syncStatus();persist(); await publishReport(config); };
   const result = () => ({ completed: recoveredStage, ...(superseded ? {superseded:true} : {}) });
   const onCommand = () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
@@ -431,7 +445,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     // A new native child cannot inherit the previous command's closure proof,
     // including when optional execution telemetry is unavailable after a crash.
     state.failureCommandClosed = false;
-    write(statusFile, state);
+    persist();
   };
   const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
   if(!recordedDefinition||recovery.commandSuccessor)applyPackagePipeline(target,directory,recovery.commandSuccessor?.nextSource||git(directory,['rev-parse','HEAD']),config);
@@ -506,7 +520,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     await save(); return result();
   }
   if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString(), ...(sourcePolicy.selected(target)?{sourcePolicyEligible:true}:{}) };
-  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded)write(statusFile,state);},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
+  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded&&!preserveState)persist();},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
     if(recovery.commandSuccessor?.prepareOnly){state.phase='paused';state.stage='build';await save();return result();}
@@ -526,7 +540,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
           state.phase = 'waiting'; state.error = error.message; await save(); return false;
         }
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
-        write(statusFile, state);
+        persist();
         return true;
       };
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
@@ -535,13 +549,13 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if(target.pipelinePlan?.steps[0]?.employeeId)stageScript('build',target);
       await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build',undefined,env=>{
         // A new actual build attempt cannot inherit a previous attempt's proof.
-        if(state.sourceAdmission){delete state.sourceAdmission;write(statusFile,state);}
+        if(state.sourceAdmission){delete state.sourceAdmission;persist();}
         if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
         // A changed head before native admission retains the strict legacy
         // publication rule; it cannot retrospectively qualify this build.
         const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
         if(current!==sha||admittedHead!==sha)return;
-        state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});write(statusFile,state);
+        state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
       });
       if (recovery.stage === 'build') recoveredStage = true;
@@ -559,6 +573,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
         newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
       } catch (error) {
+        if(pausedCanary)assertPausedState();
         if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
         state.phase = 'waiting'; state.stage = stage;
         state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
@@ -571,22 +586,37 @@ async function release(config, target, retry, stopped, recovery = {}) {
       // explicitly paused stage yields at this closed-command boundary so a
       // newer source can build without changing the publication gate.
       const relevant=newest!==sha&&affected(directory,target.package,sha,newest,target.inputs,rootScriptScope);
+      if(pausedCanary)assertPausedState();
       const qualified=sourcePolicy.observeSuccessor(state,target,newest,relevant);
-      if (!qualified && relevant &&
-          (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false)) {
+      let publishedYield=false,publishedClosure;
+      if(qualified&&relevant&&pausedCanary&&stage==='verify-canary'&&recovery.assertSuccessfulPausedTarget&&
+          descendant(directory,sha,newest)&&
+          (await readGate(config,target,stage)).enabled===false){
+        publishedClosure=recovery.assertSuccessfulPausedTarget(sha,target.id,pausedCanary.completedAt);
+        // The proof does not grant a gate. Recheck both frozen admission and the
+        // explicitly disabled QA boundary immediately before archiving.
+        assertPausedState();sourcePolicy.controllerAdmission(state,target);
+        publishedYield=(await readGate(config,target,stage)).enabled===false&&!stopped()&&
+          sourcePolicy.pausedCanary(state,target)?.id===pausedCanary.id&&releaseSignature(config,target)===state.signature;
+      }
+      if (relevant && (publishedYield || !qualified &&
+          (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false))) {
+        if(publishedYield)assertPausedState();
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
         const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
         // Close execution telemetry as superseded without persisting an interim
         // state before the durable archive/current-state pair is available.
         superseded=true;state.phase='superseded';await recorder?.close();recorder=undefined;
+        if(publishedYield)assertPausedState();
         write(path.join(history, archiveName), {
           ...state, phase:'superseded', pendingStage:stage, supersededBy:newest,
           supersededAt, commandClosed:true,
+          ...(publishedYield?{publishedCanaryClosure:{attemptId:publishedClosure.id,worker:{pid:publishedClosure.worker_pid,birth:publishedClosure.worker_birth},targetId:publishedClosure.target_id,source:publishedClosure.target_source_commit,completedAt:pausedCanary.completedAt,finishedAt:publishedClosure.finished_at,closedPredecessors:publishedClosure.closed_predecessors}}:{}),
         });
         state.phase='idle';state.checkedAt=supersededAt;state.supersededRelease=archiveName;
         delete state.observedSha;delete state.stage;delete state.error;
-        write(statusFile,state);
+        persist();
         recovery.onSuperseded?.();
         await publishReport(config);
         console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
@@ -594,12 +624,14 @@ async function release(config, target, retry, stopped, recovery = {}) {
       }
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
+      if(pausedCanary)assertPausedState();
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
+        if(pausedCanary)assertPausedState();
         state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
       }
       if (stopped()) return result();
-      state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
+      state.phase = 'deploying'; state.stage = stage; persist();
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
       const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId), publishReport(config)]);
@@ -613,7 +645,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   } catch (error) {
     // Preserve the exact archived state if its journal/report settlement fails;
     // existing reconciliation binds it before another command is admitted.
-    if(superseded)throw error;
+    if(superseded||preserveState)throw error;
     state.phase = commandFailurePhase(error,state.stage,state.phase);
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
@@ -772,7 +804,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
-          const freshOptions={packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
+          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&!recoveries.get(target.id)?.request?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget}:{}),packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
@@ -966,6 +998,7 @@ async function runMain(setInvocation) {
           assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
           assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
+          assertSuccessfulPausedTarget:(source,targetId,completedAt)=>workerJournal.assertSuccessfulPausedTarget(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing

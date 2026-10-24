@@ -124,10 +124,11 @@ export async function createCustomerMacGuestModelWorker(deps: {
     }
     if (!inference) { res.writeHead(403); res.end(); return; }
     if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {
-      const models = 'models' in inference ? await inference.models() : [{ id: selection.model, name: selection.model }];
+      const catalog = 'catalog' in inference ? await inference.catalog() : { models: [{ id: selection.model, name: selection.model }], defaultModel: selection.model };
+      const { models } = catalog;
       await live();
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify({ object: 'list', default_model: models.some(model => model.id === selection.model) ? selection.model : null,
+      res.end(JSON.stringify({ object: 'list', default_model: catalog.defaultModel,
         data: models.map(model => ({ id: model.id, name: model.name,
         object: 'model', owned_by: selection.provider })) })); return;
     }
