@@ -1,6 +1,6 @@
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
-import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
+import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { p1_codex_browserTools, p1_codex_computerTools } from '../generated/tool-client';
 
 // The UI retains its existing operation contract; all execution enters the native
@@ -21,7 +21,7 @@ const invoke = async (browser: boolean, args: Args, reason: string, context: Con
 const execute = (browser: boolean, code: string, reason: string, context: Context) =>
   invoke(browser, { action: 'execute', code, title: reason }, reason, context);
 const inventory = async (browser: boolean, reason: string, context: Context): Promise<any> => {
-  if (isMobileNativeRuntimeView()) {
+  if (mobileNativeRuntimeBridge()) {
     const desktop = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ON_DEVICE_COMPUTER_DESKTOP);
     if (!Array.isArray(desktop?.windows)) throw new Error('Native mobile desktop inventory unavailable.');
     const names: Record<string, string> = { terminal: 'Terminal', files: 'Files', browser: 'Vitre Browser' };
@@ -73,7 +73,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     checked(result);
     return {success:true,data:{...result,windowId:`display:${displayId}`,displayId,captureTransport:'webrtc'}};
   }
-  if (isMobileNativeRuntimeView()) throw new Error('This mobile surface supports inventory and the desktop stream view.');
+  if (mobileNativeRuntimeBridge()) throw new Error('This mobile surface supports inventory and the desktop stream view.');
   if (!browser && args.windowId != null && !/^\d+$/.test(String(args.windowId).replace(/^window:/, ''))) throw new Error('Native app control requires a numeric window ID.');
   const variable = `aglitUi_${crypto.randomUUID().replace(/-/g, '')}`;
   let code: string;
