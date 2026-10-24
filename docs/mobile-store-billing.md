@@ -1,6 +1,12 @@
-# Anywhere Access subscriptions
+# Shared Aglit subscriptions
 
 Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $4.99 per month, localized by each store, with a two-week free trial for eligible new subscribers on both stores. The paywall reads the actual localized renewal price and trial eligibility from the store; source copy alone does not change store billing. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
+
+## One subscription across platforms
+
+A verified subscription belongs to the signed-in Aglit account, not a device or operating system. The canonical `GET /api/subscriptions/access` returns that one entitlement for Mac, Windows, Android and iOS; `/mobile` remains compatible with already released clients. Desktop and mobile consume the same status and existing device authorization still applies. The mobile gate checks this account entitlement on launch, foreground and its existing refresh interval, and skips the paywall when the account is entitled. Sign in with the same Aglit account on every platform; matching emails, platform identities and claimed purchase fields never grant access.
+
+Purchasing and renewal stay with the original store. An existing Apple or Google Play subscription does not require a separate Windows or Mac subscription. Cross-store simultaneous checkouts cannot be atomically cancelled by Aglit; users manage and cancel each store purchase in that store.
 
 ## Ownership and access
 
@@ -22,7 +28,7 @@ flowchart LR
   Expiry --> Cleanup[Revoke user tunnels and retire owned connector]
 ```
 
-`GET /api/subscriptions/mobile` resolves current eligibility. `POST /api/subscriptions/mobile/verify` accepts only `store` and `purchaseId`. Store state is refreshed at most once per minute, and expiry is enforced on every access check. Missing store or team verification fails closed. Team members retain their exemption during a store outage.
+`GET /api/subscriptions/access` resolves current eligibility on every platform. `POST /api/subscriptions/mobile/verify` accepts only `store` and `purchaseId`. Store state is refreshed at most once per minute, and expiry is enforced on every access check. Missing store or team verification fails closed. Team members retain their exemption during a store outage.
 
 The native gate supports purchasing, restoring, managing the store subscription, foreground refresh and expiry. It shows trial copy only when the store reports an eligible trial offer, and shows the localized renewal price. A transaction is finished only after server verification succeeds. A pending purchase, cancellation or unverified transaction cannot unlock access.
 
@@ -52,6 +58,14 @@ Store resources:
 Native projects use expo-iap. Update and review CocoaPods resolution for ExpoIap/openiap before archiving iOS: release tooling intentionally rejects an unreviewed Podfile.lock change. Android consumes the library's BILLING permission through manifest merging. Rebuild both native applications; a JavaScript-only release cannot add billing.
 
 Before activation, validate a purchase/trial, restoration on the same app account, wrong-account rejection, user cancellation, renewal, expiration/refund, team acceptance/revocation, account switching and personal connector retirement on authorized physical devices and local development services. Automated test runners and simulators are prohibited by the repository instructions. Source/contract checks do not replace this product proof.
+
+## Windows Store draft
+
+On October 24, 2026, Partner Center saved subscription add-on `ai.aglit.host.monthly`, Store ID `9PK11WMNKCJX`, for Aglit `9NXF276M579P` under Individual publisher Aglit Labs. The saved properties are Monthly with a one-month free trial and the US base price is $4.99, converted to localized tiers. Acquisition is hidden from the public listing and available only from the parent app. This is a draft, not live billing or a verified Microsoft purchase. Microsoft blocks submission until the parent app is published and tax/payout information is complete.
+
+Do not activate the draft or advertise Windows purchasing before the native Store purchase/restore bridge and Microsoft server verification bind the purchase to the same immutable Aglit user used above. Windows subscriptions must extend the existing account entitlement, not create a Windows-only paid flag. Microsoft Store in-app purchasing is unsupported in elevated applications; the billing UI must run at the normal user level while Hyper-V operations retain their approved native elevation boundary. Store purchase verification also requires an associated Entra service application. No Microsoft verification credential or access grant was created by this change.
+
+The current source verifies Apple and Google Play purchases only. Windows/Mac recognize those account entitlements through the shared API; acquiring a Microsoft subscription and verifying its cross-platform access remains blocked on the native billing bridge, Store acquisition, service association and tax/payout onboarding. Validate those with the real Store-installed app before enabling purchases.
 
 ## Stripe retirement
 

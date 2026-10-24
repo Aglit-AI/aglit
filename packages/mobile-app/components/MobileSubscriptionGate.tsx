@@ -4,7 +4,7 @@ import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, deepLinkToSu
 import type { PublicApiSchema } from '@aglit-ai/types';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 
-type Status = PublicApiSchema.components['schemas']['MobileSubscriptionStatus'];
+type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type Props = { client: ReturnType<typeof createMobilePublicApiClient>; onSignOut: () => void; children: React.ReactNode };
 const PRODUCT_ID = 'ai.aglit.anywhere.monthly';
 
@@ -21,7 +21,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     if (inFlight.current) return inFlight.current;
     const request = (async () => {
       try {
-        const next = await client.invoke('/subscriptions/mobile', {}, { signal: AbortSignal.timeout(15000) });
+        const next = await client.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
         if (mounted.current) { setStatus(next); setError(''); }
       } catch {
         if (mounted.current) { setStatus(null); setError('Unable to check Anywhere Access. Check your connection and try again.'); }
@@ -133,7 +133,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
   if (status?.entitled) return <>{children}</>;
   return <SafeAreaView style={s.page}><ScrollView contentContainerStyle={s.content}>
     <Text style={s.title}>Anywhere Access</Text>
-    <Text style={s.description}>Use your computer and agents from your phone, wherever you are.</Text>
+    <Text style={s.description}>One subscription works on Mac, Windows, Android, and iOS. Sign in with the same Aglit account.</Text>
     {checking ? <ActivityIndicator accessibilityLabel="Checking subscription" /> : <>
       <Text style={s.price}>{trial ? '2 weeks free' : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
       {trial && regularPrice ? <Text style={s.terms}>Then {regularPrice} per month. Renews automatically unless cancelled.</Text> : null}

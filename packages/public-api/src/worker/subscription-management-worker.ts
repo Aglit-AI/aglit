@@ -13,7 +13,7 @@ app.use('*', async (c, next) => {
 });
 app.onError((error, c) => c.json({ error: error instanceof StorePurchaseError ? 'purchase_not_owned' : 'subscription_verification_unavailable',
   message: error instanceof StorePurchaseError ? error.message : 'Unable to verify subscription. Please try again.' }, error instanceof StorePurchaseError ? 403 : 503));
-app.get('/mobile', async c => {
+app.on('GET', ['/access', '/mobile'], async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
   return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));

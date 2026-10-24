@@ -327,6 +327,10 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
   };
+  '/subscriptions/access': {
+    input: {};
+    output: components['schemas']['SubscriptionAccessStatus'];
+  };
   '/subscriptions/cancel': {
     input: {};
     output: unknown;
@@ -1137,6 +1141,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["publicKey","fingerprint","signature","timestamp","allowedAgents","deviceTunnel","mcpServerInfo"],
+  },
+  '/subscriptions/access': {
+    pathTemplate: '/subscriptions/access',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/subscriptions/cancel': {
     pathTemplate: '/subscriptions/cancel',
