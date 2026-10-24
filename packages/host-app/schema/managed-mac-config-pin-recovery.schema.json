@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explicit original-host legacy config pin recovery",
+  "description": "Private administrative request, not authority by possession. Live original physical host, registered guest RSA custody, unchanged native VM and authenticated idle Host owner admission are mandatory. Existing legitimate root authorization is required; old raw pin and all identity/options remain unchanged. expiresAt is Unix seconds, at most 30 minutes ahead at admission.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "requestId",
+    "expiresAt",
+    "deviceId",
+    "deviceFingerprint",
+    "hostDns",
+    "physicalHostUuid",
+    "uid",
+    "vmDirectory",
+    "vmName",
+    "originalEnrollmentSha256",
+    "currentRawConfigSha256",
+    "currentCanonicalConfigSha256",
+    "installedSourceCommit",
+    "hostProcess"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-managed-mac-config-pin-recovery-v1"
+    },
+    "requestId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "expiresAt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "deviceFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "hostDns": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+\\.tailnet\\.ts\\.net$"
+    },
+    "physicalHostUuid": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"
+    },
+    "uid": {
+      "type": "integer",
+      "minimum": 501,
+      "maximum": 2147483647
+    },
+    "vmDirectory": {
+      "type": "string",
+      "pattern": "^/[^\\u0000-\\u001F\\u007F]+$",
+      "maxLength": 4096
+    },
+    "vmName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "originalEnrollmentSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "currentRawConfigSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "currentCanonicalConfigSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "installedSourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "hostProcess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "birthDigest",
+        "executableSha256"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "birthDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "executableSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}
