@@ -144,7 +144,11 @@ async function build(output){
   inputs.set('scripts/vm/mac/customer-vendor-bootstrap.schema.json',hash(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']})));
   for(const [index,result] of results.entries()){const allowed=index===0?sourceAllowed:browserSourceAllowed;
    for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&(index!==0||!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path)))throw compiledInputError('external-runtime',null,item.path);
-   for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
+   for(const [name,entry] of Object.entries(result.metafile.inputs)){
+    // esbuild records this compiler-owned metadata literal as a zero-byte virtual input.
+    // Its complete executable source and resource digests are verified below.
+    if(index===0&&physical&&name==='<define:__AGLIT_PHYSICAL_PIPELINE_RESOURCES__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
+    const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
   if(physical){
