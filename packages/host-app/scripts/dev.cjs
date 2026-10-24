@@ -22,6 +22,8 @@ if(durationAt>=0){const value=args[durationAt+1];if(!/^[0-9]+$/.test(value??''))
 if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --background [--duration-ms 20000..3600000] [--capture-setup]');
 const resumeAt=args.indexOf('--resume-mini-computer'),resume=resumeAt>=0;
 if(resume){args.splice(resumeAt,1);if(process.platform!=='win32'||!background)throw Error('Resume requires background Windows development');}
+const productAt=args.indexOf('--inspect-product'),inspectProduct=productAt>=0;
+if(inspectProduct){args.splice(productAt,1);if(!resume||duration<300000)throw Error('Product inspection requires background resume for at least 300000ms');}
 let setupArgument;
 const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
 if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
@@ -75,7 +77,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectProduct?['--inspect-product']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
  child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -1,0 +1,80 @@
+import {app,type BrowserWindow} from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
+
+/** Explicit bounded operator workflow. Every call uses the real renderer preload,
+ * native sender checks, enrolled VM and guest SDK; no credential or grant override. */
+export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,profile:string,entry:string){
+ if(app.isPackaged||process.platform!=='win32'||!process.argv.includes('--background')||window.isVisible()||window.webContents.getURL()!==entry)throw Error('Hidden native product inspection required');
+ const id=randomUUID(),file=path.join(profile,'development-product-'+id+'.json');
+ const evidence:Record<string,unknown>={kind:'aglit-windows-development-product-v1',phase:'accounts',startedAt:new Date().toISOString()};
+ const save=()=>fs.writeFileSync(file,JSON.stringify(evidence),{mode:0o600});save();
+ let agentId:string|undefined,sessionId:string|undefined;
+ const native=async(expression:string)=>window.webContents.executeJavaScript(expression);
+ const request=async(operationId:string,pathParams:Record<string,string>={},query:Record<string,string>={},body?:unknown)=>{
+  const packet:CustomerHostRequest={version:1,operationId,pathParams,query,...(body===undefined?{}:{body})};
+  const response:CustomerHostResponse=await native('window.electronAPI.customerHost.request('+JSON.stringify(packet)+')');
+  if(!response||!Number.isInteger(response.status)||response.status<200||response.status>=300)throw Error('Native '+operationId+' returned HTTP '+response?.status);
+  if(typeof response.bodyBase64!=='string'||response.bodyBase64.length>4*1024*1024)throw Error('Bounded native response required');
+  return JSON.parse(Buffer.from(response.bodyBase64,'base64').toString('utf8'));
+ };
+ try{
+  const initial=await native('window.electronAPI.customerSetup.getState()');
+  if(initial?.vm?.state!=='enrolled'||!initial.draft)throw Error('Existing configured development computer required');
+  agentId=initial.vm.configuration?.agentId;
+  if(initial.vm.selectionLocked&&agentId){
+   // Match the real renderer: a configured computer keeps its enrolled account.
+   // Account detection requires live guest proof and is for editable setup.
+   evidence.model=initial.draft.model;evidence.preservedAccount=true;
+  }else{
+   await native('window.electronAPI.customerSetup.detectAccounts()');
+   const state=await native('window.electronAPI.customerSetup.getState()');
+   const account=state.modelAccounts?.find((value:any)=>value.provider==='codex'&&value.status==='connected');
+   if(!account?.models?.length)throw Error('Connected Codex account models unavailable');
+   const model=account.models.some((value:any)=>value.id===state.draft.model)?state.draft.model:account.defaultModel;
+   if(typeof model!=='string'||!account.models.some((value:any)=>value.id===model))throw Error('Available account default model required');
+   const draft={employeeName:state.draft.employeeName,systemPrompt:state.draft.systemPrompt,providers:['codex'],primaryProvider:'codex',model};
+   evidence.model=model;evidence.availableModels=account.models.length;
+   await native('window.electronAPI.customerSetup.saveConfiguration('+JSON.stringify(draft)+')');
+  }
+  evidence.phase='connecting';save();
+  let activationFailure:string|undefined;
+  void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
+  const deadline=Date.now()+180000;
+  while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
+   if(activationFailure)throw Error(activationFailure);
+   if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');
+   await new Promise(resolve=>setTimeout(resolve,500));
+  }
+  if(window.isDestroyed())throw Error('Host closed before Desktop connected');
+  const connection=await native('window.electronAPI.customerHost.getConnectionState()');
+  if(connection?.state!=='ready')throw Error('Live native Desktop connection required');
+  evidence.connectionState=connection.state;evidence.phase='chat';save();
+  const agents=await request('listAgents');
+  if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
+  const initialized=await request('initSession',{}, {},{agentId,userInitiated:true,focus:false});
+  if(initialized.success!==true||typeof initialized.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(initialized.sessionId))throw Error('Native chat initialization unavailable');
+  sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.agentId=agentId;
+  const nonce='AGLIT_LOCAL_'+id.replace(/-/g,'');
+  const query='This is an authorized local mini-computer check. Use your terminal tool to print '+nonce+'. Use your browser tool to open https://example.com and read its page title. Use your computer tool to capture this VM desktop. Keep all operations inside this mini computer. Do not read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
+  const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{agentId,sessionId,query}};
+  evidence.stream=await native('(async()=>{const result={status:null,ended:false,error:false,bytes:0};let close;await new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>{close?.();resolve(undefined)},120000);try{close=await window.electronAPI.customerHost.openStream('+JSON.stringify(packet)+',event=>{if(event.type==="open")result.status=event.status;if(event.type==="data")result.bytes+=event.bytesBase64.length;if(event.type==="end"||event.type==="error"){result.ended=event.type==="end";result.error=event.type==="error";clearTimeout(timer);resolve(undefined)}})}catch(error){clearTimeout(timer);reject(error)}});close?.();return result})()');save();
+  const chat=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'50',toolExecutionLimit:'50',includeMessages:'true',includeToolExecutions:'true',includeFullToolData:'false'});
+  const conversation=chat.conversation??{};
+  const messages=Array.isArray(chat.messages)?chat.messages:Array.isArray(conversation.messages)?conversation.messages:[];
+  evidence.chatKeys=Object.keys(chat);evidence.conversationKeys=Object.keys(conversation);
+  evidence.assistantNonce=messages.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(nonce));
+  evidence.messageRoles=messages.map((message:any)=>message.role??message.type??'unknown');
+  const tools=Array.isArray(conversation.toolExecutions)?conversation.toolExecutions:[];
+  evidence.toolExecutions=tools.map((tool:any)=>({name:tool.toolId??tool.toolName??tool.name??null,status:tool.status??null,hasError:!!tool.error}));
+  evidence.messageToolCalls=messages.flatMap((message:any)=>Array.isArray(message.toolCalls)?message.toolCalls.map((tool:any)=>({name:tool.name,status:tool.status??null})):[]);
+  const video='[...document.querySelectorAll("video")].filter(video=>video.getClientRects().length).map(video=>({width:video.videoWidth,height:video.videoHeight,readyState:video.readyState,time:video.currentTime,frames:video.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
+  evidence.videoBefore=await native(video);await new Promise(resolve=>setTimeout(resolve,1500));evidence.videoAfter=await native(video);
+  await window.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true}).then(image=>fs.writeFileSync(path.join(profile,'development-product-'+id+'.png'),image.toPNG(),{flag:'wx',mode:0o600}));
+  evidence.phase='observed';evidence.completedAt=new Date().toISOString();save();
+ }catch(error){evidence.phase='failed';evidence.reason=error instanceof Error?error.message.replace(/(?:https?|wss?):\/\/\S+/g,'[endpoint]').slice(0,512):'Native product inspection unavailable';save();}
+ finally{if(agentId&&sessionId&&!window.isDestroyed()&&window.webContents.getURL()===CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){await request('stopChat',{sessionId},{},{source:'stop_button'}).catch(()=>{});}}
+}

@@ -374,3 +374,15 @@ flowchart LR
 ```
 
 Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --background --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path uses the installed guest UI and does not require rebuilding the separate Desktop frontend. Normal source UI development still prepares the local console bundle. Each bounded run stops its own VM on normal exit.
+
+
+For a bounded check of an existing configured Windows computer, append
+`--inspect-product` and use a duration of at least `300000`. The workflow keeps
+the enrolled account, connects through the real Host preload and guest SDK,
+opens its own chat, and asks for a terminal echo, the Example Domain browser
+page title and a VM desktop capture. It records private
+`development-product-*.json` observations and a PNG in that computer’s profile,
+stops its own chat and follows the ordinary VM shutdown path. Inspect the
+reported chat, tool results and decoded video-frame progression; an exited
+process or an observation record alone does not establish success. It never
+prints account credentials or grants.

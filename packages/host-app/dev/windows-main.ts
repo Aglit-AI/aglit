@@ -1,3 +1,4 @@
+import {inspectWindowsDevelopmentProduct} from './windows-product-check';
 import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
 import {CustomerWindowsHyperVCustody} from '../electron/customer-windows-hyperv-custody';
@@ -97,7 +98,7 @@ async function start() {
   }
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
-  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+accountsOnly+'"></div></body></html>';
+  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+(accountsOnly||process.argv.includes('--inspect-product'))+'"></div></body></html>';
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
     response.setHeader('cache-control', 'no-store');
@@ -189,7 +190,8 @@ async function start() {
   if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
-  if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
+  if (process.argv.includes('--inspect-product')) void inspectWindowsDevelopmentProduct(window, selected.profile, entry);
+  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];
