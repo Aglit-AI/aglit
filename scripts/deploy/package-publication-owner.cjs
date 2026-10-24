@@ -340,7 +340,7 @@ async function unpublishedHeld(authorityFile,settle,gate){
  }
  const repo='Aglit-AI/desktop-app-release-canary',tag='v'+input.version;
  function github(args,absent=false){
-  try{return JSON.parse(execFileSync(native.gh,['api',...args],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
+  try{return JSON.parse(execFileSync(native.gh,['api',...args,'--hostname','github.com'],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
   catch(error){if(absent&&error.status===1&&/\(HTTP 404\)/.test(String(error.stderr))){try{if(JSON.parse(String(error.stdout)).status==='404')return null;}catch{}}throw Error('package-publication-unpublished-read-unavailable');}
  }
  function snapshot(){
