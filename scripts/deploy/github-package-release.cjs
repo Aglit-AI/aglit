@@ -186,6 +186,13 @@ function sourceBlob(source,relative,maximum) {
   return bytes;
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
+function optionalSourceBlob(source,relative,maximum) {
+  const found=spawnSync('gh',['api','--include',`repos/${SOURCE_REPO}/contents/${relative}?ref=${source}`],
+    {encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2,...sourceReadOptions()});
+  if(!found.error&&found.status===1&&/^HTTP\/\S+\s+404\b/m.test(found.stdout))return null;
+  need(!found.error&&found.status===0,'source-lock-proof');
+  return sourceBlob(source,relative,maximum);
+}
 function latestSourceAdmission(packageName,platform,source){
   const head=()=>{
     const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
@@ -247,6 +254,11 @@ function sourceInspectionInput(source,platform) {
   ];
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
+  if(platform==='mac'){
+    const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
+    const contract=optionalSourceBlob(source,name,65536);
+    if(contract)owned[name]=contract.toString('base64');
+  }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
