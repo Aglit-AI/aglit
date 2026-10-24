@@ -4,7 +4,7 @@ import net from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '@aglit-ai/host-setup-shared/oauth-proxy-release';
+import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '../../host-setup-shared/src/contracts/oauth-proxy-release.cjs';
 export { oauthProxyLibraryRelease };
 
 export type OAuthProxyProvider = 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude';
