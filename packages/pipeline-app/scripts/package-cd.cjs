@@ -404,7 +404,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.

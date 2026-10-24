@@ -89,6 +89,10 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-receipt-files.cjs',
  'scripts/deploy/package-release-inputs.cjs',
  'scripts/deploy/package-release-version.cjs',
+ 'scripts/deploy/package-source-policy.cjs',
+ 'scripts/deploy/package-source-admission.schema.json',
+ 'scripts/deploy/package-mac-publication-source-policy.schema.json',
+ 'scripts/deploy/package-windows-publication-source-policy.schema.json',
  'scripts/deploy/retire-closed-package-publication.cjs',
  'scripts/deploy/retire-closed-windows-package-publication.cjs',
  'scripts/deploy/retire-closed-windows-package-publication.ps1',
@@ -209,6 +213,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1',
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
+ 'packages/pipeline-app/scripts/package-pipeline-config.cjs',
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
  'packages/desktop-app/api/src/remote-access-server.ts',
  'packages/desktop-app/api/src/services/core/telemetry-proxy-service.ts',

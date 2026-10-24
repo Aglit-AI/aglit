@@ -6,7 +6,7 @@ const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
 const { assetNames } = require('./github-package-contract.cjs');
 const buildSchema = require('./package-native-build-receipt.schema.json');
-const sourcePolicy = process.platform === 'darwin' ? require('./package-source-policy.cjs') : null;
+const sourcePolicy = ['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const { need, hash } = files;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function identity(packageName, platform) { need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'Exact native package identity required'); }

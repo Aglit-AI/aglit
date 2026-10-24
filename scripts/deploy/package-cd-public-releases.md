@@ -237,7 +237,9 @@ the observed failure without granting publication or closure authority, and
 cannot recover diagnostics discarded by an earlier wrapper.
 
 
-Mac packages may explicitly commit `.aglit/mac-publication-source-policy.json`
+Mac and Windows packages may explicitly commit
+`.aglit/mac-publication-source-policy.json` or
+`.aglit/windows-publication-source-policy.json`, respectively,
 with the closed version1 contract `{ "version": 1, "policy": "finish-admitted" }`. Only a new native build admitted at the then-current integrated
 source receives an immutable source admission. Its selected native build receipt,
 original run and attempt, committed policy, stage input and publication owner
@@ -251,7 +253,11 @@ The source policy changes only relevant-descendant supersession. All publication
 freshness checkpoints still verify ancestry, complete bounded source inventory,
 a stable integrated head and unchanged native custody. Signing, inspection,
 stage gates, central publication ownership and monotonic updater pointers retain
-their existing guards. The opt-in affects Mac Desktop and Host; other platforms
-retain their existing publication semantics. The shared YAML is unchanged; old consumers ignore the Mac-only file. The
-compatible native consumer and backend report parser must be verified before
-enabling a new qualified build or emitting its optional queued-source report.
+their existing guards. Desktop and Host opt in separately on each native platform.
+The shared YAML is unchanged; old consumers ignore the platform policy file.
+Windows creates admissions under a protected native directory and binds the
+actual Windows build capsule, run, attempt and selected receipt. Its existing
+serial runner and publication owner remain authoritative. Old Windows builds
+without that admission retain the latest-relevant rule. Verify the compatible
+native consumer and backend report parser before enabling a new qualified build
+or emitting its optional queued-source report.
