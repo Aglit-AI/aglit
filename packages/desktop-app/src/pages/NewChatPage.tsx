@@ -1,4 +1,4 @@
-import { isMobileNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
@@ -88,7 +88,6 @@ import {
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
 import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -4457,7 +4456,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
-      isCustomerHostGuestView() ||
+      isPrivateNativeRuntimeView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
