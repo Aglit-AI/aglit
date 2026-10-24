@@ -53,7 +53,7 @@ async function supervise(file) {
   function finish(status,extra={}){
     clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
     atomic(plan.logPath,logger.snapshot());
-    if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;}}
+    if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;if(status==='succeeded'){status='failed';extra.error='Command result could not be validated';}}}
     atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
   }
   progress=setInterval(()=>{try{const state=readCommandState(resultFile,environment);if(state)atomic(plan.receiptPath,{...receipt,result:state.result});}catch{/* Writers publish messages atomically; an incomplete update never changes execution state. */}},2000);progress.unref();

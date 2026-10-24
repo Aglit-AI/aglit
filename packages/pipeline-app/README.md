@@ -170,5 +170,6 @@ A polling command must save its original operation ID and query/resume that
 operation on subsequent invocations. It must not reserve another upload or repeat
 submission. Once the external service confirms approval, publish a message without
 `pending` (or with `pending: false`) and exit successfully. Rejection is an actual
-command failure. A message never overrides a nonzero exit or uncertain native
+command failure. A malformed final result fails the stage instead of advancing it.
+A message never overrides a nonzero exit or uncertain native
 closure, and never supplies an approval or bypasses progression controls.
