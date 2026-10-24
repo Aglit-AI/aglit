@@ -106,6 +106,11 @@ async function controllerCandidate(directory,source,receiptDigest){
   return {...prepared,admission:{version:2,releaseId,source,parentReceiptDigest:receiptDigest,archiveSha256:admitted.sha256,nativeAdmission:admitted.admission}};
  }catch(error){prepared.dispose();throw error;}
 }
+function installedVersionEnvironment(source,revision,info){
+ const version=require('./package-release-version.cjs').packageVersion(source,'desktop-app',revision,true);
+ if(info.version!==version)throw Error('Signed installed baseline version differs from original source');
+ return {AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:'desktop-app',AGLIT_PACKAGE_CD_SOURCE_COMMIT:revision};
+}
 async function assembleControllerRevision(options){
  const installed=Object.hasOwn(options||{},'installedBaseline');
  const keys=['baselineSource','baselineSha','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory','signingIdentity','signingKeychain',...(installed?['installedBaseline']:['baselineDirectory','baselineReceiptDigest'])];
@@ -140,6 +145,7 @@ async function assembleControllerRevision(options){
  if(serviceRecords.length!==1)throw Error('Controller service identity is ambiguous');
  const bytes=fs.readFileSync(path.join(replacement.root,service));
  if(sha(bytes)!==serviceRecords[0].sha256||bytes.length!==serviceRecords[0].bytes)throw Error('Controller service bytes do not match sealed manifest');
+ const versionEnvironment=installed?installedVersionEnvironment(options.baselineSource,options.baselineSha,before.info):{};
  if(fs.existsSync(options.outputDirectory))throw Error('Controller revision already exists; never overwrite sealed artifacts');
  fs.mkdirSync(options.outputDirectory,{recursive:false,mode:0o700});
  const stat=fs.lstatSync(output),owned={dev:stat.dev,ino:stat.ino,real:fs.realpathSync(output)};
@@ -158,16 +164,18 @@ async function assembleControllerRevision(options){
  // declare that normalization separately instead of claiming the owner changed.
  const dist=path.join(options.outputDirectory,'manifest-work');
  fs.mkdirSync(dist);fs.symlinkSync(assembled.root,path.join(dist,'desktop-app'));
- const env={...process.env,AGLIT_ELECTRON_DIST_DIR:dist,AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE:baselineManifest,AGLIT_DEPLOY_SOURCE_COMMIT:options.baselineSha};
+ const env={...process.env,...versionEnvironment,AGLIT_ELECTRON_DIST_DIR:dist,AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE:baselineManifest,AGLIT_DEPLOY_SOURCE_COMMIT:options.baselineSha};
  delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
  const rewrite=()=>execFileSync(process.execPath,[path.join(options.baselineSource,'packages/desktop-app/scripts/write-build-info.js')],{cwd:options.baselineSource,env,stdio:'pipe',timeout:30000});
  rewrite();
  const normalized=runtimeRecord(app).info;
+ if(installed&&normalized.version!==before.info.version)throw Error('Installed baseline version changed during normalization');
  if(normalized.supervisorFingerprint!==before.info.supervisorFingerprint||normalized.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(normalized.files)!==JSON.stringify(before.info.files)||JSON.stringify(normalized.uiBuild)!==JSON.stringify(before.info.uiBuild))throw Error('Baseline component identity cannot be reproduced; controller artifact remains unsealed');
  fs.writeFileSync(path.join(assembled.root,service),bytes);
  rewrite();
  const after=runtimeRecord(app).info;
  const retained=before.info.files.filter(f=>f.path!==service);
+ if(installed&&after.version!==before.info.version)throw Error('Installed baseline version changed during assembly');
  if(after.gitCommit!==options.baselineSha||after.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(after.files.filter(f=>f.path!==service))!==JSON.stringify(retained))throw Error('Controller assembly changed a retained artifact identity');
  // Re-seal only the outer application. Never deep-force-sign retained nested code.
  execFileSync('/usr/bin/codesign',['--force','--keychain',options.signingKeychain,'--sign',options.signingIdentity,'--preserve-metadata=entitlements,requirements,flags','--options','runtime','--timestamp=none',app],{stdio:'pipe',timeout:90000});
