@@ -12,7 +12,7 @@ function options(identity,mode='store'){
  if(!['store','local-test'].includes(mode))throw Error('Use store or local-test Windows packaging');
  return {applicationId:'Aglit',identityName:value.identityName+(mode==='local-test'?'.Development':''),
   publisher:value.publisher+(mode==='local-test'?', '+UNSIGNED_TEST_OID:''),
-  publisherDisplayName:value.publisherDisplayName,displayName:'Aglit'+(mode==='local-test'?' Development':''),
+  publisherDisplayName:value.publisherDisplayName,displayName:'Aglit Mini Computer'+(mode==='local-test'?' Development':''),
   languages:['en-US'],minVersion:'10.0.22000.0',maxVersionTested:'10.0.26100.0',
   capabilities:['runFullTrust','allowElevation'],addAutoLaunchExtension:false,setBuildNumber:false,
   artifactName:'Aglit.'+'$'+'{version}-windows-x64'+(mode==='local-test'?'-development':'')+'.appx'};

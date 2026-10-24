@@ -80,9 +80,9 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
   const androidTrialOffer = product?.platform === 'android'
     ? product.subscriptionOffers.find(offer => {
       const phase = offer.pricingPhasesAndroid?.pricingPhaseList[0];
-      return offer.basePlanIdAndroid === 'monthly' && offer.id === 'trial-14-days'
+      return offer.basePlanIdAndroid === 'monthly' && offer.id === 'trial-30-days'
         && phase?.priceAmountMicros === '0' && Number(phase.billingCycleCount) === 1
-        && (phase.billingPeriod === 'P14D' || phase.billingPeriod === 'P2W');
+        && phase.billingPeriod === 'P30D';
     })
     : null;
   const androidOffer = androidTrialOffer ?? (product?.platform === 'android'
@@ -97,10 +97,10 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     void isEligibleForIntroOfferIOS(product.subscriptionGroupIdIOS).then(eligible => {
       const period = product.introductoryPriceSubscriptionPeriodIOS;
       const count = Number(product.introductoryPriceNumberOfPeriodsIOS);
-      const twoWeeks = (period === 'week' && count === 2) || (period === 'day' && count === 14);
+      const oneMonth = period === 'month' && count === 1;
       if (!cancelled) setIntroEligible(eligible && product.introductoryPricePaymentModeIOS === 'free-trial'
         && product.introductoryPriceAsAmountIOS != null
-        && Number(product.introductoryPriceAsAmountIOS) === 0 && twoWeeks);
+        && Number(product.introductoryPriceAsAmountIOS) === 0 && oneMonth);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [product]);
@@ -135,7 +135,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     <Text style={s.title}>Anywhere Access</Text>
     <Text style={s.description}>One subscription works on Mac, Windows, Android, and iOS. Sign in with the same Aglit account.</Text>
     {checking ? <ActivityIndicator accessibilityLabel="Checking subscription" /> : <>
-      <Text style={s.price}>{trial ? '2 weeks free' : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
+      <Text style={s.price}>{trial ? (Platform.OS === 'ios' ? '1 month free' : '30 days free') : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
       {trial && regularPrice ? <Text style={s.terms}>Then {regularPrice} per month. Renews automatically unless cancelled.</Text> : null}
       {regularPrice ? <Text style={s.terms}>Payment is charged to your {Platform.OS === 'ios' ? 'Apple' : 'Google Play'} account. Cancel in your store subscription settings before renewal to avoid the next charge.</Text> : null}
       <TouchableOpacity accessibilityRole="button" style={[s.primary, (!product || busy || !status) && s.disabled]} disabled={!product || busy || !status} onPress={() => void subscribe()}>
