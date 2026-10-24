@@ -235,3 +235,23 @@ closure proof. After a failed child closes, it forwards only one bounded
 diagnostics remain unclassified; raw child output is discarded. This reports
 the observed failure without granting publication or closure authority, and
 cannot recover diagnostics discarded by an earlier wrapper.
+
+
+Mac packages may explicitly commit `.aglit/mac-publication-source-policy.json`
+with the closed version1 contract `{ "version": 1, "policy": "finish-admitted" }`. Only a new native build admitted at the then-current integrated
+source receives an immutable source admission. Its selected native build receipt,
+original run and attempt, committed policy, stage input and publication owner
+must continue to agree. New relevant descendants queue behind that run; an
+explicitly disabled progression remains paused. After the run closes, ordinary
+source observation selects the newest successor. No earlier build is qualified
+retroactively. Without the opt-in and its complete native proof, the existing
+latest-relevant publication rule still applies.
+
+The source policy changes only relevant-descendant supersession. All publication
+freshness checkpoints still verify ancestry, complete bounded source inventory,
+a stable integrated head and unchanged native custody. Signing, inspection,
+stage gates, central publication ownership and monotonic updater pointers retain
+their existing guards. The opt-in affects Mac Desktop and Host; other platforms
+retain their existing publication semantics. The shared YAML is unchanged; old consumers ignore the Mac-only file. The
+compatible native consumer and backend report parser must be verified before
+enabling a new qualified build or emitting its optional queued-source report.

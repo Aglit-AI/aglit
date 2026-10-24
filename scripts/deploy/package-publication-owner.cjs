@@ -173,10 +173,11 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  need(process.platform==='darwin'&&process.getuid()>0&&Number.isSafeInteger(releaseId)&&releaseId>0,'package-publication-incomplete-draft-denied');
  const originals=[];
  const read=file=>{const original=held(file);originals.push({file,original});return JSON.parse(original.bytes);};
- const owner=parseOwner(read(authorityFile)),input=read(owner.input),inputSchema=require('./package-native-publication.schema.json');
- const contract=require('./github-package-contract.cjs');closed(input,inputSchema.required);
- for(const [key,rule]of Object.entries(inputSchema.properties))if(key!=='receipt')need(contract.fields(input[key],rule));
+ const owner=parseOwner(read(authorityFile)),input=require('./github-package-release.cjs').parsePublicationInput(read(owner.input));
+ const contract=require('./github-package-contract.cjs');
  const receipt=contract.parseReceipt(input.receipt),workspace=path.dirname(authorityFile);
+ const sourceAdmission=Object.hasOwn(input,'sourceAdmission')?require('./package-source-policy.cjs').publication(input.sourceRoot,input.package,input.platform,input.source,receipt,input.sourceAdmission):null;
+ need(!Object.hasOwn(input,'sourceAdmission')||sourceAdmission,'package-publication-incomplete-draft-source');
  need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-incomplete-draft-input');
  need(input.package==='desktop-app'&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
  const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts','desktop-mac');
@@ -206,6 +207,7 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  });
  const resultPath=path.join(workspace,'publication-writer-result.json');
  function assertClosed(){
+  sourceAdmission?.assertUnchanged();
   for(const row of originals)unchanged(row.file,row.original);
   need(files.read(resultPath)===null,'package-publication-result-already-recorded');
   const pids=[owner.owner.pid,stage.owner?.pid,...terminalStage.nativeChildren.flatMap(child=>[child.pid,-child.pid]),...children.flatMap(child=>[child.writerPid,-child.group])];
@@ -302,5 +304,5 @@ async function main(){const a=process.argv.slice(2);
   need(['darwin','win32'].includes(process.platform)&&fs.readFileSync(0,'utf8')==='run\n');const args=a[0]==='--verify-gate'?['--native-verify',a[1]]:['--native-write',a[1],a[2]];const result=spawnSync(process.execPath,[path.join(__dirname,'github-package-release.cjs'),...args],{cwd:ROOT,env:process.env,stdio:'inherit',windowsHide:true});need(!result.error&&result.status===0&&!result.signal);return;
  }throw Error('package-publication-arguments-denied');
 }
-module.exports={nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
+module.exports={incompleteDraft,nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
 if(require.main===module)main().then(value=>{if(value)process.stdout.write(JSON.stringify(value)+'\n');}).catch(error=>{console.error(/^[a-z0-9-]{1,80}$/.test(error.message)?error.message:'package-publication-owner-held');process.exitCode=1;});

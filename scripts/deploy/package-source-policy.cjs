@@ -1,0 +1,98 @@
+'use strict';
+// A committed policy changes relevance supersession only. It grants no build,
+// GitHub, publication, device or native-process authority.
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const files=require('./package-receipt-files.cjs');
+const {need,hash}=files;
+const schema=require('./package-source-admission.schema.json');
+const MODE='finish-admitted',ENV='AGLIT_PACKAGE_CD_SOURCE_ADMISSION';
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),bytes=value=>Buffer.from(JSON.stringify(value)+'\n');
+const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+function selected(target){return process.platform==='darwin'&&['packages/desktop-app','packages/host-app'].includes(target.package)&&target.pipelinePlan?.sourcePolicy===MODE;}
+function parse(value){
+ const keys=[...schema.required];
+ need(value&&Object.keys(value).sort().join(',')===keys.sort().join(',')&&value.kind==='aglit-native-source-admission-v1'&&value.policy===MODE&&value.platform==='mac'&&['desktop-app','host-app'].includes(value.package)&&uuid(value.id)&&uuid(value.runId)&&uuid(value.buildAttemptId)&&/^[a-f0-9]{40}$/.test(value.source)&&/^[a-f0-9]{64}$/.test(value.configSha256)&&/^[a-f0-9]{64}$/.test(value.sourcePolicySha256)&&instant(value.admittedAt)&&typeof value.signature==='string'&&value.signature.length<=32768&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.targetId),'Invalid frozen native source admission');
+ for(const name of ['sourceRoot','stateFile'])files.canonical(value[name]);
+ need(value.configFile==='packages/'+value.package+'/.aglit/pipelines.yaml'&&value.sourcePolicyFile==='packages/'+value.package+'/.aglit/mac-publication-source-policy.json','Original committed package policy required');return value;
+}
+function originalState(admission,{building=false}={}){
+ const original=files.read(admission.stateFile);need(original,'Original admitted run unavailable');const state=JSON.parse(original.bytes);
+ need(state.sha===admission.source&&state.signature===admission.signature&&state.id===admission.targetId&&state.package==='packages/'+admission.package&&state.execution?.run?.id===admission.runId&&state.execution.run.sourceCommit===admission.source,'Original admitted run differs');
+ const attempt=state.execution.attempts.find(row=>row.id===admission.buildAttemptId);
+ need(attempt&&attempt.runId===admission.runId&&attempt.stepId==='build'&&instant(attempt.startedAt)&&Date.parse(attempt.startedAt)<=Date.parse(admission.admittedAt),'Original native build attempt required');
+ need(building?attempt.status==='running':attempt.status==='succeeded'&&attempt.exitCode===0&&instant(attempt.completedAt),'Original native build command not verified');
+ return state;
+}
+function committed(admission){
+ const {packageConfig,macPublicationPolicy}=require('../../packages/pipeline-app/scripts/package-pipeline-config.cjs');
+ const plan=packageConfig(admission.sourceRoot,'packages/'+admission.package,admission.source,[admission.sourceRoot]);
+ const policy=macPublicationPolicy(admission.sourceRoot,'packages/'+admission.package,admission.source);
+ need(plan&&policy?.policy===MODE&&policy.file===admission.sourcePolicyFile&&policy.sha256===admission.sourcePolicySha256&&plan.file===admission.configFile&&plan.sha256===admission.configSha256,'Frozen source does not opt in to admitted publication');
+}
+function reference(file){const original=files.read(file);need(original,'Original source admission unavailable');return{file,sha256:original.sha256};}
+function read(reference_,{building=true}={}){
+ need(reference_&&Object.keys(reference_).sort().join(',')==='file,sha256'&&/^[a-f0-9]{64}$/.test(reference_.sha256),'Exact native admission reference required');
+ const original=files.read(reference_.file);need(original?.sha256===reference_.sha256,'Native source admission changed');const admission=parse(JSON.parse(original.bytes));
+ need(reference_.file===path.join(path.dirname(admission.stateFile),'source-admissions',admission.id+'.json'),'Original private admission location required');
+ const state=originalState(admission,{building});need(same(state.sourceAdmission,reference_),'Current build did not admit this source');committed(admission);return admission;
+}
+// Called after the recorder began the actual build attempt and after the last
+// gate/capacity/source checks, immediately before spawning its native command.
+function admit({state,target,stateFile}){
+ need(selected(target)&&state.sourcePolicyEligible===true,'Only a new opted-in build can admit a source');
+ const attempt=state.execution?.attempts.at(-1);need(attempt?.stepId==='build'&&attempt.status==='running'&&uuid(attempt.id),'Native build command admission required');
+ const admission=parse({kind:'aglit-native-source-admission-v1',id:crypto.randomUUID(),policy:MODE,package:target.package.slice('packages/'.length),platform:'mac',source:state.sha,sourceRoot:target.directory,stateFile,targetId:target.id,runId:state.execution.run.id,buildAttemptId:attempt.id,signature:state.signature,configFile:target.pipelinePlan.file,configSha256:target.pipelinePlan.sha256,sourcePolicyFile:target.pipelinePlan.sourcePolicyFile,sourcePolicySha256:target.pipelinePlan.sourcePolicySha256,admittedAt:new Date().toISOString()});
+ committed(admission);const directory=path.join(path.dirname(stateFile),'source-admissions');
+ try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}files.directory(directory,true);
+ const file=path.join(directory,admission.id+'.json');files.exclusive(file,bytes(admission));return reference(file);
+}
+function buildAdmission(sourceRoot,packageName,platform){
+ if(process.env[ENV]===undefined)return null;
+ need(process.platform==='darwin'&&platform==='mac','Native Mac source admission required');
+ let ref;try{ref=JSON.parse(process.env[ENV]);}catch{throw Error('Invalid native source admission environment');}
+ const admission=read(ref);need(admission.sourceRoot===sourceRoot&&admission.package===packageName&&admission.source===process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,'Original native package source differs');
+ return {reference:ref,admission};
+}
+function selector(sourceRoot,packageName){return path.join(sourceRoot,'.deploy-state',packageName+'-source-admission.json');}
+function selectBuild({sourceRoot,packageName,capsule,record,builtBytes}){
+ if(!record.sourceAdmission)return;
+ const {reference:ref,admission}=record.sourceAdmission;need(same(read(ref),admission),'Original build admission changed');
+ const operation=files.read(path.join(capsule,'operation.json'));need(operation&&JSON.parse(operation.bytes).state==='built','Completed native build required');
+ const value={kind:'aglit-native-built-source-admission-v1',operation:path.join(capsule,'operation.json'),operationSha256:operation.sha256,builtReceiptSha256:hash(builtBytes)};
+ const file=selector(sourceRoot,packageName);files.replace(file,bytes(value),files.read(file));
+}
+function publication(sourceRoot,packageName,platform,source,receipt,ref){
+ if(platform!=='mac')return null;
+ if(ref!==undefined)need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&ref.file===selector(sourceRoot,packageName)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
+ const file=ref?.file??selector(sourceRoot,packageName),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
+ if(ref)need(selection.sha256===ref.sha256,'Frozen publication source proof changed');
+ const binding=JSON.parse(selection.bytes);
+ need(binding&&Object.keys(binding).sort().join(',')==='builtReceiptSha256,kind,operation,operationSha256'&&binding.kind==='aglit-native-built-source-admission-v1','Invalid built source admission');
+ const selectedReceiptFile=path.join(sourceRoot,'.deploy-state',packageName+'-package.json'),selectedReceipt=files.read(selectedReceiptFile);
+ if(selectedReceipt?.sha256!==binding.builtReceiptSha256){need(ref===undefined,'Selected admitted build receipt changed');return null;}
+ const op=files.read(binding.operation);need(op?.sha256===binding.operationSha256,'Original admitted build changed');const record=JSON.parse(op.bytes),capsule=path.dirname(binding.operation);
+ need(binding.operation===path.join(os.homedir(),'.aglit-ai/release-artifacts','.package-operations-'+packageName,record.id,'operation.json')&&uuid(record.id),'Original private native build capsule required');
+ // An old selector never qualifies another selected receipt or source.
+ if(record.source!==source||record.packageName!==packageName||record.platform!==platform||record.sourceRoot!==sourceRoot)return null;
+ const built=files.read(path.join(capsule,'built-package-receipt.json'));need(built?.sha256===binding.builtReceiptSha256&&record.builtReceiptSha256===binding.builtReceiptSha256&&record.state==='built'&&record.selectedReceiptPublished===true&&instant(record.finishedAt),'Original completed selected native build required');
+ const b=JSON.parse(built.bytes);need(b.source===source&&b.version===receipt.version&&same(b.assets,receipt.assets.map(({name,size,sha256})=>({name,size,sha256}))),'Original native build receipt differs');
+ const original=files.read(path.join(capsule,'original-operation.json'));need(original,'Original native build admission unavailable');const before=JSON.parse(original.bytes);
+ const {reference:admissionRef,admission}=record.sourceAdmission??{};parse(admission);
+ need(same(before.sourceAdmission,record.sourceAdmission)&&before.state==='building'&&Date.parse(admission.admittedAt)<=Date.parse(before.createdAt),'No retrospective native source qualification');
+ need(same(read(admissionRef,{building:false}),admission),'Original immutable native admission changed');const frozen=files.read(admissionRef.file);
+ need(admission.sourceRoot===sourceRoot&&admission.package===packageName&&admission.source===source,'Original admitted source differs');committed(admission);
+ const assertUnchanged=()=>{files.unchanged(selectedReceiptFile,selectedReceipt);files.unchanged(file,selection);files.unchanged(binding.operation,op);files.unchanged(path.join(capsule,'original-operation.json'),original);files.unchanged(path.join(capsule,'built-package-receipt.json'),built);files.unchanged(admissionRef.file,frozen);const state=originalState(admission);need(same(state.sourceAdmission,admissionRef),'Original run admission changed');};
+ assertUnchanged();return {reference:{file,sha256:selection.sha256},admission,assertUnchanged};
+}
+function controllerAdmission(state,target){
+ if(!selected(target)||!state.sourceAdmission)return false;
+ const admission=read(state.sourceAdmission,{building:false});
+ need(admission.source===state.sha&&admission.runId===state.execution?.run?.id&&admission.signature===state.signature&&admission.targetId===target.id&&admission.sourceRoot===target.directory,'Frozen run source admission differs');originalState(admission);committed(admission);return true;
+}
+function observeSuccessor(state,target,newest,relevant){
+ const qualified=controllerAdmission(state,target);
+ if(qualified){if(relevant)state.queuedSource=newest;else delete state.queuedSource;}
+ return qualified;
+}
+module.exports={observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};

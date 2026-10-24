@@ -308,11 +308,16 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     }
     return stages;
   }
+  function renderQueuedSource(container: HTMLElement, view: Queue, commit: string | undefined) {
+    const queued = view.target?.queuedSourceCommit;
+    if (queued && queued !== commit) append(container, element('small', 'Queued ' + short(queued), 'muted'));
+  }
   function renderHostedPipeline(view: Queue) {
     const stages = element('section', undefined, 'stages');
     const target = view.target ? { ...view.target, owner: view } : undefined;
     const commit = view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit;
     const source = stageCard('Source', fresh(view) && commit ? 'Ready' : 'Unknown', short(commit));
+    renderQueuedSource(source, view, commit);
     append(source, renderTargetMetadata(view, 'source')); append(stages, source);
     for (const stage of stageCommands(view.definition.steps, view.definition.stages)) {
       append(stages, renderArrow(target, stage.command.id), renderStep(view, stage.command, true, stage.name));
@@ -362,6 +367,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     const target = view.target ? { ...view.target, owner: view } : undefined, lane = element('section', undefined, 'platform-lane');
     lane.setAttribute('aria-label', view.definition.name + ' pipeline'); append(lane, element('h2', view.definition.name, 'platform-name'));
     append(lane, element('small', 'Source ' + short(view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit), 'muted'));
+    renderQueuedSource(lane, view, view.run?.sourceCommit || view.target?.sourceCommit || view.definition.config?.sourceCommit);
     append(lane, renderTargetMetadata(view, 'source'));
     if (view.attemptsTruncated) append(lane, element('small', 'Older command attempts are unavailable in this bounded run record.', 'muted'));
     if (reportCurrent(view) && !view.available) append(lane, element('p', 'This pipeline is not configured on the original runner.', 'muted'));

@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Mac native build source admission",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "id",
+    "policy",
+    "package",
+    "platform",
+    "source",
+    "sourceRoot",
+    "stateFile",
+    "targetId",
+    "runId",
+    "buildAttemptId",
+    "signature",
+    "configFile",
+    "configSha256",
+    "admittedAt",
+    "sourcePolicyFile",
+    "sourcePolicySha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-native-source-admission-v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "policy": {
+      "const": "finish-admitted"
+    },
+    "package": {
+      "enum": [
+        "desktop-app",
+        "host-app"
+      ]
+    },
+    "platform": {
+      "const": "mac"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "sourceRoot": {
+      "type": "string"
+    },
+    "stateFile": {
+      "type": "string"
+    },
+    "targetId": {
+      "type": "string"
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "buildAttemptId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "signature": {
+      "type": "string",
+      "maxLength": 32768
+    },
+    "configFile": {
+      "type": "string"
+    },
+    "configSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "admittedAt": {
+      "type": "string"
+    },
+    "sourcePolicyFile": {
+      "type": "string",
+      "pattern": "^packages/(?:desktop-app|host-app)/\\.aglit/mac-publication-source-policy\\.json$"
+    },
+    "sourcePolicySha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "$defs": {
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}
