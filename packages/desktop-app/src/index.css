@@ -2853,6 +2853,8 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
 
   .aglit-new-chat-composer-dock .aglit-new-chat-composer-input {
+    /* iOS zooms focused editable text below 16px, shifting the send controls. */
+    font-size: 16px;
     box-sizing: border-box;
     min-width: 0;
     width: 100% !important;
