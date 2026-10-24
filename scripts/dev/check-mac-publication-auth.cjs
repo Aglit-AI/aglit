@@ -31,7 +31,27 @@ const boundary=nodeText(parent,n=>ts.isIfStatement(n)&&n.expression.getText()===
 const actualHandler=nodeText(routes,n=>ts.isCallExpression(n)&&n.expression.getText()==='pipelineApp.post'&&n.arguments[0]?.getText()==="'/api/pipeline/runner'");
 const functions=['isPipelineRequest','isPipelineIngress','isPipelineRunner','state'].map(name=>nodeText(routes,n=>ts.isFunctionDeclaration(n)&&n.name?.text===name)).join('\n').replace(/export /g,'');
 const app=new Hono({strict:false});
-const stateBinding={idFromName:()=>0,get:()=>({fetch:async(_url,options)=>{stateCalls++;const value=JSON.parse(options.body);assert.equal(value.operation==='mac-package-publisher'||value.operation==='runner'||value.operation==='build-runner',true);return coordinatePackagePublication(storage,value.operation,value.body);}})};
+// Execute the complete deployed authority wrapper, including its actual fetch
+// dispatch and no-controller forwarding behavior. Unrelated engine/history/
+// transfer boundaries fail closed; no cloud/device authority move is exercised.
+function deviceWrapper(legacy=false){
+ const file=path.join(worker,'pipeline-device-state.ts'),m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(path.dirname(file));
+ m.require=name=>{
+  if(name==='./pipeline-state')return{PipelineState:class{constructor(){throw Error('Publication must not initialize legacy engine');}}};
+  if(name==='./pipeline-workflow-history'||name==='./pipeline-mobile-stores')return new Proxy({},{get:()=>()=>{throw Error('Unrelated history boundary');}});
+  if(name==='./pipeline-device-transfer')return{deviceAuthorityKey:'pipeline-device:authority',PipelineDeviceTransfer:class{},PipelineServiceConflict:class extends Error{}};
+  if(name==='./pipeline-device-protocol')return{pipelineControllerId:'original-fixture',pipelineController:{deviceName:'Original fixture'},pipelineDeviceFrameLimit:8*1024*1024};
+  return Module.prototype.require.call(m,name);
+ };
+ let text=source('pipeline-device-state.ts');
+ if(legacy){const fixed="||payload.operation==='mac-package-publisher'";assert.equal(text.split(fixed).length,2);text=text.replace(fixed,'');}
+ m._compile('const WebSocketRequestResponsePair=class {};\n'+compile(text),file);
+ const transfer={id:'12345678-1234-4234-8234-123456789012',manifestHash:'a'.repeat(64),chain:'b'.repeat(64),tables:[],cursor:{tableIndex:0}};
+ const ctx={storage:{...storage,get:async key=>{assert.equal(key,'pipeline-device:authority');return{location:'device',revision:1,epoch:transfer.id,transfer};}},blockConcurrencyWhile:fn=>fn(),setWebSocketAutoResponse(){},getWebSockets:()=>[]};
+ return new m.exports.PipelineDeviceState(ctx,env);
+}
+let authority=deviceWrapper();
+const stateBinding={idFromName:()=>0,get:()=>({fetch:async(url,options)=>{stateCalls++;return authority.fetch(new Request(url,options));}})};
 const context={app,pipelineApp:app,macPackagePublicationPrincipal,pipelineRunnerScope,parsePackagePublicationRequest:require('../deploy/package-publication.cjs').parsePackagePublicationRequest,URL,Request,Response,crypto,TextEncoder,console,
  packageCdRunnerPrefix:'/api/pipeline/package-cd/runners/',authorizePackageCdRunner:()=>{throw Error('Unrelated runner boundary');},ensureUserManagementAuthServices:()=>{},requireAuth:async c=>c.json({error:'Human authentication required'},401),authorizePipelineActor:()=>undefined,isPipelinePageRequest:()=>false,canonicalPipelinePagePath:()=>null,renderStandaloneSignIn:()=>{throw Error('Unrelated login boundary');}};
 vm.createContext(context);
@@ -51,6 +71,7 @@ async function send(body=packet(),options={}){
 }
 async function denied(name,body,options={}){await check(name,async()=>{const before=stateCalls,sql=sqlCalls;const r=await send(body,options);assert.ok([400,401,403,404].includes(r.status),r.status);await r.body?.cancel();assert.equal(stateCalls,before);assert.equal(sqlCalls,sql);});}
 async function main(){await listen();origin='http://127.0.0.1:'+server.address().port;
+ await check('actual deployed outer wrapper reproduces old dedicated-role503 before coordinator',async()=>{const current=authority;authority=deviceWrapper(true);const before=sqlCalls;try{const r=await send();assert.equal(r.status,503);assert.equal((await r.json()).error,'The original Pipeline device service is unavailable');assert.equal(sqlCalls,before);}finally{authority=current;stateCalls=0;}});
  await check('exact production middleware and handler authenticate metadata-free inspect',async()=>{const r=await send();assert.equal(r.status,404);assert.equal((await r.json()).error,'Native publication not recorded');assert.equal(stateCalls,1);});
  await check('ready authenticates through real middleware and handler without DO or SQL',async()=>{const before=stateCalls,sql=sqlCalls,r=await send({action:'package-publication-ready'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ready:true});assert.equal(stateCalls,before);assert.equal(sqlCalls,sql);});
  await denied('ready with unknown fields',{action:'package-publication-ready',binding});
@@ -72,9 +93,11 @@ async function main(){await listen();origin='http://127.0.0.1:'+server.address()
  await check('oversized streamed body is canceled before state',async()=>{let canceled=false;const req=new Request('https://pipelines.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+env.PIPELINE_MAC_PACKAGE_PUBLICATION_TOKEN,'Content-Type':'application/json'},body:new ReadableStream({start(c){c.enqueue(new Uint8Array(4097));},cancel(){canceled=true;}}),duplex:'half'});assert.equal(await macPackagePublicationPrincipal(req,env),null);assert.ok(canceled);});
  await check('Mac claim/authorize/settle uses actual shared SQLite mutex',async()=>{let r=await send(packet('package-publication-claim'));assert.equal(r.status,200);assert.equal((await r.json()).state,'active');r=await send(packet('package-publication-authorize'));assert.equal((await r.json()).authorized,true);r=await send(packet('package-publication-heartbeat',{ownerNonce:'d'.repeat(64)}));assert.equal(r.status,409);r=await send(packet('package-publication-claim'),{headers:{Authorization:'Bearer '+env.PIPELINE_RUNNER_TOKEN,'x-aglit-pipeline-ingress':env.PIPELINE_INGRESS_TOKEN}});assert.equal(r.status,409);r=await send(packet('package-publication-settle',{settlement:{outcome:'verified',nativeOwnerClosed:true,publicSnapshotSha256:'d'.repeat(64)}}));assert.equal((await r.json()).state,'closed');});
  await check('existing runner scope is retained and cannot be taken over by new principal',async()=>{const old=packet('package-publication-claim',{binding:{...binding,channel:'stable'}});let r=await send(old,{headers:{Authorization:'Bearer '+env.PIPELINE_RUNNER_TOKEN,'x-aglit-pipeline-ingress':env.PIPELINE_INGRESS_TOKEN}});assert.equal(r.status,200);for(const action of ['package-publication-claim','package-publication-inspect','package-publication-settle']){r=await send({...old,action,...(action==='package-publication-settle'?{settlement:{outcome:'no-write',nativeOwnerClosed:true,publicSnapshotSha256:null}}:{})});assert.equal(r.status,409);}const before=sqlCalls;r=await coordinatePackagePublication(storage,'mac-package-publisher',packet('package-publication-claim',{binding:{...binding,platform:'win'}}));assert.equal(r.status,403);assert.equal(sqlCalls,before);});
+ await check('actual outer wrapper preserves build-runner central publication without controller',async()=>{const b=packet('package-publication-claim',{binding:{...binding,channel:'canary',version:'5.0.2'}});const r=await send(b,{headers:{Authorization:'Bearer '+env.PIPELINE_BUILD_TOKEN,'x-aglit-pipeline-ingress':env.PIPELINE_INGRESS_TOKEN}});assert.equal(r.status,200);assert.equal((await r.json()).state,'active');});
+ await check('actual outer wrapper unrelated operation and socket remain fail closed',async()=>{const before=sqlCalls;let r=await authority.fetch(new Request('https://pipeline.internal/',{method:'POST',body:JSON.stringify({operation:'unrecognized',body:{}})}));assert.equal(r.status,503);r=await authority.fetch(new Request('https://pipeline.internal/?channel=controller',{headers:{Upgrade:'websocket'}}));assert.equal(r.status,401);assert.equal(sqlCalls,before);});
  await nativeClientChecks();
  await earlyBuildChecks();
- console.log(JSON.stringify({kind:'aglit-mac-publication-auth-check-v1',checks,cases:checks.length,fullWorkerExercised:false,exactConsolidatedPipelineMiddleware:true,actualPipelineHandler:true,actualSQLiteCoordinator:true,credentialProvisioned:false,remoteMutation:false}));
+ console.log(JSON.stringify({kind:'aglit-mac-publication-auth-check-v1',checks,cases:checks.length,fullWorkerExercised:false,exactConsolidatedPipelineMiddleware:true,actualPipelineHandler:true,actualFullPipelineDeviceWrapper:true,actualSQLiteCoordinator:true,credentialProvisioned:false,remoteMutation:false}));
 }
 async function nativeClientChecks(){
  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aglit-publication-client-')));fs.chmodSync(directory,0o700);
