@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {readCustomerWindowsCodexImport,validateCustomerWindowsCodexCredential} from '../../host-setup-shared/src/contracts/customer-windows-codex-import';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -84,12 +85,13 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.onStartupPhase?.('signer');
  if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer();
  dispatch=new LocalInferenceDispatch({sign:signer?.sign,resolveGrant:id=>{const grant=grants.get(id);return grant&&grant.expiresAt>Date.now()?{...grant}:null;}});
+ const admittedCodexModels: string[] = [];
  deps.onStartupPhase?.('proxy');
  inference=(selection.provider==='codex'||selection.provider==='grok')?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,
   localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'?{[selection.accountId]:accountHome!}:{}}},
   ...{verifyProtectedLocalAccountHome:custody.verifyProtectedLocalAccountHome},
-  localAccountScoped:true,codexHomes:[],grokHomes:[],grokApiKey:null,localCodexModels:selection.provider==='codex'?[selection.model]:[],allowUnsignedRequests:false,requestLogPath:null,responsesTransportCacheDir:null}):undefined;
+  localAccountScoped:true,codexHomes:[],grokHomes:[],grokApiKey:null,localCodexModels:admittedCodexModels,allowUnsignedRequests:false,requestLogPath:null,responsesTransportCacheDir:null}):undefined;
  const authorize=async(sessionId:string)=>{
   await assertOwner();if(! /^[A-Za-z0-9._-]{1,128}$/.test(sessionId))throw new Error('Native Windows model session unavailable');
   const cfgBytes=custody.read(path.win32.join(deps.profile,'ipc','sdk-ipc.json'),16384);let cfg:{token?:unknown};try{cfg=JSON.parse(cfgBytes.toString('utf8'));}finally{cfgBytes.fill(0);}
@@ -136,7 +138,19 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   // Claude keeps its genuine CLI harness. This worker only provides native
   // browser authorization; it must not advertise or accept model traffic.
   if(selection.provider==='claude'){res.writeHead(403);res.end();return;}
-  if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({object:'list',data:[{id:selection.model,object:'model'}]}));return;}
+  const catalog = async () => {
+    if (selection.provider !== 'codex') return { models: [{ id: selection.model, name: selection.model }], defaultModel: selection.model };
+    const original = currentAccount();
+    try {
+      const view = await readCodexAccountModels(original.credential, life.signal, assertOwner);
+      admittedCodexModels.splice(0, admittedCodexModels.length, ...view.models.map(model => model.id));
+      return view;
+    } finally { original.credential.fill(0); }
+  };
+  if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){
+    const view=await catalog();await assertOwner();res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
+    res.end(JSON.stringify({object:'list',default_model:view.defaultModel,data:view.models.map(model=>({...model,object:'model',owned_by:selection.provider}))}));return;
+  }
   if(req.method==='POST'&&req.url==='/backend-api/codex/preflight'){res.writeHead(204);res.end();return;}
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
@@ -146,11 +160,12 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   let releaseModel:(()=>void)|undefined;
   try{
   phase='model-account';releaseModel=await acquireModel(life.signal);
-  if(JSON.parse(body.toString('utf8')).model!==selection.model)throw Error();await authorize(sessionId);
+  const requestModel=JSON.parse(body.toString('utf8')).model;
+  if(!(await catalog()).models.some(model=>model.id===requestModel))throw Error();await authorize(sessionId);
   const original=currentAccount();const sourceDigest=createHash('sha256').update(original.credential).digest('hex');
   try{if(selection.provider==='codex'&&accountHome)custody.replacePrivate(path.win32.join(accountHome,'auth.json'),original.credential);}finally{original.credential.fill(0);}
   if(gemini){try{const result=await gemini.dispatch(sessionId,requestPath,body,life.signal);try{const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=result.response.headers.get(name);if(value)headers[name]=value;}res.writeHead(result.response.status,headers);if(result.response.body)await pipeline(Readable.fromWeb(result.response.body as any),res);else res.end();}finally{await result.release();}}finally{body.fill(0);}return;}
-  const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:selection.model,expiresAt:Date.now()+240000});
+  const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:requestModel,expiresAt:Date.now()+240000});
   let prepared:Awaited<ReturnType<LocalInferenceDispatch['prepare']>>|undefined;
   phase='signed-dispatch';
   try{prepared=await dispatch!.prepare({ownerId:owner.installationId,sessionId,grantId:id,path:requestPath,body});const address=inference!.address();if(!address||typeof address==='string')throw Error();

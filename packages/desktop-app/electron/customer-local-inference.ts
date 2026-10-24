@@ -1,3 +1,5 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
+import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -52,6 +54,7 @@ export async function createCustomerLocalInference(deps: {
   const dispatch = new LocalInferenceDispatch({ sign: signer.sign, resolveGrant });
   const libraryLifetime = new AbortController();
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
+  const admittedCodexModels: string[] = [];
   const server = createModelProxyServer({
     host: '127.0.0.1', port: 0, backend: 'codex', upstreamBaseUrl: null,
     upstreamAuthorization: null, codexCliPath: deps.codexCliPath,
@@ -67,7 +70,7 @@ export async function createCustomerLocalInference(deps: {
     } },
     // Prevent any default HOME credential discovery, including status/catalog paths.
     localAccountScoped: true, codexHomes: [], grokHomes: [],
-    grokApiKey: null, localCodexModels: deps.provider === 'codex' ? [deps.model] : [], allowUnsignedRequests: false,
+    grokApiKey: null, localCodexModels: admittedCodexModels, allowUnsignedRequests: false,
     requestLogPath: null, responsesTransportCacheDir: null,
   });
   let closed = false;
@@ -114,16 +117,31 @@ export async function createCustomerLocalInference(deps: {
         }
       })().catch(() => dispose()).finally(() => { checking = false; });
     }, 1000);
-    const models = async () => {
+    const catalog = async () => {
       await deps.assertOwner();
       if (closed) throw new Error('Customer inference unavailable');
-      if (!library) return [{ id: deps.model, name: deps.model }];
+      if (!library) {
+        if (deps.provider !== 'codex') {
+          const models = [{ id: deps.model, name: deps.model }];
+          return { models, defaultModel: accountModelDefault(deps.provider, models) };
+        }
+        const credential = deps.credential();
+        try {
+          const view = await readCodexAccountModels(credential, libraryLifetime.signal, deps.assertOwner);
+          if (closed) throw new Error('Customer inference unavailable');
+          admittedCodexModels.splice(0, admittedCodexModels.length, ...view.models.map(model => model.id));
+          return view;
+        } finally { credential.fill(0); }
+      }
       const view = await library.models();
       await deps.assertOwner();
       if (closed) throw new Error('Customer inference unavailable');
-      return view.status === 'connected' ? view.models : [];
+      return view.status === 'connected' ? { models: view.models,
+        defaultModel: view.defaultModel ?? accountModelDefault(deps.provider, view.models) } : { models: [], defaultModel: null };
     };
+    const models = async () => (await catalog()).models;
     return {
+      catalog,
       models,
       // Mount only behind an authenticated, enrolled guest transport. Never raw HTTP/IPC.
       dispatch: async (sessionId: string, requestPath: '/v1/responses' | '/v1/chat/completions', body: Buffer, signal?: AbortSignal) => {

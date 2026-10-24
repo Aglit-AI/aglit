@@ -30,7 +30,7 @@ import {readCustomerMacDownloadObservation} from './customer-download-guest-obse
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
@@ -72,7 +72,7 @@ export function mountCustomerSetup(deps: {
   let vmOperationPending = false;
   let hostUpdatePreparing = false;
   let detectedAccounts: CustomerAccountDetection[] = [];
-  let modelAccounts: CustomerOAuthAccountView[] = [];
+  let modelAccounts: CustomerModelAccountView[] = [];
   const active = new Set<AbortController>();
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
@@ -91,7 +91,7 @@ export function mountCustomerSetup(deps: {
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
-  const recordModelAccount = (view: CustomerOAuthAccountView) => {
+  const recordModelAccount = (view: CustomerModelAccountView) => {
     modelAccounts = [...modelAccounts.filter(account => account.provider !== view.provider), view];
     detectedAccounts = [...detectedAccounts.filter(account => account.provider !== view.provider), {
       provider: view.provider, status: view.status === 'connected' && view.models.length ? 'available' :
@@ -101,7 +101,13 @@ export function mountCustomerSetup(deps: {
   const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
     signal: AbortSignal, assertLive: () => Promise<unknown>) => {
     for (const provider of draft.providers) {
-      if (provider === 'codex') continue;
+      if (provider === 'codex') {
+        const view = await deps.accounts.codexModels(owner, signal, async current => { await assertScope(current); await assertLive(); });
+        await assertLive(); recordModelAccount(view);
+        if (draft.primaryProvider === provider && !view.models.some(model => model.id === draft.model))
+          throw new Error('Choose an available model from your connected account');
+        continue;
+      }
       recordModelAccount({ provider, status: 'unavailable', models: [] });
       const view = await deps.accounts.oauthAccount(owner, provider, 'refresh', signal,
         async current => { await assertScope(current); await assertLive(); });
@@ -322,6 +328,11 @@ export function mountCustomerSetup(deps: {
         if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
           detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
         modelAccounts = [];
+        if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
+          recordModelAccount({ provider: 'codex', status: 'unavailable', models: [] });
+          try { recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); })); }
+          catch { await assertOwner(); controller.signal.throwIfAborted(); }
+        }
         for (const provider of customerOAuthProviders) {
           if (!deps.accounts.listExisting(scope.installationId).some(account => account.provider === provider)) continue;
           recordModelAccount({ provider, status: 'unavailable', models: [] });
@@ -368,7 +379,7 @@ export function mountCustomerSetup(deps: {
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
         await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
         await assertOwner();
-        detectedAccounts = [...detectedAccounts.filter(account => account.provider !== 'codex'), { provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); }));
         return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }

@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, dialog, safeStorage, shell } from 'electron';
@@ -39,6 +40,19 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
     listExisting: (ownerId: string) => fs.existsSync(path.join(profile, 'protected-local-accounts'))
       ? ensure().list(ownerId) : [],
     credential: (ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
+    async codexModels(principal: CustomerLocalOsPrincipal, signal: AbortSignal, assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
+      const live = async () => {
+        assertRuntime(); signal.throwIfAborted();
+        if (closed || principal.uid !== process.getuid?.()) throw new Error('Account access revoked');
+        await assertScope(principal);
+      };
+      await live();
+      const account = this.listExisting(principal.installationId).find(value => value.provider === 'codex');
+      const credential = account ? this.credential(principal.installationId, account.id, 'codex') :
+        await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
+      try { return await readCodexAccountModels(credential, signal, live); }
+      finally { credential.fill(0); }
+    },
     async oauthAccount(principal: CustomerLocalOsPrincipal, provider: CustomerOAuthProvider,
       mode: 'connect' | 'refresh', signal: AbortSignal,
       assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {

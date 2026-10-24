@@ -48,6 +48,16 @@ checks and compatibility with the established installers.
 
 `@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
+Model choices in native setup come from the connected account rather than the
+bundled provider list. Codex reads the authenticated ChatGPT model catalog;
+Grok, Claude and Muse use the protected OAuth helper's account-scoped catalog.
+Defaults must be members of that catalog. Free ChatGPT accounts prefer
+`gpt-6-luna` when offered, otherwise the catalog's priority selects the default.
+Other providers use their preferred available model or the first admitted model.
+Saving and guest inference recheck availability; catalog failures never authorize
+bundled model guesses. Existing valid explicit choices stay selected. Antigravity
+remains unavailable, and Windows setup continues to support Codex only.
+
 On macOS, an older full-runtime profile can start a separate controller store only
 after a visible native confirmation and read-only proof that every fixed setup
 namespace has no records. The original SQLite database and account files stay in

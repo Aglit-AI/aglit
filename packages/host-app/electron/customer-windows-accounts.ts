@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {loginCustomerWindowsCodex} from './customer-windows-codex-login';
 import { resolveCustomerWindowsCodexLoginCommand } from './customer-windows-codex-command';
 import fs from 'node:fs';
@@ -125,6 +126,24 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     }finally{bytes?.fill(0);credential?.fill(0);}
   };
   const api={
+    async codexModels(signal: AbortSignal, vmId?: string) {
+      await live(); signal.throwIfAborted();
+      let credential: Buffer | null = null;
+      if (vmId) {
+        await deps.assertEnrolledVm(vmId);
+        const accountId = (await readIndex(vmId)).accounts.codex;
+        if (accountId) credential = await api.credential({ provider: 'codex', accountId, vmId });
+      }
+      credential ??= await readLogin();
+      if (!credential) {
+        const target = await file('codex');
+        const bytes = await fs.promises.readFile(target);
+        try { credential = normalize('codex', bytes); await file('codex'); }
+        finally { bytes.fill(0); }
+      }
+      try { return await readCodexAccountModels(credential, signal, live); }
+      finally { credential.fill(0); }
+    },
     async signIn(signal:AbortSignal){
       await live();if(importing)throw Error('Provider import already pending');importing=true;
       let credential:Buffer|undefined,normalized:Buffer|undefined,encoded:Buffer|undefined;

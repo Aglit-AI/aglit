@@ -20,8 +20,7 @@ export function parseCustomerLocalDraft(input: unknown, options: { allowIncomple
   if (value.primaryProvider === null) {
     if (!options.allowIncomplete || value.model !== null || value.providers.length) throw new Error('Connect an account and choose a model before continuing');
   } else if (!customerMacLocalProviders.includes(value.primaryProvider) || !value.providers.includes(value.primaryProvider) ||
-      typeof value.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value.model) ||
-      (value.primaryProvider === 'codex' && !PROVIDER_MODELS.codex.some(model => model.id === value.model))) {
+      typeof value.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value.model)) {
     throw new Error('Choose an available model');
   }
   return { employeeName: value.employeeName?.trim() || customerDefaultEmployeeName, providers: [...value.providers] as CustomerLocalProvider[],

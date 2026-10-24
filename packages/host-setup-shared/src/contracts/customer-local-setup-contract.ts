@@ -132,7 +132,7 @@ export interface CustomerLocalSetupState {
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
   engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
-  modelAccounts?: import('./customer-oauth-account').CustomerOAuthAccountView[];
+  modelAccounts?: import('./customer-oauth-account').CustomerModelAccountView[];
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {

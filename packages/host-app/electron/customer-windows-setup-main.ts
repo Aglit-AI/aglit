@@ -1,3 +1,4 @@
+import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
 import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
 import type {CustomerDownloadQualification} from './customer-download-observer';
@@ -63,6 +64,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
+  let modelAccounts: CustomerModelAccountView[] = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
   let validationEpoch = 0;
@@ -157,6 +159,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
+      const view = await accounts.codexModels(signal, vmId);
+      if (!view.models.some(model => model.id === draft.model)) throw new Error('Choose an available model from your connected account');
       const references = await accounts.importSelected(['codex'], vmId, signal);
       if (!await setup.hasCodexLogin(signal))
         await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
@@ -287,7 +291,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
+      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, modelAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
       return visibleState;
       })();
@@ -298,6 +302,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const next = parseCustomerLocalDraft(fields.input);
       if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
         throw new Error('This Windows setup requires its supported Codex connection');
+      const state = await setup.getState();
+      const view = await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId);
+      assertWindow();
+      if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
+      modelAccounts = [view];
       const current = await choices.readStatus();
       return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }
@@ -319,10 +328,17 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
         if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();return{success:true};}
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal,current.vm.vmId)];return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
-    if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
+    if (fields.action === 'detect-accounts') {
+      detectedAccounts = await setup.detectAccounts(); modelAccounts = [];
+      if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
+        try { const state = await setup.getState(); modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId)]; }
+        catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
+      }
+      assertWindow(); return { success: true };
+    }
     if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
