@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, NativeEventEmitter, NativeModules, Platform, Pressable, requireNativeComponent, Text, TextInput, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { Alert, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
+import { InputPressable } from './DesktopInputSurface';
+import { InputTextField } from './InputTextField';
 
 export function computerBrowserUrl(raw: string): string {
   const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
@@ -80,10 +82,10 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   const navigate = () => { setError(''); void execute({ action: 'browser_navigate', url: address }).catch(failure => setError(failure.message)); };
   return <View style={active ? s.flex : s.hidden}>
     <View style={[s.row, { paddingHorizontal: 8, paddingVertical: 6 }]}>
-      <Pressable accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Back" onPress={() => { void native?.back(); }}><Text style={s.linkText}>‹</Text></Pressable>
-      <TextInput style={[s.input, { flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 13 }]} value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus clearButtonMode="while-editing" returnKeyType="go" onSubmitEditing={navigate} accessibilityLabel="Website address" />
-      <Pressable accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></Pressable>
-      <Pressable accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { void Linking.openURL(computerBrowserUrl(address)); } catch (failure) { setError((failure as Error).message); } }}><Text style={s.linkText}>↗</Text></Pressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Back" onPress={() => { void native?.back(); }}><Text style={s.linkText}>‹</Text></InputPressable>
+      <InputTextField inputVisible={active} maxLength={2048} style={[s.input, { flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 13 }]} value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus clearButtonMode="while-editing" returnKeyType="go" onSubmit={navigate} accessibilityLabel="Website address" />
+      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></InputPressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { void Linking.openURL(computerBrowserUrl(address)); } catch (failure) { setError((failure as Error).message); } }}><Text style={s.linkText}>↗</Text></InputPressable>
     </View>
     {error ? <Text style={s.error}>{error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}

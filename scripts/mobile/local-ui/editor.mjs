@@ -1,6 +1,6 @@
 import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightSpecialChars, drawSelection } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, deleteCharBackward, deleteCharForward, cursorCharLeft, cursorCharRight, cursorLineUp, cursorLineDown, selectAll, insertNewlineAndIndent } from '@codemirror/commands';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { javascript } from '@codemirror/lang-javascript';
 import { html } from '@codemirror/lang-html';
@@ -23,6 +23,20 @@ const editor = new EditorView({ parent: document.getElementById('root'), state: 
 window.__aglitRendererReceive = message => {
   if (message?.token !== token) return;
   if (message.type === 'read' && typeof message.id === 'string') { post({ type: 'value', id: message.id, value: editor.state.doc.toString() }); return; }
+  if (message.type === 'focus') { editor.focus(); return; }
+  // Closed commands act only on this editor's existing selection, never arbitrary JS.
+  if (message.type === 'insert' || message.type === 'key') {
+    if (editor.state.readOnly) return;
+    if (message.type === 'insert' && typeof message.text === 'string' && message.text.length <= 8192) {
+      editor.dispatch(editor.state.replaceSelection(message.text));
+    } else if (message.type === 'key') {
+      const commands = { backspace: deleteCharBackward, delete: deleteCharForward, arrowleft: cursorCharLeft, arrowright: cursorCharRight,
+        arrowup: cursorLineUp, arrowdown: cursorLineDown, selectall: selectAll, enter: insertNewlineAndIndent, return: insertNewlineAndIndent };
+      if (Object.hasOwn(commands, message.key)) commands[message.key](editor);
+      else if (message.key === 'tab') editor.dispatch(editor.state.replaceSelection('  '));
+    }
+    return;
+  }
   if (message.type !== 'render' || typeof message.value !== 'string' || message.value.length > 262144) return;
   applying = true;
   try {

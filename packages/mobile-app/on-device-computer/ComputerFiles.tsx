@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, ScrollView, Text, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { createElement } from 'react';
 import type { OnDeviceComputer } from './runtime';
@@ -7,8 +7,10 @@ import { resolveWorkspacePath, type WorkspaceEntry } from './workspace';
 import { shareComputerFile } from './persistence';
 import { computerStyles as s } from './styles';
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
+import { InputPressable } from './DesktopInputSurface';
+import { InputTextField } from './InputTextField';
 
-export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
+export function ComputerFiles({ computer, active = true }: { computer: OnDeviceComputer; active?: boolean }) {
   const [path, setPath] = useState('/home/mobile');
   const [entries, setEntries] = useState<WorkspaceEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -44,7 +46,7 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
   return <View style={[s.flex, { padding: 16, gap: 12 }]}>
     <View style={[s.row, s.spread]}>
       <Text selectable style={[s.small, s.flex]}>{selected ?? path}</Text>
-      <Pressable accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></Pressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></InputPressable>
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!status && <Text style={s.success}>{status}</Text>}
@@ -55,28 +57,28 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
           allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
           onShouldStartLoadWithRequest={request => request.url === 'about:blank' || request.url.startsWith('https://workspace.aglit.invalid/')}
           javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false} /> :
-        <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} />}
-      {/\.html?$/i.test(selected) && <Pressable accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></Pressable>}
+        <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} active={active} />}
+      {/\.html?$/i.test(selected) && <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></InputPressable>}
       <View style={s.row}>
-        <Pressable accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
+        <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
           const text = await editorValue();
           await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_write', path: selected, content: text, expected_content: savedContent }); setContent(text); setSavedContent(text); setStatus('Saved');
-        })}><Text style={s.buttonText}>Save file</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void operation(async () => { await shareComputerFile(selected.split('/').pop()!, await editorValue()); })}><Text style={s.secondaryText}>Export</Text></Pressable>
+        })}><Text style={s.buttonText}>Save file</Text></InputPressable>
+        <InputPressable inputVisible={active} accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void operation(async () => { await shareComputerFile(selected.split('/').pop()!, await editorValue()); })}><Text style={s.secondaryText}>Export</Text></InputPressable>
       </View>
     </> : <>
-      <ScrollView style={s.flex}>{entries.map(entry => <Pressable accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {
+      <ScrollView style={s.flex}>{entries.map(entry => <InputPressable inputVisible={active} accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {
         setError(''); setStatus('');
         if (entry.kind === 'directory') setPath(entry.path);
         else void operation(async () => { const file = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_read', path: entry.path }); setContent(file.text); setSavedContent(file.text); setPreview(false); setSelected(entry.path); });
-      }}><Text style={s.heading}>{entry.kind === 'directory' ? '▸ ' : ''}{entry.name}</Text><Text style={s.small}>{entry.kind === 'directory' ? 'Folder' : 'File'}</Text></Pressable>)}</ScrollView>
-      <TextInput accessibilityLabel="New file or folder name" style={s.input} value={newName} onChangeText={setNewName} autoCapitalize="none" placeholder="New file or folder name" maxLength={120} />
-      <View style={s.row}>{(['file', 'folder'] as const).map(kind => <Pressable accessibilityRole="button" key={kind} disabled={busy || !newName.trim()} style={[s.button, s.flex, (!newName.trim() || busy) && s.disabled]} onPress={() => void operation(async () => {
+      }}><Text style={s.heading}>{entry.kind === 'directory' ? '▸ ' : ''}{entry.name}</Text><Text style={s.small}>{entry.kind === 'directory' ? 'Folder' : 'File'}</Text></InputPressable>)}</ScrollView>
+      <InputTextField inputVisible={active} editable={!busy} accessibilityLabel="New file or folder name" style={s.input} value={newName} onChangeText={setNewName} autoCapitalize="none" placeholder="New file or folder name" maxLength={120} />
+      <View style={s.row}>{(['file', 'folder'] as const).map(kind => <InputPressable inputVisible={active} accessibilityRole="button" key={kind} disabled={busy || !newName.trim()} style={[s.button, s.flex, (!newName.trim() || busy) && s.disabled]} onPress={() => void operation(async () => {
         if (!newName.trim() || /[\/\\]/.test(newName) || ['.', '..'].includes(newName.trim())) throw new Error('Enter a file or folder name without slashes');
         const target = resolveWorkspacePath(newName.trim(), path);
         if (entries.some(entry => entry.path === target)) throw new Error('That name already exists');
         await computer.client.execute('executeOnDeviceComputerTool', kind === 'file' ? { action: 'files_write', path: target, content: '' } : { action: 'files_mkdir', path: target }); setNewName('');
-      })}><Text style={s.buttonText}>New {kind}</Text></Pressable>)}</View>
+      })}><Text style={s.buttonText}>New {kind}</Text></InputPressable>)}</View>
     </>}
   </View>;
 }
