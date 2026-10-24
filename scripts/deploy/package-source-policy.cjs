@@ -95,13 +95,15 @@ function controllerAdmission(state,target){
 }
 // This is eligibility only; the controller still requires fresh disabled gate,
 // exact signature/admission and native historical closure while holding its lane.
-function pausedCanary(state,target){
- if(process.platform!=='darwin'||target.package!=='packages/desktop-app'||(target.platform||process.platform)!=='darwin'||state.phase!=='paused'||state.stage!=='verify-canary'||state.recovery!==undefined||state.nativeClosureUnconfirmed===true||!same(state.completedStages,['canary']))return null;
+function pausedCanary(state,target,assertCompletedRecovery){
+ if(process.platform!=='darwin'||!['packages/desktop-app','packages/host-app'].includes(target.package)||(target.platform||process.platform)!=='darwin'||state.phase!=='paused'||state.stage!=='verify-canary'||state.nativeClosureUnconfirmed===true||!same(state.completedStages,['canary']))return null;
  try{require('../../packages/pipeline-app/src/package-cd-report.cjs').parsePipelineExecution(state.execution);}catch{return null;}
  const execution=state.execution,attempts=execution.attempts;
  if(execution.attemptsTruncated||execution.run.status!=='paused'||execution.run.sourceCommit!==state.sha||!attempts.length||attempts.some(row=>row.runId!==execution.run.id||!['build','canary'].includes(row.stepId)||!['succeeded','blocked'].includes(row.status)||!Number.isInteger(row.exitCode)||row.signal!==null||!instant(row.startedAt)||!instant(row.completedAt)||Date.parse(row.completedAt)<Date.parse(row.startedAt)))return null;
  const last=attempts.at(-1);
- return last.stepId==='canary'&&last.status==='succeeded'&&last.exitCode===0?last:null;
+ if(last.stepId!=='canary'||last.status!=='succeeded'||last.exitCode!==0)return null;
+ if(state.recovery!==undefined){if(typeof assertCompletedRecovery!=='function')return null;assertCompletedRecovery(state);}
+ return last;
 }
 function observeSuccessor(state,target,newest,relevant){
  const qualified=controllerAdmission(state,target);
