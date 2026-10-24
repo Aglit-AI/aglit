@@ -6,6 +6,7 @@ const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
 const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
 const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
+const {legacySpawnFailure,admitLegacySpawnFailure}=require('./package-cd-spawn-failure.cjs');
 
 const commit=/^[a-f0-9]{40}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -106,10 +107,11 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
+  const historicalSpawn=process.platform==='darwin'&&legacySpawnFailure(state);
   const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
-      state.failureCommandClosed!==true&&!historicalHost&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      state.failureCommandClosed!==true&&!historicalHost&&!historicalSpawn&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
@@ -146,12 +148,12 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
     for(const row of sourceCustodyFiles)files.unchanged(row.file,row.original);
   }
   const predecessor=nativeClosure();
-  const preparationProof=()=>historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
+  const preparationProof=()=>historicalSpawn?admitLegacySpawnFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
   const prePackageFailure=preparationProof();
   if(historicalHost&&!prePackageFailure)return false;
   let preparedSourceCommit=state.sha,sourceCustody;
   const sourceCustodyFiles=[];
-  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
     stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{})});
   // A closed serial tick can FF and then fail before saving the new occurrence.
   // Only its existing private pre-FF admission can witness that later HEAD.
