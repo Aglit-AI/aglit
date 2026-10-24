@@ -5,6 +5,7 @@
   "main": "./index.js",
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
+    "native-ui:assets": "node ../../scripts/mobile/build-local-ui-assets.cjs",
     "predev": "node ./scripts/install-expo-client.js",
     "start": "node ./scripts/start-expo.js --skip-build --clear",
     "dev": "node ./scripts/start-expo.js --skip-build",
@@ -106,6 +107,15 @@
     "expo-iap": "6.1.1"
   },
   "devDependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "@babel/core": "^7.24.9",
     "@babel/plugin-syntax-typescript": "^7.27.1",
     "@babel/plugin-transform-flow-strip-types": "^7.27.1",
@@ -118,6 +128,7 @@
     "babel-plugin-transform-remove-console": "^6.9.4",
     "babel-preset-expo": "54.0.10",
     "eslint": "^9.8.0",
+    "esbuild": "0.25.12",
     "typescript": "~5.9.3"
   }
 }

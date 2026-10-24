@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import WebView from 'react-native-webview';
 import { createElement } from 'react';
@@ -6,6 +6,7 @@ import type { OnDeviceComputer } from './runtime';
 import { resolveWorkspacePath, type WorkspaceEntry } from './workspace';
 import { shareComputerFile } from './persistence';
 import { computerStyles as s } from './styles';
+import { CodeEditor, type CodeEditorHandle } from './CodeEditor';
 
 export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
   const [path, setPath] = useState('/home/mobile');
@@ -18,6 +19,7 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
+  const editor = useRef<CodeEditorHandle>(null);
   const refresh = async () => {
     try { const result = await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_list', path }); setEntries(result.entries ?? []); }
     catch (failure) { setError((failure as Error).message); }
@@ -29,8 +31,11 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
     try { await action(); await refresh(); } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   };
-  const closeFile = () => {
-    if (content !== savedContent) {
+  const editorValue = async () => { const text = preview ? content : await editor.current!.readValue(); setContent(text); return text; };
+  const closeFile = async () => {
+    let text: string;
+    try { text = await editorValue(); setContent(text); } catch (failure) { setError((failure as Error).message); return; }
+    if (text !== savedContent) {
       Alert.alert('Discard unsaved changes?', 'Your last saved version will remain.', [
         { text: 'Keep editing', style: 'cancel' }, { text: 'Discard', style: 'destructive', onPress: () => setSelected(null) },
       ]);
@@ -39,7 +44,7 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
   return <View style={[s.flex, { padding: 16, gap: 12 }]}>
     <View style={[s.row, s.spread]}>
       <Text selectable style={[s.small, s.flex]}>{selected ?? path}</Text>
-      <Pressable accessibilityRole="button" style={s.link} onPress={() => { if (selected) closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></Pressable>
+      <Pressable accessibilityRole="button" disabled={busy} style={s.link} onPress={() => { if (selected) void closeFile(); else if (path !== '/') setPath(resolveWorkspacePath('..', path)); }}><Text style={s.linkText}>{selected ? 'Close file' : 'Up'}</Text></Pressable>
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!status && <Text style={s.success}>{status}</Text>}
@@ -50,13 +55,14 @@ export function ComputerFiles({ computer }: { computer: OnDeviceComputer }) {
           allowUniversalAccessFromFileURLs={false} mixedContentMode="never" sharedCookiesEnabled={false}
           onShouldStartLoadWithRequest={request => request.url === 'about:blank' || request.url.startsWith('https://workspace.aglit.invalid/')}
           javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false} /> :
-        <TextInput accessibilityLabel="File contents" style={[s.input, s.editor]} multiline value={content} onChangeText={setContent} autoCapitalize="none" autoCorrect={false} maxLength={262144} editable={!busy} />}
-      {/\.html?$/i.test(selected) && <Pressable accessibilityRole="button" style={s.link} onPress={() => setPreview(value => !value)}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></Pressable>}
+        <CodeEditor ref={editor} filename={selected} value={content} onChangeText={setContent} readOnly={busy} />}
+      {/\.html?$/i.test(selected) && <Pressable accessibilityRole="button" disabled={busy} style={s.link} onPress={() => void operation(async () => { if (!preview) setContent(await editorValue()); setPreview(value => !value); })}><Text style={s.linkText}>{preview ? 'Edit HTML' : 'Preview HTML'}</Text></Pressable>}
       <View style={s.row}>
         <Pressable accessibilityRole="button" disabled={busy} style={[s.button, s.flex]} onPress={() => void operation(async () => {
-          await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_write', path: selected, content, expected_content: savedContent }); setSavedContent(content); setStatus('Saved');
+          const text = await editorValue();
+          await computer.client.execute('executeOnDeviceComputerTool', { action: 'files_write', path: selected, content: text, expected_content: savedContent }); setContent(text); setSavedContent(text); setStatus('Saved');
         })}><Text style={s.buttonText}>Save file</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void operation(() => shareComputerFile(selected.split('/').pop()!, content))}><Text style={s.secondaryText}>Export</Text></Pressable>
+        <Pressable accessibilityRole="button" disabled={busy} style={[s.button, s.secondary]} onPress={() => void operation(async () => { await shareComputerFile(selected.split('/').pop()!, await editorValue()); })}><Text style={s.secondaryText}>Export</Text></Pressable>
       </View>
     </> : <>
       <ScrollView style={s.flex}>{entries.map(entry => <Pressable accessibilityRole="button" key={entry.path} style={s.fileRow} onPress={() => {

@@ -1,0 +1,50 @@
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { StyleSheet } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import WebView, { type WebViewMessageEvent } from 'react-native-webview';
+
+const ORIGIN = 'https://renderer.aglit.invalid/';
+export type RendererHandle = { send(payload: Record<string, unknown>): boolean };
+type Props = {
+  document: string;
+  onReady(): void;
+  onMessage(message: Record<string, unknown>): void;
+  onUnavailable?(): void;
+};
+
+/** A local renderer, with no runtime/tool/API capability or external content. */
+export const IsolatedRenderer = forwardRef<RendererHandle, Props>(function IsolatedRenderer({ document, onReady, onMessage, onUnavailable }, forwardedRef) {
+  const token = useMemo(() => Crypto.randomUUID(), [document]);
+  const html = useMemo(() => document.replaceAll('__AGLIT_RENDERER_NONCE__', token).replace('"__AGLIT_RENDERER_TOKEN__"', JSON.stringify(token)), [document, token]);
+  const view = useRef<WebView>(null), ready = useRef(false);
+  useImperativeHandle(forwardedRef, () => ({
+    send(payload) {
+      if (!ready.current) return false;
+      const message = JSON.stringify({ ...payload, token }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+      if (message.length > 2 * 1024 * 1024) throw new Error('Renderer input is too large');
+      view.current?.injectJavaScript(`window.__aglitRendererReceive&&window.__aglitRendererReceive(${message});true;`);
+      return true;
+    },
+  }), [token]);
+  const unavailable = () => { ready.current = false; onUnavailable?.(); };
+  useEffect(() => () => { ready.current = false; }, []);
+  const receive = (event: WebViewMessageEvent) => {
+    if (![ORIGIN, 'about:blank'].includes(event.nativeEvent.url) || event.nativeEvent.data.length > 2 * 1024 * 1024) return;
+    let message: Record<string, unknown>;
+    try { message = JSON.parse(event.nativeEvent.data); } catch { return; }
+    if (!message || Array.isArray(message) || message.version !== 1 || message.token !== token ||
+        Object.keys(message).some(key => !['version', 'token', 'type', 'value', 'id'].includes(key))) return;
+    if (message.type === 'ready') { ready.current = true; onReady(); }
+    else if (ready.current && (message.type === 'change' || message.type === 'value')) onMessage(message);
+  };
+  return <WebView ref={view} style={styles.renderer} source={{ html, baseUrl: ORIGIN }} incognito
+    originWhitelist={['*']} onMessage={receive} onLoadStart={unavailable} onError={unavailable}
+    onShouldStartLoadWithRequest={request => request.url === ORIGIN || request.url === 'about:blank'}
+    onContentProcessDidTerminate={() => { unavailable(); view.current?.reload(); }}
+    onRenderProcessGone={() => { unavailable(); view.current?.reload(); }}
+    allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
+    sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} mixedContentMode="never"
+    javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
+  />;
+});
+const styles = StyleSheet.create({ renderer: { flex: 1, minHeight: 120, backgroundColor: '#fff' } });
