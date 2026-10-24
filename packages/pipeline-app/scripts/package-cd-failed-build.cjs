@@ -17,18 +17,17 @@ const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core
   env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},
 }).trim();
 function releaseSignature(config,target) {
-  const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
+  return require('./package-cd.cjs').releaseSignature(config,target);
 }
 // Parse the old configured plan without authorizing its resumption. A NEW
 // source may use a changed current plan only within the same package/root/branch.
 function targetForSignature(config,target,signature) {
   let value;try{value=JSON.parse(signature);}catch{throw Error('Original failed command signature unavailable');}
-  if(!Array.isArray(value)||value.length<5||value.length>8||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
+  if(!Array.isArray(value)||value.length<5||value.length>10||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
       !Array.isArray(value[3])||!value[3].length||value[3].length>16||new Set(value[3]).size!==value[3].length||value[3].some(stage=>typeof stage!=='string'||stage==='build'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))||
       !Array.isArray(value[4])||value[4].some(input=>typeof input!=='string'||!/^[A-Za-z0-9._/-]+$/.test(input)||input.startsWith('/')||input.split('/').includes('..')))throw Error('Original failed command plan identity changed');
   const previous={...target,stages:value[3],inputs:value[4]};
-  for(const key of ['buildScript','rootScriptScope','nativeBuildInput'])delete previous[key];
+  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','pipelinePlan'])delete previous[key];
   let index=5;
   if(typeof value[index]==='string'){
     if(!/^[a-z0-9][a-z0-9:-]*$/.test(value[index]))throw Error('Original build script invalid');
@@ -41,6 +40,29 @@ function targetForSignature(config,target,signature) {
     const field=item[key];
     if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field)))throw Error('Original command plan metadata invalid');
     previous[key]=field;index++;
+  }
+  const policy=value[index];
+  if(policy&&typeof policy==='object'&&!Array.isArray(policy)&&Object.hasOwn(policy,'macPublicationSourcePolicy')){
+    if(Object.keys(policy).length!==1||policy.macPublicationSourcePolicy!=='finish-admitted'||process.platform!=='darwin'||
+       !['packages/desktop-app','packages/host-app'].includes(previous.package))throw Error('Original Mac source policy invalid');
+    previous.pipelinePlan={sourcePolicy:'finish-admitted',steps:[]};index++;
+  }
+  const commands=value[index];
+  if(commands&&typeof commands==='object'&&!Array.isArray(commands)&&Object.hasOwn(commands,'pipelineCommands')){
+    const steps=commands.pipelineCommands,ids=['build',...previous.stages];
+    if(Object.keys(commands).length!==1||!Array.isArray(steps)||steps.length!==ids.length)throw Error('Original pipeline command plan invalid');
+    for(let i=0;i<steps.length;i++){
+      const step=steps[i];
+      if(!step||typeof step!=='object'||Array.isArray(step)||Object.keys(step).some(key=>!['id','name','script','employeeId','platform'].includes(key))||
+         step.id!==ids[i]||typeof step.name!=='string'||!step.name.trim()||step.name.length>160||/[\x00-\x1f\x7f]/.test(step.name)||
+         typeof step.script!=='string'||!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(step.script)||i===0&&step.script!==(previous.buildScript??'build'))throw Error('Original pipeline command metadata invalid');
+      if(Object.hasOwn(step,'employeeId')||Object.hasOwn(step,'platform')){
+        if(previous.package!=='packages/host-app'||step.platform!=='darwin'||process.platform!=='darwin'||
+           !['verify-canary','verify-production'].includes(step.id)||step.script!=='deploy:'+step.id||
+           typeof step.employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(step.employeeId))throw Error('Original selected employee command invalid');
+      }
+    }
+    previous.pipelinePlan={...previous.pipelinePlan,steps};index++;
   }
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
   return previous;
