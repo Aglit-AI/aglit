@@ -1,5 +1,6 @@
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
 import { p1_codex_browserTools, p1_codex_computerTools } from '../generated/tool-client';
 
 // The UI retains its existing operation contract; all execution enters the native
@@ -20,6 +21,23 @@ const invoke = async (browser: boolean, args: Args, reason: string, context: Con
 const execute = (browser: boolean, code: string, reason: string, context: Context) =>
   invoke(browser, { action: 'execute', code, title: reason }, reason, context);
 const inventory = async (browser: boolean, reason: string, context: Context): Promise<any> => {
+  if (isMobileNativeRuntimeView()) {
+    const desktop = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.GET_ON_DEVICE_COMPUTER_DESKTOP);
+    if (!Array.isArray(desktop?.windows)) throw new Error('Native mobile desktop inventory unavailable.');
+    const names: Record<string, string> = { terminal: 'Terminal', files: 'Files', browser: 'Vitre Browser' };
+    const windows = desktop.windows.filter((window: any) => Object.hasOwn(names, window?.app));
+    return { success: true, data: browser
+      ? { tabs: windows.filter((window: any) => window.app === 'browser').map((window: any) => ({
+          id: window.app, tabId: window.app, windowId: window.app,
+          browserName: names.browser, title: names.browser, state: window.state,
+        })) }
+      : { applications: windows.map((window: any) => ({
+          id: window.app, appId: window.app, name: names[window.app], displayName: names[window.app],
+          frontmost: desktop.active_app === window.app,
+          windows: window.state === 'closed' ? [] : [{ id: window.app, title: names[window.app],
+            state: window.state, isFrontmost: desktop.active_app === window.app }],
+        })) } };
+  }
   const marker = `aglit-ui:${crypto.randomUUID()}:`;
   const variable = `aglitInventory_${crypto.randomUUID().replace(/-/g, '')}`;
   const code = browser
@@ -39,7 +57,6 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
     : { applications: values.map(v => ({ ...v, appId: v.id, name: v.displayName ?? v.id })) } };
 };
 const operate = async (browser: boolean, args: Args, reason: string, context: Context): Promise<any> => {
-  if (!browser && args.windowId != null && !/^\d+$/.test(String(args.windowId).replace(/^window:/, ''))) throw new Error('Native app control requires a numeric window ID.');
   if (args.action === 'list_tabs' || args.action === 'list_apps') return inventory(browser, reason, context);
   if (!browser && (args.display != null || args.appId === 'desktop')) {
     if (args.action !== 'view') throw new Error('Display targets support the desktop stream view operation.');
@@ -56,6 +73,8 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     checked(result);
     return {success:true,data:{...result,windowId:`display:${displayId}`,displayId,captureTransport:'webrtc'}};
   }
+  if (isMobileNativeRuntimeView()) throw new Error('This mobile surface supports inventory and the desktop stream view.');
+  if (!browser && args.windowId != null && !/^\d+$/.test(String(args.windowId).replace(/^window:/, ''))) throw new Error('Native app control requires a numeric window ID.');
   const variable = `aglitUi_${crypto.randomUUID().replace(/-/g, '')}`;
   let code: string;
   if (browser) {
