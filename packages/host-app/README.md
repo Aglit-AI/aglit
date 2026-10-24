@@ -372,3 +372,19 @@ flowchart LR
   Retry --> Poll
   Poll -->|Disconnect, quit or update| Hold[Recovery suppressed]
 ```
+
+Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --background --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path uses the installed guest UI and does not require rebuilding the separate Desktop frontend. Normal source UI development still prepares the local console bundle. Each bounded run stops its own VM on normal exit.
+
+
+For a bounded check of an existing configured Windows computer, append
+`--inspect-product` and use a duration of at least `420000`. The workflow keeps
+the enrolled account, connects through the real Host preload and guest SDK,
+opens its own chat, and asks for a terminal echo, the Example Domain browser
+page title and a VM desktop capture. It records private `development-product-*.json` observations, bounded tool-result
+summaries and a PNG in that computer’s profile. It stops its own chat and follows
+the ordinary VM shutdown path as soon as observation finishes. Inspect the
+reported chat, tool results and decoded video-frame progression; an exited
+process or an observation record alone does not establish success. It never
+prints account credentials or grants.
+
+Configured Windows reconnects prepare the same reviewed Codex/Chrome native assets as initial setup, without copying accounts or reinstalling Desktop. A Store update can move Codex even when model inference and desktop video remain healthy; verify browser and computer tools separately. For a cold-start diagnostic, place `{"action":"inspect-cold-start-runtime"}` in the selected private profile’s `development-command.json`, then use the same background `--resume-mini-computer` command. This fixed development-only action records current public vendor facts and startup failures, then shuts down its original VM in `finally`.

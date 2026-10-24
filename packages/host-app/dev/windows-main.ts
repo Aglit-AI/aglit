@@ -1,3 +1,4 @@
+import {inspectWindowsDevelopmentProduct} from './windows-product-check';
 import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
 import {CustomerWindowsHyperVCustody} from '../electron/customer-windows-hyperv-custody';
@@ -21,7 +22,7 @@ import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-window
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
-import { windowsDevelopmentOperation, runWindowsDevelopmentOperation } from './windows-operation';
+import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 
 // This entry is never admitted into a production controller bundle.
 process.env.NODE_ENV = 'development';
@@ -38,7 +39,7 @@ async function start() {
   const assertOwner = () => { if (!isCustomerHostRuntime()) throw Error('Original Windows development owner required'); };
   const commandFile=path.join(selected.profile,'development-command.json');
   let exerciseViewerRenewal=false;
-  let command:'start-original-development-vm'|'inspect-preserved-development-software'|'retire-preserved-development-software'|'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-installation-transfer'|'inspect-runtime-fast'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|'resize-memory-four'|'purge-merged-worktrees'|undefined;
+  let command:'inspect-cold-start-runtime'|'stop-original-development-vm'|'start-original-development-vm'|'inspect-preserved-development-software'|'retire-preserved-development-software'|'inspect-sdk-denials'|'inspect-installation-media'|'retire-installation-media'|'inspect-installation-transfer'|'inspect-runtime-fast'|'inspect-runtime'|'inspect-chat-identity'|'inspect-native-observer'|'repair-sdk-publication'|'restart-native-observer'|'restart-host'|'retire-development-packaging'|'resume-installed-desktop'|'resize-memory-four'|'purge-merged-worktrees'|undefined;
   let retirement:{sourceCommit:string;artifact:string;apply:boolean}|undefined;
   if(backgroundDevelopment&&fs.existsSync(commandFile)){
     const st=fs.lstatSync(commandFile);
@@ -47,7 +48,7 @@ async function start() {
     if(value?.action==='restart-host'&&Object.keys(value).sort().join(',')==='action,checkViewerRenewal'&&value.checkViewerRenewal===true){exerciseViewerRenewal=true;}else if(value?.action==='retire-development-packaging'){
       if(Object.keys(value).sort().join(',')!=='action,apply,artifact,sourceCommit'||typeof value.apply!=='boolean'||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.artifact!=='string'||!/^guest-(native-(custody|verifier)|hyperv-(broker-package|package)|chat-fix)-[0-9]{13}$/.test(value.artifact))throw Error('Closed development package retirement required');
       retirement={sourceCommit:value.sourceCommit,artifact:value.artifact,apply:value.apply};
-    }else if(!value||Object.keys(value).join(',')!=='action'||!['start-original-development-vm','inspect-preserved-development-software','retire-preserved-development-software','inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-installation-transfer','inspect-runtime-fast','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop','resize-memory-four','purge-merged-worktrees'].includes(value.action))throw Error('Closed development command required');
+    }else if(!value||Object.keys(value).join(',')!=='action'||!['inspect-cold-start-runtime','stop-original-development-vm','start-original-development-vm','inspect-preserved-development-software','retire-preserved-development-software','inspect-sdk-denials','inspect-installation-media','retire-installation-media','inspect-installation-transfer','inspect-runtime-fast','inspect-runtime','inspect-chat-identity','inspect-native-observer','repair-sdk-publication','restart-native-observer','restart-host','resume-installed-desktop','resize-memory-four','purge-merged-worktrees'].includes(value.action))throw Error('Closed development command required');
     command=value.action;fs.unlinkSync(commandFile);
   }
   if(command&&command!=='restart-host'){
@@ -84,20 +85,20 @@ async function start() {
       let result:object;
       try{result=retireWindowsDevelopmentPackaging(retirement,assertOwner);}catch(error){result={kind:'aglit-development-package-retirement-v1',unavailable:true,reason:error instanceof Error?error.message.slice(0,512):'native-retirement-unavailable'};}
       fs.writeFileSync(path.join(selected.profile,'development-package-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
-    }else if(command==='start-original-development-vm'||command==='inspect-preserved-development-software'||command==='retire-preserved-development-software'||command==='inspect-sdk-denials'||command==='inspect-installation-transfer'||command==='inspect-runtime-fast'||command==='inspect-runtime'||command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication'||command==='restart-native-observer'||command==='resume-installed-desktop'||command==='resize-memory-four'){
+    }else if(command==='inspect-cold-start-runtime'||command==='stop-original-development-vm'||command==='start-original-development-vm'||command==='inspect-preserved-development-software'||command==='retire-preserved-development-software'||command==='inspect-sdk-denials'||command==='inspect-installation-transfer'||command==='inspect-runtime-fast'||command==='inspect-runtime'||command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication'||command==='restart-native-observer'||command==='resume-installed-desktop'||command==='resize-memory-four'){
       await app.whenReady();
       const inspection=createCustomerWindowsSetup({backgroundVm:true,profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
         developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,
-        assertConsent:async(action)=>{if(command==='start-original-development-vm'&&action==='open-mini-computer')return;throw Error('Read-only development inspection required');},
+        assertConsent:async(action)=>{if(['inspect-cold-start-runtime','stop-original-development-vm','start-original-development-vm'].includes(command??'')&&(action==='open-mini-computer'||action==='stop-mini-computer'))return;throw Error('Read-only development inspection required');},
         selectWindowsIso:async()=>null,openExternal:async()=>{throw Error('Read-only development inspection required');}});
-      const result=await (command==='start-original-development-vm'?inspection.openVm().then(()=>({state:'started',background:true})):command==='inspect-preserved-development-software'||command==='retire-preserved-development-software'?inspection.retireDevelopmentSoftware(command==='retire-preserved-development-software'):command==='resize-memory-four'?(async()=>{const before=await inspection.readResources();if(!before.stopped)throw Error('Stopped original development VM required');return{kind:'aglit-development-memory-resize-v1',before:before.values,after:await inspection.saveResources({...before.values,memoryMiB:4096})};})():command==='restart-native-observer'?inspection.restartDevelopmentObserver():command==='resume-installed-desktop'?inspection.resumeDevelopmentDesktop():inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication',command==='inspect-native-observer',command==='repair-sdk-publication',command==='inspect-sdk-denials',command==='inspect-installation-transfer'?'transfer':command==='inspect-runtime-fast'?'runtime-fast':'complete')).catch(error=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true,...(error instanceof Error&&/^Guest provisioning program failed [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+$/.test(error.message)?{failure:error.message}:{})}));
+      const result=await (command==='stop-original-development-vm'?inspection.cancelAndStop().then(()=>({state:'stopped',background:true})):command==='inspect-cold-start-runtime'?(async()=>{let startupFailure=false;try{try{await inspection.openVm();}catch{startupFailure=true;}return {...await inspection.readDevelopmentRuntimeDiagnostics(false,false,false,false,'runtime-fast'),startupFailure};}finally{await inspection.cancelAndStop();}})():command==='start-original-development-vm'?inspection.openVm().then(()=>({state:'started',background:true})):command==='inspect-preserved-development-software'||command==='retire-preserved-development-software'?inspection.retireDevelopmentSoftware(command==='retire-preserved-development-software'):command==='resize-memory-four'?(async()=>{const before=await inspection.readResources();if(!before.stopped)throw Error('Stopped original development VM required');return{kind:'aglit-development-memory-resize-v1',before:before.values,after:await inspection.saveResources({...before.values,memoryMiB:4096})};})():command==='restart-native-observer'?inspection.restartDevelopmentObserver():command==='resume-installed-desktop'?inspection.resumeDevelopmentDesktop():inspection.readDevelopmentRuntimeDiagnostics(command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication',command==='inspect-native-observer',command==='repair-sdk-publication',command==='inspect-sdk-denials',command==='inspect-installation-transfer'?'transfer':command==='inspect-runtime-fast'?'runtime-fast':'complete')).catch(error=>({kind:'aglit-development-runtime-diagnostic-v1',unavailable:true,...(error instanceof Error&&/^Guest provisioning program failed [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+$/.test(error.message)?{failure:error.message}:{})}));
       fs.writeFileSync(path.join(selected.profile,(command==='resize-memory-four'?'development-memory-resize-':command==='restart-native-observer'?'development-observer-restart-':command==='resume-installed-desktop'?'development-desktop-resume-':'development-runtime-diagnostic-')+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }
     app.exit(0);return;
   }
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
-  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+accountsOnly+'"></div></body></html>';
+  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+(accountsOnly||process.argv.includes('--inspect-product'))+'"></div></body></html>';
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
     response.setHeader('cache-control', 'no-store');
@@ -128,7 +129,7 @@ async function start() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment,
       offscreen: accountsOnly && backgroundDevelopment && process.argv.includes('--capture-setup') } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
-  await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
+  if(!process.argv.includes('--resume-mini-computer'))await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -189,6 +190,8 @@ async function start() {
   if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
+  if (process.argv.includes('--inspect-product')) void inspectWindowsDevelopmentProduct(window, selected.profile, entry).finally(() => app.quit());
+  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];

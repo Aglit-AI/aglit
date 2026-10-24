@@ -10,8 +10,7 @@ let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.
 process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.stdout.write('failed:'+customerNativePublicAssetsStage+':guard'+customerNativePublicAssetsGuard);process.exitCode=1}});`;
 if(windowsPublicAssetsProgram.includes("\n'@"))throw Error('Fixed native assets source delimiter required');
 const windowsPublicAssetsSha256=createHash('sha256').update(windowsPublicAssetsProgram).digest('hex');
-/** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
-function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
+const windowsGuestApplicationOwnerPrelude=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -27,37 +26,9 @@ foreach($p in @($parent,$profile,$application)){
  if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Private guest application required'}
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest application required'}}
 }
-$exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
-# The guest is the separate immutable Electron baseline, never the thin host.
-$build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
-if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
-$expected=@($r.files)
-if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
-$applicationHash=[Security.Cryptography.SHA256]::Create()
-try{foreach($item in $expected){
- if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
- $file=Join-Path $application $item.name
- $attributes=[IO.File]::GetAttributes($file)
- if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
- $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
- try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
-}}finally{$applicationHash.Dispose()}
-$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
-$chromeInstalled=$false
-if(!(Test-Path -LiteralPath $chrome)){
- $installer=Join-Path $parent ('chrome-'+[guid]::NewGuid().ToString()+'.msi')
- try{
-  Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $installer -MaximumRedirection 0 -TimeoutSec 240
-  $st=Get-Item -LiteralPath $installer;if($st.Length -lt 1MB -or $st.Length -gt 512MB){throw 'Official Chrome download invalid'}
-  $sig=Get-AuthenticodeSignature -LiteralPath $installer
-  if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified Google publisher required'}
-  $process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"'+$installer+'"'),'/qn','/norestart') -PassThru -Wait
-  if($process.ExitCode -notin @(0,3010)){throw 'Guest Chrome installation failed'}
-  $chromeInstalled=$true
- }finally{if(Test-Path -LiteralPath $installer){Remove-Item -LiteralPath $installer -Force}}
-}
-$sig=Get-AuthenticodeSignature -LiteralPath $chrome
-if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
+`;
+/** The same signed native tools are prepared on initial setup and cold reconnect. */
+function windowsNativeBrowserBootstrapProgram(development:boolean):string {return String.raw`
 ${customerWindowsCodexPackage}
 
 # The same exact native-extension settings merge used by managed bootstrap.
@@ -99,7 +70,23 @@ if($pluginVersion -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Actual native plugin vers
 $vendorPipeFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$pluginVersion+'\.mcp.json')
 # The existing owned guest invocation supplies cancellation and child cleanup.
 # A slow first launch is not a separate setup deadline.
-while(!(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf)){Start-Sleep -Milliseconds 500}
+$nativeDeadline=[DateTime]::UtcNow.AddSeconds(90)
+for(;;){
+ $nativeReady=$false
+ if(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf){
+  $pipeItem=Get-Item -LiteralPath $vendorPipeFile -Force
+  if(($pipeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $pipeItem.Length -gt 65536){throw 'Bounded native app configuration required'}
+  $pipeConfig=Get-Content -LiteralPath $vendorPipeFile -Raw|ConvertFrom-Json
+  $pipePath=[string]$pipeConfig.mcpServers.cua_repl.env.SKY_CUA_NATIVE_PIPE_DIRECTORY
+  if($pipePath -cmatch '^\\\\\.\\pipe\\(codex-computer-use-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$'){
+   $pipe=New-Object IO.Pipes.NamedPipeClientStream('.', $Matches[1], [IO.Pipes.PipeDirection]::InOut)
+   try{$pipe.Connect(250);$nativeReady=$pipe.IsConnected}catch [TimeoutException]{}catch [IO.IOException]{}finally{$pipe.Dispose()}
+  }
+ }
+ if($nativeReady){break}
+ if([DateTime]::UtcNow -ge $nativeDeadline){throw 'Native app connection unavailable'}
+ Start-Sleep -Milliseconds 500
+}
 # Launch the admitted native app before preparing its live browser transport.
 # Only public signed vendor resources enter profile/codex-home/.codex.
 $vendorResources=Join-Path $vendorPackage.InstallLocation 'app\resources'
@@ -208,6 +195,53 @@ ${Array.from({length:customerNativePublicAssetsGuardCount},(_,id)=>"    '"+id+"'
 }
 $current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
+`; }
+
+/** Restore existing native browser/runtime state without copying accounts or Desktop. */
+export const customerWindowsResumeNativeApps=customerWindowsPrivateFilePrelude+windowsGuestApplicationOwnerPrelude+String.raw`
+$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
+$sig=Get-AuthenticodeSignature -LiteralPath $chrome
+if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
+if(@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop).Count -ne 1){throw 'Existing guest Codex installation required'}
+${windowsNativeBrowserBootstrapProgram(false)}
+[Console]::Write('resumed')
+`;
+
+/** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
+function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
+${windowsGuestApplicationOwnerPrelude}
+$exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
+# The guest is the separate immutable Electron baseline, never the thin host.
+$build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
+if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
+$expected=@($r.files)
+if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
+$applicationHash=[Security.Cryptography.SHA256]::Create()
+try{foreach($item in $expected){
+ if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
+ $file=Join-Path $application $item.name
+ $attributes=[IO.File]::GetAttributes($file)
+ if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
+ $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
+}}finally{$applicationHash.Dispose()}
+$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
+$chromeInstalled=$false
+if(!(Test-Path -LiteralPath $chrome)){
+ $installer=Join-Path $parent ('chrome-'+[guid]::NewGuid().ToString()+'.msi')
+ try{
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $installer -MaximumRedirection 0 -TimeoutSec 240
+  $st=Get-Item -LiteralPath $installer;if($st.Length -lt 1MB -or $st.Length -gt 512MB){throw 'Official Chrome download invalid'}
+  $sig=Get-AuthenticodeSignature -LiteralPath $installer
+  if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified Google publisher required'}
+  $process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"'+$installer+'"'),'/qn','/norestart') -PassThru -Wait
+  if($process.ExitCode -notin @(0,3010)){throw 'Guest Chrome installation failed'}
+  $chromeInstalled=$true
+ }finally{if(Test-Path -LiteralPath $installer){Remove-Item -LiteralPath $installer -Force}}
+}
+$sig=Get-AuthenticodeSignature -LiteralPath $chrome
+if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
+${windowsNativeBrowserBootstrapProgram(development)}
 
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'

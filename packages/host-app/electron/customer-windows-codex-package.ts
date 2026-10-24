@@ -45,7 +45,7 @@ if($vendor.Count -eq 0){
   }finally{$held.Dispose()}
  }finally{if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force}}
 }
-if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cnotin @('26.1007.9446.0','${customerWindowsCodexRelease.version}','26.1016.8120.0','26.1016.8622.0')){throw 'Reviewed current-user official Codex Store registration required'}
+if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cnotin @('26.1007.9446.0','${customerWindowsCodexRelease.version}','26.1016.8120.0','26.1016.8622.0','26.1021.2667.0','26.1021.3705.0')){throw 'Reviewed current-user official Codex Store registration required'}
 $vendorPackage=$vendor[0]
 if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
 `;

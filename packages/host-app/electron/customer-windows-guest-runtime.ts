@@ -22,7 +22,7 @@ import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsResumeNativeApps,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -743,6 +743,13 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
   }
   return receipt;
+ }
+ async resumeNativeApplications(signal:AbortSignal):Promise<void>{
+  const v=await this.load(),checkpoint=await this.activationCheckpoint();
+  if(!v?.enrollment||v.state!=='enrolled'||!checkpoint?.agentId||!['installed','ready'].includes(checkpoint.state))throw Error('Original configured guest required');
+  await this.assertEnrolledVm(v.vmId);
+  if(await this.run(customerWindowsResumeNativeApps,{owner:v.enrollment},signal,4*60*1000)!=='resumed')throw Error('Existing native guest tools unavailable');
+  await this.assertEnrolledVm(v.vmId);
  }
  async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
