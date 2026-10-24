@@ -26,7 +26,7 @@ import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { runtimeAPI } from '../api/runtime-api';
 import {
@@ -301,13 +301,13 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
     hostname.endsWith('.aglit.app');
   const localRoute = useRemoteRouteStore.getState();
   if (
-    isCustomerHostGuestView() &&
+    isPrivateNativeRuntimeView() &&
     localRoute.deviceId === null &&
     localRoute.view === 'chat' &&
     Boolean(localRoute.sessionId?.trim())
   ) {
-    // The connected native guest authenticates this local chat through its SDK.
-    // Its hosted renderer does not use the separate remote-browser session gate.
+    // The qualified native runtime authenticates each local chat read/action
+    // through its private bridge rather than the remote-browser session gate.
     return true;
   }
   if (

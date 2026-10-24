@@ -1,4 +1,4 @@
-import { privateNativeRuntimeBridge } from './api/private-native-runtime';
+import { mobileNativeRuntimeBridge, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -265,7 +265,8 @@ root.render(
           </RemoteDesktopWebRtcHostProvider>
         </Suspense>
       ) : (window.location.pathname === '/setup/local-employee'||
-        (['https://console.aglit.ai','https://console.aglit.app'].includes(window.location.origin)&&privateNativeRuntimeBridge()&&
+        ((mobileNativeRuntimeBridge() ||
+          (['https://console.aglit.ai','https://console.aglit.app'].includes(window.location.origin)&&privateNativeRuntimeBridge()))&&
           !startupSearchParams.has('cloud')&&startupSearchParams.get('login')!=='1'&&
           !window.location.pathname.startsWith('/remote-access/'))) ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
