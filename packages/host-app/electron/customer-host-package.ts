@@ -10,12 +10,17 @@ import { customerMiniComputerArgument } from '../../host-setup-shared/src/contra
 import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
-/** Native package selection only; a development package never adopts the installed Host profile. */
-export function isCustomerWindowsStoreDevelopment(): boolean {
-  if(process.platform!=='win32'||process.windowsStore!==true)return false;
+/** Native package selection only; package IDs grant no device or SDK authority. */
+export function customerWindowsStoreMode(): 'store' | 'local-test' | undefined {
+  if(process.platform!=='win32'||process.windowsStore!==true)return;
   const packageName=path.basename(path.dirname(path.dirname(process.execPath)));
-  const prefix=storeIdentity.identityName+'.Development_';
-  return packageName.startsWith(prefix)&&/^\d+\.\d+\.\d+\.\d+_x64__[a-z0-9]{13}$/.test(packageName.slice(prefix.length));
+  for(const [suffix,mode] of [['','store'],['.Development','local-test']] as const){
+    const prefix=storeIdentity.identityName+suffix+'_';
+    if(packageName.startsWith(prefix)&&/^\d+\.\d+\.\d+\.\d+_x64__[a-z0-9]{13}$/.test(packageName.slice(prefix.length)))return mode;
+  }
+}
+export function isCustomerWindowsStoreDevelopment(): boolean {
+  return customerWindowsStoreMode()==='local-test';
 }
 
 let configuredProfile: string | undefined;
@@ -33,27 +38,52 @@ export function customerHostProfileCreationWitness() {
 }
 /** Before any Windows logging/storage creation. Creates only the exact native
  * user's new host directory; an existing directory must already be private. */
-export function prepareWindowsCustomerHostProfile(profile:string,qualificationScopeId?:string,storeDevelopment=false):void {
-  if(storeDevelopment&&(!isCustomerWindowsStoreDevelopment()||qualificationScopeId))throw Error('Original Store development profile required');
+export function prepareWindowsCustomerHostProfile(profile:string,qualificationScopeId?:string,storeMode?:'store'|'local-test'):void {
+  if(storeMode!==undefined&&(!['store','local-test'].includes(storeMode)||customerWindowsStoreMode()!==storeMode||qualificationScopeId))throw Error('Original Store profile required');
   if(qualificationScopeId!==undefined&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(qualificationScopeId))throw Error('Original qualification scope required');
   if(process.platform!=='win32')throw new Error('Native Windows customer profile required');
   if(!process.env.SystemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot))throw new Error('Native Windows system directory required');
   const source=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$store=$null -ne $r.storeMode
+$keys=if($store){'packageFullName,path,pid,storeMode'}elseif($null -ne $r.scopeId){'path,scopeId'}else{'path'}
+if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne $keys -or $r.path -isnot [string]){throw 'Closed native profile request required'}
+if($store){
+ if($r.storeMode -cnotin @('store','local-test') -or $r.pid -isnot [int] -or $r.pid -lt 2 -or $r.packageFullName -isnot [string] -or $r.packageFullName.Length -gt 256){throw 'Typed native Store profile required'}
+ $self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID)
+ if($self.ParentProcessId -ne $r.pid){throw 'Original native profile caller required'}
+ Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class AglitCustomerStoreIdentity {
+ [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern int GetPackageFullName(IntPtr process,ref uint length,StringBuilder name);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr process);
+ public static string Read(uint pid){IntPtr h=OpenProcess(0x1000,false,pid);if(h==IntPtr.Zero)throw new InvalidOperationException("Native package process unavailable");try{uint n=0;int c=GetPackageFullName(h,ref n,null);if(c!=122||n>1024)throw new InvalidOperationException("Native package identity required");var result=new StringBuilder((int)n);if(GetPackageFullName(h,ref n,result)!=0)throw new InvalidOperationException("Native package identity unavailable");return result.ToString();}finally{CloseHandle(h);}}
+}
+'@
+ if([AglitCustomerStoreIdentity]::Read($r.pid) -cne $r.packageFullName){throw 'Original native Store package required'}
+}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $parent=[Environment]::GetFolderPath('ApplicationData')
 $nativeHome=[Environment]::GetFolderPath('UserProfile')
 if(!$parent -or !$nativeHome -or $parent -notmatch '^[A-Za-z]:\\' -or $nativeHome -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($parent) -ine (Join-Path $nativeHome 'AppData\Roaming')){throw 'Canonical native Windows roaming profile required'}
 $profileName='Aglit Customer Host'
-if($r.storeDevelopment -eq $true){$profileName+=' Store Development'}
+if($store){
+ $parent=Join-Path $nativeHome '.aglit-ai'
+ $profileName=if($r.storeMode -ceq 'local-test'){'customer-host-store-development'}else{'customer-host-store'}
+}
 if($null -ne $r.scopeId){if($r.scopeId -cnotmatch '^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$'){throw 'Fixed native qualification profile required'};$profileName+=' Qualification '+$r.scopeId}
 $expected=Join-Path $parent $profileName
 if([IO.Path]::GetFullPath($r.path) -ine $expected){throw 'Exact native customer profile required'}
-$ancestor=$parent
+$existingParent=if(Test-Path -LiteralPath $parent){$parent}elseif($store){$nativeHome}else{throw 'Native roaming parent required'}
+$ancestor=$existingParent
 while($ancestor){$item=Get-Item -LiteralPath $ancestor -Force;if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical native profile parents required'};$next=[IO.Path]::GetDirectoryName($ancestor);if($next -eq $ancestor){break};$ancestor=$next}
-$parentAcl=Get-Acl -LiteralPath $parent
-if($parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Native roaming profile owner required'}
+$parentAcl=Get-Acl -LiteralPath $existingParent
+$parentOwners=@($sid.Value);if($store){$parentOwners+=@('S-1-5-18','S-1-5-32-544')}
+if($parentAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $parentOwners){throw 'Native user data parent owner required'}
 foreach($rule in $parentAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
  if($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::Write) -and $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18','S-1-5-32-544','S-1-3-0')){throw 'Private native roaming parent required'}
 }
@@ -76,6 +106,7 @@ public static class AglitCustomerPrivateDirectory {
  }
 }
 '@
+ if($store -and !(Test-Path -LiteralPath $parent)){[AglitCustomerPrivateDirectory]::CreateNew($parent,$acl.GetSecurityDescriptorBinaryForm())}
  [AglitCustomerPrivateDirectory]::CreateNew($expected,$acl.GetSecurityDescriptorBinaryForm())
 }
 $item=Get-Item -LiteralPath $expected -Force;$actual=Get-Acl -LiteralPath $expected
@@ -84,7 +115,7 @@ foreach($rule in $actual.GetAccessRules($true,$true,[Security.Principal.Security
 [Console]::Write('private')
 `;
   const result=execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile,...(storeDevelopment?{storeDevelopment:true}:{}),...(qualificationScopeId?{scopeId:qualificationScopeId}:{})}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
+    ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({path:profile,...(storeMode?{storeMode,pid:process.pid,packageFullName:path.basename(path.dirname(path.dirname(process.execPath)))}:{}),...(qualificationScopeId?{scopeId:qualificationScopeId}:{})}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
   if(result!=='private'||!isPrivateCustomerProfile(profile))throw new Error('Private native Windows customer profile required');
 }
 export function isPrivateCustomerProfile(profile: string): boolean {
@@ -239,8 +270,10 @@ export function configureCustomerHostProfile(app: {
     app.setName(namespace.profileName);
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;
-    const storeDevelopment=isCustomerWindowsStoreDevelopment();
-    const root=path.join(app.getPath('appData'),storeDevelopment?CUSTOMER_HOST_PROFILE_NAME+' Store Development':namespace.profileName);
+    const storeMode=customerWindowsStoreMode();
+    // AppData is virtualized in AppX. Keep VM enrollment in a private, persistent
+    // user directory, shared by updates and distinct from the existing EXE profile.
+    const root=storeMode?path.join(userInfo().homedir,'.aglit-ai',storeMode==='local-test'?'customer-host-store-development':'customer-host-store'):path.join(app.getPath('appData'),namespace.profileName);
     let profile=root;
     if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
       const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
@@ -260,7 +293,7 @@ export function configureCustomerHostProfile(app: {
     }
     try { fs.lstatSync(profile); profileWasAbsent=false; }
     catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
-    if(process.platform==='win32'){if(!miniComputer)prepareWindowsCustomerHostProfile(profile,qualificationScopeId,storeDevelopment);else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');}
+    if(process.platform==='win32'){if(!miniComputer)prepareWindowsCustomerHostProfile(profile,qualificationScopeId,storeMode);else if(!isPrivateCustomerProfile(profile))throw Error('Original private mini computer profile required');}
     else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
       const error = new Error('Customer profile must be a private canonical directory');
