@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   FormEvent,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -26,7 +27,8 @@ import { Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
-import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView } from '../api/private-native-runtime';
+import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { getRuntimeAPI } from '../api/runtime-api';
 import { runtimeAPI } from '../api/runtime-api';
 import {
@@ -1357,6 +1359,7 @@ function ResolvedRemoteChatPage({
   // It authorizes showing history while the mutable native transport finishes switching.
   const hasAuthorizedRouteHistory = Boolean(routeHistory);
   const { t } = useTypedTranslation();
+  const nativeAgent = useContext(NativeRuntimeAgentContext);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const { selectedWorkspace: remoteWorkspace } = useWorkspace();
@@ -1434,7 +1437,8 @@ function ResolvedRemoteChatPage({
 
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
-  const [agentId, setAgentId] = useState<string | null>(() => readInjectedAgentId());
+  const [agentId, setAgentId] = useState<string | null>(() =>
+    (isMobileNativeRuntimeView() ? nativeAgent?.id : null) ?? readInjectedAgentId());
   const [isAuthenticated, setIsAuthenticated] = useState(() =>
     hasAuthorizedRouteHistory || hasOptimisticScopedRemoteChatAuth());
   const [showLoginDialog, setShowLoginDialog] = useState(false);
