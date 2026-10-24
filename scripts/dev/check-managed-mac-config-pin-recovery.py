@@ -5,7 +5,7 @@ No employee connection, sudo execution or production record mutation. Native
 owner/VM observations are adapters; real files, hashes, plutil, RSA public-key
 parsing, archive/exclusive/replacement behavior run locally.
 """
-import contextlib, copy, hashlib, importlib.util, io, json, os, pathlib, socket, tempfile, time, unittest.mock, uuid
+import contextlib, copy, hashlib, importlib.util, io, json, os, pathlib, socket, stat, tempfile, time, unittest.mock, uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('enrollment', ROOT/'packages/host-app/scripts/managed-mac-enrollment-native.py')
@@ -150,7 +150,7 @@ def quiesce(*args):
     assert marker.exists() and target.read_bytes()==oldraw+b' '
     target.write_bytes(oldraw);marker.unlink();w.run=native_run
     real_write=os.write
-    with unittest.mock.patch.object(os,'write',side_effect=lambda fd,data:real_write(fd,data[:-1])):
+    with unittest.mock.patch.object(os,'write',side_effect=lambda fd,data:real_write(fd,data[:-1] if stat.S_ISREG(os.fstat(fd).st_mode) else data)):
         rejects('short archive write => original pin preserved',lambda:w.recover_config_pin(req,record,target,root))
     partial_archive=target.with_name('host-vm-enrollment.config-pin-recovery-'+value['requestId']+'.json')
     assert target.read_bytes()==oldraw and partial_archive.read_bytes()==oldraw[:-1]
