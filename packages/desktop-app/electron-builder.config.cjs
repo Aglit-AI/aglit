@@ -1,3 +1,4 @@
+require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildScheduling();
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const baseConfig = require('./package.json').build || {};
