@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -249,6 +249,26 @@ function createDispatchJournal(stateDirectory) {
         if(!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,kind))event(owner,id,kind,null,new Date().toISOString());
       });
     },
+    /** A held run with zero command attempts may be prepared only by its new
+     * package worker, after every native workflow overlapping that run closed. */
+    assertUnstartedTarget(owner,id,targetId,createdAt,nextSource) {
+      timestamp(createdAt);
+      if(!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||!commitPattern.test(nextSource||''))throw Error('Exact unstarted target required');
+      const current=currentWorker(owner,id);
+      if(current.status!=='running'||current.source_commit!==null||current.requested_source!==nextSource||
+          database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,'target-source-admitted:'+targetId))throw Error('Unadmitted current package worker required');
+      const prior=database.prepare('SELECT * FROM attempts WHERE owner=? AND rowid<(SELECT rowid FROM attempts WHERE id=?) AND (finished_at IS NULL OR finished_at>=?) ORDER BY rowid LIMIT 4097').all(owner,id,createdAt);
+      if(prior.length>4096)throw Error('Bounded unstarted package history required');
+      for(const item of prior){
+        if(unadmittedBusy(item))continue;
+        if(item.status!=='closed'||item.exit_signal!==null||!Number.isInteger(item.exit_code)||
+            !Number.isSafeInteger(item.worker_pid)||item.worker_pid<2||!item.worker_birth||
+            !Number.isFinite(Date.parse(item.created_at))||!Number.isFinite(Date.parse(item.finished_at))||
+            item.created_at>item.finished_at||item.finished_at>current.created_at)throw Error('Previous native package work must close before preparation');
+      }
+      return{kind:'package-dispatch-unstarted-v1',owner,targetId,worker:{pid:current.worker_pid,birth:current.worker_birth},
+        successorSource:nextSource,closedPredecessors:{count:prior.length,sha256:createHash('sha256').update(JSON.stringify(prior)).digest('hex')}};
+    },
     /** A successor may cross only naturally closed metadata-only deferrals. A
      * held/interrupted workflow or any different admitted source is a barrier.
      * currentWorker proves this exact process still holds its OS package lane. */
@@ -468,9 +488,14 @@ function createPackageDispatcher({ configPath, scriptPath, stateDirectory, targe
   const selectorFlags = new Set(), selectorIds = new Set();
   for (let index = 0; index < workerArgs.length; index += 2) {
     const flag = workerArgs[index], id = workerArgs[index+1];
+    if(flag==='--prepare-unstarted-build'){
+      if(selectorFlags.has(flag)||typeof id!=='string'||!path.isAbsolute(id)||path.resolve(id)!==id||/[\x00-\x1f\x7f]/.test(id))throw Error('Private unstarted-build request path required');
+      selectorFlags.add(flag);continue;
+    }
     if (!['--target','--retry'].includes(flag) || selectorFlags.has(flag) || typeof id !== 'string' || !targets.some(target => target.id === id)) throw Error('Configured package worker selector required');
     selectorFlags.add(flag); selectorIds.add(id);
   }
+  if(selectorFlags.has('--prepare-unstarted-build')&&(!selectorFlags.has('--target')||selectorFlags.has('--retry')))throw Error('Unstarted preparation requires one configured target');
   if (selectorIds.size > 1 || selectorIds.size && packageOwners.some(owner => !targets.some(target => selectorIds.has(target.id) && canonicalPackageOwner(target) === owner))) throw Error('Package worker selectors must share one configured owner');
   workerArgs = [...workerArgs];
   const journal = createDispatchJournal(stateDirectory), coordinator = nativeProcessIdentity();

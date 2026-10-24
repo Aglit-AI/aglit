@@ -15,6 +15,7 @@ const {executionRecorder}=require('./package-cd-executions.cjs');
 const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,parsePipelineRunIndex,parsePipelineCurrent}=require('../src/package-cd-report.cjs');
 const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
+const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
@@ -459,6 +460,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (recovery.sourceCommit && git(directory, ['rev-parse','HEAD']) !== recovery.sourceCommit) throw Error('Admitted new-build source changed');
   if(commandSuccessor && stopped())return {...result(),metadataOnly:true};
   commandSuccessor?.assertUnchanged();
+  await commandSuccessor?.assertGate?.();
   if (!resuming && !recovery.sourceCommit) {
     if(recovery.packageSourceCommit) {
       if(!/^[a-f0-9]{40}$/.test(recovery.packageSourceCommit))throw Error('Complete package dispatch source required');
@@ -490,6 +492,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded)write(statusFile,state);},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
+    if(recovery.commandSuccessor?.prepareOnly){state.phase='paused';state.stage='build';await save();return result();}
     if (!resuming || pendingBuild) {
       state.phase = 'building'; state.stage = 'build'; await save();
       const admitBuild = async () => {
@@ -684,6 +687,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const retryPending=!recoveryClaim||['deferred','running'].includes(recoveryClaim.status)||recoveryClaim.reason==='interrupted';
           const matchingRetry=options['--retry']===target.id || retryPending && requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
           let ordinarySuccessor;
+          if(options['--prepare-unstarted-build']){
+            if(currentContext.record||recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))throw Error('Unstarted preparation cannot replace recovery work');
+            const nextSource=packageSourceCommit||await observeHead(config,target),nextTarget={...originalTarget};
+            applyPackagePipeline(nextTarget,target.directory,nextSource,config);
+            ordinarySuccessor=await preserveUnstartedBuild({config,target:nextTarget,stateFile:file,requestFile:options['--prepare-unstarted-build'],nextSource,
+              signature:releaseSignature(config,nextTarget),readBuildGate:()=>readGate(config,target,'build'),
+              assertNativeUnstarted:(createdAt,source)=>workerAdmission?.assertUnstartedTarget?.(target.id,createdAt,source),
+              assertRecoveryClosed:()=>{if(recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))throw Error('Unstarted recovery custody changed');}});
+            target=nextTarget;
+          }
           const failedCommand=['build-failed','attention'].includes(failedBuild.phase)||failedBuild.phase==='waiting'&&failedBuild.error&&failedBuild.failureCommandClosed===true;
           if(failedCommand&&!matchingRetry&&options['--retry']!==target.id){
             const nextSource=packageSourceCommit||await observeHead(config,currentContext.target);
@@ -812,11 +825,12 @@ async function runMain(setInvocation) {
   for(let i=0;i<args.length;i++) {
     const key=args[i];
     if(['--watch','--status','--plan'].includes(key)) options[key]=true;
-    else if(['--config','--target','--retry','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
-    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id>]');
+    else if(['--config','--target','--retry','--prepare-unstarted-build','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
+    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id> | --prepare-unstarted-build <private-request.json>]');
   }
   if(!options['--config'])throw Error('Provide --config <file>');
   if(options['--watch']&&options['--retry'])throw Error('Retry is a one-time operator action');
+  if(options['--prepare-unstarted-build']&&(!options['--target']||['--watch','--retry','--status','--plan'].some(key=>options[key])||!path.isAbsolute(options['--prepare-unstarted-build'])))throw Error('Unstarted preparation requires one explicit finite target and private request');
   const configPath=fs.realpathSync(path.resolve(options['--config'])),config=configAt(configPath);
   let invocation;
   if(options['--controller-generation']) {
@@ -905,6 +919,7 @@ async function runMain(setInvocation) {
         if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
       },packageSourceCommit,
         {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
+          assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
           assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
@@ -917,7 +932,7 @@ async function runMain(setInvocation) {
     }
     if(reservation) {
       let failed=false;
-      const workerArgs=['--target','--retry'].flatMap(key=>options[key]?[key,options[key]]:[]);
+      const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
@@ -960,4 +975,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace };
+module.exports = { configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline };
