@@ -190,8 +190,12 @@ async function nativeChild(mode,inputFile,authorityFile){
  const result=await completed;let nativeClosed=false;
  if(windows){try{const proof=JSON.parse(Buffer.concat(chunks).toString('utf8'));closed(proof,['kind','writerPid','writerBirth','exitCode','nativeOwnerClosed']);const record=JSON.parse(held(path.join(path.dirname(inputFile),mode==='verify'?'publication-verification-child.json':'publication-child.json')).bytes);nativeClosed=proof.kind==='aglit-package-publication-windows-child-v1'&&record.ownerPid===process.pid&&record.nativeOwnerPid===child.pid&&proof.writerPid===record.writerPid&&proof.writerBirth===record.writerBirth&&proof.exitCode===result.code&&proof.nativeOwnerClosed===true;}catch{/* Unknown closure retains central ownership. */}}
  else if(Number.isSafeInteger(child.pid)&&child.pid>1){const deadline=Date.now()+5000;do{try{nativeClosed=groupAbsent(child.pid);}catch{break;}if(nativeClosed)break;await new Promise(resolve=>setTimeout(resolve,100));}while(Date.now()<deadline);}
- const failure=nativePublicationFailure(Buffer.concat(errorChunks).toString('utf8'));for(const bytes of errorChunks)bytes.fill(0);
- return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal,failure};
+ const stderr=Buffer.concat(errorChunks).toString('utf8'),failure=nativePublicationFailure(stderr),success=!spawnFailed&&!overflow&&result.code===0&&!result.signal;
+ const summary=!success&&!overflow?require('./github-package-contract.cjs').parsePublicationFailure(stderr):null;
+ // Preserve only a closed diagnostic before any coordinator settlement can fail.
+ if(summary)process.stderr.write('Package release failure: '+JSON.stringify(summary)+'\n');
+ for(const bytes of errorChunks)bytes.fill(0);
+ return{nativeClosed,success,failure};
 }
 async function authorize(authorityFile,inputFile){
  const original=held(authorityFile),owner=parseOwner(JSON.parse(original.bytes));need(authorityFile===path.join(path.dirname(inputFile),'publication-authority.json')&&owner.input===inputFile);assertOwnerAncestor(owner.owner);

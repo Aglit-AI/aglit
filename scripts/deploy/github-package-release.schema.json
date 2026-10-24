@@ -44,5 +44,22 @@
   }, {
     "if": {"required": ["hostUpdateProtocol"], "properties": {"hostUpdateProtocol": {"const": "warm-generation-v2"}}},
     "then": {"properties": {"package": {"const": "host-app"}, "platform": {"const": "mac"}}}
-  }]
+  }],
+  "$defs": {
+    "failure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "phase", "operation", "errorClass", "code", "exitStatus", "signal", "httpStatus", "reason"],
+      "properties": {
+        "kind": {"const": "aglit-package-release-failure-v1"},
+        "phase": {"enum": ["arguments", "source-admission", "repository-admission", "staging", "candidate-read", "candidate-download", "candidate-metadata", "inspection-source", "inspection", "publication", "platform-pointer"]},
+        "operation": {"enum": ["unknown", "git-status", "git-revision", "git-source", "git-other", "github-compare", "github-contents", "github-blob", "github-ref", "github-graphql", "github-release-lookup", "github-api", "github-download", "github-release-view", "github-release-create", "github-release-edit", "github-release-upload", "github-other", "inspector", "json-api", "json-manifest", "json-history", "json-release", "json-receipt", "json-pointer"]},
+        "errorClass": {"enum": ["error", "type-error", "syntax-error", "range-error", "system-error", "unknown"]},
+        "code": {"enum": [null, "ENOENT", "EACCES", "EPERM", "ETIMEDOUT", "ENOBUFS", "ENOMEM", "ECONNRESET", "ECONNREFUSED", "EAI_AGAIN", "ENOTFOUND", "EPIPE", "ERR_CHILD_PROCESS_STDIO_MAXBUFFER", "ABORT_ERR"]},
+        "exitStatus": {"type": ["integer", "null"], "minimum": -1, "maximum": 255},
+        "signal": {"enum": [null, "SIGTERM", "SIGKILL", "SIGABRT", "SIGINT", "SIGHUP", "SIGPIPE"]},
+        "httpStatus": {"type": ["integer", "null"], "minimum": 100, "maximum": 599},
+        "reason": {"enum": ["unclassified", "json-parse", "rate-limit", "authentication", "forbidden", "not-found", "http-error", "transport"]}
+      }
+    }
+  }
 }
