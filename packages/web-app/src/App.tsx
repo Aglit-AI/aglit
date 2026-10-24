@@ -44,7 +44,7 @@ const DownloadPage = lazy(() =>
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
 const HOME_DESCRIPTION =
-  'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
+  'Give your agent a mini computer with Aglit AI, explicit approvals, scoped permissions, and local-first control.';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
 const APP_CANONICAL_BASE_URL = 'https://console.aglit.ai';

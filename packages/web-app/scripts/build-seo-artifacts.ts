@@ -35,9 +35,9 @@ const __dirname = path.dirname(__filename);
 const distDir = path.resolve(__dirname, '../dist');
 const indexHtmlPath = path.resolve(distDir, 'index.html');
 
-const HOME_TITLE = 'Aglit AI | Real computers. Real agents. Real results.';
+const HOME_TITLE = 'Aglit AI | Give your agent a mini computer';
 const HOME_DESCRIPTION =
-  'Have your own AI worker do anything, anytime, anywhere with Aglit AI, with explicit approvals, scoped permissions, and local-first control.';
+  'Give your agent a mini computer with Aglit AI, explicit approvals, scoped permissions, and local-first control.';
 const HOME_KEYWORDS =
   'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
