@@ -1,4 +1,5 @@
 'use strict';
+require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildScheduling();
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 // Thin Windows controller; independently admitted guest archives stay outside the host.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
