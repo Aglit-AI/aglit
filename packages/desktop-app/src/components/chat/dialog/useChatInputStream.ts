@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
@@ -396,7 +397,16 @@ export const useChatInputStream = (
           const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
           let init: any;
           const initStart = performance.now();
-          if (isRemoteChat) {
+          if (isMobileNativeRuntimeView()) {
+            init = await runtimeAPI.initSession({
+              agentId,
+              provider: invocationProvider,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+              userInitiated: true,
+              focus: false,
+            });
+          } else if (isRemoteChat) {
             const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
             if (!initPath) {
               throw new Error('Unable to create session');
