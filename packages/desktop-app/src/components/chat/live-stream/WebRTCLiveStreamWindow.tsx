@@ -14,6 +14,7 @@ import {
 } from '@aglit-ai/types';
 
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
@@ -263,7 +264,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     streamType,
   });
   const deviceOwnerAgentId = useDeviceDesktopAgentId({ deviceId }) ??
-    (isCustomerHostGuestView() ? suppliedAgentId : null);
+    (isPrivateNativeRuntimeView() ? suppliedAgentId : null);
   const assignedDevices = useAssignedStreamDevices({
     enabled: streamType === 'desktop',
     sessionId: webRtcSignalingSessionId,
@@ -426,7 +427,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Boolean(streamId);
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
-    remoteRuntimeState.enabled || isCustomerHostGuestView() || shouldReconnectScopedRemoteDesktop;
+    remoteRuntimeState.enabled || isPrivateNativeRuntimeView() || shouldReconnectScopedRemoteDesktop;
   const shouldAttachDedicatedWebRtc =
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
@@ -435,7 +436,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   useRemoteScopeStore(state => state.authReady);
   const expectedMobileRemoteDeviceId = deviceId?.trim() || remoteScopeDeviceId?.trim() || null;
   const remoteRuntimeAuthReady =
-    isCustomerHostGuestView() ||
+    isPrivateNativeRuntimeView() ||
     !remoteRuntimeState.enabled ||
     remoteRuntimeState.authReady ||
     (detectMobileEmbed() && hasMobileRemoteRequestAuthMaterial(expectedMobileRemoteDeviceId));
@@ -587,7 +588,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionId &&
     webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionIdRef.current
       ? webRtcInputSessionBinding.chatSessionId
-      : isCustomerHostGuestView()
+      : isPrivateNativeRuntimeView()
         ? null
         : sessionId;
 
