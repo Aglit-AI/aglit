@@ -188,7 +188,7 @@ function probeExecFile(command, args, options, callback) {
   probeCalls.push({command,args,options});
   demand(options.encoding === 'utf8' && options.timeout > 0 && options.timeout <= 2000 && options.maxBuffer > 0 && options.maxBuffer <= 4096 && options.windowsHide === true, 'bounded-hardware-probe');
   if (process.platform === 'darwin') demand(command === '/usr/sbin/sysctl' && same(args, ['-n','hw.model']), 'fixed-mac-probe');
-  else demand(command === 'C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe' && same(args, ['-NoProfile','-NonInteractive','-Command', "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"]), 'fixed-windows-probe');
+  else demand(command === 'C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe' && same(args, ['-NoProfile','-NonInteractive','-Command', "$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -ceq 'VirtualBox'){'VirtualBox'}elseif($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation'){'Hyper-V'}"]), 'fixed-windows-probe');
   callback(probe.error ? new Error('synthetic probe failure') : null, probe.stdout || '');
 }
 function fixtureSpawn(command,args,options) { demand(command==='inert-native-child'&&same(args,[])&&options.cwd==='fixture-scope'&&options.stdio==='pipe'&&options.windowsHide===true,'inert-native-child'); const child={stdin:{write:line=>replies.push(JSON.parse(line))}};spawnCalls.push(child);return child; }
@@ -216,7 +216,7 @@ async function proof(platform,env,stdout,error=false) {
 (async()=>{
  await check('managed Mac guest hardware enables policy',async()=>{demand(await proof('darwin',{AGLIT_MANAGED_DEVICE:'1'},'VirtualMac2,1\\n'),'managed-mac');demand(probeCalls.length===1,'one-probe');});
  await check('customer Mac guest hardware enables policy',async()=>{demand(await proof('darwin',{AGLIT_LOCAL_GUEST:'1'},'VirtualMac2,1'),'customer-mac');});
- await check('customer Windows VirtualBox guest enables policy',async()=>{demand(await proof('win32',{AGLIT_LOCAL_GUEST:'1',SystemRoot:'C:\\\\Windows'},'VirtualBox\\r\\n'),'customer-windows');});
+ await check('customer Windows VirtualBox and Hyper-V guests enable policy',async()=>{demand(await proof('win32',{AGLIT_LOCAL_GUEST:'1',SystemRoot:'C:\\\\Windows'},'VirtualBox\\r\\n'),'customer-windows');demand(await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Hyper-V'),'customer-hyper-v');demand(!await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Virtual Machine'),'unnormalized-hyper-v-denied');});
  await check('physical Mac with managed flag does not enable policy',async()=>{demand(!await proof('darwin',{AGLIT_MANAGED_DEVICE:'1'},'MacBookPro18,3'),'physical-mac');});
  await check('VM hardware without runtime composition does not enable policy',async()=>{demand(!await proof('darwin',{},'VirtualMac2,1')&&probeCalls.length===0,'uncomposed-vm');});
  await check('physical Windows and Hyper-V host do not enable policy',async()=>{demand(!await proof('win32',{AGLIT_LOCAL_GUEST:'1'},'Precision 5860'),'physical-windows');demand(!await proof('win32',{AGLIT_MANAGED_DEVICE:'1'},'Virtual Machine')&&probeCalls.length===0,'unsupported-managed-windows');});
