@@ -183,7 +183,7 @@ bootstrap, guest permissions, Codex and cold reopen on the requested device.
 - Candidate staging and retained rollback generations are managed deploy state. Do not create independent installations in `~/Applications` or launch a staged candidate by hand.
 - Current verified guest image: `tahoe-base`, guest `admin/admin`.
 - Current managed Mac host convention: non-`allens-*` Tailscale devices use SSH user `aglit`.
-- For the existing Aglit team Macs, retrieve the physical-host SSH credential from the documented `AglitVM` entry in `scripts/vm/windows/README.md` before asking Allen. Read it locally without printing it or placing it in a command argument, task message, or source change. The assigned Tart guest uses its separate `admin/admin` login. Verify the original host and guest address before connecting.
+- For the existing Aglit team Macs, use the exact assigned physical host's configured administrator credential through its canonical Keychain selector. The `AglitVM` credential in `scripts/vm/windows/README.md` belongs to a Windows guest; it does not establish a Mac host credential. If the configured Mac entry is absent, preserve the host and record that authentication blocker while continuing independent release work. Keep credentials out of output, arguments, task messages and source changes. Verify the original host and guest address before connecting; the Tart guest has separate credentials.
 - Do not assume the host password unlocks the guest or vice versa.
 - Physical Mac hosts get a user-space CPython at `~/.local/bin/python3` during bootstrap/deploy. Do not require Xcode Command Line Tools on the host; `/usr/bin/python3` is a GUI installer stub when CLT is missing.
 
