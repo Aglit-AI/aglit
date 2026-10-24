@@ -10,6 +10,8 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),bytes=value=>Buffer.from
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
 const nativePlatform=()=>process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
+// Presence only: the configured descriptor still needs its ordinary native admission.
+function buildInputConfigured(target){return nativePlatform()!=='mac'||target.platform&&target.platform!=='darwin'||target.package!=='packages/host-app'||target.nativeBuildInput!==undefined;}
 function selected(target){return nativePlatform()!==null&&(target.platform||process.platform)===process.platform&&['packages/desktop-app','packages/host-app'].includes(target.package)&&target.pipelinePlan?.sourcePolicy===MODE;}
 function parse(value){
  const keys=[...schema.required];
@@ -96,4 +98,4 @@ function observeSuccessor(state,target,newest,relevant){
  if(qualified){if(relevant)state.queuedSource=newest;else delete state.queuedSource;}
  return qualified;
 }
-module.exports={observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};
+module.exports={buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};

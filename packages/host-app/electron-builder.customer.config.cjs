@@ -104,13 +104,13 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
  mac:{icon:defaults.mac.icon,target:defaults.mac.target,category:defaults.mac.category,hardenedRuntime:true,gatekeeperAssess:false,notarize:false,
   entitlements:path.join(__dirname,'resources/entitlements.customer-controller.plist'),entitlementsInherit:path.join(__dirname,'resources/entitlements.customer-controller.plist'),
-  extendInfo:{LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
+  extendInfo:{CFBundleName:'Aglit AI',CFBundleDisplayName:'Aglit AI',CFBundleDevelopmentRegion:'en',LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:(vendor?vendorBootstrap:factory).signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
    const keychain=require('../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
    await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(keychain?{keychain}:{}),...(managed?{}:{preEmbedProvisioningProfile:false,ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
- beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();if(oauthDirectory)verifyOAuth(oauthDirectory,false,true);},afterPack:async context=>{verifyInputs();const root=resources(context);publicResourceModes(root,true);verifyCopied(root);},
+ beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();if(oauthDirectory)verifyOAuth(oauthDirectory,false,true);},afterPack:async context=>{verifyInputs();const root=resources(context);require('../../scripts/deploy/macos-app-display-name.cjs').localizeMacAppDisplayName(path.dirname(path.dirname(root)));publicResourceModes(root,true);verifyCopied(root);},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);if(oauthDirectory)verifyOAuth(path.join(root,'cli-proxy-api'),true);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
