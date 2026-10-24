@@ -2170,6 +2170,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiDemoRequestResponse'
+  /api/subscriptions/access:
+    get:
+      operationId: getSubscriptionAccess
+      summary: One account subscription shared across Mac, Windows, Android and iOS
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      responses:
+        '200':
+          description: Verified Anywhere Access entitlement; never derived from Stripe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionAccessStatus'
+        '401': { description: Authentication required }
+        '503': { description: Team or store verification unavailable; access is denied }
   /api/subscriptions/mobile:
     get:
       operationId: getMobileSubscription
@@ -3522,7 +3536,8 @@ components:
         type: string
         minLength: 1
   schemas:
-    MobileSubscriptionStatus:
+    SubscriptionAccessStatus:
+      description: Account entitlement shared across all platforms. Buying again on another platform is not required.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
@@ -3536,6 +3551,9 @@ components:
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
         googleAccountId: { type: string }
+
+    MobileSubscriptionStatus:
+      $ref: '#/components/schemas/SubscriptionAccessStatus'
 
     PipelineConfigRevision: {"type":"object","additionalProperties":false,"required":["file","sourceCommit","sha256","branch"],"properties":{"file":{"type":"string","maxLength":1024},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"branch":{"type":"string","maxLength":512}}}
     PipelineStageDefinition: {"type":"object","additionalProperties":false,"required":["id","name","command","workflows"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63}){0,8}$"},"name":{"type":"string","minLength":1,"maxLength":160},"command":{"$ref":"#/components/schemas/PipelineStepDefinition"},"workflows":{"type":"array","maxItems":16,"items":{"$ref":"#/components/schemas/PipelineStepDefinition"}},"url":{"type":"string","format":"uri","pattern":"^https://","maxLength":2048},"text":{"type":"string","minLength":1,"maxLength":2048},"branch":{"type":"string","maxLength":512}}}

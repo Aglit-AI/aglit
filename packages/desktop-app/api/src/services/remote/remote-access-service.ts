@@ -6815,7 +6815,7 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   async hasAnywhereAccessSubscription(userId: string): Promise<boolean> {
-    const status = await this.callManagementService<{ userId: string; entitled: boolean }>('subscriptions/mobile', {}, 0, 'GET');
+    const status = await this.callManagementService<{ userId: string; entitled: boolean }>('subscriptions/access', {}, 0, 'GET');
     return status.userId === userId && status.entitled;
   }
 
