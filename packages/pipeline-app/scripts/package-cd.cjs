@@ -19,6 +19,7 @@ const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
+const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const controller=require('./package-cd-controller.cjs');
@@ -81,15 +82,16 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
+  delete env[sourcePolicy.ENV];
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
   delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
   delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
   if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
-  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();},onOutput);
+  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();
 }
 
@@ -300,6 +302,7 @@ async function writeReport(config) {
         if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};
       }
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
+      if(state.queuedSource!==undefined)value.queuedSourceCommit=state.queuedSource;
       return value;
     }));
     const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
@@ -399,7 +402,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -486,17 +489,20 @@ async function release(config, target, retry, stopped, recovery = {}) {
   for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
+    delete state.queuedSource;
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
   }
-  if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString(), ...(sourcePolicy.selected(target)?{sourcePolicyEligible:true}:{}) };
   try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded)write(statusFile,state);},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
     if(recovery.commandSuccessor?.prepareOnly){state.phase='paused';state.stage='build';await save();return result();}
     if (!resuming || pendingBuild) {
       state.phase = 'building'; state.stage = 'build'; await save();
+      let admittedHead;
       const admitBuild = async () => {
+        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory);
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -515,7 +521,17 @@ async function release(config, target, retry, stopped, recovery = {}) {
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
       if(target.pipelinePlan?.steps[0]?.employeeId)stageScript('build',target);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build');
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build',undefined,env=>{
+        // A new actual build attempt cannot inherit a previous attempt's proof.
+        if(state.sourceAdmission){delete state.sourceAdmission;write(statusFile,state);}
+        if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
+        // A changed head before native admission retains the strict legacy
+        // publication rule; it cannot retrospectively qualify this build.
+        const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
+        if(current!==sha||admittedHead!==sha)return;
+        state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});write(statusFile,state);
+        env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
+      });
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -542,7 +558,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
       // Enabled package-owned stages finish the admitted frozen run. An
       // explicitly paused stage yields at this closed-command boundary so a
       // newer source can build without changing the publication gate.
-      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope) &&
+      const relevant=newest!==sha&&affected(directory,target.package,sha,newest,target.inputs,rootScriptScope);
+      const qualified=sourcePolicy.observeSuccessor(state,target,newest,relevant);
+      if (!qualified && relevant &&
           (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false)) {
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
