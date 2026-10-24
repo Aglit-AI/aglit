@@ -1,3 +1,4 @@
+import {customerWindowsDevelopmentSoftwareRetirement} from './customer-windows-development-software-retirement';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
 import {customerWindowsDiskHeadroom} from './customer-windows-disk-headroom';
@@ -313,12 +314,14 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false):Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'='complete'):Promise<object>{
+  const transferOnly=detail==='transfer';
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
   const hostPower=await this.deps.custody.readControlState();
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
+  if(detail==='runtime-fast')await this.recordDevelopmentVendorObservation(new AbortController().signal);
   if(inspectSdkDenials){
    const probe=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -375,8 +378,20 @@ $installation=@{applicationPresent=(Test-Path -LiteralPath (Join-Path $root 'app
 $installation.driveFreeBytes=([IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))).AvailableFreeSpace
 if($r.expectedArchiveSha -cmatch '^[a-f0-9]{64}$'){$archive=Join-Path $root ('native-baseline-'+$r.expectedArchiveSha+'.zip');if(Test-Path -LiteralPath $archive -PathType Leaf){$archiveItem=Get-Item -LiteralPath $archive -Force;if(!($archiveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){$installation.archiveBytes=$archiveItem.Length;$installation.archiveWrittenAt=$archiveItem.LastWriteTimeUtc.ToString('o')}}}
 $copyFile=Join-Path $profile 'application-copy.json';if(Test-Path -LiteralPath $copyFile -PathType Leaf){[AglitPrivateGuestFile]::Verify($copyFile,$sid,$true);$copy=Get-Content -LiteralPath $copyFile -Raw|ConvertFrom-Json;if($copy.sourceCommit -cmatch '^[a-f0-9]{40}$'){$installation.copySource=$copy.sourceCommit}}
+if($r.transferOnly){
+ $prefix=(Join-Path $root 'application')+'\'
+ $installation.runningProcesses=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)}|Select-Object -First 16 Name,ProcessId,SessionId)
+ $buildFile=Join-Path $root 'application\resources\app.asar.unpacked\dist-electron\desktop-app\build-info.json'
+ if(Test-Path -LiteralPath $buildFile -PathType Leaf){
+  $buildItem=Get-Item -LiteralPath $buildFile -Force
+  if(!($buildItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $buildItem.Length -le 1MB){$build=Get-Content -LiteralPath $buildFile -Raw|ConvertFrom-Json;if($build.gitCommit -cmatch '^[a-f0-9]{40}$'){$installation.extractedBuildSource=$build.gitCommit}}
+ }
+ $task=Get-ScheduledTask -TaskName ('Aglit Mini Computer '+$r.installationId) -ErrorAction SilentlyContinue
+ if($task){$taskInfo=$task|Get-ScheduledTaskInfo;$installation.startupTask=@{state=[string]$task.State;result=$taskInfo.LastTaskResult;lastRun=$taskInfo.LastRunTime.ToUniversalTime().ToString('o')}}
+ @{kind='aglit-development-installation-progress-v1';installation=$installation}|ConvertTo-Json -Compress -Depth 4;exit
+}
 $applicationPrefix=(Join-Path $root 'application')+'\'
-$installation.softwareDifferences=@()
+$installation.softwareDifferences=@();$installation.softwareInspected=($r.expectedFiles.Count -gt 0)
 if($r.expectedFiles.Count -gt 0 -and $r.expectedFiles.Count -le 20000){
  $expected=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
  foreach($row in $r.expectedFiles){if($row.path -match '[\\:\x00-\x1f]' -or $row.path -match '(^|/)\.\.(/|$)' -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Pinned diagnostic software required'};$expected.Add($row.path.Replace('/','\'),$row.sha256)}
@@ -446,7 +461,8 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
 @{kind='aglit-development-runtime-diagnostic-v1';installation=$installation;directories=$directories;sdkAdmitted=$true;get=$get;captureNotes=$captureNotes;captureLogPresent=$captureLogPresent;runtimeState=$runtimeState;apiListeners=$listener;generationLogFilesRead=$logFilesRead;generationCounts=$generationCounts;deniedStages=@($deniedStages|Select-Object -Unique);nodeBefore=$before;nodeAfter=@(Get-Process node -ErrorAction SilentlyContinue|Select-Object -ExpandProperty Id);logCounts=$counts}|ConvertTo-Json -Compress -Depth 5
 `;
   const baseline=this.applicationSource().baseline;
-  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,expectedFiles:baseline.files.map(({path,sha256})=>({path,sha256}))},undefined,140000);
+  const output=await this.run(source,{agentId:checkpoint.agentId,installationId:v.enrollment.installationId,expectedArchiveSha:baseline.sha256,expectedArchiveBytes:baseline.bytes,transferOnly,expectedFiles:detail==='complete'?baseline.files.map(({path,sha256})=>({path,sha256})):[]},undefined,140000);
+  if(transferOnly){await this.assertEnrolledVm(v.vmId);return JSON.parse(output);}
   const startup=JSON.parse(await this.run(customerWindowsDevelopmentStartupObservation,{owner:v.enrollment},undefined,45000));
   if(startup.kind!=='aglit-development-windows-startup-v1'||startup.guestHardwareId!==v.enrollment.guestHardwareId||startup.guestSid!==v.enrollment.guestSid)throw Error('Original startup observation required');
   const chatIdentity=await this.readChatIdentity().catch(()=>null);
@@ -603,11 +619,34 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(!receipt||Object.keys(receipt).sort().join(',')!=='kind,result,sourceCommit,vmId'||receipt.kind!=='customer-windows-development-bootstrap-v1'||receipt.vmId!==v.vmId||!/^[a-f0-9]{40}$/.test(receipt.sourceCommit))throw Error('Original development bootstrap receipt required');
   return receipt.sourceCommit!==next.sourceCommit||receipt.result?.state!=='installed';
  }
+ async retireDevelopmentSoftware(signal:AbortSignal,apply=false):Promise<object>{
+  if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development'||require('electron').app.isPackaged)throw Error('Unpackaged development software required');
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled development guest required');await this.assertEnrolledVm(v.vmId);
+  const source=this.applicationSource().baseline.sourceCommit;
+  const inventory=JSON.parse(await this.run(customerWindowsDevelopmentSoftwareRetirement,{owner:v.enrollment,nextSource:source,apply:false,candidate:null,currentBuildInfo:null},signal,45000));
+  if(inventory.kind!=='aglit-development-preserved-software-v1'||inventory.state!=='inventory'||!Array.isArray(inventory.pairs)||inventory.pairs.length>64)throw Error('Original preserved software inventory required');
+  const currentBaseline=typeof inventory.currentSource==='string'?this.deps.developmentApplication.baselineForSource?.(inventory.currentSource):undefined;
+  const currentBuildInfo=currentBaseline?.files.find(row=>row.path==='resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json');
+  const results:object[]=[];
+  for(const pair of inventory.pairs.filter((row:{protected:boolean})=>row.protected===false).reverse()){
+   if(results.length>=2)break;
+   if(!/^[a-f0-9]{40}$/.test(pair.sourceCommit)||!/^[a-f0-9]{40}$/.test(pair.nextSource))throw Error('Closed original software pair required');
+   const baseline=this.deps.developmentApplication.baselineForSource?.(pair.sourceCommit);if(!baseline)continue;
+   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+   const manifestSha256=createHash('sha256').update(JSON.stringify(files)).digest('hex');
+   let result;try{result=JSON.parse(await this.run(customerWindowsDevelopmentSoftwareRetirement,{owner:v.enrollment,nextSource:source,apply,currentBuildInfo:currentBuildInfo?{bytes:currentBuildInfo.bytes,sha256:currentBuildInfo.sha256}:null,candidate:{sourceCommit:pair.sourceCommit,nextSource:pair.nextSource,version:baseline.version,manifestSha256,files:baseline.files}},signal,180000));}catch(error){signal.throwIfAborted();results.push({sourceCommit:pair.sourceCommit,nextSource:pair.nextSource,state:apply?'unconfirmed':'preserved',reason:'native-custody-or-reference-unavailable',...(error instanceof Error&&/^Guest provisioning program failed [A-Za-z]+Exception:[0-9]+:guard-?[0-9]+$/.test(error.message)?{failure:error.message}:{})});continue;}
+   if(result.kind!=='aglit-development-preserved-software-v1'||result.sourceCommit!==pair.sourceCommit||result.nextSource!==pair.nextSource||!['eligible','removed'].includes(result.state))throw Error('Native preserved software retirement proof required');
+   results.push(result);
+  }
+  const result={kind:'aglit-development-preserved-software-retirement-v1',apply,currentSource:inventory.currentSource,selectedSource:source,results};
+  const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-preserved-software-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});return result;
+ }
  private async stageSharedApplication(signal:AbortSignal){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
   const source=this.applicationSource(),baseline=source.baseline;
   const trace=async(stage:string)=>{if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await fs.promises.writeFile(path.win32.join((await this.location()).root,'development-application-stage.json'),JSON.stringify({kind:'aglit-development-application-stage-v1',sourceCommit:baseline.sourceCommit,stage}),{mode:0o600});};
   await trace('disk-inspection');
+  if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await this.retireDevelopmentSoftware(signal,true);
   const candidates=this.deps.developmentApplication?.archiveRetirementCandidates?.();
   if(candidates&&process.env.NODE_ENV==='development'){
    const result=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates},signal,120000));

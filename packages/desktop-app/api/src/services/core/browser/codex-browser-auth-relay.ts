@@ -36,6 +36,13 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; manag
     site: 'async fetchBlocked(t,r){let n=await $D(t,r.endpoint,{method:"GET"});',
     managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=HE(s??[]),',
   },
+  // Verified Store app 26.1021.2667.0 / plugin 26.1021.22027.
+  '97f898d95ed976cbf5f724ad9b2b203d93a0d0a5e02b1bc3e57e2cf06e55f811': {
+    identity: 'e.fetch(`${As(e)}/aura/identity`,{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(t,r){let n=await pf(t,r.endpoint,{method:"GET"});',
+    managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=GE(s??[]),',
+  },
+
 };
 
 type LocalOptions = { source: string; home: string; affinityId: string };

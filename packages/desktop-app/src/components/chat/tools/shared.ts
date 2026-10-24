@@ -120,6 +120,12 @@ export function extractTypedOutput<T>(
     return structuredContent as T;
   }
 
+  // A native first-party envelope owns its business output. Invocation and
+  // presentation metadata may contain unrelated keys such as mode or file paths.
+  const nativeMeta = unwrapRecord(envelope?._meta);
+  const nativeOutput = unwrapRecord(nativeMeta?.result) ?? unwrapRecord(nativeMeta?.data);
+  if (nativeOutput) return nativeOutput as T;
+
   // Priority 1: Check execution metadata. First-party, MCP, and persisted
   // executions respectively store business output under `result`, `data`, or
   // directly on `_meta`.
@@ -168,19 +174,8 @@ export function extractTypedOutput<T>(
   }
   const r = result as Record<string, unknown>;
 
-  // Priority 2: Check result._meta.result
-  if (r._meta && typeof r._meta === 'object') {
-    const meta = r._meta as Record<string, unknown>;
-    const nestedResult = unwrapRecord(meta.result);
-    if (nestedResult) {
-      return nestedResult as T;
-    }
-    const nestedData = unwrapRecord(meta.data);
-    if (nestedData) {
-      return nestedData as T;
-    }
-    return meta as T;
-  }
+  // Older native results place business fields directly on _meta.
+  if (nativeMeta) return nativeMeta as T;
 
   const nestedData = unwrapRecord(r.data);
   if (nestedData) {

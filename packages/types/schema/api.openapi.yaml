@@ -116,6 +116,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CallToolResponse'
+        '400':
+          description: The action input does not match its generated tool schema
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   # Chat operations are now via p1_chat tool.
   # Only streaming (SSE) and stop routes remain here.

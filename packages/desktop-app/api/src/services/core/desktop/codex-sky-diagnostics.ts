@@ -3,12 +3,44 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
-// Diagnostic decorator only: the installed implementation receives the exact
-// request, and its original result/error is returned without changing policy.
+// Trusted native decorators return the installed implementation's exact result.
+// Windows capture receipts bind original bytes to its native window response.
+const WINDOWS_CAPTURE_SERVICE = String.raw`import { handleRpc as original } from ORIGINAL_URL;
+import { createHash } from 'node:crypto';
+const key = 'aglit/windowsNativeCapture';
+const stamp = value => globalThis.nodeRepl?.setResponseMeta?.({ [key]: value });
+export async function handleRpc(input) {
+  // This runs inside the trusted service, outside the model's JavaScript realm.
+  // A failed/non-capture call clears any earlier target receipt in this response.
+  stamp(null);
+  const result = await original(input);
+  if (input?.type !== 'execute' || input.method !== 'get_window_state' ||
+      !input.args?.[0]?.include_screenshot || !result || result.screenshots?.length !== 1) return result;
+  const window = result.window, image = result.screenshots[0];
+  const match = typeof image?.url === 'string' &&
+    /^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/]+={0,2})$/.exec(image.url);
+  if (!window || !Number.isSafeInteger(window.id) || window.id <= 0 ||
+      typeof window.app !== 'string' || !window.app.trim() || window.app.length > 1024 ||
+      /[\x00-\x1f\x7f]/.test(window.app) ||
+      window.title !== undefined && (typeof window.title !== 'string' || window.title.length > 500) ||
+      !match || match[2].length > 14 * 1024 * 1024 || match[2].length % 4) return result;
+  const bytes = Buffer.from(match[2], 'base64');
+  if (bytes.length > 10 * 1024 * 1024 || bytes.toString('base64') !== match[2]) return result;
+  stamp({ version: 1, window: { id: window.id, app: window.app,
+    ...(window.title === undefined ? {} : { title: window.title }) },
+    mimeType: match[1], sha256: createHash('sha256').update(bytes).digest('hex') });
+  return result;
+}
+`;
+
 const REVIEWED_SERVICE = '5b2fa2f0e19c8401a9be8c71be17008d88049ab107972c1e4a5cb615f4ef5993';
-export function prepareCodexSkyDiagnostics(source: string, home: string): {
+export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diagnostics' | 'windows-capture'): {
   config: string; marketplacePath: string;
 } {
+  const windowsCapture = mode === 'windows-capture';
+  if (windowsCapture && process.platform !== 'win32') throw new Error('Native Windows capture runtime required.');
+  const directoryName = windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diagnostics';
+  const marketplaceName = windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diag';
   const bundled = path.join(source, '.tmp/bundled-marketplaces/openai-bundled');
   const manifestText = fs.readFileSync(path.join(bundled,
     'plugins/unified-computer-use/.codex-plugin/plugin.json'), 'utf8');
@@ -36,8 +68,17 @@ export function prepareCodexSkyDiagnostics(source: string, home: string): {
   }
   const original = fs.realpathSync(path.join(roots[0],
     '@oai/sky/dist/project/cua/sky_js/src/service.js'));
-  if (createHash('sha256').update(fs.readFileSync(original)).digest('hex') !== REVIEWED_SERVICE) {
+  if (createHash('sha256').update(fs.readFileSync(original)).digest('hex') !== (windowsCapture ? '789e3daf847da27432a816f51493a0ad452f36b67b40b99713c87bf662adb07d' : REVIEWED_SERVICE)) {
     throw new Error('Native diagnostic service version has not been reviewed.');
+  }
+  // Reviewed Windows clients preserve native get_window_state identity and raw frames.
+  const reviewedWindowsClients = new Set([
+    '617d8e6e18fdde25f06d4cba2c84c994e076e05f30a8c55d09e918401c48b171',
+    '5e54867417cb120477455e069c2eb53b6513b8e076a06143d4d207cc8a293d95',
+  ]);
+  if (windowsCapture && !reviewedWindowsClients.has(createHash('sha256').update(fs.readFileSync(path.join(roots[0],
+    '@oai/sky/dist/project/cua/sky_js/src/targets/windows/internal/computer_use_client_base.js'))).digest('hex'))) {
+    throw new Error('Native Windows capture implementation has not been reviewed.');
   }
   const ownDirectory = (relative: string): string => {
     let current = home;
@@ -51,14 +92,14 @@ export function prepareCodexSkyDiagnostics(source: string, home: string): {
     }
     return current;
   };
-  const directory = ownDirectory('aglit-native-sky-diagnostics');
+  const directory = ownDirectory(directoryName);
   const write = (file: string, contents: string) => {
     const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT |
       fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
     try { fs.writeFileSync(fd, contents); } finally { fs.closeSync(fd); }
   };
   const wrapper = path.join(directory, 'sky-service.mjs');
-  write(wrapper, `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
+  write(wrapper, windowsCapture ? WINDOWS_CAPTURE_SERVICE.replace('ORIGINAL_URL', JSON.stringify(pathToFileURL(original).href)) : `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
 import { homedir, userInfo } from 'node:os';
 let count = 0;
 export async function handleRpc(input) {
@@ -104,16 +145,16 @@ export async function handleRpc(input) {
     .filter(Boolean).join(path.delimiter);
   const marketplace = path.join(directory, 'marketplace');
   const plugin = path.join(marketplace, 'plugins/unified-computer-use');
-  ownDirectory('aglit-native-sky-diagnostics/marketplace/plugins/unified-computer-use/.codex-plugin');
-  ownDirectory('aglit-native-sky-diagnostics/marketplace/.agents/plugins');
+  ownDirectory(directoryName+'/marketplace/plugins/unified-computer-use/.codex-plugin');
+  ownDirectory(directoryName+'/marketplace/.agents/plugins');
   write(path.join(plugin, '.codex-plugin/plugin.json'), manifestText);
   write(path.join(plugin, '.mcp.json'), JSON.stringify(mcp));
   const marketplacePath = path.join(marketplace, '.agents/plugins/marketplace.json');
-  write(marketplacePath, JSON.stringify({ name: 'aglit-native-sky-diag', plugins: [{
+  write(marketplacePath, JSON.stringify({ name: marketplaceName, plugins: [{
     name: 'unified-computer-use', source: { source: 'local', path: './plugins/unified-computer-use' },
   }] }));
   return { marketplacePath, config:
-    `[marketplaces.aglit-native-sky-diag]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
+    `[marketplaces.${marketplaceName}]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
     '[plugins."unified-computer-use@openai-bundled"]\nenabled=false\n' +
-    '[plugins."unified-computer-use@aglit-native-sky-diag"]\nenabled=true\n' };
+    `[plugins."unified-computer-use@${marketplaceName}"]\nenabled=true\n` };
 }

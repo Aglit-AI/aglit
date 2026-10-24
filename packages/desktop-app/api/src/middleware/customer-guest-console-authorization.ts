@@ -89,7 +89,13 @@ const denialReasons = new Map([
   ['Tool result changed before admission', 'tool_result_changed_before_admission'],
   ['Original pending approval required', 'pending_approval_missing'],
   ['Original approval chat required', 'pending_approval_chat_denied'],
+  ['Original native reply proof required', 'reply_proof_scope_denied'],
 ]);
+
+/** A scoped native caller supplied arguments outside the generated action schema. */
+export class CustomerGuestToolInputError extends Error {
+  constructor() { super('Native tool input does not match the generated action schema'); }
+}
 
 /** Backend diagnostics expose only closed reason codes, never exception text or record data. */
 export function customerGuestConsoleDenialReason(error: unknown): string {
@@ -305,17 +311,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
-      if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+      if(params.agentId!==receipt.agentId)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
       if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
          !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
-      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
-      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','proof','summary',
-           'feedback','overallScore','followUpSuggestions'].includes(key)))
-        throw Error('Closed native final reply required');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
@@ -337,6 +337,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           throw Error('Original native Codex invocation changed');
       };
       await assertNativeCustomerControl();
+      if(!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+        throw new CustomerGuestToolInputError();
+      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','proof','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native final reply required');
       if(payload.params.name==='p1_todo'&&toolAction==='mark_done'||
          payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
         const proof=payload.params.arguments.proof;
@@ -345,7 +351,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
         const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
         for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined){
-          if(typeof proof[key]!=='string'||!proof[key].startsWith(prefix))throw Error('Scoped native completion evidence required');
+          if(typeof proof[key]!=='string'||!proof[key].startsWith(prefix)||/[?#]/.test(proof[key]))throw Error('Scoped native completion evidence required');
           try{
             const asset=parseSessionAssetReference(proof[key]);
             if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||asset.query.path!==undefined)
