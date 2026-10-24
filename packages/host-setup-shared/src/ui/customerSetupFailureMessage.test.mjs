@@ -67,3 +67,27 @@ test('unknown failures expose only a fixed unknown code and safe message', () =>
     assert(!JSON.stringify(customerSetupFailureDetails(failure)).includes(secret));
   }
 });
+
+
+test('shows the proven first-party ENOENT without exposing native diagnostics', () => {
+  const expected = { code: 'ENOENT', message: 'A file or program needed for setup couldn’t be found. Install the latest official Aglit release, then try again.' };
+  for (const failure of [
+    new Error("Error invoking remote method 'customer-first-party-setup': Error: ENOENT"),
+    new Error("Error invoking remote method 'customer-first-party-setup': Error: ENOENT: no such file or directory, open '/Users/private/secret-token=never-render'"),
+    Object.assign(new Error('/Users/private/secret-token=never-render'), { code: 'ENOENT' }),
+  ]) assert.deepEqual(customerSetupFailureDetails(failure), expected);
+  assert.equal(customerSetupFailureDetails(Object.assign(new Error('More Mac storage is needed to continue setup'), { code: 'ENOENT' })).code, 'SETUP_STORAGE_REQUIRED');
+});
+
+test('rejects claimed codes and unrelated or decorated native-code messages', () => {
+  for (const failure of [
+    { code: 'ENOENT', message: '/Users/private/secret-token=never-render' },
+    'ENOENT', new Error('ENOENT'),
+    new Error("Error invoking remote method 'untrusted-method': Error: ENOENT"),
+    new Error("private prefix: Error invoking remote method 'customer-first-party-setup': Error: ENOENT"),
+    new Error("Error invoking remote method 'customer-first-party-setup': Error: ENOENT /Users/private/secret-token=never-render"),
+    new Error("Error invoking remote method 'customer-first-party-setup': Error: ENOENT-FORGED: private"),
+    Object.assign(new Error('/Users/private/secret-token=never-render'), { code: 'EPRIVATE_SECRET' }),
+    Object.create(Object.assign(new Error('private'), { code: 'ENOENT' })),
+  ]) assert.deepEqual(customerSetupFailureDetails(failure), { code: 'SETUP_UNKNOWN', message: 'Setup couldn’t finish. Try again.' });
+});
