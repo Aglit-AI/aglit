@@ -18,6 +18,7 @@ const publicMessages = {
   SETUP_ACCOUNT_CHECK_FAILED: 'We couldn’t check your AI accounts. You can still set up your mini computer and check again later.',
   SETUP_PROGRESS_UNAVAILABLE: 'Progress could not be refreshed. Reopen local setup to reconnect.',
   SETUP_STOP_FAILED: 'Your mini computer could not stop. Reopen setup and try again.',
+  ENOENT: 'A file or program needed for setup couldn’t be found. Install the latest official Aglit release, then try again.',
   SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
 } as const;
 
@@ -44,7 +45,11 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_NATIVE_OPERATION_UNSETTLED', ['Native guest publisher command did not settle', 'Owned native publisher command needs cleanup']],
     ...(['SETUP_LOCAL_APP_REQUIRED', 'SETUP_STATE_UNAVAILABLE', 'SETUP_ACCOUNT_CHECK_FAILED', 'SETUP_PROGRESS_UNAVAILABLE', 'SETUP_STOP_FAILED'] as const).map(code => [code, [publicMessages[code]]] as const),
   ];
-  const code = causes.find(([, reasons]) => reasons.some(matches))?.[0] ?? 'SETUP_UNKNOWN';
+  const knownCause = causes.find(([, reasons]) => reasons.some(matches))?.[0];
+  // Electron drops native Error.code; accept only its exact first-party wrapper.
+  const nativeCode = failure instanceof Error ? Object.getOwnPropertyDescriptor(failure, 'code')?.value : undefined;
+  const missingFile = nativeCode === 'ENOENT' || /^Error invoking remote method 'customer-first-party-setup': Error: ENOENT(?:: |$)/.test(message);
+  const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
   return { code, message: publicMessages[code] };
 }
 
