@@ -16,8 +16,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative==='packages/host-app/windows-store-identity.json')return true;
- // The native OAuth account client is shared with the guest; other proxy-service source stays outside the Host.
- if(relative==='packages/model-proxy-service/src/oauth-proxy-library.ts')return true;
+ // Exact native account clients are shared with the guest; other proxy-service source stays outside the Host.
+ if(['oauth-proxy-library.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
