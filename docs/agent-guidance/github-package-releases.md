@@ -19,6 +19,30 @@ pnpm --filter @aglit-ai/desktop-app run deploy
 
 The same package commands run on the original Windows builder. They build from
 clean committed source on master and inspect native artifacts before publication.
+
+For a Mac Build that is disabled and has **never started a command**, an explicit
+operator may prepare a newer integrated source and native input selector with:
+
+```sh
+node packages/pipeline-app/scripts/package-cd.cjs --config /absolute/config.json \
+  --target host-mac --prepare-unstarted-build /absolute/private-request.json
+```
+
+The owner-only request follows `package-cd-unstarted-build.schema.json`: bind the
+exact old run ID/source, new integrated source, SHA-256 of the new
+`releaseSignature(config, target)`, and observed disabled Build revision. Apply
+the new source's package plan with `applyPackagePipeline` before computing that
+signature; both read-only helpers are exported by `package-cd.cjs`. Configure the
+real native input descriptor first. The same native package lane must prove all
+overlapping earlier workflows closed. The old paused run is archived unchanged;
+ordinary capacity-checked fetch/fast-forward creates a new paused run with no
+command attempts. This operation never enables Build, builds, publishes, retries
+a failed command, or replaces active/recovery work. Enable Build separately only
+after checking the new source and input selection.
+If the Build gate changes while Git fetches, preparation rejects the new run
+write and preserves the original run/archive. The checkout may already have
+fast-forwarded; inspect and reconcile that retained preparation before retrying.
+
 The package-owned `release:github` helper accepts already-built native assets with
 `--mode deploy --platform mac|win --release-dir <absolute-directory>` plus
 `--source <exact-commit> --version <saved-version>`. Source and version must match
