@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const {nativePackageManager} = require('../../../scripts/deploy/native-package-manager.cjs');
 const storage = require('../scripts/package-cd-storage.cjs');
 const {commandLog} = require('../scripts/package-cd-command-log.cjs');
-const {readCommandResult}=require('./device-pipeline-result.cjs');
+const {readCommandState}=require('./device-pipeline-result.cjs');
 const {nativeProcessIdentity}=require('../scripts/package-cd-dispatcher.cjs');
 const {buildCacheEnvironment} = require('../../../scripts/deploy/pipeline-build-cache.cjs');
 function atomic(file, value) {
@@ -42,20 +42,21 @@ async function supervise(file) {
   const resultFile=path.join(path.dirname(plan.receiptPath),'command-result.json');
   const environment={...inherited,...plan.nativeEnvironment,...compilerEnvironment, AGLIT_PIPELINE_RUN_ID:plan.runId,
     AGLIT_PIPELINE_SOURCE_COMMIT:plan.sourceCommit, AGLIT_PIPELINE_CONFIG_REVISION:plan.configRevision,
-    AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile, NX_DAEMON:'false',
+    AGLIT_PIPELINE_CACHE_DIRECTORY:plan.cacheDirectory,AGLIT_PIPELINE_RESULT_FILE:resultFile,AGLIT_PIPELINE_PENDING_RESULT_VERSION:'1', NX_DAEMON:'false',
     npm_config_store_dir:path.join(plan.cacheDirectory,'pnpm-store'),
     NX_CACHE_DIRECTORY:path.join(runtimeCache,'nx'),NX_WORKSPACE_DATA_DIRECTORY:path.join(runtimeCache,'nx-workspace'),
     NODE_COMPILE_CACHE:path.join(runtimeCache,'node'),NX_SKIP_NX_CACHE:'false'};
-  let flush;
+  let flush,progress;
   const logger=commandLog({environment,onChange:()=>{
     if(!flush){flush=setTimeout(()=>{flush=undefined;atomic(plan.logPath,logger.snapshot());},250);flush.unref();}
   }});
   function finish(status,extra={}){
-    logger.finish(status!=='interrupted');clearTimeout(flush);
+    clearInterval(progress);logger.finish(status!=='interrupted');clearTimeout(flush);
     atomic(plan.logPath,logger.snapshot());
-    if(status==='succeeded'||status==='failed'){try{const result=readCommandResult(resultFile,environment);if(result)extra.result=result;}catch{extra.resultUnavailable=true;}}
+    if(status==='succeeded'||status==='failed'){try{const state=readCommandState(resultFile,environment);if(state){extra.result=state.result;if(status==='succeeded'&&extra.exitCode===0&&state.pending){status='waiting';extra.executionStarted=true;extra.error='Waiting for external progress';}}}catch{extra.resultUnavailable=true;}}
     atomic(plan.receiptPath,{...receipt,...extra,status,closureConfirmed:status!=='interrupted',completedAt:new Date().toISOString()});
   }
+  progress=setInterval(()=>{try{const state=readCommandState(resultFile,environment);if(state)atomic(plan.receiptPath,{...receipt,result:state.result});}catch{/* Writers publish messages atomically; an incomplete update never changes execution state. */}},2000);progress.unref();
   try {
     const manager=nativePackageManager('pnpm',{env:environment});
     const config=storage.configuration(plan.buildDirectory,plan.nativeEnvironment?.AGLIT_PACKAGE_CD_STATE_DIRECTORY||plan.stateDirectory);
