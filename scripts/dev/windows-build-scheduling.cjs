@@ -63,7 +63,11 @@ function enableWindowsBuildScheduling() {
   if (!observing) {
     observing = true;
     tracingChannel('child_process.spawn').subscribe({ end({ process: child }) {
-      if (!applying && Number.isSafeInteger(child?.pid) && child.pid > 0) applyWindowsBuildScheduling(child.pid);
+      if (applying || !child?.once) return;
+      // The diagnostic precedes assignment of child.pid; the spawn event does not.
+      child.once('spawn', () => {
+        if (Number.isSafeInteger(child.pid) && child.pid > 0) applyWindowsBuildScheduling(child.pid);
+      });
     } });
   }
   if (applied) console.log('[windows-build-scheduling] HighQoS selected for this packager and direct children.');
