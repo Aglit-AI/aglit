@@ -10,7 +10,7 @@ const {assetNames,releaseAssetNames,updater,parseReceipt,fields}=require('./gith
 const {continuousVersion}=require('./package-release-version.cjs');
 const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const receiptFiles=require('./package-receipt-files.cjs');
-const sourcePolicy=process.platform==='darwin'?require('./package-source-policy.cjs'):null;
+const sourcePolicy=['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const nativePublicationSchema=require('./package-native-publication.schema.json');
 const evidenceStamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.gid,s.nlink,s.mtimeNs,s.ctimeNs].map(String).join(':');
 const root = path.resolve(__dirname, '../..');

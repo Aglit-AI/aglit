@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Original Mac native build source admission",
+  "title": "Original native build source admission",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -40,7 +40,10 @@
       ]
     },
     "platform": {
-      "const": "mac"
+      "enum": [
+        "mac",
+        "win"
+      ]
     },
     "source": {
       "type": "string",
@@ -79,7 +82,7 @@
     },
     "sourcePolicyFile": {
       "type": "string",
-      "pattern": "^packages/(?:desktop-app|host-app)/\\.aglit/mac-publication-source-policy\\.json$"
+      "pattern": "^packages/(?:desktop-app|host-app)/\\.aglit/(?:mac|windows)-publication-source-policy\\.json$"
     },
     "sourcePolicySha256": {
       "type": "string",

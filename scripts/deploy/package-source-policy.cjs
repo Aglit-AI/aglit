@@ -9,12 +9,13 @@ const MODE='finish-admitted',ENV='AGLIT_PACKAGE_CD_SOURCE_ADMISSION';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),bytes=value=>Buffer.from(JSON.stringify(value)+'\n');
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
-function selected(target){return process.platform==='darwin'&&['packages/desktop-app','packages/host-app'].includes(target.package)&&target.pipelinePlan?.sourcePolicy===MODE;}
+const nativePlatform=()=>process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
+function selected(target){return nativePlatform()!==null&&(target.platform||process.platform)===process.platform&&['packages/desktop-app','packages/host-app'].includes(target.package)&&target.pipelinePlan?.sourcePolicy===MODE;}
 function parse(value){
  const keys=[...schema.required];
- need(value&&Object.keys(value).sort().join(',')===keys.sort().join(',')&&value.kind==='aglit-native-source-admission-v1'&&value.policy===MODE&&value.platform==='mac'&&['desktop-app','host-app'].includes(value.package)&&uuid(value.id)&&uuid(value.runId)&&uuid(value.buildAttemptId)&&/^[a-f0-9]{40}$/.test(value.source)&&/^[a-f0-9]{64}$/.test(value.configSha256)&&/^[a-f0-9]{64}$/.test(value.sourcePolicySha256)&&instant(value.admittedAt)&&typeof value.signature==='string'&&value.signature.length<=32768&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.targetId),'Invalid frozen native source admission');
+ need(value&&Object.keys(value).sort().join(',')===keys.sort().join(',')&&value.kind==='aglit-native-source-admission-v1'&&value.policy===MODE&&['mac','win'].includes(value.platform)&&['desktop-app','host-app'].includes(value.package)&&uuid(value.id)&&uuid(value.runId)&&uuid(value.buildAttemptId)&&/^[a-f0-9]{40}$/.test(value.source)&&/^[a-f0-9]{64}$/.test(value.configSha256)&&/^[a-f0-9]{64}$/.test(value.sourcePolicySha256)&&instant(value.admittedAt)&&typeof value.signature==='string'&&value.signature.length<=32768&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(value.targetId),'Invalid frozen native source admission');
  for(const name of ['sourceRoot','stateFile'])files.canonical(value[name]);
- need(value.configFile==='packages/'+value.package+'/.aglit/pipelines.yaml'&&value.sourcePolicyFile==='packages/'+value.package+'/.aglit/mac-publication-source-policy.json','Original committed package policy required');return value;
+ need(value.configFile==='packages/'+value.package+'/.aglit/pipelines.yaml'&&value.sourcePolicyFile==='packages/'+value.package+'/.aglit/'+(value.platform==='mac'?'mac':'windows')+'-publication-source-policy.json','Original committed package policy required');return value;
 }
 function originalState(admission,{building=false}={}){
  const original=files.read(admission.stateFile);need(original,'Original admitted run unavailable');const state=JSON.parse(original.bytes);
@@ -25,9 +26,9 @@ function originalState(admission,{building=false}={}){
  return state;
 }
 function committed(admission){
- const {packageConfig,macPublicationPolicy}=require('../../packages/pipeline-app/scripts/package-pipeline-config.cjs');
+ const {packageConfig,macPublicationPolicy,windowsPublicationPolicy}=require('../../packages/pipeline-app/scripts/package-pipeline-config.cjs');
  const plan=packageConfig(admission.sourceRoot,'packages/'+admission.package,admission.source,[admission.sourceRoot]);
- const policy=macPublicationPolicy(admission.sourceRoot,'packages/'+admission.package,admission.source);
+ const policy=(admission.platform==='mac'?macPublicationPolicy:windowsPublicationPolicy)(admission.sourceRoot,'packages/'+admission.package,admission.source);
  need(plan&&policy?.policy===MODE&&policy.file===admission.sourcePolicyFile&&policy.sha256===admission.sourcePolicySha256&&plan.file===admission.configFile&&plan.sha256===admission.configSha256,'Frozen source does not opt in to admitted publication');
 }
 function reference(file){const original=files.read(file);need(original,'Original source admission unavailable');return{file,sha256:original.sha256};}
@@ -42,14 +43,14 @@ function read(reference_,{building=true}={}){
 function admit({state,target,stateFile}){
  need(selected(target)&&state.sourcePolicyEligible===true,'Only a new opted-in build can admit a source');
  const attempt=state.execution?.attempts.at(-1);need(attempt?.stepId==='build'&&attempt.status==='running'&&uuid(attempt.id),'Native build command admission required');
- const admission=parse({kind:'aglit-native-source-admission-v1',id:crypto.randomUUID(),policy:MODE,package:target.package.slice('packages/'.length),platform:'mac',source:state.sha,sourceRoot:target.directory,stateFile,targetId:target.id,runId:state.execution.run.id,buildAttemptId:attempt.id,signature:state.signature,configFile:target.pipelinePlan.file,configSha256:target.pipelinePlan.sha256,sourcePolicyFile:target.pipelinePlan.sourcePolicyFile,sourcePolicySha256:target.pipelinePlan.sourcePolicySha256,admittedAt:new Date().toISOString()});
+ const admission=parse({kind:'aglit-native-source-admission-v1',id:crypto.randomUUID(),policy:MODE,package:target.package.slice('packages/'.length),platform:nativePlatform(),source:state.sha,sourceRoot:target.directory,stateFile,targetId:target.id,runId:state.execution.run.id,buildAttemptId:attempt.id,signature:state.signature,configFile:target.pipelinePlan.file,configSha256:target.pipelinePlan.sha256,sourcePolicyFile:target.pipelinePlan.sourcePolicyFile,sourcePolicySha256:target.pipelinePlan.sourcePolicySha256,admittedAt:new Date().toISOString()});
  committed(admission);const directory=path.join(path.dirname(stateFile),'source-admissions');
- try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}files.directory(directory,true);
+ if(process.platform==='win32'){if(!fs.existsSync(directory))files.exclusiveDirectory(directory);}else try{fs.mkdirSync(directory,{mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}files.directory(directory,true);
  const file=path.join(directory,admission.id+'.json');files.exclusive(file,bytes(admission));return reference(file);
 }
 function buildAdmission(sourceRoot,packageName,platform){
  if(process.env[ENV]===undefined)return null;
- need(process.platform==='darwin'&&platform==='mac','Native Mac source admission required');
+ need(nativePlatform()!==null&&platform===nativePlatform(),'Matching native source admission required');
  let ref;try{ref=JSON.parse(process.env[ENV]);}catch{throw Error('Invalid native source admission environment');}
  const admission=read(ref);need(admission.sourceRoot===sourceRoot&&admission.package===packageName&&admission.source===process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,'Original native package source differs');
  return {reference:ref,admission};
@@ -63,7 +64,7 @@ function selectBuild({sourceRoot,packageName,capsule,record,builtBytes}){
  const file=selector(sourceRoot,packageName);files.replace(file,bytes(value),files.read(file));
 }
 function publication(sourceRoot,packageName,platform,source,receipt,ref){
- if(platform!=='mac')return null;
+ if(platform!==nativePlatform())return null;
  if(ref!==undefined)need(ref&&Object.keys(ref).sort().join(',')==='file,sha256'&&ref.file===selector(sourceRoot,packageName)&&/^[a-f0-9]{64}$/.test(ref.sha256),'Exact selected build admission reference required');
  const file=ref?.file??selector(sourceRoot,packageName),selection=files.read(file);if(!selection){need(ref===undefined,'Frozen publication source proof unavailable');return null;}
  if(ref)need(selection.sha256===ref.sha256,'Frozen publication source proof changed');
