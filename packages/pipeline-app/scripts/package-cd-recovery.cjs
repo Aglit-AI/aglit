@@ -206,4 +206,19 @@ function completedCanaryRecovery({state,target,journal,requested}) {
   return {request,status:{...status},failedAttemptId:failed.id,successfulAttemptId:success.id,recordSha256:createHash('sha256').update(JSON.stringify(record)).digest('hex')};
 }
 
-module.exports = { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery };
+// A retained selector for a completed older source is history, not a retry of
+// this clean run. Its exact private claim must predate the current run.
+function historicalCanaryRecovery({state,target,journal,requested,isAncestor}) {
+  if(process.platform!=='darwin'||!['packages/desktop-app','packages/host-app'].includes(target.package)||(target.platform||process.platform)!=='darwin'||state.recovery!==undefined)throw Error('Historical Mac recovery required');
+  const request=parsePackageCdRecoveryRequest(JSON.stringify(requested)),record=request&&journal.get(request.requestId),execution=parsePipelineExecution(state.execution);
+  const status=parsePackageCdRecoveryStatus({requestId:request?.requestId,status:'completed',requestedAt:request?.requestedAt,completedAt:record?.completed_at});
+  if(!request||!record||record.request_id!==request.requestId||record.target_id!==target.id||record.status!=='completed'||record.reason!==null||record.resume_digest!==null||
+      request.targetId!==target.id||request.stage!=='canary'||request.sourceCommit===state.sha||requestBytes(request)!==record.request_bytes||
+      JSON.stringify(journal.claimed(request))!==JSON.stringify(record)||journal.deferred(target.id)||journal.unresolved(target.id)||
+      execution.run.sourceCommit!==state.sha||!Number.isFinite(Date.parse(record.completed_at))||Date.parse(request.failedAt)>Date.parse(request.requestedAt)||
+      Date.parse(request.requestedAt)>Date.parse(record.completed_at)||Date.parse(record.completed_at)>Date.parse(execution.run.createdAt)||
+      isAncestor?.(request.sourceCommit,state.sha)!==true)throw Error('Exact historical Canary recovery required');
+  return {request,status,historical:true,recordSha256:createHash('sha256').update(JSON.stringify(record)).digest('hex')};
+}
+
+module.exports = { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery, historicalCanaryRecovery };

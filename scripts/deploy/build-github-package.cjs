@@ -23,6 +23,7 @@ function buildInside(packageName,platform,policy,reservation){
  need(!git(['status','--porcelain']));
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
  const source=git(['rev-parse','HEAD']);
+ if(packageName==='host-app'&&platform==='mac')require('./customer-macos-app-icon.cjs').materializeMacAppIcon(root,source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
  const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));

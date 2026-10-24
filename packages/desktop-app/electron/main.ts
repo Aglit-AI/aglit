@@ -1719,7 +1719,7 @@ try {
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   if (!configureCustomerHostProfile(app)) {
-    app.setName(`Aglit${appNameSuffix}`);
+    app.setName(`Aglit Mini Computer${appNameSuffix}`);
     // Keep existing profiles when the visible app name changes.
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
@@ -4199,7 +4199,7 @@ const startSdkConsentServer = (): void => {
             buttons: ['Deny', 'Allow Once', 'Always Allow'],
             defaultId: 0,
             cancelId: 0,
-            title: 'Aglit Access Request',
+            title: 'Aglit Mini Computer Access Request',
             message: `${displayName} wants to control Aglit on your computer.`,
             detail: `This can give full access to your computer and can be very dangerous. Only grant permission to trusted apps.\n\n${detailLines.join('\n')}`,
             noLink: true,
@@ -4457,7 +4457,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     show: false,
     width: 320,
     height: 240,
-    title: 'Aglit Remote Desktop Host',
+    title: 'Aglit Mini Computer — Remote Desktop Host',
     backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -4470,7 +4470,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
   });
   remoteDesktopHostWindow.on('page-title-updated', (event: Event) => {
     event.preventDefault();
-    remoteDesktopHostWindow?.setTitle('Aglit Remote Desktop Host');
+    remoteDesktopHostWindow?.setTitle('Aglit Mini Computer — Remote Desktop Host');
   });
   remoteDesktopHostWindow.on('closed', () => {
     remoteDesktopHostWindow = null;
@@ -5507,7 +5507,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit — Manage running sessions');
+  statusTray.setToolTip('Aglit Mini Computer — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -6085,7 +6085,7 @@ const registerAppLevelIpcHandlers = () => {
     const { status, url, token } = await localMacGuest.start(options);
     const guestOrigin = new URL(url).origin;
     const window = new BrowserWindow({
-      title: 'Aglit — Local Guest',
+      title: 'Aglit Mini Computer — Local Guest',
       width: 1280,
       height: 800,
       show: false,
@@ -10786,7 +10786,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isDev ? 'Aglit (Dev)' : 'Aglit';
+  const windowTitle = isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -10945,10 +10945,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
 
   const applyAppTitle = (rawTitle?: string) => {
-    const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit')
-      .replace(/^Aglit AI(?=$|[\s—–:-])/, 'Aglit');
+    const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit Mini Computer')
+      .replace(/^Aglit(?: AI)?(?! Mini Computer)(?=$|[\s—–:-])/, 'Aglit Mini Computer');
     if (!isDev || baseTitle.includes('(Dev)')) return baseTitle;
-    if (baseTitle.startsWith('Aglit')) return baseTitle.replace('Aglit', 'Aglit (Dev)');
+    if (baseTitle.startsWith('Aglit')) return baseTitle.replace('Aglit Mini Computer', 'Aglit Mini Computer (Dev)');
     return `${baseTitle} (Dev)`;
   };
 
@@ -12870,7 +12870,7 @@ if (shouldStartElectronApp) {
       console.warn(`[DesktopApp] ${message} ${detail}`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         await dialog.showMessageBox(mainWindow, {
-          type: 'info', title: 'Aglit is still running', message, detail, buttons: ['Keep Running'],
+          type: 'info', title: 'Aglit Mini Computer is still running', message, detail, buttons: ['Keep Running'],
         }).catch(() => { /* The original process stays alive if its window closes. */ });
       }
     };

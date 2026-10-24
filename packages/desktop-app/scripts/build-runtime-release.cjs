@@ -55,7 +55,7 @@ async function buildRuntimeRelease(options) {
   run(['exec', 'node', 'scripts/write-build-info.js']);
   const { version } = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: '@aglit-ai/desktop-app',
-    productName: 'Aglit AI', version, main: 'dist-electron/desktop-app/electron/main.js' }), { flag: 'wx', mode: 0o444 });
+    productName: 'Aglit Mini Computer', version, main: 'dist-electron/desktop-app/electron/main.js' }), { flag: 'wx', mode: 0o444 });
   return packageRuntime({ root: work, baselineRoot: base, output: options.output, signingKeyPath: options.signingKeyPath, source });
 }
 if (require.main === module) {

@@ -98,7 +98,7 @@ async function start() {
   }
   const at = process.argv.indexOf('--resources'), resources = process.argv[at + 1];
   if (at < 0 || !resources || !path.isAbsolute(resources)) throw Error('Native development resources required');
-  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+(accountsOnly||process.argv.includes('--inspect-product'))+'"></div></body></html>';
+  const page = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Mini Computer Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root" data-account-settings="'+(accountsOnly||process.argv.includes('--inspect-product'))+'"></div></body></html>';
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && new Map([['/setup.js', ['setup.js', 'application/javascript']], ['/setup.css', ['setup.css', 'text/css']]]).get(request.url ?? '');
     response.setHeader('cache-control', 'no-store');
@@ -125,7 +125,7 @@ async function start() {
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit Host Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment,
       offscreen: accountsOnly && backgroundDevelopment && process.argv.includes('--capture-setup') } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});

@@ -284,7 +284,8 @@
   },
   "build": {
     "appId": "ai.aglit.desktop",
-    "productName": "Aglit AI",
+    "productName": "Aglit Mini Computer",
+    "executableName": "Aglit AI",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "43.4.1",
@@ -457,7 +458,7 @@
     },
     "dmg": {
       "format": "ULFO",
-      "title": "Aglit ${version}",
+      "title": "Aglit Mini Computer ${version}",
       "backgroundColor": "#ffffff",
       "window": {
         "width": 540,
@@ -505,6 +506,8 @@
       "compression": "normal"
     },
     "nsis": {
+      "shortcutName": "Aglit Mini Computer",
+      "uninstallDisplayName": "Aglit Mini Computer",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

@@ -5,7 +5,7 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 export async function openCustomerDeviceConsole(assertOwner: () => Promise<unknown> | unknown) {
   await assertOwner();
   const origin = 'https://console.aglit.ai';
-  const window = new BrowserWindow({ title: 'Aglit — My devices', width: 1100, height: 800,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer — My devices', width: 1100, height: 800,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   window.webContents.on('will-navigate', (event, target) => {
     try { if (new URL(target).origin !== origin && !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); }

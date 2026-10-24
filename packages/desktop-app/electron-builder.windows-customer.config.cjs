@@ -29,7 +29,7 @@ if(fs.statSync(exclusionsPath).size>256*1024||!exclusions||Object.keys(exclusion
 for(const key of exclusions.publicKeys) if(typeof key!=='string'||key.length>16384||!key.startsWith('-----BEGIN PUBLIC KEY-----')||createPublicKey(key).asymmetricKeyType!=='rsa') throw new Error('Public RSA inventory only');
 if(!output||!path.isAbsolute(output)||!path.relative(root,output).startsWith('release'+path.sep+'customer-')||fs.existsSync(output)) throw new Error('New isolated release/customer-* output required');
 const base=require('./electron-builder.config.cjs');
-if(base.appId!=='ai.aglit.desktop'||base.productName!=='Aglit AI'||base.asar===false||!base.beforePack||!base.afterPack) throw new Error('Shared production package identity and hooks required');
+if(base.appId!=='ai.aglit.desktop'||base.productName!=='Aglit Mini Computer'||base.executableName!=='Aglit AI'||base.asar===false||!base.beforePack||!base.afterPack) throw new Error('Shared production package identity and hooks required');
 if((base.extraResources||[]).some(resource=>resource?.to==='customer-host-entry.json')) throw new Error('Duplicate customer entry');
 module.exports={...base,forceCodeSigning:false,asar:true,directories:{...base.directories,output},
  win:{...base.win,signAndEditExecutable:false,signtoolOptions:undefined,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
