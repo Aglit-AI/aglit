@@ -29,12 +29,12 @@ async function main(){
  if(process.platform==='darwin'){
   for(const output of ['/Applications/Aglit AI.app','/Applications','/Applications/Aglit AI.app/child'])await check('assembler refuses original-app overlap '+output,()=>assert.rejects(assembleControllerRevision({...options,outputDirectory:output}),/isolated from the original app/));
   await check('mixed candidate and installed provenance refused before effects',()=>assert.rejects(assembleControllerRevision({...options,baselineDirectory:root,baselineReceiptDigest:digest}),/Invalid controller assembly inputs/));
-  const app=path.join(root,'original.app'),exe=path.join(app,'Contents/MacOS/Aglit AI');fs.mkdirSync(path.dirname(exe),{recursive:true});fs.copyFileSync('/bin/sleep',exe);fs.chmodSync(exe,0o700);
-  child=spawn(exe,['60'],{stdio:'ignore'});await once(child,'spawn');
-  const original=baseline.nativeOwner(child.pid,exe),renamed=path.join(root,'previous.app');
-  await check('actual Darwin native owner before bundle rename',()=>{assert.equal(original.pid,child.pid);assert.match(original.birthDigest,/^[a-f0-9]{64}$/);});
-  fs.renameSync(app,renamed);const movedExe=path.join(renamed,'Contents/MacOS/Aglit AI');
-  await check('actual retained executable path after bundle rename',()=>assert.deepEqual(baseline.nativeOwner(child.pid,movedExe),original));
+  const app=path.join(root,'native-original'),exe=path.join(app,'custody-process');fs.mkdirSync(path.dirname(exe),{recursive:true});execFileSync('/usr/bin/clang',['-x','c','-','-o',exe],{input:'#include <unistd.h>\nint main(void){alarm(120);for(;;)pause();}\n',stdio:['pipe','pipe','pipe'],timeout:15000});fs.chmodSync(exe,0o700);execFileSync('/usr/bin/codesign',['--force','--sign','-',exe],{stdio:'pipe',timeout:10000});execFileSync('/usr/bin/codesign',['--verify','--strict',exe],{stdio:'pipe',timeout:10000});
+  child=spawn(exe,[],{stdio:'ignore'});await once(child,'spawn');
+  const original=baseline.nativeOwner(child.pid,exe),renamed=path.join(root,'native-retained');
+  await check('actual Darwin native owner before directory rename',()=>{assert.equal(original.pid,child.pid);assert.match(original.birthDigest,/^[a-f0-9]{64}$/);});
+  fs.renameSync(app,renamed);const movedExe=path.join(renamed,'custody-process');
+  await check('actual retained executable path after directory rename',()=>assert.deepEqual(baseline.nativeOwner(child.pid,movedExe),original));
   await check('stale canonical path cannot stand for retained original',()=>assert.throws(()=>baseline.nativeOwner(child.pid,exe)));
   await check('wrong native process occurrence is refused',()=>assert.throws(()=>baseline.nativeOwner(process.pid,movedExe)));
   const keys=crypto.generateKeyPairSync('rsa',{modulusLength:2048}),pem=keys.privateKey.export({format:'pem',type:'pkcs8'}),profile=path.join(root,'Library/Application Support/Aglit AI');fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'app-rsa-key.pem'),pem,{mode:0o600});

@@ -211,13 +211,18 @@ async function maintain(input) {
     // instance layout; admitting this observation does not certify global idle.
     if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 ||
       !['idle','active'].includes(inventory.operationState) || inventory.operationState === 'active' && !retainedDraining || inventory.generations.some(g=>g.status === 'starting') ||
-      status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
+      status?.process?.pid !== input.ownerPid || (!installedBaseline && status.process.buildInfo?.fingerprint !== input.loadedFingerprint) || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
     publisherIdentity(status);
     tunnelIdentity(status);
     if (installedBaseline) {
       const admission = artifact.receipt.installedBaseline.admission;
       installedBaseline.assertInstalledRegistration(admission);
-      if (status.process.appPath !== canonical || status.process.buildInfo.supervisorFingerprint !== admission.supervisorFingerprint) throw Error('Original canonical controller owner required');
+      const reported = status.process.buildInfo;
+      const originalIdentity = reported?.fingerprint === input.loadedFingerprint && reported.supervisorFingerprint === admission.supervisorFingerprint;
+      const adoptedIdentity = reported?.fingerprint === artifact.receipt.fingerprint && reported.supervisorFingerprint === artifact.receipt.supervisorFingerprint;
+      // A fresh bundled service module reads the replaced canonical manifest.
+      // Original Electron/native custody stays bound to the retained old app.
+      if (status.process.appPath !== canonical || (!(installed || input.mode === 'resume') ? !originalIdentity : !originalIdentity && !adoptedIdentity)) throw Error('Original canonical controller owner required');
       const ownerApp = installed || input.mode === 'resume' ? previous : canonical;
       if (!ownerApp || JSON.stringify(installedBaseline.nativeOwner(input.ownerPid,path.join(ownerApp,'Contents/MacOS/Aglit AI'))) !== JSON.stringify(admission.owner)) throw Error('Original installed native occurrence changed');
     } else if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
@@ -302,9 +307,12 @@ async function maintain(input) {
     if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Adopted controller artifact changed; quarantine preserved');
     const after = await check();
     const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
-    if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || publisherIdentity(after.status) !== publisherIdentity(before.status) || tunnelIdentity(after.status) !== tunnelIdentity(before.status)) throw Error('Adoption continuity not verified; quarantine preserved');
-    // The retained Electron owner/buildInfo remains the baseline. The successful
-    // native handoff loaded the separately sealed canonical service artifact.
+    const expectedReportedIdentity = installedBaseline ?
+      after.status.process.buildInfo.fingerprint === artifact.receipt.fingerprint && after.status.process.buildInfo.supervisorFingerprint === artifact.receipt.supervisorFingerprint :
+      after.status.process.buildInfo.supervisorFingerprint === before.status.process.buildInfo.supervisorFingerprint;
+    if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || !expectedReportedIdentity || !pinsPreserved || publisherIdentity(after.status) !== publisherIdentity(before.status) || tunnelIdentity(after.status) !== tunnelIdentity(before.status)) throw Error('Adoption continuity not verified; quarantine preserved');
+    // Retained Electron native custody remains the baseline. The successful
+    // handoff reports the separately sealed service manifest for canonical v3 owners.
     const result = {success:true,mode:input.mode,operationId:id,deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
     fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
     return result;
