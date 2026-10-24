@@ -15,6 +15,7 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
+ if(relative==='packages/host-app/windows-store-identity.json')return true;
  // The native OAuth account client is shared with the guest; other proxy-service source stays outside the Host.
  if(relative==='packages/model-proxy-service/src/oauth-proxy-library.ts')return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;

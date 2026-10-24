@@ -26,7 +26,8 @@ export function customerMiniComputerLauncher(deps: {
     // A warm generation belongs to its original profile. Start other profiles
     // through the installed launcher so they admit their own generation.
     let executable = process.execPath;
-    if (app.isPackaged) {
+    // Store updates own the installed executable; never reopen an older EXE install.
+    if (app.isPackaged && !(process.platform === 'win32' && process.windowsStore === true)) {
       const candidates = process.platform === 'win32'
         ? [path.join(process.env.LOCALAPPDATA!, 'Programs', 'Aglit AI', 'Aglit AI.exe')]
         : [path.join(process.env.HOME!, 'Applications', 'Aglit AI.app', 'Contents', 'MacOS', 'Aglit AI'),

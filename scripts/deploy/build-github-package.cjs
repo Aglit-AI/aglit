@@ -14,6 +14,8 @@ function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-us
   (policy==='signed'||platform==='win'));return policy;
 }
 function buildInside(packageName,platform,policy,reservation){
+ // Store packaging is a separate admitted child after the original Host build.
+ need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined);
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
