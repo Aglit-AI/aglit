@@ -24,7 +24,7 @@ public static class RecoveryParent {
  public static string[] Args(string s){int n;IntPtr p=CommandLineToArgvW(s,out n);if(p==IntPtr.Zero||n!=6)throw new InvalidOperationException("args");try{var a=new string[n];for(int i=0;i<n;i++)a[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(p,i*IntPtr.Size));return a;}finally{LocalFree(p);}}
 }
 '@;if(![RecoveryParent]::Same($r.pid,$r.birth)){throw 'parent'};$row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid) -OperationTimeoutSec 5;$parentArgs=[RecoveryParent]::Args($row.CommandLine);if($parentArgs[1]-cne'-NoLogo'-or$parentArgs[2]-cne'-NoProfile'-or$parentArgs[3]-cne'-NonInteractive'-or$parentArgs[4]-cne'-File'-or$parentArgs[5]-ine$r.script){throw 'parent-args'};[Console]::Write('true')`;
- const text=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{input:json({pid:gate.parentPid,birth:gate.parentBirthFileTime,script}),encoding:'utf8',timeout:15000,maxBuffer:4096,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32'}});need(text==='true');
+ const text=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{input:json({pid:gate.parentPid,birth:gate.parentBirthFileTime,script}),encoding:'utf8',timeout:15000,maxBuffer:4096,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',TEMP:process.env.TEMP,TMP:process.env.TMP}});need(text==='true');
 }
 function prepare({owner,input,terminalStage,read,children,completionSha256,githubExecutable}){
  need(process.platform==='win32'&&process.arch==='x64');
