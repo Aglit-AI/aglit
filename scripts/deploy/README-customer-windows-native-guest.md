@@ -81,8 +81,10 @@ settings apply only to the new invocation, never user/machine environment state.
 The Windows Desktop and Host packagers also select HighQoS for their own process.
 Windows applies a separate QoS policy to hidden work even at Normal priority; the
 measured metadata pass performed 20 times more operations with explicit HighQoS.
-The setting is process-local and does not carry into child processes. Keep the
-existing worker caps, native custody, queue ownership and machine power policy.
+The setting is process-local and does not carry into child processes. Direct
+native children receive their own tag through Node's child-spawn diagnostic;
+the native helper verifies their original parent. Keep the existing worker caps,
+native custody, queue ownership and machine power policy.
 
 The ordinary Windows Host package build re-admits genuine inherited canonical
 queue owners before compiling directly under them; partial or stale ownership
