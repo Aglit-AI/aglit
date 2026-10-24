@@ -149,6 +149,12 @@ def quiesce(*args):
     rejects('concurrent root record preserved',lambda:w.recover_config_pin(req,record,target,root))
     assert marker.exists() and target.read_bytes()==oldraw+b' '
     target.write_bytes(oldraw);marker.unlink();w.run=native_run
+    real_write=os.write
+    with unittest.mock.patch.object(os,'write',side_effect=lambda fd,data:real_write(fd,data[:-1])):
+        rejects('short archive write => original pin preserved',lambda:w.recover_config_pin(req,record,target,root))
+    partial_archive=target.with_name('host-vm-enrollment.config-pin-recovery-'+value['requestId']+'.json')
+    assert target.read_bytes()==oldraw and partial_archive.read_bytes()==oldraw[:-1]
+    partial_archive.unlink();marker.unlink()  # Only owned temporary fixture artifacts.
     replacement=w.recover_config_pin(req,record,target,root)
     assert replacement=={**old,'vmConfigCanonicalSha256':record['vmConfigCanonicalSha256']}
     assert json.loads(target.read_bytes())==replacement and marker.exists()
