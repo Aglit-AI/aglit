@@ -4,6 +4,13 @@ import * as Crypto from 'expo-crypto';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
 const ORIGIN = 'https://renderer.aglit.invalid/';
+function localDocument(url: string) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'about:') return parsed.pathname === 'blank' && !parsed.search;
+    return parsed.origin === new URL(ORIGIN).origin && parsed.pathname === '/' && !parsed.search && !parsed.username && !parsed.password;
+  } catch { return false; }
+}
 export type RendererHandle = { send(payload: Record<string, unknown>): boolean };
 type Props = {
   document: string;
@@ -29,7 +36,7 @@ export const IsolatedRenderer = forwardRef<RendererHandle, Props>(function Isola
   const unavailable = () => { ready.current = false; onUnavailable?.(); };
   useEffect(() => () => { ready.current = false; }, []);
   const receive = (event: WebViewMessageEvent) => {
-    if (![ORIGIN, 'about:blank'].includes(event.nativeEvent.url) || event.nativeEvent.data.length > 2 * 1024 * 1024) return;
+    if (!localDocument(event.nativeEvent.url) || event.nativeEvent.data.length > 2 * 1024 * 1024) return;
     let message: Record<string, unknown>;
     try { message = JSON.parse(event.nativeEvent.data); } catch { return; }
     if (!message || Array.isArray(message) || message.version !== 1 || message.token !== token ||
@@ -38,8 +45,8 @@ export const IsolatedRenderer = forwardRef<RendererHandle, Props>(function Isola
     else if (ready.current && (message.type === 'change' || message.type === 'value')) onMessage(message);
   };
   return <WebView ref={view} style={styles.renderer} source={{ html, baseUrl: ORIGIN }} incognito
-    originWhitelist={['*']} onMessage={receive} onLoadStart={unavailable} onError={unavailable}
-    onShouldStartLoadWithRequest={request => request.url === ORIGIN || request.url === 'about:blank'}
+    originWhitelist={['*']} onMessage={receive} onLoadStart={unavailable} onError={event => { unavailable(); console.warn('[local-renderer] load failed', event.nativeEvent.code, event.nativeEvent.description.slice(0, 160)); }}
+    onShouldStartLoadWithRequest={request => localDocument(request.url)}
     onContentProcessDidTerminate={() => { unavailable(); view.current?.reload(); }}
     onRenderProcessGone={() => { unavailable(); view.current?.reload(); }}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
