@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
-const {assetNames,releaseAssetNames,updater,parseReceipt,fields}=require('./github-package-contract.cjs');
+const {assetNames,releaseAssetNames,updater,parseReceipt,fields,parsePublicationFailure}=require('./github-package-contract.cjs');
 const {continuousVersion}=require('./package-release-version.cjs');
 const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const receiptFiles=require('./package-receipt-files.cjs');
@@ -69,12 +69,15 @@ function parseJson(value,operation) {
   try { return JSON.parse(value); } catch(error) { throw rememberFailure(error,operation); }
 }
 function need(value, reason) { if (!value) throw Error(reason); }
+function nativeOwnerCommand(program,args){return program===process.execPath&&args.length===3&&args[0]===path.join(__dirname,'package-publication-owner.cjs')&&args[1]==='--input';}
 function nativeOwnerFailure(program,args,stderr) {
   // Only this frozen local owner emits the bounded category. Never forward
   // arbitrary subprocess output, paths, matched bytes or remote messages.
-  if(program!==process.execPath||args.length!==3||args[0]!==path.join(__dirname,'package-publication-owner.cjs')||args[1]!=='--input')return null;
-  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>128)return null;
-  const value=stderr.trim();
+  if(!nativeOwnerCommand(program,args))return null;
+  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>4096)return null;
+  const summary=parsePublicationFailure(stderr),lines=stderr.trim().split(/\r?\n/),categories=lines.filter(line=>!line.startsWith('Package release failure: '));
+  if(categories.length!==1||lines.length!==(summary?2:1))return null;
+  const value=categories[0];
   return /^(?:(?:package|native)-publication-[a-z0-9-]{1,44}|release-source-superseded)$/.test(value)?value:null;
 }
 function command(program, args, options = {}) {
@@ -88,7 +91,8 @@ function command(program, args, options = {}) {
   }
   return result.stdout;
   } catch(error) {
-    rememberFailure(error,commandOperation(program,args));
+    const primary=nativeOwnerCommand(program,args)?parsePublicationFailure(error?.stderr):null;
+    if(primary)failureContexts.set(error,primary);else rememberFailure(error,commandOperation(program,args));
     const category=nativeOwnerFailure(program,args,error?.stderr);
     if(category){const classified=Error(category);failureContexts.set(classified,failureSummary(error));throw classified;}
     throw error;
