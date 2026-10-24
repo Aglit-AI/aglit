@@ -1,6 +1,6 @@
 # Anywhere Access subscriptions
 
-Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $7.99 per month, localized by each store. Apple offers one calendar month free; Google Play offers 30 days. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
+Anywhere Access uses `ai.aglit.anywhere.monthly` on iOS and Android. The US base price is $4.99 per month, localized by each store, with a two-week free trial for eligible new subscribers on both stores. The paywall reads the actual localized renewal price and trial eligibility from the store; source copy alone does not change store billing. Users enroll in the store subscription before the trial begins. The store determines trial eligibility and renews automatically unless the user cancels.
 
 ## Ownership and access
 
@@ -46,8 +46,8 @@ Required Worker bindings and secrets:
 
 Store resources:
 
-- App Store app `6754395814`, group `22505646`, subscription `6826048181`, product `ai.aglit.anywhere.monthly`. A $7.99 US monthly price and one-month introductory offer have been saved as a draft. Apple requires the first subscription to accompany a new app version and a real review screenshot.
-- Google Play app `4974019664912457771`, package `ai.aglit.mobile`. Create the same product ID, auto-renewing base plan `monthly`, P1M billing period, $7.99 US price, and new-customer offer `trial-30-days` with a P30D free phase. The console currently requires a new APK/AAB with Play Billing before it permits subscription creation.
+- App Store app `6754395814`, group `22505646`, subscription `6826048181`, product `ai.aglit.anywhere.monthly`. On October 24, 2026, App Store Connect saved the US monthly starting price at $4.99 with recalculated localized prices, and replaced the one-month introductory offer with a two-week free trial across 175 regions. The subscription remains Prepare for Submission; saved configuration is not subscription approval. Apple requires the first subscription to accompany a new app version and a real review screenshot.
+- Google Play app `4974019664912457771`, package `ai.aglit.mobile`. On October 24, 2026, Google Play saved the active auto-renewing base plan `monthly` at $4.99 US per P1M with recalculated localized prices, activated new-customer offer `trial-14-days` with a single two-week free phase, and deactivated `trial-30-days`. Play applies base-plan price edits to new subscribers; existing subscribers remain on a legacy price until explicitly migrated. Native store purchase verification on an authorized physical phone remains required.
 
 Native projects use expo-iap. Update and review CocoaPods resolution for ExpoIap/openiap before archiving iOS: release tooling intentionally rejects an unreviewed Podfile.lock change. Android consumes the library's BILLING permission through manifest merging. Rebuild both native applications; a JavaScript-only release cannot add billing.
 
