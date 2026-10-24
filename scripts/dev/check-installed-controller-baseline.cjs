@@ -52,4 +52,4 @@ async function main(){
  }
  console.log(JSON.stringify({passed,platform:process.platform,originalDeviceAccess:false,packageAssembly:false,serviceAdoption:false}));
 }
-main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{if(child&&child.exitCode===null){child.kill('SIGTERM');await once(child,'exit');}fs.rmSync(root,{recursive:true});});
+main().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{if(child&&child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill('SIGTERM');await exited;}fs.rmSync(root,{recursive:true});});
