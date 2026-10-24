@@ -414,6 +414,7 @@ function parse(argv) {
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
+  if(platform==='mac')command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{stdio:'pipe',timeout:185000,maxBuffer:4096});
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source=options['--source'],version=options['--version'],directory=options['--release-dir'];
   need(/^[a-f0-9]{40}$/.test(source??'')&&/^\d+\.\d+\.\d+$/.test(version??'')&&typeof directory==='string'&&path.isAbsolute(directory),'saved-native-build-required');

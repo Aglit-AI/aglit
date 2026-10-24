@@ -81,28 +81,68 @@ function parseOwner(value){
 function response(value,owner){
  closed(value,['version','state','binding','expiresAt','authorized']);need(value.version===1&&LIVE.has(value.state)&&same(value.binding,owner.binding)&&Number.isSafeInteger(value.expiresAt)&&value.expiresAt>=0&&typeof value.authorized==='boolean');return value;
 }
+function macCredential(){
+ const policy=require('./package-publication-mac-auth.schema.json'),keychain=require('../dev/deployer-secrets.cjs'),binding=policy['x-aglit-auth'].keychain;
+ need(process.platform==='darwin'&&process.arch==='arm64','package-publication-mac-native-required');
+ need(keychain.SERVICE===binding.service,'package-publication-mac-credential-unavailable');
+ try{
+  const options={project:binding.project},before=keychain.describeSecret(binding.name,options);
+  const value=keychain.readSecretJson(binding.name,options);
+  const after=keychain.describeSecret(binding.name,options);
+  need(same(before,after));
+  closed(value,['version','token']);need(value.version===1&&typeof value.token==='string'&&new RegExp(policy.$defs.credential.properties.token.pattern).test(value.token));
+  return{token:value.token,custody:before};
+ }catch{throw Error('package-publication-mac-credential-unavailable');}
+}
+async function macReady(){
+ const original=macCredential();
+ let result;
+ try{result=await fetch('https://pipelines.aglit.ai/api/pipeline/runner',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+original.token,'Content-Type':'application/json'},body:JSON.stringify({action:'package-publication-ready'}),signal:AbortSignal.timeout(15000)});}
+ catch{throw Error('package-publication-readiness-unavailable');}
+ need(same(macCredential(),original),'package-publication-mac-credential-changed');
+ need(result.ok&&/^application\/json(?:\s*;|$)/i.test(result.headers.get('content-type')||''),'package-publication-readiness-denied');
+ need(result.body,'package-publication-readiness-denied');const reader=result.body.getReader(),parts=[];let count=0;
+ try{for(;;){const value=await reader.read();if(value.done)break;count+=value.value.length;need(count<=256,'package-publication-readiness-denied');parts.push(Buffer.from(value.value));}}
+ finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+ need(Buffer.concat(parts).toString('utf8')==='{"ready":true}','package-publication-readiness-denied');
+ need(same(macCredential(),original),'package-publication-mac-credential-changed');
+}
 function client(owner){
  const configFile=held(owner.configPath,true),config=JSON.parse(configFile.bytes);
- need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
- // This NEW metadata-only mutex is central across Mac and Windows. Select its
- // fixed authority upfront; native job execution retains its existing transport.
- // The retired device-local runtime cannot own a distributed publication mutex.
+ const explicit=Object.hasOwn(config,'commandCredentialPath')||Object.hasOwn(config,'ingressCredentialPath');
+ const mac=process.platform==='darwin'&&!explicit;
+ const original=mac?macCredential():null;
+ if(!mac)need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
+ // Mac publication uses an independent Keychain principal with no runner or
+ // ingress authority. Existing Windows native credential custody is unchanged.
  const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
  return async(action,settlement)=>{
   unchanged(owner.configPath,configFile,true);
-  const role=held(config.commandCredentialPath),ingress=held(config.ingressCredentialPath),token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
-  need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+  let role,ingress,headers;
+  if(mac){
+   need(owner.binding.platform==='mac','package-publication-mac-native-required');
+   need(same(macCredential(),original),'package-publication-mac-credential-changed');
+   headers={Authorization:'Bearer '+original.token,'Content-Type':'application/json'};
+  }else{
+   role=held(config.commandCredentialPath);ingress=held(config.ingressCredentialPath);
+   const token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
+   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+   headers={Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'};
+  }
   const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
   require('./package-publication.cjs').parsePackagePublicationRequest(body);
   let remote;
-  try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
+  try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}
-  unchanged(owner.configPath,configFile,true);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
+  unchanged(owner.configPath,configFile,true);
+  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
+  else{unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);}
   need(remote.ok,'package-publication-coordinator-http-'+remote.status);
   need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
   need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
   try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;need(total<=32768);chunks.push(Buffer.from(part.value));}}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
   return response(JSON.parse(Buffer.concat(chunks).toString('utf8')),owner);
  };
 }
@@ -293,6 +333,16 @@ async function own(inputFile){
  finally{clearTimeout(timer);await activeHeartbeat?.catch(()=>{});clearTimeout(timer);process.removeListener('SIGINT',interrupted);process.removeListener('SIGTERM',interrupted);process.removeListener('SIGHUP',interrupted);input.close();}
 }
 async function main(){const a=process.argv.slice(2);
+ if(a.length===1&&a[0]==='--preflight-mac'){
+  need(process.platform==='darwin','package-publication-mac-native-required');
+  const file=canonical(process.env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(os.homedir(),'.aglit-ai/pipeline/config.json')),saved=held(file,true),config=JSON.parse(saved.bytes);
+  if(Object.hasOwn(config,'commandCredentialPath')||Object.hasOwn(config,'ingressCredentialPath')){
+   need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
+   const token=held(config.commandCredentialPath).bytes.toString('utf8').trim(),gate=held(config.ingressCredentialPath).bytes.toString('utf8').trim();
+   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+  }else await macReady();
+  unchanged(file,saved,true);return{kind:'aglit-mac-publication-credential-ready-v1',ready:true};
+ }
  if(a.length===4&&['--inspect-incomplete-draft','--settle-incomplete-draft'].includes(a[0])&&a[2]==='--release-id'&&/^[1-9][0-9]{0,15}$/.test(a[3]))return incompleteDraft(a[1],Number(a[3]),a[0]==='--settle-incomplete-draft');
  if(a.length===2&&a[0]==='--inspect'){
   need(['darwin','win32'].includes(process.platform));const original=held(a[1]),owner=parseOwner(JSON.parse(original.bytes));

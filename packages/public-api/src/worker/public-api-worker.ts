@@ -6,6 +6,7 @@ import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementA
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { authorizePackageCdRunner, packageCdRunnerPrefix } from './pipeline-package-cd-auth';
+import { macPackagePublicationPrincipal } from './pipeline-package-publication-auth';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
 import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
@@ -537,7 +538,8 @@ app.use('*', async (c, next) => {
 
 // Runner ingress remains private; human routes use verified Allen authentication below.
 app.use('*',async(c,next)=>{
-  if(['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(c.req.path)&&!await isPipelineIngress(c.req.raw,c.env)){
+  if(['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(c.req.path)&&
+      !await macPackagePublicationPrincipal(c.req.raw,c.env)&&!await isPipelineIngress(c.req.raw,c.env)){
     c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
   }
   return next();
@@ -631,7 +633,7 @@ app.use('*', async (c, next) => {
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
     if (url.hostname === 'pipelines.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
     if (['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(url.pathname)) {
-      if (!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
+      if (!await macPackagePublicationPrincipal(c.req.raw,c.env)&&!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
       return next();
     }
     if (url.pathname.startsWith(packageCdRunnerPrefix)) return authorizePackageCdRunner(c as unknown as Context,next);

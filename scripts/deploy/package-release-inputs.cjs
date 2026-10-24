@@ -76,6 +76,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/package-output-references.cjs',
  'scripts/deploy/package-output-retention.cjs',
  'scripts/deploy/package-output-use.cjs',
+ 'scripts/deploy/package-publication-mac-auth.schema.json',
  'scripts/deploy/package-publication-owner.cjs',
  'scripts/deploy/package-publication-owner.schema.json',
  'scripts/deploy/package-publication-stage.cjs',
@@ -197,6 +198,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/windows_electron_inspection.py',
  'scripts/deploy/with-heavy-deploy-lease.js',
  'scripts/deploy/write-customer-windows-manifest.cjs',
+ 'scripts/dev/deployer-keychain.py',
+ 'scripts/dev/deployer-secrets.cjs',
  // Authored resources imported by the shared Host bootstrap in Desktop.
  'scripts/deploy/initialize-windows-native-chrome-profile.ps1',
  'scripts/deploy/install-managed-chrome-file-url-policy.sh',
