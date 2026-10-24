@@ -2,6 +2,7 @@
 """Inspect an actual unsigned Store upload against the admitted native Host."""
 import hashlib, json, os, pathlib, re, stat, sys, zipfile
 import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 def need(value, message):
     if not value:
         raise ValueError(message)
@@ -32,7 +33,10 @@ def main():
         entries = package.infolist()
         need(len(entries) < 20000, "Bounded Store inventory required")
         for item in entries:
-            name = item.filename
+            # AppX ZIP entries use OPC URI names (for example Aglit%20AI.exe).
+            # Decode once before matching native names; reject aliases below.
+            need(not re.search(r"%(?![0-9A-Fa-f]{2})|%(?:2[fF]|5[cC])", item.filename), "Canonical Store URI required")
+            name = unquote(item.filename, encoding="utf-8", errors="strict")
             need(name and not name.endswith("/") and "\\" not in name and ":" not in name and not name.startswith("/") and all(part not in ("", ".", "..") for part in name.split("/")) and name.casefold() not in seen, "Canonical unique Store file required")
             need(not item.flag_bits & 1 and item.file_size <= 2 * 1024**3 and stat.S_IFMT(item.external_attr >> 16) != stat.S_IFLNK, "Regular bounded Store entry required")
             seen.add(name.casefold())
