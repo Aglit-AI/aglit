@@ -133,7 +133,7 @@ export class PipelineDeviceState {
       }
       const payload=await request.json() as Payload;
       strictObject(payload,['operation','body','actor']);
-      if((payload.operation==='runner'||payload.operation==='build-runner')&&
+      if((payload.operation==='runner'||payload.operation==='build-runner'||payload.operation==='mac-package-publisher')&&
         typeof payload.body?.action==='string'&&payload.body.action.startsWith('package-publication-')){
         // This new write reservation is central across native builders. It
         // neither initializes nor forwards to the retired device job engine.
