@@ -138,7 +138,8 @@ export class NativeSessionStore {
       const conversation: SessionConversation = {
         id, agentId: this.agentId, agentName: state.assistant_name, sessionPath: '',
         startTime: now, lastActivity: now, title: 'New chat', messages: [], toolExecutions: [],
-        sessionContext: { deviceId: this.deviceId, channel: 'local' },
+        sessionContext: { deviceId: this.deviceId, channel: 'local',
+          providerSettings: { chatProvider: 'codex', chatModel: state.model } },
       };
       this.sessions.set(id, { conversation });
       return restore(conversation);
@@ -163,6 +164,11 @@ export class NativeSessionStore {
     }));
   }
   isActive(sessionId: string) { return this.active.has(sessionId); }
+  hasAcceptedMessage(sessionId: string, clientMessageId: string, text: string) {
+    const existing = this.entry(sessionId).conversation.messages.find(message => message.role === 'user' && message.clientMessageId === clientMessageId);
+    if (existing && existing.content !== text) throw new Error('Client message identifier already has different content');
+    return Boolean(existing);
+  }
   private async publish(sessionId: string, event: NativeProviderEvent) {
     if (event.type === 'text_delta') { this.emit(sessionId, 'text_delta', { delta: event.delta }); return; }
     await this.mutate(() => {
@@ -191,7 +197,7 @@ export class NativeSessionStore {
     if (!this.state().provider_connected) throw new Error('Connect your ChatGPT account first');
     if (this.active.size) throw new Error('Wait for the running mobile chat to finish');
   }
-  async run(sessionId: string, text: string, clientMessageId?: string) {
+  async run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void) {
     this.assertCanRun(sessionId, text);
     const controller = new AbortController(); this.active.set(sessionId, controller);
     let stopped = false;
@@ -205,7 +211,10 @@ export class NativeSessionStore {
         if (conversation.messages.length === 1) { conversation.title = text.slice(0, 100); conversation.sessionContext.titleSource = 'first_message'; }
       });
       this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
+      this.emit(sessionId, 'active_chats_changed');
+      this.emit(sessionId, 'session_title_updated', { title: this.entry(sessionId).conversation.title });
       this.emit(sessionId, 'message_start');
+      accepted?.();
       let assistantPublished = false;
       const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId }, event => {
         if (event.type === 'message_added') assistantPublished = true;

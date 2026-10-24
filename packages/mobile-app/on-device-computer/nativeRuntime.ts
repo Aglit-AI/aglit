@@ -48,7 +48,9 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
   let invalidated = false;
   const invalidationListeners = new Set<() => void>();
   const openStreams = new Set<() => void>();
-  const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name, shortDescription: 'Assistant on this phone' });
+  const agent = () => ({ id: sessions.agentId, name: options.state().assistant_name,
+    shortDescription: 'Assistant on this phone',
+    providerSettings: { chatProvider: 'codex', chatModel: options.state().model } });
   function admit(input: PrivateNativeRuntimeRequest) {
     if (invalidated || !options.state().configured) throw new Error('Mobile runtime is unavailable');
     if (!object(input) || input.version !== 1 || !operations.has(input.operationId) ||
@@ -73,8 +75,23 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           (body.provider !== undefined && body.provider !== 'codex')) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
       if (body.forkSessionId !== undefined || body.context !== undefined || body.voiceMode === true ||
-          (Array.isArray(body.attachments) && body.attachments.length) || body.queuedMessageId !== undefined) throw new Error('This mobile operation is not supported yet');
+          (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
     }
+  }
+  function prepareMessage(input: PrivateNativeRuntimeRequest) {
+    const body = input.body as Record<string, unknown>;
+    const sessionId = body.sessionId;
+    if (typeof sessionId !== 'string') throw new Error('Initialize this mobile chat first');
+    sessions.conversation(sessionId);
+    // The original RuntimeAPI sends both aliases; reject disagreement, not equality.
+    if (body.query !== undefined && body.message !== undefined && body.query !== body.message) throw new Error('Message aliases disagree');
+    const message = typeof body.query === 'string' ? body.query : typeof body.message === 'string' ? body.message : '';
+    if (!message.trim() || message.length > 16000) throw new Error('Invalid mobile chat message');
+    const clientMessageId = body.queuedMessageId;
+    if (clientMessageId !== undefined && (typeof clientMessageId !== 'string' || !clientMessageId.trim() || clientMessageId.length > 256)) throw new Error('Invalid client message identifier');
+    const duplicate = typeof clientMessageId === 'string' && sessions.hasAcceptedMessage(sessionId, clientMessageId, message);
+    if (!duplicate) sessions.assertCanRun(sessionId, message);
+    return { sessionId, message, clientMessageId: clientMessageId as string | undefined, duplicate };
   }
   function getConversation(input: PrivateNativeRuntimeRequest) {
     const conversation = sessions.conversation(input.pathParams.sessionId);
@@ -110,6 +127,17 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
     async request(input) {
       try {
         admit(input);
+        if (input.operationId === 'providerStreamPublic') {
+          const turn = prepareMessage(input);
+          if (!turn.duplicate) {
+            // JSON acknowledgement follows the durable user receipt. Provider work
+            // continues through canonical session/global streams after this returns.
+            await new Promise<void>((resolve, reject) => {
+              void sessions.run(turn.sessionId, turn.message, turn.clientMessageId, resolve).catch(reject);
+            });
+          }
+          return response(200, { success: true, sessionId: turn.sessionId, messageAcceptanceVersion: 1 });
+        }
         if (streams.has(input.operationId)) return response(405, { error: 'Use openStream for this operation' });
         switch (input.operationId) {
           case 'listAgents': return response(200, { success: true, agents: [agent()] });
@@ -117,7 +145,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
           case 'initSession': {
             const conversation = await sessions.create();
-            return response(200, { success: true, sessionId: conversation.id, provider: 'codex', model: options.state().model, agentVersion: 1 });
+            return response(200, { success: true, sessionId: conversation.id, agentId: sessions.agentId, provider: 'codex', model: options.state().model, agentVersion: 1 });
           }
           case 'getChat': return response(200, { success: true, conversation: getConversation(input) });
           case 'listChats': {
@@ -135,16 +163,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if (!streams.has(input.operationId)) throw new Error('Unavailable mobile stream');
       const body = input.body as Record<string, unknown> | undefined;
       const sessionId = input.operationId === 'providerStreamPublic' ? body?.sessionId : input.pathParams.sessionId;
-      let message = '';
-      if (input.operationId === 'providerStreamPublic') {
-        if (typeof sessionId !== 'string') throw new Error('Initialize this mobile chat first');
-        sessions.conversation(sessionId);
-        if (sessions.isActive(sessionId)) throw new Error('This mobile chat is already running');
-        if (body?.query !== undefined && body.message !== undefined) throw new Error('Supply one message');
-        message = typeof body?.query === 'string' ? body.query : typeof body?.message === 'string' ? body.message : '';
-        if (!message.trim() || message.length > 16000) throw new Error('Invalid mobile chat message');
-        sessions.assertCanRun(sessionId, message);
-      }
+      const turn = input.operationId === 'providerStreamPublic' ? prepareMessage(input) : undefined;
       let closed = false;
       const send = (value: unknown) => { if (!closed) listener({ type: 'data', bytesBase64: nativeRuntimeBase64(`data: ${JSON.stringify(value)}\n\n`) }); };
       const unsubscribe = sessions.subscribe(event => {
@@ -156,14 +175,15 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       const close = () => {
         if (closed) return;
         closed = true; unsubscribe(); openStreams.delete(close);
-        if (input.operationId === 'providerStreamPublic' && typeof sessionId === 'string') sessions.stop(sessionId);
+        if (turn && !turn.duplicate) sessions.stop(turn.sessionId);
       };
       const finish = () => { if (!closed) { listener({ type: 'end' }); close(); } };
       openStreams.add(close);
       listener({ type: 'open', status: 200, headers: streamHeaders });
       if (input.operationId === 'activeChatsStream') send({ type: 'sessions', sessions: sessions.activeSummaries() });
-      if (input.operationId === 'providerStreamPublic') {
-        void sessions.run(sessionId as string, message).then(finish, () => {
+      if (turn) {
+        if (turn.duplicate) { finish(); return close; }
+        void sessions.run(turn.sessionId, turn.message, turn.clientMessageId).then(finish, () => {
           // The store publishes the actual provider_error/session_stop receipt before ending.
           finish();
         });
