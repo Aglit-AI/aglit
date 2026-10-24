@@ -35,7 +35,8 @@ journal.observe('host-app',{sourceCommit:next});const attempt=journal.begin('hos
 process.env.AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT=attempt.id;process.env.AGLIT_PACKAGE_CD_PACKAGE_OWNER='host-app';journal.attachWorker('host-app',attempt.id);
 const requestFile=path.join(base,'request.json'),request={kind:'aglit-package-cd-unstarted-build-v1',targetId:target.id,sourceCommit:previous,runId:state.execution.run.id,nextSourceCommit:next,nextSignatureSha256:files.hash(Buffer.from(signature(target))),expectedBuildRevision:7};
 fs.writeFileSync(requestFile,JSON.stringify(request)+'\n',{mode:0o600});
-const input={config,target,stateFile,requestFile,nextSource:next,signature:signature(target),readBuildGate:async()=>({enabled:false,revision:7}),assertNativeUnstarted:(createdAt,source)=>journal.assertUnstartedTarget('host-app',attempt.id,target.id,createdAt,source),assertRecoveryClosed(){}};
+let gateEnabled=false;
+const input={config,target,stateFile,requestFile,nextSource:next,signature:signature(target),readBuildGate:async()=>({enabled:gateEnabled,revision:7}),assertNativeUnstarted:(createdAt,source)=>journal.assertUnstartedTarget('host-app',attempt.id,target.id,createdAt,source),assertRecoveryClosed(){}};
 async function run(){
  await assert.rejects(()=>unstarted.preserveUnstartedBuild({...input,readBuildGate:async()=>({enabled:true,revision:7})}),/disabled Build/);
  await assert.rejects(()=>unstarted.preserveUnstartedBuild({...input,readBuildGate:async()=>({enabled:false,revision:8})}),/disabled Build/);
@@ -49,11 +50,18 @@ async function run(){
  assert.deepEqual(fs.readFileSync(successor.archiveFile),original);
  const storage=load('./package-cd-storage.cjs'),oldStorage={run:storage.run,assertCapacity:storage.assertCapacity,configuration:storage.configuration};
  storage.configuration=()=>({});storage.assertCapacity=()=>({});
- let gitCommands=0,packageCommands=0;
- storage.run=async(command,args,options,_capacity,before)=>{if(command!=='git'){packageCommands++;throw Error('Package command forbidden in preparation');}gitCommands++;before?.();execFileSync(command,args,{...options,stdio:['ignore','pipe','pipe']});return{exitCode:0,signal:null};};
+ let gitCommands=0,packageCommands=0,changeGateDuringFetch=true;
+ storage.run=async(command,args,options,_capacity,before)=>{if(command!=='git'){packageCommands++;throw Error('Package command forbidden in preparation');}gitCommands++;before?.();execFileSync(command,args,{...options,stdio:['ignore','pipe','pipe']});if(changeGateDuringFetch&&args[0]==='fetch')gateEnabled=true;return{exitCode:0,signal:null};};
  const context={require:load,module:{exports:{}},__filename:modulePath,__dirname:path.dirname(modulePath),process,console,Buffer,setTimeout,clearTimeout,setInterval,clearInterval,URL,URLSearchParams,AbortSignal,fetch};
  vm.runInNewContext(fs.readFileSync(modulePath,'utf8')+'\nreadGate=async()=>({stage:"build",enabled:false,revision:7});publishReport=async()=>{};module.exports.release=release;',context,{filename:modulePath});
- try{await context.module.exports.release(config,target,false,()=>false,{packageSourceCommit:next,commandSuccessor:successor,onSource:sha=>journal.noteTargetSource('host-app',attempt.id,target.id,sha)});}finally{Object.assign(storage,oldStorage);}
+ const release=()=>context.module.exports.release(config,target,false,()=>false,{packageSourceCommit:next,commandSuccessor:successor,onSource:sha=>journal.noteTargetSource('host-app',attempt.id,target.id,sha)});
+ try{
+  await assert.rejects(release,/disabled Build/);assert.deepEqual(fs.readFileSync(stateFile),original);assert.deepEqual(fs.readFileSync(successor.archiveFile),original);assert.equal(git(source,'rev-parse','HEAD'),next);
+  // Only this disposable fixture checkout is returned to its prior detached ref.
+  // Production retains the advanced checkout for explicit reconciliation.
+  git(source,'switch','--detach',previous);gateEnabled=false;changeGateDuringFetch=false;gitCommands=0;
+  await release();
+ }finally{Object.assign(storage,oldStorage);}
  const prepared=JSON.parse(fs.readFileSync(stateFile));
  assert.equal(git(source,'rev-parse','HEAD'),next);assert.equal(prepared.sha,next);assert.equal(prepared.signature,signature(target));assert.equal(prepared.phase,'paused');assert.equal(prepared.stage,'build');
  assert.notEqual(prepared.execution.run.id,request.runId);assert.equal(prepared.execution.run.startedAt,null);assert.equal(prepared.execution.attempts.length,0);assert.equal(packageCommands,0);assert.equal(gitCommands,2);
@@ -61,6 +69,6 @@ async function run(){
  await assert.rejects(()=>unstarted.preserveUnstartedBuild(input),/no command/);
  journal.complete('host-app',attempt.id,{outcome:'closed'});journal.recordExit('host-app',attempt.id,{exitCode:0});
  const dispatcher=native.createPackageDispatcher({configPath:path.join(base,'config.json'),scriptPath:modulePath,stateDirectory,targets:[target],workerArgs:['--target',target.id,'--prepare-unstarted-build',requestFile]});await dispatcher.close();
- console.log(JSON.stringify({kind:'unstarted-build-controller-validation',oldSource:previous,newSource:next,actualGitFetchAndFastForward:true,oldRunPreserved:true,newRunPaused:true,closedNativePredecessors:1,packageCommands,negativeChecks:6,directory:base}));
+ console.log(JSON.stringify({kind:'unstarted-build-controller-validation',oldSource:previous,newSource:next,actualGitFetchAndFastForward:true,oldRunPreserved:true,newRunPaused:true,gateChangeDuringFetchRejected:true,advancedCheckoutPreservedOnRejection:true,closedNativePredecessors:1,packageCommands,negativeChecks:7,directory:base}));
 }
 run().finally(async()=>{await recorder.close();journal.close();lane.close();for(const [name,value]of [['AGLIT_PACKAGE_CD_DISPATCH_ATTEMPT',priorEnv.attempt],['AGLIT_PACKAGE_CD_PACKAGE_OWNER',priorEnv.owner]])if(value===undefined)delete process.env[name];else process.env[name]=value;}).catch(error=>{console.error(error);process.exitCode=1;});

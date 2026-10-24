@@ -39,6 +39,9 @@ ordinary capacity-checked fetch/fast-forward creates a new paused run with no
 command attempts. This operation never enables Build, builds, publishes, retries
 a failed command, or replaces active/recovery work. Enable Build separately only
 after checking the new source and input selection.
+If the Build gate changes while Git fetches, preparation rejects the new run
+write and preserves the original run/archive. The checkout may already have
+fast-forwarded; inspect and reconcile that retained preparation before retrying.
 
 The package-owned `release:github` helper accepts already-built native assets with
 `--mode deploy --platform mac|win --release-dir <absolute-directory>` plus
