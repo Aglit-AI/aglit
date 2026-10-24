@@ -6,6 +6,7 @@ import { employeeTeamPublicKeys } from '@aglit-ai/types/employee-task-delegation
 import { parsePipelineNativeAdmission, type PipelineNativeAdmission, type PipelineNativeReceipt } from '@aglit-ai/types/pipeline-native-execution';
 import { readManagedDeviceIdentity, signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import { FileStorageManager } from './file-storage-manager';
+import { resolveKeyBoundEmployeeScope } from '../devices/employee-device-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';
 import { resolveWorkspaceScope } from '../tool/first-party-providers/system/tools/workspace-scope';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
@@ -13,7 +14,7 @@ import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 
 type Context = {
   pipelineId: string; runId: string; sourceCommit: string; configRevision: string;
-  admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; agent?: string; platform?: string };
+  admissionKey: string; buildDirectory: string; cwd: string; node: { key: string; command?: string; agent?: string; platform?: string; employeeId?:string };
 };
 export type NativePipelineBinding = {
   authorizationId: string; sourceDeviceId: string; sourcePipelineId: string;
@@ -31,6 +32,18 @@ export function createNativePipelineExecutionAdapter(options: {
     return getDevicePipelineRuntime().getNativeBinding(pipelineId, platform);
   });
   const storage = () => container.resolve<FileStorageManager>('StorageManager');
+  async function selectedEmployee(node: Context['node']) {
+    if(node.employeeId===undefined)return null;
+    if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(node.employeeId))throw Error('Invalid registered pipeline employee');
+    const store=storage(),deviceId=getLocalSessionDeviceId();
+    const owner=await resolveKeyBoundEmployeeScope(store,deviceId);
+    if(!owner)throw Error('Original key-bound pipeline workspace unavailable');
+    const assignments=await getManagedWorkspaceDeviceAssignments(store,owner.workspaceId,deviceId);
+    const matches=assignments.filter(entry=>entry.employeeId===node.employeeId);
+    if(matches.length!==1)throw Error('Unique registered pipeline employee unavailable');
+    return {...matches[0],workspaceId:owner.workspaceId};
+  }
+
   async function request(binding: NativePipelineBinding, operation: 'admissions' | 'receipts' | 'logs', body: unknown): Promise<Record<string, unknown>> {
     const store = storage(), sourceDeviceId = getLocalSessionDeviceId();
     const scope = await resolveWorkspaceScope(store, {});
@@ -63,6 +76,11 @@ export function createNativePipelineExecutionAdapter(options: {
     return value as unknown as PipelineNativeReceipt;
   }
   return {
+    async requiresRemote(input:{pipelineId:string;node:Context['node']}) {
+      const employee=await selectedEmployee(input.node);
+      if(!employee)throw Error('Explicit registered pipeline employee required');
+      return employee.primaryLaptopDeviceId!==getLocalSessionDeviceId();
+    },
     async start(input: Context): Promise<Reference> {
       let submitted = false;
       try {
@@ -71,6 +89,9 @@ export function createNativePipelineExecutionAdapter(options: {
       const binding = await resolveBinding({ pipelineId: input.pipelineId, platform });
       if (!binding || binding.sourcePipelineId !== input.pipelineId)
         throw Error('No native device authorization is installed for this pipeline. The destination owner must authorize this repository pipeline before it can run there.');
+      const employee=await selectedEmployee(input.node);
+      if(employee&&(binding.workspaceId!==employee.workspaceId||binding.targetDeviceId!==employee.primaryLaptopDeviceId))
+        throw Error('Installed native authorization does not match the selected employee original laptop');
       const packagePath = path.relative(input.buildDirectory, input.cwd).split(path.sep).join('/');
       if (packagePath && packagePath.split('/').some(part => !/^[A-Za-z0-9._-]+$/.test(part) || part === '..' || part === '.'))
         throw Error('Native pipeline package source binding is invalid.');

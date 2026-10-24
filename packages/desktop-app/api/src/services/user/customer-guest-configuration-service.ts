@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -36,6 +37,34 @@ export class CustomerGuestConfigurationService {
     const owner = Object.freeze({ ownerId: session.user.id, ownerEmail: session.user.email.toLowerCase(), oauthSessionId: session.sessionId });
     await readCustomerHostOwner(this.storage, owner);
     return { kind: 'account', principal: owner };
+  }
+  /** Polling has no configuration grant lifetime: every read rebinds the native
+   * owner and its completed configuration receipt before touching the browser. */
+  async browserReadiness() {
+    const owner = await this.owner();
+    const receipt = owner.kind === 'local-os'
+      ? await this.storage.get<LocalReceipt>(localDatabase, 'agent')
+      : await this.storage.get<Receipt>(database, 'agent');
+    const bound = () => owner.kind === 'local-os'
+      ? matchesCustomerGuestLocalConfigurationReceipt(receipt, owner.principal)
+      : receipt && 'ownerId' in receipt && receipt.version === 1 && receipt.ownerId === owner.principal.ownerId &&
+        receipt.ownerEmail === owner.principal.ownerEmail && /^[0-9a-f-]{36}$/.test(receipt.agentId);
+    if (!receipt || !bound()) throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
+    let ready: boolean;
+    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId); }
+    catch (error) {
+      // A failed native attempt is a recovery state, never pending progress.
+      // Return a closed error; do not expose native stderr or alter restrictions.
+      throw new LocalHostTargetError(409, error instanceof NativeBrowserExtensionDisabledError
+        ? 'guest_browser_extension_disabled' : 'guest_browser_setup_failed');
+    }
+    const current = await this.owner();
+    const latest = owner.kind === 'local-os'
+      ? await this.storage.get<LocalReceipt>(localDatabase, 'agent')
+      : await this.storage.get<Receipt>(database, 'agent');
+    if (!sameOwner(current, owner) || JSON.stringify(latest) !== JSON.stringify(receipt))
+      throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
+    return { ready };
   }
   async authorize() {
     const owner = await this.owner();

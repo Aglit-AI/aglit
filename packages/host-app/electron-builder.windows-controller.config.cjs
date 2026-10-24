@@ -1,4 +1,5 @@
 'use strict';
+require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildScheduling();
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 // Thin Windows controller; independently admitted guest archives stay outside the host.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
@@ -10,6 +11,8 @@ const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{targ
 const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deploy/customer-windows-signature.cjs');
 const {releaseInputs,assertReleaseInputCoverage}=require('../../scripts/deploy/package-release-inputs.cjs');
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
+const storeMode=process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE;
+if(storeMode!==undefined&&!['store','local-test'].includes(storeMode))throw Error('Explicit Store package mode required');
 if(['AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST'].some(key=>Object.hasOwn(process.env,key)))throw Error('Mac vendor-image resources cannot enter a Windows artifact');
 const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
 if(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED&&!['0','1'].includes(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED))throw Error('Explicit Windows signing mode required');
@@ -50,7 +53,7 @@ if(!managed){
 if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
 for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>16384||!/^-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/]{1,64}\r?\n)*[A-Za-z0-9+/]{1,64}={0,2}\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(key)||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
 }
-const templates=managed?[]:[['customer-windows-unattended.xml','72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
+const templates=managed?[]:[['customer-windows-unattended.xml','bdef4f93602f321f73d8b956663ce124d6f2cd19b20cc524f01569d654a187aa'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
 if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
 const releaseRoot=path.join(repo,'release');if(path.dirname(output)!==releaseRoot)throw Error('Exact Windows controller release root required');
@@ -108,7 +111,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
  win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
- beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();await prepareElevateHelper(context);verifyCopied(path.join(context.appOutDir,'resources'));},
+ beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();await require('../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context,own);await prepareElevateHelper(context);verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{verifyCopied(path.join(context.appOutDir,'resources'));if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
- afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
+ afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');if(storeMode)return [];return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};

@@ -3,31 +3,75 @@
 const {randomUUID}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
-if(process.platform!=='darwin')throw Error('This development entry currently exercises the native Mac VM controller');
-let resources=path.join(output,'resources'),fresh=true,launch=true,paused=false,accountsOnly=false,profileId,existingVmCpus;
+if(!['darwin','win32'].includes(process.platform))throw Error('Native Mac or Windows development required');
+let resources=path.join(output,'resources'),fresh=true,paused=false,accountsOnly=false,profileId,existingVmCpus;
 const args=process.argv.slice(2);
-for(let i=0;i<args.length;i++){if(args[i]==='--fresh-setup'){profileId=randomUUID();continue;}if(args[i]==='--profile-id'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i+1]??'')){profileId=args[++i];continue;}if(args[i]==='--no-memory-guard'){continue;}if(args[i]==='--accounts-only'){accountsOnly=true;continue;}if(args[i]==='--paused'){paused=true;continue;}if(args[i]==='--build-only'){launch=false;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}throw Error('Usage: dev [--managed] [--fresh-setup | --profile-id uuid] [--paused] [--accounts-only] [--build-only] [--existing-vm-cpus count] [--resources absolute-helper-directory]');}
-if(profileId&&!fresh)throw Error('Separate source development profile required');
+const compileAt=args.indexOf('--compile-only');let compileOnly=compileAt>=0;
+if(compileOnly)args.splice(compileAt,1);
+const inspectAt=args.indexOf('--inspect-setup'),inspectSetup=inspectAt>=0;
+if(inspectSetup)args.splice(inspectAt,1);
+const backgroundAt=args.indexOf('--background'),background=backgroundAt>=0;
+if(background)args.splice(backgroundAt,1);
+const showAt=args.indexOf('--show-host'),showHost=showAt>=0;
+if(showHost){args.splice(showAt,1);if(!background)throw Error('Use --show-host with background VM development');}
+const captureAt=args.indexOf('--capture-setup'),capture=captureAt>=0;
+if(capture)args.splice(captureAt,1);
+let duration=60000;
+const durationAt=args.indexOf('--duration-ms');
+if(durationAt>=0){const value=args[durationAt+1];if(!/^[0-9]+$/.test(value??''))throw Error('Bounded development duration required');duration=Number(value);args.splice(durationAt,2);}
+if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --background [--duration-ms 20000..3600000] [--capture-setup]');
+let setupArgument;
+const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
+if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
+let accountCopyArgument;
+const accountCopyAt=args.findIndex(argument=>argument.startsWith('--allow-test-account-copy='));
+if(accountCopyAt>=0){accountCopyArgument=args.splice(accountCopyAt,1)[0];if(process.platform!=='win32'||!background||!/^--allow-test-account-copy=[a-f0-9-]{36}$/.test(accountCopyArgument))throw Error('Scoped background test consent required');}
+const newAt=args.indexOf('--new-mini-computer'),newComputer=newAt>=0;
+if(newComputer){args.splice(newAt,1);if(process.platform!=='win32'||!background)throw Error('New Windows test computers require background development');}
+let miniComputer;
+for(let i=0;i<args.length;i++){if(args[i]==='--fresh-setup'){profileId=randomUUID();continue;}if(args[i]==='--profile-id'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i+1]??'')){profileId=args[++i];continue;}if(args[i]==='--no-memory-guard'){continue;}if(args[i]==='--accounts-only'){accountsOnly=true;continue;}if(args[i]==='--paused'){paused=true;continue;}if(args[i]==='--build-only'){compileOnly=true;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
+if(existingVmCpus&&(!fresh||process.platform!=='darwin'))throw Error('CPU editing applies only to the isolated Mac development VM');
+if(newComputer&&miniComputer)throw Error('Choose a new computer or an existing profile');
+if(process.platform==='win32'&&!fresh)throw Error('Windows development never adopts a managed employee');
+if(background&&!fresh)throw Error('Background development never opens a managed employee');
+
+if(profileId&&(!fresh||miniComputer||newComputer||process.platform!=='darwin'))throw Error('Separate source development profile required');
 if(profileId)console.info(JSON.stringify({kind:'aglit-development-profile-v1',profileId}));
-if(existingVmCpus&&!fresh)throw Error('CPU editing applies only to the isolated development VM');
 fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
+ require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
- const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh?'true':'false'};
+ const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh&&process.platform==='darwin'?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
- await esbuild.build({entryPoints:[path.join(root,'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,platform:'node',format:'cjs',define:sourceUiDefine,loader:{'.py':'text','.sh':'text'},target:'node22',external:['electron'],alias,sourcemap:true,nodePaths:[tooling]});
- const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',define:sourceUiDefine,target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
+ if(process.platform==='win32'){
+  const canary=await require('./build-windows-canary-probe.cjs')(esbuild,root,alias);
+  const source=path.join(output,'windows-canary-probe-source.cjs');fs.writeFileSync(source,'module.exports='+JSON.stringify(canary));
+  alias['aglit-windows-canary-diagnostic-source']=source;
+ }
+ if(process.platform==='win32'){
+  fs.mkdirSync(resources,{recursive:true});
+  for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
+ }
+ await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
+
+ const browserAlias={...alias};
+ for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(resolve(name+'/package.json')));
+ const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',define:sourceUiDefine,target:'es2022',jsx:'automatic',alias:browserAlias,nodePaths:[tooling],metafile:true,sourcemap:true});
  const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
  const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'src/setup.css'),'utf8'),{from:path.join(root,'src/setup.css')});
  fs.writeFileSync(path.join(output,'setup.css'),css.css);
- await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,platform:'node',format:'cjs',define:sourceUiDefine,external:['electron']});
- if(!launch)return;
+ await esbuild.build({entryPoints:[path.join(root,'electron/customer-controller-preload.ts')],outfile:path.join(output,'preload.cjs'),bundle:true,platform:'node',format:'cjs',external:['electron']});
+ await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,define:sourceUiDefine,platform:'node',format:'cjs',external:['electron']});
+
+ if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
+ if(process.platform==='win32'&&!accountsOnly)await require('./prepare-development-console.cjs')();
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
- const child=spawn(electron,[path.join(output,'main.cjs'),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[])],{stdio:'inherit',env});
- for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>child.kill(signal));
- child.once('exit',code=>{process.exitCode=code??1;});
+ if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
+ const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
+ child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

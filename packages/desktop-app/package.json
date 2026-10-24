@@ -1,7 +1,7 @@
 {
   "name": "@aglit-ai/desktop-app",
   "version": "5.0.84",
-  "description": "Aglit AI Desktop - Intelligent Development Assistant",
+  "description": "Aglit Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
   "main": "electron-bootstrap.js",
@@ -35,7 +35,7 @@
     "iphone:mcp": "node scripts/iphone/host-ios-device-client.js mcp-manifest",
     "host-ios:bridge": "node scripts/iphone/host-ios-device-bridge.js",
     "host-ios:install-bridge": "node scripts/iphone/install-host-ios-device-bridge.js",
-    "dev:bootstrap": "pnpm run prepare:runtime && node ../../scripts/install/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && pnpm run build:screen-capture-helper && pnpm run build:camera-capture-helper && pnpm run build:windows-audio-capture-helper && pnpm run build:windows-window-enumeration-helper && pnpm run build:windows-input-helper && node -e \"const {spawnSync}=require('child_process'); if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD==='1') { const r=spawnSync('pnpm',['run','build:home-assistant-helper'],{stdio:'inherit',shell:process.platform==='win32'}); process.exit(typeof r.status==='number'?r.status:1); } console.log('[dev:bootstrap] Skipping home-assistant-helper build (disabled by default)');\" && pnpm run build:sdk-xpc-client && pnpm run build:sdk-xpc-broker && pnpm run patch:gradient-string && pnpm run build:deps && pnpm run sync:interfaces",
+    "dev:bootstrap": "pnpm run build:deps && pnpm run prepare:runtime && node ../../scripts/install/install-node-runtime.js && pnpm run rebuild && pnpm run install:electron && pnpm run build:screen-capture-helper && pnpm run build:camera-capture-helper && pnpm run build:windows-audio-capture-helper && pnpm run build:windows-window-enumeration-helper && pnpm run build:windows-input-helper && node -e \"const {spawnSync}=require('child_process'); if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD==='1') { const r=spawnSync('pnpm',['run','build:home-assistant-helper'],{stdio:'inherit',shell:process.platform==='win32'}); process.exit(typeof r.status==='number'?r.status:1); } console.log('[dev:bootstrap] Skipping home-assistant-helper build (disabled by default)');\" && pnpm run build:sdk-xpc-client && pnpm run build:sdk-xpc-broker && pnpm run patch:gradient-string && pnpm run sync:interfaces",
     "dev:aglit-packages": "concurrently -k \"pnpm --filter @aglit-ai/pipeline-app run workspaces:aglit:watch\" \"pnpm --filter @aglit-ai/pipeline-app run workspaces:enterprise:watch\"",
     "dev:public-chat": "node scripts/build-ui-dev.js --watch --current",
     "dev:interfaces": "node ../../scripts/sync/watch-interfaces.js",
@@ -400,7 +400,7 @@
     "afterSign": "./scripts/notarize.js",
     "protocols": [
       {
-        "name": "Aglit AI",
+        "name": "Aglit",
         "schemes": [
           "aglit-ai"
         ]
@@ -430,20 +430,23 @@
       "entitlementsInherit": "entitlements.mac.inherit.plist",
       "notarize": false,
       "extendInfo": {
+        "CFBundleName": "Aglit AI",
+        "CFBundleDisplayName": "Aglit AI",
+        "CFBundleDevelopmentRegion": "en",
         "LSUIElement": true,
-        "NSCameraUsageDescription": "Aglit AI needs camera access to capture desktop video streams.",
-        "NSAudioCaptureUsageDescription": "Aglit AI needs system audio access to share remote desktop speaker output.",
-        "NSMicrophoneUsageDescription": "Aglit AI needs microphone access to capture audio when recording the screen.",
-        "NSPhotoLibraryUsageDescription": "Aglit AI needs photo library access to show your photo suggestions and run photo workflows.",
-        "NSAppleEventsUsageDescription": "Aglit AI needs to control other apps for desktop automation workflows.",
-        "NSSystemAdministrationUsageDescription": "Aglit AI needs elevated automation permissions to control other applications.",
-        "NSDesktopFolderUsageDescription": "Aglit AI accesses your Desktop folder only when you run a workflow that reads or writes files there.",
-        "NSDocumentsFolderUsageDescription": "Aglit AI accesses your Documents folder only when you run a workflow that reads or writes files there.",
-        "NSDownloadsFolderUsageDescription": "Aglit AI accesses your Downloads folder only when you run a workflow that reads or writes files there.",
-        "NSNetworkVolumesUsageDescription": "Aglit AI accesses network volumes to read and write automation artifacts.",
-        "NSRemovableVolumesUsageDescription": "Aglit AI accesses removable volumes to read and write automation artifacts.",
-        "NSLocalNetworkUsageDescription": "Aglit AI discovers and controls local smart home devices on your network.",
-        "NSBluetoothAlwaysUsageDescription": "Aglit AI uses Bluetooth to discover and control nearby smart home devices.",
+        "NSCameraUsageDescription": "Aglit needs camera access to capture desktop video streams.",
+        "NSAudioCaptureUsageDescription": "Aglit needs system audio access to share remote desktop speaker output.",
+        "NSMicrophoneUsageDescription": "Aglit needs microphone access to capture audio when recording the screen.",
+        "NSPhotoLibraryUsageDescription": "Aglit needs photo library access to show your photo suggestions and run photo workflows.",
+        "NSAppleEventsUsageDescription": "Aglit needs to control other apps for desktop automation workflows.",
+        "NSSystemAdministrationUsageDescription": "Aglit needs elevated automation permissions to control other applications.",
+        "NSDesktopFolderUsageDescription": "Aglit accesses your Desktop folder only when you run a workflow that reads or writes files there.",
+        "NSDocumentsFolderUsageDescription": "Aglit accesses your Documents folder only when you run a workflow that reads or writes files there.",
+        "NSDownloadsFolderUsageDescription": "Aglit accesses your Downloads folder only when you run a workflow that reads or writes files there.",
+        "NSNetworkVolumesUsageDescription": "Aglit accesses network volumes to read and write automation artifacts.",
+        "NSRemovableVolumesUsageDescription": "Aglit accesses removable volumes to read and write automation artifacts.",
+        "NSLocalNetworkUsageDescription": "Aglit discovers and controls local smart home devices on your network.",
+        "NSBluetoothAlwaysUsageDescription": "Aglit uses Bluetooth to discover and control nearby smart home devices.",
         "NSBonjourServices": [
           "_services._dns-sd._udp",
           "_homeassistant._tcp",
@@ -454,7 +457,7 @@
     },
     "dmg": {
       "format": "ULFO",
-      "title": "Aglit AI ${version}",
+      "title": "Aglit ${version}",
       "backgroundColor": "#ffffff",
       "window": {
         "width": 540,

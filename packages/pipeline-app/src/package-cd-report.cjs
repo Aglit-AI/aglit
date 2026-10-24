@@ -40,7 +40,7 @@ const phases = ['not-run', 'idle', 'building', 'ready', 'deploying', 'paused', '
 const name = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const commit = /^[a-f0-9]{40}$/;
 const times = ['startedAt', 'completedAt', 'failedAt', 'checkedAt'];
-const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'recordedRecovery', 'blocker', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
+const fields = ['id', 'packageName', 'phase', 'completedStages', 'sourceCommit', 'deployedCommit', 'observedCommit', 'queuedSourceCommit', 'stage', 'stages', 'gateObservations', 'recoverySupported', 'recoveryVersion', 'recovery', 'recordedRecovery', 'blocker', 'mobileRelease', 'buildCurrentSource', 'buildCurrent', 'retainedFailure', ...times];
 const closed = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
 const timestamp = value => typeof value === 'string' && value.length <= 32 && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
 const recoveryId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -54,12 +54,12 @@ function parsePackageCdBuildRequest(text) {
   if (typeof text !== 'string' || text.length > 4096) throw Error('Invalid package CD build intent');
   const value = JSON.parse(text);
   if (value === null) return null;
-  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt'];
+  const keys = ['requestId', 'action', 'targetId', 'sourceCommit', 'stage', 'failedAt', 'buildSourceCommit', 'requestedAt', ...(Object.hasOwn(value, 'expectedBuildRevision') ? ['expectedBuildRevision'] : [])];
   const properties = [...text.matchAll(/("(?:[^"\\]|\\.)*")\s*:/g)].map(match => JSON.parse(match[1]));
   if (!closed(value, keys) || Object.keys(value).length !== keys.length || properties.length !== keys.length || new Set(properties).size !== properties.length ||
       (typeof value.requestId !== 'string' || !recoveryId.test(value.requestId)) || value.action !== 'build-current' || typeof value.targetId !== 'string' || !name.test(value.targetId) ||
       (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) || (typeof value.buildSourceCommit !== 'string' || !commit.test(value.buildSourceCommit)) || value.sourceCommit === value.buildSourceCommit ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt)) throw Error('Invalid package CD build intent');
+      typeof value.stage !== 'string' || !name.test(value.stage) || value.targetId === 'web-app' && !['build', 'default'].includes(value.stage) || !timestamp(value.failedAt) || !timestamp(value.requestedAt) || value.expectedBuildRevision !== undefined && (value.stage !== 'build' || value.targetId !== 'desktop-mac' || !Number.isSafeInteger(value.expectedBuildRevision) || value.expectedBuildRevision < 0 || value.expectedBuildRevision >= Number.MAX_SAFE_INTEGER)) throw Error('Invalid package CD build intent');
   return value;
 }
 function parsePackageCdBuildStatus(value) {
@@ -71,7 +71,7 @@ function parsePackageCdBuildStatus(value) {
 }
 function parseRetainedFailure(value) {
   if (!closed(value, ['sourceCommit', 'stage', 'failedAt', 'phase', 'completedStages']) || Object.keys(value).length !== 5 || (typeof value.sourceCommit !== 'string' || !commit.test(value.sourceCommit)) ||
-      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed'].includes(value.phase) ||
+      typeof value.stage !== 'string' || !name.test(value.stage) || !timestamp(value.failedAt) || !['attention', 'build-failed', 'paused'].includes(value.phase) || value.phase === 'paused' && value.stage !== 'build' ||
       !Array.isArray(value.completedStages) || value.completedStages.length > 16 || new Set(value.completedStages).size !== value.completedStages.length ||
       value.completedStages.some(stage => typeof stage !== 'string' || !name.test(stage))) throw Error('Invalid retained package failure');
   return value;
@@ -178,7 +178,7 @@ function parsePackageCdReport(text) {
         blocker.reason==='store-rejected'&&(target.packageName!=='@aglit-ai/mobile-app'||!target.mobileRelease?.candidate||blocker.stage!=='production')||
         ['app-store-version-ahead','app-store-unavailable'].includes(blocker.reason)&&(target.packageName!=='@aglit-ai/mobile-app'||target.mobileRelease?.platform!=='ios'||!['build','production'].includes(blocker.stage)))throw Error('Invalid package CD blocker');
     }
-    for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
+    for (const key of ['sourceCommit', 'deployedCommit', 'observedCommit', 'queuedSourceCommit']) if (target[key] !== undefined && (typeof target[key] !== 'string' || !commit.test(target[key]))) throw Error('Invalid package CD commit');
     if (target.stage !== undefined && (typeof target.stage !== 'string' || !name.test(target.stage))) throw Error('Invalid package CD stage');
     for (const key of times) if (target[key] !== undefined && !timestamp(target[key])) throw Error('Invalid package CD timestamp');
     ids.add(target.id);
@@ -243,11 +243,13 @@ function parsePipelineExecution(value) {
     Array.isArray(value.attempts)&&value.attempts.length<=128,'Invalid pipeline execution');
   const run=parsePipelineRun(value.run),steps=new Set(),ids=new Set(),numbers=new Set();
   for(const step of value.steps){
-    requirePipeline(closed(step,['id','script','agent','name'])&&Object.hasOwn(step,'id')&&name.test(step.id||'')&&!steps.has(step.id)&&
+    requirePipeline(closed(step,['id','script','agent','name','employeeId','platform'])&&Object.hasOwn(step,'id')&&name.test(step.id||'')&&!steps.has(step.id)&&
       Number(Object.hasOwn(step,'script'))+Number(Object.hasOwn(step,'agent'))===1&&
       (step.script===undefined||typeof step.script==='string'&&step.script.length<=4096&&/^[a-z0-9][a-z0-9:-]*$/.test(step.script))&&
       (step.agent===undefined||typeof step.agent==='string'&&step.agent.trim().length>0&&step.agent.length<=16000&&!step.agent.includes('\0'))&&
-      (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160),'Invalid pipeline step definition');
+      (step.name===undefined||typeof step.name==='string'&&step.name.length>=1&&step.name.length<=160)&&
+      (step.employeeId===undefined||typeof step.employeeId==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(step.employeeId))&&
+      (step.platform===undefined||['darwin','win32','linux'].includes(step.platform)),'Invalid pipeline step definition');
     steps.add(step.id);
   }
   if(value.config!==undefined)requirePipeline(exact(value.config,['file','sourceCommit','sha256','branch'])&&

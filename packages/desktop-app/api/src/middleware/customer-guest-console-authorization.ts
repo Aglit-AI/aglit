@@ -17,11 +17,12 @@ import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } fro
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { getManagedResourcesSnapshot, getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
-import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
+import { validateGeneratedToolInput, omitToolExecutionEnvelope } from '../services/tool/tool-input-schema-validation';
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
+import type { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type Task } from '@aglit-ai/types';
 
@@ -55,8 +56,18 @@ const denialReasons = new Map([
   ['Guest SDK custody changed', 'sdk_custody_changed'],
   ['Guest authority changed', 'native_authority_changed'],
   ['Closed native product tool input required', 'tool_envelope_invalid'],
+  ['Native schema target denied', 'schema_target_denied'],
   ['Canonical tool result input required', 'tool_result_schema_invalid'],
   ['Closed native tool context required', 'tool_context_invalid'],
+  ['Closed native acknowledgement required', 'acknowledgement_input_invalid'],
+  ['Original configured native tool required', 'native_tool_schema_or_agent_invalid'],
+  ['Closed native final reply required', 'native_final_reply_input_invalid'],
+  ['Canonical original host VM action required', 'native_system_action_unavailable'],
+  ['Scoped native completion evidence required', 'native_completion_evidence_denied'],
+  ['Original native tool transport required', 'native_tool_transport_invalid'],
+  ['Actual native Codex invocation required', 'native_provider_invocation_missing'],
+  ['Original native Codex invocation changed', 'native_provider_invocation_changed'],
+  ['Native guest terminal policy required', 'terminal_policy_invalid'],
   ['Original tool result chat required', 'tool_result_transport_invalid'],
   ['Stored execution identity required', 'tool_result_selector_invalid'],
   ['Invalid session scope', 'chat_scope_invalid'],
@@ -78,7 +89,13 @@ const denialReasons = new Map([
   ['Tool result changed before admission', 'tool_result_changed_before_admission'],
   ['Original pending approval required', 'pending_approval_missing'],
   ['Original approval chat required', 'pending_approval_chat_denied'],
+  ['Original native reply proof required', 'reply_proof_scope_denied'],
 ]);
+
+/** A scoped native caller supplied arguments outside the generated action schema. */
+export class CustomerGuestToolInputError extends Error {
+  constructor() { super('Native tool input does not match the generated action schema'); }
+}
 
 /** Backend diagnostics expose only closed reason codes, never exception text or record data. */
 export function customerGuestConsoleDenialReason(error: unknown): string {
@@ -240,6 +257,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   let delegatedTeamSnapshot:string|null=null;
   let managedDeviceMetrics=false;
   let assertNativeCustomerControl:(()=>Promise<void>)|undefined;
+  let assertOwnedTodoCancellation:(()=>Promise<void>)|undefined;
   if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
@@ -247,20 +265,57 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
         typeof payload.params.name!=='string'||payload.params.name.length>256||
-        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
+        (!managed&&!['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
-    const nativeCustomerControl=!managed && (
-      ['p1_codex_browser','p1_codex_computer','p1_todo'].includes(payload.params.name) ||
-      payload.params.name==='p1_system'&&['speak','wait','view_tool_result'].includes(toolAction));
+    // The local SDK + current native owner receipt authorize the product UI to
+    // cancel one existing todo in its own persisted chat. Audit hints such as
+    // source/userInitiated never establish that authority. MCP calls retain the
+    // original live provider-process requirement, including cancellations.
+    const args=payload.params.arguments;
+    if(!managed&&payload.params.name==='p1_terminal'){
+      // Keep the provider's native PTY owner/chat refresh mandatory. External
+      // GUI terminal selectors do not carry that registry ownership receipt.
+      const persist=payload._meta?.persistExecution;
+      const terminalService=container.resolve<TerminalService>('TerminalService');
+      if(persist!==undefined&&persist!==true ||
+         [args.windowId,payload._meta?.terminalSessionId].some(value=>
+           typeof value==='string'&&terminalService.isOsaTerminal(value.trim())))
+        throw Error('Native guest terminal policy required');
+    }
+    const ownerTodoCancellation=!managed&&payload.params.name==='p1_todo'&&
+      payload._meta?.source==='user'&&toolAction==='mark_done'&&
+      args.cancelledType==='no_longer_needed'&&args.cancelledReason==='Cancelled by user'&&
+      Object.keys(args).every(key=>['action','todoId','cancelledType','cancelledReason',
+        'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','__userInitiated'].includes(key));
+    if(ownerTodoCancellation){
+      const sessionId=payload.context?.sessionId;
+      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+         typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
+         payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
+         payload.profiles!==undefined||!validateGeneratedToolInput('p1_todo',args).ok)
+        throw Error('Canonical owned todo cancellation required');
+      const todoId=args.todoId;
+      const {SessionTodoService}=await import('../services/chat/session-todo-service');
+      assertOwnedTodoCancellation=async()=>{
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+          requirePersistedScope:true,authorizedDeviceId:deviceId});
+        const todo=await container.resolve(SessionTodoService).getItem(receipt.agentId,sessionId,todoId);
+        if(!todo||todo.id!==todoId||todo.type==='message')throw Error('Original owned todo required');
+      };
+      await assertOwnedTodoCancellation();
+    }
+    const nativeCustomerControl=!managed&&!ownerTodoCancellation && (
+      ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_todo'].includes(payload.params.name) ||
+      payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
-      if(params.agentId!==receipt.agentId||!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+      if(params.agentId!==receipt.agentId)
         throw Error('Original configured native tool required');
       if(payload.params.name==='p1_todo'&&!['add','view','mark_done'].includes(toolAction))throw Error('Canonical native session todo action required');
-      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
-         Object.keys(payload.params.arguments).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      if(payload.params.name==='p1_system'&&toolAction==='view_action_input_schema'&&
+         !['p1_task','p1_chat','p1_todo','p1_approvals','p1_system','p1_terminal','p1_codex_browser','p1_codex_computer'].includes(payload.params.arguments.tool_name??payload.params.arguments.toolName))throw Error('Native schema target denied');
       const sessionId=payload.context?.sessionId;
       if(typeof sessionId!=='string'||payload.context?.agentId!==receipt.agentId||
          payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
@@ -282,14 +337,27 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
           throw Error('Original native Codex invocation changed');
       };
       await assertNativeCustomerControl();
-      if(payload.params.name==='p1_todo'&&toolAction==='mark_done'){
+      if(!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)
+        throw new CustomerGuestToolInputError();
+      if(payload.params.name==='p1_system'&&toolAction==='speak'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
+         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','proof','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native final reply required');
+      if(payload.params.name==='p1_todo'&&toolAction==='mark_done'||
+         payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
         const proof=payload.params.arguments.proof;
         // Completion may reference this chat's assets or an owned source execution,
         // never turn a caller-selected raw filesystem path into public evidence.
         if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
         const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
-        for(const key of ['assetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined&&
-          (typeof proof[key]!=='string'||!proof[key].startsWith(prefix)))throw Error('Scoped native completion evidence required');
+        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined){
+          if(typeof proof[key]!=='string'||!proof[key].startsWith(prefix)||/[?#]/.test(proof[key]))throw Error('Scoped native completion evidence required');
+          try{
+            const asset=parseSessionAssetReference(proof[key]);
+            if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||asset.query.path!==undefined)
+              throw Error('Scoped native completion evidence required');
+          }catch{throw Error('Scoped native completion evidence required');}
+        }
       }
     }
 
@@ -381,6 +449,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const isDecisionRequest=operationId==='approveToolPublic'||operationId==='rejectToolPublic';
   const check=async()=>{
     await assertNativeCustomerControl?.();
+    await assertOwnedTodoCancellation?.();
     await phones?.scope.assertCurrent();
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');

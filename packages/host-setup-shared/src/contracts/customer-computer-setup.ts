@@ -1,0 +1,37 @@
+import { parseComputerSetupResources, type ComputerSetupResources } from './customer-computer-resources';
+/** Shared, versioned first-party setup contract. No renderer-supplied URL/path. */
+export const computerSetupTerms = {
+  windows: { version: 'windows11-26h2-hyperv-v1', documents: [
+    { id: 'windows11', label: 'Microsoft Windows 11 license terms', url: 'https://www.microsoft.com/en-us/useterms' },
+  ] },
+  mac: { version: 'macos-tahoe26-tart2.32.1-v1', documents: [
+    { id: 'macos', label: 'Apple macOS Tahoe license agreement', url: 'https://www.apple.com/legal/sla/docs/macOSTahoe.pdf' },
+    { id: 'tart', label: 'Tart license', url: 'https://github.com/cirruslabs/tart/blob/2.32.1/LICENSE' },
+  ] },
+} as const;
+export type ComputerSetupPlatform = keyof typeof computerSetupTerms;
+export type ComputerSetupInput = { accepted: true; termsVersion: string; media: 'automatic' | 'downloaded'; resources?: ComputerSetupResources };
+export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform): ComputerSetupInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Accept the computer setup license terms first');
+  const v = value as Record<string, unknown>;
+  if (!['accepted,media,termsVersion', 'accepted,media,resources,termsVersion'].includes(Object.keys(v).sort().join(',')) || v.accepted !== true ||
+      v.termsVersion !== computerSetupTerms[os].version || !['automatic', 'downloaded'].includes(v.media as string) ||
+      (os === 'mac' && v.media !== 'automatic')) throw Error('Current computer setup license acceptance required');
+  return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.prototype.hasOwnProperty.call(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
+}
+export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform): string {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'term') throw Error('One setup license document required');
+  const document = computerSetupTerms[os].documents.find(document => document.id === (input as { term?: unknown }).term);
+  if (!document) throw Error('Unknown setup license document');
+  return document.url;
+}
+
+/** Official Microsoft connector metadata; downloaded bytes remain SHA-256 pinned. */
+export const windowsInstallerMedia = {
+  endpoint: 'https://www.microsoft.com/software-download-connector/api/',
+  profile: '606624d44113', edition: '3813', language: 'English', locale: 'en-US',
+  filename: 'Windows11-26H2-English-x64.iso',
+  sha256: 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650',
+  minimumBytes: 1024 ** 3, maximumBytes: 16 * 1024 ** 3,
+  downloadHosts: ['software.download.prss.microsoft.com', 'software-download.microsoft.com', 'download.microsoft.com'],
+} as const;

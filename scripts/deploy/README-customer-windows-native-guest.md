@@ -8,7 +8,7 @@ This does not require rebuilding the clean Windows OS/export.
 
 Use one clean reviewed native Windows x64 task checkout with its own frozen
 dependencies and full desktop/workspace inputs. The original physical Windows
-builder observation and the genuine heavy-build and priority-19 finite queue
+builder observation and the genuine heavy-build and finite queue
 owners are required. Do not substitute another employee machine, reuse an
 uncertain build, or copy an installed employee App into the release directory.
 
@@ -74,9 +74,17 @@ an empty string is not an absent key.
 The package/archive command names do not automatically select the finite-work
 queue. `ALLOW_CONCURRENT` overrides serialization, and stale inherited ownership
 flags can skip acquiring a real lease. The existing heavy and low-resource
-wrappers must acquire the canonical shared leases and retain priority 19; do not
+wrappers must acquire the canonical shared leases at Windows Normal priority; do not
 set ownership flags manually, alter queue files or disturb active jobs. These
 settings apply only to the new invocation, never user/machine environment state.
+
+The Windows Desktop and Host packagers also select HighQoS for their own process.
+Windows applies a separate QoS policy to hidden work even at Normal priority; the
+measured metadata pass performed 20 times more operations with explicit HighQoS.
+The setting is process-local and does not carry into child processes. Direct
+native children receive their own tag through Node's child-spawn diagnostic;
+the native helper verifies their original parent. Keep the existing worker caps,
+native custody, queue ownership and machine power policy.
 
 The ordinary Windows Host package build re-admits genuine inherited canonical
 queue owners before compiling directly under them; partial or stale ownership
@@ -167,7 +175,7 @@ Create one protected input matching
 }
 ```
 
-Run the same archive-only command and canonical heavy/priority-19 wrappers below
+Run the same archive-only command and canonical heavy/finite wrappers below
 with this input after the process-local queue preparation above. There is no
 caller URL, source/version override, file list or
 success receipt. The producer re-admits the original native builder, clean

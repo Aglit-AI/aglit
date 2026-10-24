@@ -200,10 +200,14 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName === 'darwin'
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
+  if (macAppPath) {
+    require('../../../scripts/deploy/macos-app-display-name.cjs').localizeMacAppDisplayName(macAppPath);
+  }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
   if (context.electronPlatformName === 'win32') {
+    await require('../../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context, require);
     // The pinned builder otherwise copies this helper only when NSIS packages
     // appOutDir, after ZIP can already have snapshotted it. Reuse that target's
     // cached copy/sign promise so neither target later changes the shared tree.

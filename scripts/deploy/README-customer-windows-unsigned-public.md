@@ -60,3 +60,16 @@ An unsigned installer must actually be `NotSigned`; invalid, self-signed or
 unexpectedly signed bytes cannot pass. Normal cohort/runtime QA, channel gates
 and source freshness still apply. Windows may show its normal unknown-publisher
 or SmartScreen prompt; this policy does not weaken Windows trust protections.
+
+Unsigned acceptance does not establish that Windows will launch the packaged App.
+On Windows 11 Pro enforcing `VerifiedAndReputableDesktop` (Smart App Control),
+the actual packaged 5.0.14904 App was rejected with Win32 error 4551 and Code
+Integrity event 3077 before Electron or SQLite initialized. A successful archive
+inspection or PE/native dependency check cannot substitute for that launch.
+Exercise the actual packaged App and its owned native helpers on the original
+protected host before qualifying the release. If Windows rejects unsigned bytes,
+retain the native event and report the signing blocker; use an existing trusted
+company signing identity for the normal signed release path. Do not disable
+Smart App Control, add trust exceptions, change file provenance or repurpose a
+vendor signature to manufacture qualification. See Microsoft’s
+[Smart App Control signing guidance](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control).

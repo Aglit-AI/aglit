@@ -1,10 +1,13 @@
+import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
+import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
-import { app, ipcMain, BrowserWindow, dialog } from 'electron';
+import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
@@ -27,12 +30,12 @@ import {readCustomerMacDownloadObservation} from './customer-download-guest-obse
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -42,6 +45,7 @@ export const customerSetupRequestSchema = {
 export function mountCustomerSetup(deps: {
   profile?: string;
   registerIpc?: boolean;
+  qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
   accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
@@ -58,11 +62,17 @@ export function mountCustomerSetup(deps: {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
+  let qualificationOperation:CustomerDownloadQualification|undefined;
+  const qualificationConsent=async()=>{
+    if(!qualificationOperation)return false;
+    if(await deps.qualification?.()!==qualificationOperation)throw Error('Original native qualification changed');
+    await qualificationOperation.assert();return true;
+  };
   let configurationSaving = false;
   let vmOperationPending = false;
   let hostUpdatePreparing = false;
   let detectedAccounts: CustomerAccountDetection[] = [];
-  let modelAccounts: CustomerOAuthAccountView[] = [];
+  let modelAccounts: CustomerModelAccountView[] = [];
   const active = new Set<AbortController>();
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
@@ -81,7 +91,7 @@ export function mountCustomerSetup(deps: {
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
-  const recordModelAccount = (view: CustomerOAuthAccountView) => {
+  const recordModelAccount = (view: CustomerModelAccountView) => {
     modelAccounts = [...modelAccounts.filter(account => account.provider !== view.provider), view];
     detectedAccounts = [...detectedAccounts.filter(account => account.provider !== view.provider), {
       provider: view.provider, status: view.status === 'connected' && view.models.length ? 'available' :
@@ -91,7 +101,13 @@ export function mountCustomerSetup(deps: {
   const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
     signal: AbortSignal, assertLive: () => Promise<unknown>) => {
     for (const provider of draft.providers) {
-      if (provider === 'codex') continue;
+      if (provider === 'codex') {
+        const view = await deps.accounts.codexModels(owner, signal, async current => { await assertScope(current); await assertLive(); });
+        await assertLive(); recordModelAccount(view);
+        if (draft.primaryProvider === provider && !view.models.some(model => model.id === draft.model))
+          throw new Error('Choose an available model from your connected account');
+        continue;
+      }
       recordModelAccount({ provider, status: 'unavailable', models: [] });
       const view = await deps.accounts.oauthAccount(owner, provider, 'refresh', signal,
         async current => { await assertScope(current); await assertLive(); });
@@ -103,7 +119,7 @@ export function mountCustomerSetup(deps: {
   };
   let bootstrapPhase: string | undefined;
   const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
-    storage: deps.storage, profile,
+    storage: deps.storage, profile, qualificationConsent,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
       const owner = await principal();
@@ -125,7 +141,7 @@ export function mountCustomerSetup(deps: {
       await assertSavedSetup();
       let copiedAccountId = await codexCopy.readyAccountId(owner, enrollment.options.vmId);
       if (!copiedAccountId || setup.providers.some(provider => provider !== 'codex')) {
-        const decision = await dialog.showMessageBox(window, { type: 'question',
+        const decision = await qualificationConsent()?{response:1}:await dialog.showMessageBox(window, { type: 'question',
           title: 'Connect model accounts', message: 'Use your selected model accounts in this mini computer?',
           detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit sends the selected protected accounts over this mini computer’s verified private connection. Accounts already copied into it keep their original login and normal token refresh.`,
           buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
@@ -150,7 +166,7 @@ export function mountCustomerSetup(deps: {
       }
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
-        progress: phase => { bootstrapPhase = phase === 'computer-tools' ? 'Connecting computer tools…' : phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…'; },
+        progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
         // The saved first-party setup chooses this fixed guest bootstrap. Genuine
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });
@@ -230,13 +246,23 @@ export function mountCustomerSetup(deps: {
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
         event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
-        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
+        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
       throw new Error('Customer setup requires its own local window');
+    if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
+    return executeRequest(request);
+  };
+  // Source-held native composition shares the exact validated action branches;
+  // it never manufactures an IPC event or relaxes the renderer's frame checks.
+  const executeRequest = async (request:unknown, qualification?:CustomerDownloadQualification) => {
+    const window=deps.window();
+    if(!window||window.isDestroyed()||!request||typeof request!=='object'||Array.isArray(request))throw Error('Customer setup requires its own local window');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
+    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, 'mac') : undefined;
+    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, 'mac') : undefined;
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'oauth-provider') parseCustomerOAuthAccountRequest(fields.input);
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -253,10 +279,12 @@ export function mountCustomerSetup(deps: {
     if((deps.active?.()===false||hostUpdatePreparing)&&!['state','read-resources','read-vm-control'].includes(fields.action as string))throw Error('Original Host update is pending');
     const scope = await principal();
     const assertOwner = async () => {
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
+      if(qualification){if(await deps.qualification?.()!==qualification)throw Error('Original native qualification changed');await qualification.assert();}
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
+    await assertOwner();
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
     if (fields.action === 'read-vm-control') { await assertOwner(); return vmControls.state(); }
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
@@ -300,6 +328,11 @@ export function mountCustomerSetup(deps: {
         if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
           detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
         modelAccounts = [];
+        if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
+          recordModelAccount({ provider: 'codex', status: 'unavailable', models: [] });
+          try { recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); })); }
+          catch { await assertOwner(); controller.signal.throwIfAborted(); }
+        }
         for (const provider of customerOAuthProviders) {
           if (!deps.accounts.listExisting(scope.installationId).some(account => account.provider === provider)) continue;
           recordModelAccount({ provider, status: 'unavailable', models: [] });
@@ -346,7 +379,7 @@ export function mountCustomerSetup(deps: {
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
         await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
         await assertOwner();
-        detectedAccounts = [...detectedAccounts.filter(account => account.provider !== 'codex'), { provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); }));
         return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
@@ -369,6 +402,7 @@ export function mountCustomerSetup(deps: {
       validation.status = result;
       return { success: true };
     }
+    if (fields.action === 'open-setup-terms') { await assertOwner(); await shell.openExternal(termUrl!); return { opened: true }; }
     if (fields.action === 'choose-downloaded-factory') {
       if (process.platform !== 'darwin' || configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
         throw new Error('Finish the current setup step before choosing a download');
@@ -382,7 +416,7 @@ export function mountCustomerSetup(deps: {
       const platform = await inspectCustomerHostPlatform();
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
       vmOperationPending = true;
-      try { const result = await custody.create(); await assertOwner(); return result; }
+      try { const result = await custody.create(creation!.resources); await assertOwner(); return result; }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
@@ -497,6 +531,19 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
+    async invokeQualification(request:unknown){
+      const qualification=await deps.qualification?.();
+      if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
+      await qualification.assert();
+      const action=request&&typeof request==='object'?(request as Record<string,unknown>).action:undefined;
+      if(!['state','detect-accounts','save','create-vm','activate-vm','check-native-setup'].includes(action as string))throw Error('Unsupported native qualification action');
+      // The ordinary renderer can already be preparing the official image.
+      // Reading its progress must not borrow or replace that operation's consent.
+      if(action==='state')return executeRequest(request,qualification);
+      if(qualificationOperation||configurationSaving||vmOperationPending||active.size)throw Error('Finish the current setup step before qualification');
+      qualificationOperation=qualification;
+      try{return await executeRequest(request,qualification);}finally{qualificationOperation=undefined;}
+    },
     async describeComputer() { const current = await custody.current(), draft = await configuration.read();
       return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },

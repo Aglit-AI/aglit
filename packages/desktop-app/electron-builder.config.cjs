@@ -1,3 +1,4 @@
+require('../../scripts/dev/windows-build-scheduling.cjs').enableWindowsBuildScheduling();
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const baseConfig = require('./package.json').build || {};
@@ -549,7 +550,12 @@ if (process.platform === 'darwin' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
   const oauth = require('./scripts/utils/customer-oauth-proxy-resources.cjs').admitOAuthProxyResources(process.env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY);
   process.once('exit', oauth.close);
   config.extraResources = [...(config.extraResources || []), ...oauth.extraResources];
-  const hook = value => typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+  const hook = value => {
+    const loaded = typeof value === 'function' ? value : require(path.resolve(__dirname, value));
+    const callable = typeof loaded === 'function' ? loaded : loaded?.default;
+    if (typeof callable !== 'function') throw Error('Callable canonical Mac packaging hook required');
+    return callable;
+  };
   const before = hook(config.beforePack), after = hook(config.afterPack), signed = hook(config.afterSign);
   const resources = context => path.join(context.appOutDir, context.packager.appInfo.productFilename + '.app', 'Contents/Resources');
   config.beforePack = async context => { oauth.verifyInputs(); await before(context); oauth.verifyInputs(); };

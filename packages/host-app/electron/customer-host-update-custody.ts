@@ -3,7 +3,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { isPrivateCustomerProfile, CUSTOMER_HOST_PROFILE_NAME } from './customer-host-package';
+import { isPrivateCustomerProfile, customerHostConfiguredProfile } from './customer-host-package';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const rejected = () => new Error('Native adopted host update handoff unavailable');
@@ -77,7 +77,7 @@ export async function mountCustomerHostUpdateCustody(deps: {
 }): Promise<{ dispose(): Promise<void> }> {
   deps.assertRuntime();
   if ((!deps.adopted && !deps.currentCustomer&&!deps.factoryCustomer) || (deps.currentCustomer && (deps.adopted || process.platform !== 'win32')) || (deps.factoryCustomer&&(deps.adopted||deps.currentCustomer||process.platform!=='darwin')) || !['darwin','win32'].includes(process.platform) ||
-      path.resolve(deps.profile) !== path.join(deps.appData,CUSTOMER_HOST_PROFILE_NAME) || !isPrivateCustomerProfile(deps.profile)) throw rejected();
+      path.resolve(deps.profile) !== customerHostConfiguredProfile() || !isPrivateCustomerProfile(deps.profile)) throw rejected();
   const entryFile = path.join(deps.resourcesPath,'customer-host-entry.json');
   const bytes = fs.readFileSync(entryFile); if (bytes.length > 16384) throw rejected();
   const entry = JSON.parse(bytes.toString('utf8'));

@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {parseCustomerManagedWindowsVBoxEnrollment,type CustomerManagedWindowsVBoxEnrollment} from '../../host-setup-shared/src/contracts/customer-managed-windows-vbox';
 import {isCustomerHostRuntime} from './customer-host-runtime';
 import {readCustomerWindowsNativeFacts,customerWindowsPowerShell} from './customer-windows-native';
-import {CustomerWindowsGuestCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
+import {CustomerWindowsGuestCustody as LegacyVBoxCustody,type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {validateCustomerManagedWindowsTransport,readCustomerManagedWindowsHyperV} from './customer-windows-managed-hyperv';
 import {managedWindowsRetiredHyperVAbsenceClient,managedWindowsRetiredHyperVAccessDeniedCheck} from './customer-windows-managed-vm-broker';
 
@@ -24,7 +24,7 @@ export interface CustomerManagedWindowsVBoxState {
  state:'host-enrolled';power:'running'|'stopped'|'other';runtimeReady:false;guestTransportAvailable:true;
 }
 const bindings=new WeakSet<object>();
-const nativeCustody=new WeakMap<object,CustomerWindowsGuestCustody>();
+const nativeCustody=new WeakMap<object,CustomerWindowsCustody>();
 type NativeRecordLease={assertLive():void;close():Promise<void>;onInvalidated(listener:()=>void):()=>void;signal:AbortSignal};
 const recordLeases=new WeakMap<object,Set<NativeRecordLease>>();
 const recordChildren=new Set<ReturnType<typeof spawn>>();
@@ -145,8 +145,8 @@ function assertRetired(value:unknown,record:CustomerManagedWindowsVBoxEnrollment
  if(v.vmId!==record.originalVmId||v.vmName!==record.originalVmName||v.vmId===record.vmId)throw Error('Distinct genuine replacement required');
  if(v.transport!==undefined)validateCustomerManagedWindowsTransport(v.transport,record.publicKeyFingerprint);
 }
-function custody():CustomerWindowsGuestCustody{
- return new CustomerWindowsGuestCustody({profile:app.getPath('userData'),assertRuntime:()=>{if(!isCustomerHostRuntime())throw Error('Installed native managed host required');},assertConsent:async()=>{throw Error('Managed adoption grants no VM lifetime operation');},selectWindowsImage:async()=>{throw Error('Managed adoption grants no factory operation');}});
+function custody():CustomerWindowsCustody{
+ return new LegacyVBoxCustody({profile:app.getPath('userData'),assertRuntime:()=>{if(!isCustomerHostRuntime())throw Error('Installed native managed host required');},assertConsent:async()=>{throw Error('Managed adoption grants no VM lifetime operation');},selectWindowsImage:async()=>{throw Error('Managed adoption grants no factory operation');}});
 }
 async function nativeRecords(){
  const facts=await readCustomerWindowsNativeFacts();
@@ -201,7 +201,7 @@ export async function assertCustomerManagedWindowsVBoxBinding(binding:CustomerMa
  if(!bindings.has(binding))throw Error('Native managed VBox admission capability required');
  await binding.assertLive();
 }
-export function customerManagedWindowsVBoxCustody(binding:CustomerManagedWindowsVBoxBinding):CustomerWindowsGuestCustody{
+export function customerManagedWindowsVBoxCustody(binding:CustomerManagedWindowsVBoxBinding):CustomerWindowsCustody{
  if(!bindings.has(binding))throw Error('Native managed VBox admission capability required');
  const value=nativeCustody.get(binding);if(!value)throw Error('Original native VBox custody required');return value;
 }

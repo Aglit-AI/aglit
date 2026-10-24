@@ -91,6 +91,21 @@ workspace sidecars, operations, audit records and inactive-retention proofs stay
 Intent and per-file durable journal precede completion and operation CAS. This
 does not claim a historical descendant census or absence of public side effects.
 
+A copied payload can outlive an original build pruned by earlier maintenance.
+The separate Windows `--inspect-orphaned` / `--apply-orphaned` modes take the
+same exact operation, original queue and physical-host bindings. They require
+the captured native retirement profile and original workspace/output identities,
+an original build path below the same source's release directory, and native
+absence of that original directory under held canonical ancestors. The complete
+copied asset set must still match every recorded size and SHA-256 and pass the
+same owner closure, current-use, exclusive-handle and kernel disposition checks.
+Partial copies, a reappearing original, unknown names or missing native custody
+remain blocked. The completion names the separate
+`closed-windows-copy-original-build-absent-v1` policy, records zero original
+files verified and the observed original-path absence; it never claims the
+original build was retained or verified. Only disposable copied files are
+removed, and all existing operation and publication evidence survives.
+
 The normal failed fresh publisher uses its existing one-use in-process token
 at the attention boundary and the same native current-use checks. The successful
 published-token path is unchanged. New Windows allocation refuses any remaining
@@ -114,3 +129,38 @@ publication remain unverified. Every later Windows census rechecks the exact
 registered paths natively, and reappearance blocks allocation. Partial metadata
 writes retain the charge and are not replayed automatically. This releases a
 stale managed reservation, not physical disk space or an original-build claim.
+
+## Original unpublished coordinator owner
+
+Staging-copy retirement does not settle a central publication owner. A Windows
+Desktop Canary owner that was authorized before interruption can retain the
+shared package/channel slot after its copies have been retired. Expiry alone
+never permits a successor.
+
+Use the reviewed, frozen native tooling on the original Windows device:
+
+```
+node scripts/deploy/package-publication-owner.cjs --inspect-unpublished ORIGINAL_AUTHORITY
+```
+
+This inspect-only entry requires the original authority, nonce, runner role,
+configuration and private evidence. Its native parent holds all source,
+credential, evidence, executable and ancestor handles through natural closure.
+The child verifies that parent before any coordinator or GitHub request. It
+admits only the reviewed non-inheritable, non-breakaway kill-on-close Job Object
+wrapper and checks the recorded process occurrences with native handles. The
+old copy-retirement receipt remains honest about its lack of historical
+process-tree accounting; PID absence is not a replacement for the source fence.
+
+Two unchanged snapshots using the existing configured GitHub context must prove
+push authority to the exact public repository, no release at the exact tag
+(including the draft-aware GraphQL lookup), and no Git tag. Existing drafts or
+public releases, unavailable native evidence, changed files, or uncertain API
+results deny this path.
+
+After the backend contract and exact native result have been reviewed, the
+separately authorized `--settle-unpublished ORIGINAL_AUTHORITY` entry can submit
+`abandoned-unpublished` for that same held, authorized Windows Desktop Canary
+binding and nonce. It creates no release, claim, credential or successor and
+preserves the original evidence. Unknown settlement outcomes require inspection
+of the original authority; do not replay or rotate the nonce.

@@ -29,7 +29,7 @@ export function parseCustomerManagedWindowsFactoryPlan(value:unknown):Readonly<C
 }
 /** Called only on the held, admin-protected fixed acknowledgment after the
  * human operator actually confirms the Windows terms/license prerequisite. */
-export function parseCustomerManagedWindowsFactoryWindowsLicenseAcknowledgment(value:unknown,plan:Readonly<CustomerManagedWindowsFactoryPlan>):Readonly<CustomerManagedWindowsFactoryWindowsLicenseAcknowledgment>{
+export function parseCustomerManagedWindowsFactoryWindowsLicenseAcknowledgment(value:unknown,plan:Readonly<Pick<CustomerManagedWindowsFactoryPlan,'operationId'|'image'>>):Readonly<CustomerManagedWindowsFactoryWindowsLicenseAcknowledgment>{
  const v=closed(value,'imageSha256,kind,operationId,version,windowsLicenseConfirmed');need(v.version===1&&v.kind==='aglit-managed-windows-employee-windows-license-acknowledgment-v1'&&v.operationId===plan.operationId&&v.imageSha256===plan.image.sha256&&v.windowsLicenseConfirmed===true);
  return Object.freeze({...v}) as unknown as Readonly<CustomerManagedWindowsFactoryWindowsLicenseAcknowledgment>;
 }

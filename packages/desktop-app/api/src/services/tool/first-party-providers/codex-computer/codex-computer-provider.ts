@@ -150,7 +150,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           const receipt = JSON.parse(String((receipts[0] as any).text).slice(receiptPrefix.length));
           capturedTabId = nativeTabId(receipt.tabId);
           if (typeof receipt.windowName === 'string' && receipt.windowName.length <= 500) capturedWindowName = receipt.windowName;
-          if ((result._meta as any)?.['codex/toolSurface']?.kind === 'browserUse' && !capturedTabId) {
+          if ((result._meta as any)?.['codex/toolSurface']?.kind === 'browserUse' &&
+              !(result._meta as any)?.['aglit/windowsNativeCapture'] && !capturedTabId) {
             throw new Error('Native browser capture requires an exact tab identity.');
           }
           result.content = result.content.filter(item => !receipts.includes(item));

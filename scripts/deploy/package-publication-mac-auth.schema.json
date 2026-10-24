@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Mac package publication authentication",
+  "description": "Independent native publication coordination only; no generic runner, build, device or socket authority.",
+  "x-aglit-auth": {
+    "method": "POST",
+    "path": "/api/pipeline/runner",
+    "scope": "mac-package-publisher",
+    "secretBinding": "PIPELINE_MAC_PACKAGE_PUBLICATION_TOKEN",
+    "maximumBytes": 4096,
+    "maximumMilliseconds": 3000,
+    "keychain": {
+      "service": "ai.aglit.deployer-secrets.v1",
+      "project": "peak-tide-473203-f4",
+      "name": "aglit-pipeline-mac-package-publication"
+    }
+  },
+  "$defs": {
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "token"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      }
+    }
+  },
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "package-publication.schema.json"
+        },
+        {
+          "properties": {
+            "binding": {
+              "properties": {
+                "platform": {
+                  "const": "mac"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "const": "package-publication-ready"
+        }
+      }
+    }
+  ]
+}

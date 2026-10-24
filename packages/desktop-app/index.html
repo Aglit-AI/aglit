@@ -126,15 +126,7 @@
       .startup-screen .startup-icon {
         width: 72px;
         height: 72px;
-        background: #050505;
-        -webkit-mask-image: url('/logo-icon.png');
-        mask-image: url('/logo-icon.png');
-        -webkit-mask-position: center;
-        mask-position: center;
-        -webkit-mask-repeat: no-repeat;
-        mask-repeat: no-repeat;
-        -webkit-mask-size: contain;
-        mask-size: contain;
+        background: url('/logo-icon.png') center / contain no-repeat;
         transition: opacity 540ms ease-out, transform 760ms ease-out;
       }
       .startup-screen.startup-hidden .startup-icon {

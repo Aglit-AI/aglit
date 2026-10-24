@@ -137,6 +137,16 @@ grant, Defender exclusion, quarantine restore or protection disable for diagnosi
 
 ## Validation
 
+For desktop-stream audio, follow [Windows audio routing](../../docs/agent-guidance/windows-desktop-stream-audio.md).
+Verify the original VM exists before starting media probes; an old registration
+or a healthy physical Host is not a live guest. Enumerate the Host's private
+VirtualBox engine, not just the current user's default VM inventory. Keep
+VirtualBox host audio input disabled when validating viewer microphone forwarding:
+it captures the physical microphone and is not a WebRTC injection route. Require
+synthetic-signal evidence at the viewer and the selected guest recording endpoint,
+including mute, reconnect and device-switch cases; playback success alone is
+insufficient. Preserve the shared stream owner's files and surface contract needs.
+
 Windows desktop startup must use a Limited interactive token. Installation and restart scripts verify the registered task principal; do not restore Highest elevation to fix input because this can break capture. Runtime readiness is service readiness only. Complete bootstrap only after authenticated Console proof of advancing video, a harmless click with a visible result, typing into a disposable field, and video/input again after viewer reconnect, plus a real model response/read-only tool. Keep missing or failed acceptance checks open in the canonical task. Pointer movement and DataChannel acknowledgements do not prove clicks affect Windows; For elevated/security dialogs, a specific human authorization permits selecting the authorized OS choice through actual native control without repeat confirmation, including an explicitly authorized Windows Security firewall prompt. Verify the prompt, assigned device and visible result. Keep UAC and firewall protections enabled and enforce Aglit task/tool approval records; OS consent does not grant self-approval of those requests.
 
 Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200–250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.

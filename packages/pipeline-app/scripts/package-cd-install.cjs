@@ -24,7 +24,7 @@ function installSnapshot(directory, filter, {environment=process.env}={}) {
     if (!launcher || !/^\d+\.\d+\.\d+$/.test(version) || !node.version || !node.executable || !node.platform || !node.arch || !node.modules) fail();
     const configText = execute(pm.executable, [...pm.args, 'config', 'list', '--json']), config = JSON.parse(configText);
     if (Object.keys(config).some(key => /pnpmfile|hooks/i.test(key))) fail();
-    add(input, 'identity', Buffer.from(JSON.stringify({filter,command:['install','--frozen-lockfile'],platform:process.platform,arch:process.arch,node,runnerNode:process.version,pnpm:version,launcher:fs.realpathSync(launcher),args:pm.args,config:ordered(config),env:Object.fromEntries(Object.entries(environment).filter(([key]) => /^(npm_config_|PNPM_|AGLIT_)/i.test(key) && key !== 'AGLIT_PACKAGE_CD_SOURCE_COMMIT' || ['CI','NODE_ENV','NODE_OPTIONS'].includes(key)).sort())})));
+    add(input, 'identity', Buffer.from(JSON.stringify({filter,command:['install','--frozen-lockfile'],platform:process.platform,arch:process.arch,node,runnerNode:process.version,pnpm:version,launcher:fs.realpathSync(launcher),args:pm.args,config:ordered(config),env:Object.fromEntries(Object.entries(environment).filter(([key]) => /^(npm_config_|PNPM_|AGLIT_)/i.test(key) && !['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_SOURCE_ADMISSION'].includes(key) || ['CI','NODE_ENV','NODE_OPTIONS'].includes(key)).sort())})));
     const yaml = createRequire(path.join(root, 'package.json'))('yaml');
     const sourceLock = yaml.parseAllDocuments(fs.readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8')).at(-1);
     if (!sourceLock || sourceLock.errors.length) fail();

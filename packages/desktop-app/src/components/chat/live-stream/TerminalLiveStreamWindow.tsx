@@ -525,12 +525,19 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             : undefined
         }
       >
+        {shouldStreamLiveTerminal && terminalStream.status !== 'running' ? (
+          <div role="status" className="flex-none border-b border-slate-700 px-4 py-2 text-xs text-slate-300">
+            {terminalStream.status === 'error'
+              ? 'Terminal connection unavailable.'
+              : 'Terminal session ended.'}
+          </div>
+        ) : null}
         <TerminalStreamView
           content={terminalContent}
           className={isPreview ? 'h-full w-full' : 'min-h-0 w-full flex-1'}
           variant={isPreview ? 'compact' : 'full'}
           showHeader={false}
-          interactive={isInteractive}
+          interactive={isInteractive && terminalStream.status === 'running'}
           onInput={handleInput}
           attachmentSessionId={attachmentSessionId}
           attachmentStorageKey={attachmentStorageKey}

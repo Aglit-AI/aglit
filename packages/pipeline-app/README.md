@@ -36,6 +36,37 @@ authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
 runtime state, device identities and historical release artifact directories.
 
 
+## Employee execution
+
+Package stages and command or agent workflows may select an employee:
+
+```yaml
+workflows:
+  - id: verify-canary
+    name: Fresh Windows setup
+    agent: Verify the public installer and a fresh computer through the actual Host.
+    runner:
+      platform: win32
+      employeeId: employee-ecc0ab8810cb1ebf
+```
+
+The selector resolves only within the controller's original key-bound workspace.
+The selected employee runs on its registered laptop. Remote execution still needs
+that destination owner's existing repository/pipeline authorization and binding,
+including when both employees use the same platform. Unknown assignments or a
+different bound destination are held. A workflow inherits its enclosing stage's
+runner; specifying a new runner replaces that employee selection.
+
+The original command-only PackageCD runner retains employee selectors in reports
+and rejects unsupported selections when that step is reached. Ordinary Build and
+publication steps proceed independently. Its sole employee-selected command
+exception is Host `deploy:verify-canary`/`deploy:verify-production` on the matching
+platform: these invoke the fixed physical public-installer qualifier, which must
+verify the selected employee's original host, native owner and hardware. The
+selector reaches that collector as `AGLIT_PACKAGE_CD_EMPLOYEE_ID`; it grants no
+guest SDK or generic VM command. Agent workflows still require the registered
+device task runtime; existing frozen command runs remain unchanged.
+
 ## Dashboard reads
 
 Package CD retains the manifest package name in each target's local release state.
@@ -71,9 +102,14 @@ platform/stage, with existing operator, CSRF and revision checks. Missing gates
 remain unavailable; a command already running finishes normally.
 No retired controller dispatch or device-service control request runs.
 
-The visible overview or selected page refreshes its small KV report every 15 seconds, on return
-to a visible tab and after an action or Refresh. Hiding or leaving stops the timer
-and cancels reads. An authentication denial stops automatic reads until reload.
+The overview and selected page read once on entry and again only with Refresh.
+Package reports load alongside employee-device discovery, and each available result
+renders immediately. A selected employee device is checked first, with at most three
+device reads in flight. The entire refresh has a 20-second deadline; expiry cancels
+outstanding reads, retains completed results and identifies unavailable status.
+Previously retained device results stay unknown until read again. Leaving the page,
+losing access or starting a write cancels the sweep, so late results cannot restore
+stale controls. Navigation, focus and device events do not start another sweep.
 Progression writes keep the existing operator, CSRF, revision and runner gates.
 Opening or closing the dashboard never starts or cancels a build or deployment.
 

@@ -1,3 +1,4 @@
+import type { ComputerSetupResourceOffer } from './customer-computer-resources';
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerDefaultEmployeeName = 'Lucas';
@@ -121,20 +122,24 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 }
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
+  resourceOffer?: ComputerSetupResourceOffer;
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
   requiresConfigurationSave?: boolean;
   providerChoicesEditable?: boolean;
   platform: { supported: true; os: 'mac'; vmEngine: 'tart' } |
-    { supported: true; os: 'windows'; vmEngine: 'virtualbox-whp'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
+    { supported: true; os: 'windows'; vmEngine: 'hyper-v'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
   engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
-  modelAccounts?: import('./customer-oauth-account').CustomerOAuthAccountView[];
+  modelAccounts?: import('./customer-oauth-account').CustomerModelAccountView[];
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {
+    /** Explicit native stop intent, exposed only after the original VM is confirmed stopped. */
+    manuallyStopped?: boolean;
     state: 'new' | 'creating' | 'setup' | 'enrolled';
+    creationRetryAvailable?: boolean;
     vmId?: string;
     phase?: string;
     pauseReason?: 'host-memory';

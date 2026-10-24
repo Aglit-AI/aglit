@@ -1,10 +1,14 @@
 import type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { startHostSourceServices } from './host-source-services';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { captureDevelopmentSource, captureDevelopmentNativeResources } from './source-packet.cjs';
+import { customerGuestBrowserBootstrapSource, customerGuestBrowserPhases, customerGuestBrowserPolicyPhases, customerGuestBrowserPolicyReasons } from '../electron/customer-guest-browser-bootstrap';
+import { probeDevelopmentSourceRuntime, developmentSourceIdleSource } from './source-resume';
+import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 
-const stageSource = String.raw`
+const stageSource = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>64*1024**2)process.exit(1)});
 process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
@@ -29,6 +33,9 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  }
  if(typeof data.compiledRuntime!=='string'||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(data.compiledRuntime))throw Error('Original host-compiled runtime required');
 
+ const liveJob=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/ai.aglit.development.guest.'+owner.vmId],{encoding:'utf8',maxBuffer:65536});
+ if(liveJob.error||liveJob.signal||liveJob.status===0||!/Could not find service/.test(liveJob.stderr))throw Error('Stop the original development runtime before staging source');
+ assertDevelopmentSourceIdle(path.join(home,'Library/Application Support/Aglit Host Development/sources',owner.vmId,'workspace'));
  phase='stage-directory';let root=path.join(home,'Library/Application Support/Aglit Host Development');
  const directory=p=>{if(!fs.existsSync(p))fs.mkdirSync(p,{mode:448});const st=fs.lstatSync(p);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&18)||fs.realpathSync(p)!==p)throw Error();};
  directory(root);root=path.join(root,'sources');directory(root);root=path.join(root,owner.vmId);directory(root);
@@ -78,9 +85,9 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
 
 /** Development starts the repository's real watcher/supervisor in the enrolled
  * guest. No public-release manifest, signed app stand-in or synthetic health. */
-const startSource = String.raw`
+const startSource = customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');
-let input='';process.stdin.on('data',b=>{input+=b;if(input.length>8192)process.exit(1)});
+let input='';process.stdin.on('data',b=>{input+=b;if(input.length>8*1024**2)process.exit(1)});
 process.stdin.on('end',async()=>{let phase='source';try{
  const data=JSON.parse(input),home=os.homedir(),uid=process.getuid(),root=path.join(home,'Library/Application Support/Aglit Host Development');
  const profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');
@@ -108,10 +115,10 @@ process.stdin.on('end',async()=>{let phase='source';try{
  const oauthDirectory=path.join(runtime,'oauth-proxy-'+oauthVersion);
  const env={HOME:home,USER:os.userInfo().username,LOGNAME:os.userInfo().username,PATH:path.dirname(node)+':'+tools+':/usr/bin:/bin:/usr/sbin:/sbin',
   AGLIT_DEV_PREBUILT_ENTRY:path.join(source,data.compiledRuntime,'desktop-app/electron/main.js'),AGLIT_DEV_AUTO_RESTART:'0',
-  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',...(data.provider!=='codex'?{AGLIT_DEV_OAUTH_PROXY_DIRECTORY:oauthDirectory}:{}),CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
+  NODE_ENV:'development',AGLIT_LOCAL_GUEST:'1',AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER:'1',...(data.provider!=='codex'?{AGLIT_DEV_OAUTH_PROXY_DIRECTORY:oauthDirectory}:{}),CI:'1',CSC_NAME:'-',MCP_MODE:'false',AGLIT_DEV_USER_DATA_PATH:profile,AGLIT_DEV_ELECTRON_USER_DATA_PATH:profile,
   AGLIT_DEV_SERVER_PORT:'49117',AGLIT_DEV_REMOTE_ACCESS_SERVER_PORT:'49118',AGLIT_DEV_REMOTE_CHAT_PORT:'49119',AGLIT_DEV_REMOTE_WEBHOOK_PORT:'49120',AGLIT_DEV_ELECTRON_BRIDGE_PORT:'49121',
   ...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{}),
-  AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',
+  AGLIT_API_SDK_USE_XPC:'0',AGLIT_DISABLE_AUTO_UPDATER:'1',AGLIT_AUTO_INSTALL_UPDATES:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',
   NPM_CONFIG_USERCONFIG:path.join(tools,'user.npmrc'),NPM_CONFIG_GLOBALCONFIG:path.join(tools,'global.npmrc'),npm_config_manage_package_manager_versions:'false',
   XDG_CONFIG_HOME:path.join(tools,'config'),XDG_CACHE_HOME:path.join(tools,'cache'),XDG_DATA_HOME:path.join(tools,'data'),XDG_STATE_HOME:path.join(tools,'state')};
  const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&typeof entry==='object'&&!Array.isArray(entry)?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
@@ -130,6 +137,29 @@ process.stdin.on('end',async()=>{let phase='source';try{
   run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
  }
+ phase='prepare-electron';
+ const signing=require(path.join(packageDir,'scripts/customer-development-electron.cjs'));
+ const app=path.join(packageDir,'.cache/dev-electron-dist/Aglit AI (Dev).app');
+ if(data.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
+ if(data.prepareOnly===true){
+  if(loaded)signing.verifySignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime});
+  else{
+   fs.mkdirSync(path.dirname(app),{recursive:true,mode:448});
+   signing.prepareUnsignedContainer({destination:app,workspace:source,compiledRuntime:data.compiledRuntime,fleet:privateJson(path.join(source,'aglit-development-fleet-exclusions.json')),sourceRoot:source});
+   const alias=path.join(path.dirname(app),'Electron.app');try{if(!fs.lstatSync(alias).isSymbolicLink())throw Error('Original development executable alias required');fs.unlinkSync(alias)}catch(error){if(error.code!=='ENOENT')throw error;}
+   fs.symlinkSync('Aglit AI (Dev).app',alias);
+   notify('first-login-assistant');
+   run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
+   notify('browser-first-launch');
+   const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
+   if(!chrome)throw Error('Original canonical guest browser required');
+   if(prepareCustomerGuestBrowser(chrome).launch!=='requested')throw Error('Native first-login setup unavailable');
+  }
+  process.stdout.write(JSON.stringify({state:'prepared',vmId:owner.vmId}));return;
+ }
+ phase='stage-electron-signature';
+ if(loaded)signing.verifySignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime});
+ else signing.stageSignedContainer({app,workspace:source,compiledRuntime:data.compiledRuntime,closure:data.signedContainer});
  const rendererJob=job+'.renderer';
  if(cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+rendererJob],{stdio:'ignore'}).status===0)throw Error('Stop and reopen the development VM before adopting physical-host UI');
  notify('start');
@@ -150,7 +180,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!loaded){
   const spec={Label:job,ProgramArguments:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
    RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'runtime.stdout'),StandardErrorPath:path.join(stage,'runtime.stderr')};
-  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
+  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
   else{const json=plist+'.json';fs.writeFileSync(json,JSON.stringify(spec),{flag:'wx',mode:384});cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',plist,json]);fs.chmodSync(plist,384);fs.unlinkSync(json)}
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
@@ -181,28 +211,114 @@ process.stdin.on('end',async()=>{let phase='source';try{
   assertLauncher();
   await new Promise(resolve=>setTimeout(resolve,1000));
  }
-}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
+}catch(error){
+ if(${JSON.stringify(customerGuestBrowserPhases)}.includes(error?.browserPhase))process.stderr.write(JSON.stringify({kind:'aglit-development-browser-failed-v1',
+  phase:error.browserPhase,policyPhase:${JSON.stringify(customerGuestBrowserPolicyPhases)}.includes(error?.browserPolicyPhase)?error.browserPolicyPhase:null,
+  reason:${JSON.stringify(customerGuestBrowserPolicyReasons)}.includes(error?.browserPolicyReason)?error.browserPolicyReason:null,
+  status:Number.isSafeInteger(error?.nativeStatus)?error.nativeStatus:null})+'\n');
+ process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}});
 `;
 
+// The lease is the active original development renderer/capture session. EOF
+// closes only this SSH/Node/Python chain; no watcher survives Host disposal.
+const sourceCaptureConsent = String.raw`
+import json, os, runpy, select, sys
+from pathlib import Path
+module = runpy.run_path(sys.argv[1])
+request = json.loads(sys.stdin.buffer.readline(4097))
+if not isinstance(request, dict) or sorted(request) != ['enrollmentRevision','hostBinding','installationId','vmId']:
+    raise RuntimeError('Closed original capture lease required')
+owner_file, owner_bytes, _, requirement = module['customer_guest_capture_scope']()
+owner = json.loads(owner_bytes)
+if any(owner.get(key) != value for key, value in request.items()):
+    raise RuntimeError('Original capture lease changed')
+module['verify_permissions'](Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+    [('kTCCServiceScreenCapture', module['HELPER_BUNDLE_ID'], requirement)])
+parent = os.getppid()
+count = 0
+print(json.dumps({'kind':'aglit-development-capture-watch-ready-v1'}), flush=True)
+while True:
+    if os.getppid() != parent or owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Original capture lease changed')
+    readable, _, _ = select.select([sys.stdin.buffer], [], [], 0.5)
+    if readable:
+        if os.read(sys.stdin.fileno(), 1):
+            raise RuntimeError('Closed capture lease input required')
+        print(json.dumps({'kind':'aglit-development-capture-watch-completed-v1','allowedCaptureDialogs':count}), flush=True)
+        break
+    result = module['resolve_managed_capture_prompts'](customer_capture=True)
+    count += result['allowedCaptureDialogs']
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Original capture lease changed')
+`;
+
+async function startSourceCaptureConsent(deps: {
+ node:string;ssh:readonly string[];destination:string;signal:AbortSignal;assertLive():Promise<void>;
+ owner:{installationId:string;hostBinding:string};vmId:string;revision:string;
+}, failed:()=>void) {
+ await deps.assertLive();deps.signal.throwIfAborted();
+ const script=['Library/Application Support/Aglit Host Development/sources',deps.vmId,'workspace/scripts/deploy/managed-macos-tcc.py'];
+ const program='const file=require("node:path").join(require("node:os").homedir(),...'+JSON.stringify(script)+');const child=require("node:child_process").spawn("/usr/bin/python3",'+JSON.stringify(['-c',sourceCaptureConsent])+'.concat(file),{stdio:"inherit"});child.once("error",()=>{process.exitCode=1});child.once("close",code=>{process.exitCode=code??1});';
+ const child=spawn('/usr/bin/ssh',[...deps.ssh,deps.destination,deps.node+' -e '+shellQuote(program)],{stdio:'pipe'});
+ let stopped=false,ready=false,completed=false,exitCode:number|null=null,output='',rejectReady!:(error:Error)=>void,resolveReady!:()=>void;
+ const readiness=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
+ const settled=new Promise<void>(resolve=>child.once('close',code=>{
+  exitCode=code;rejectReady(new Error('Original development capture consent unavailable'));
+  if(!stopped)failed();resolve();
+ }));
+ child.on('error',()=>rejectReady(new Error('Original development capture consent unavailable')));
+ child.stdout.on('data',data=>{
+  output+=data.toString();if(output.length>4096){child.stdin.end();rejectReady(new Error('Closed capture consent response required'));return;}
+  let end:number;while((end=output.indexOf('\n'))>=0){const line=output.slice(0,end);output=output.slice(end+1);try{const event=JSON.parse(line);
+   if(!ready&&Object.keys(event).join(',')==='kind'&&event.kind==='aglit-development-capture-watch-ready-v1'){ready=true;resolveReady();}
+   if(event.kind==='aglit-development-capture-watch-completed-v1'&&Object.keys(event).sort().join(',')==='allowedCaptureDialogs,kind'&&Number.isSafeInteger(event.allowedCaptureDialogs)&&event.allowedCaptureDialogs>=0)completed=true;
+  }catch{/* Only closed readiness metadata leaves this helper. */}}
+ });
+ child.stderr.resume();
+ let closing:Promise<void>|undefined;
+ const close=()=>closing??=(async()=>{stopped=true;deps.signal.removeEventListener('abort',abort);child.stdin.end();await settled;if(exitCode!==0||!completed)throw Error('Original capture consent cleanup unavailable');})();
+ const abort=()=>{void close().catch(failed);};deps.signal.addEventListener('abort',abort,{once:true});
+ child.stdin.on('error',()=>{/* Native close reports the failure without exposing guest output. */});
+ child.stdin.write(JSON.stringify({...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision})+'\n');
+ if(deps.signal.aborted)abort();
+ try{await readiness;deps.signal.throwIfAborted();await deps.assertLive();return{close};}
+ catch(error){await close();throw error;}
+}
+
 export async function startDevelopmentSourceRuntime(deps: {
+  packet:Awaited<ReturnType<typeof captureDevelopmentSource>>;
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
   owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
-  const packet=await captureDevelopmentSource(deps.signal);
+  if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
+  const packet=deps.packet;
+  const resumed=await probeDevelopmentSourceRuntime({...deps,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},packet,
+    account:{accountId:deps.accountId,browserAccountId:deps.browserAccountId,model:deps.model}});
+  if(resumed.state==='loaded')throw Error('Original development resume proof unavailable');
+  if(resumed.state!=='ready'){
   const nativeResources=await captureDevelopmentNativeResources();
   const stagedInput=Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   }));
   if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
+  const preparation=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,model:deps.model,compiledRuntime:packet.compiledRuntime,prepareOnly:true,
+  }))));
+  if(preparation.state!=='prepared'||preparation.vmId!==deps.vmId)throw Error('Original guest Electron preparation unavailable');
+  await deps.assertLive();deps.signal.throwIfAborted();
+  }
+  const signedContainer=resumed.state==='ready'?undefined:captureSignedContainer({root:path.resolve(__dirname,'../../..'),workspace:'/Users/admin/Library/Application Support/Aglit Host Development/sources/'+deps.vmId+'/workspace',compiledRuntime:packet.compiledRuntime,fleet:packet.fleet});
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
+  let consent:Awaited<ReturnType<typeof startSourceCaptureConsent>>|undefined;
   try {
-  const result=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,
+  consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
+  const result=resumed.state==='ready'?resumed:JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
-  return services;
-  }catch(error){await services.close();throw error;}
+  return{sourceUiOrigin:services.sourceUiOrigin,close:async()=>{try{await consent?.close();}finally{await services.close();}}};
+  }catch(error){try{await consent?.close();}finally{await services.close();}throw error;}
 }

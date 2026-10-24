@@ -1,6 +1,7 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
 import { packageCdRunner, packageCdReportSources, parsePackageCdReport, parsePackageCdRunnerReport, parsePackageCdGate, parsePackageCdGateChange, packageCdGateKey, packageCdGateStages, parsePipelineRunPacket, parsePipelineLogPacket, pipelineRunKey, pipelineLogKey } from '../../../pipeline-app/src/package-cd-report.cjs';
 import { readPackageCdRunnerJson, readPackageCdRunnerReport } from './pipeline-package-cd-auth';
+import { macPackagePublicationPrincipal } from './pipeline-package-publication-auth';
 import { parsePackagePublicationRequest } from '../../../../scripts/deploy/package-publication.cjs';
 import { readPackageCdBuilds, requestPackageCdBuild } from './pipeline-package-cd-build';
 import { readEglitPackageCdRecovery, readPackageCdRecoveries, requestPackageCdRecovery } from './pipeline-package-cd-recovery';
@@ -232,6 +233,11 @@ pipelineApp.get('/api/pipeline/runner/connection',async c=>{
   return c.env.PIPELINE_STATE.get(c.env.PIPELINE_STATE.idFromName('pipeline-v1')).fetch(c.req.raw as never) as unknown as Promise<Response>;
 });
 pipelineApp.post('/api/pipeline/runner',async c=>{
+  const publication = await macPackagePublicationPrincipal(c.req.raw,c.env);
+  if(publication){
+    if(publication.body.action==='package-publication-ready')return c.json({ready:true});
+    return state(c,publication.scope,publication.body);
+  }
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
   if(!scope)return c.json({error:'Runner authentication required'},401);
   try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);

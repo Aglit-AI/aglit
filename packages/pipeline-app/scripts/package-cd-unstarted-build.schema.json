@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explicit preparation of a held package build that never started",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "targetId", "sourceCommit", "runId", "nextSourceCommit", "nextSignatureSha256", "expectedBuildRevision"],
+  "properties": {
+    "kind": {"const": "aglit-package-cd-unstarted-build-v1"},
+    "targetId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "runId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "nextSourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "nextSignatureSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "expectedBuildRevision": {"type": "integer", "minimum": 0}
+  }
+}

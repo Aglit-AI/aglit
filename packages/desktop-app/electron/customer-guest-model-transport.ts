@@ -121,7 +121,10 @@ async function startTransport(deps: CustomerGuestModelTransportDependencies, bro
         res.writeHead(204); res.end(); return;
       }
       if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(url)) {
-        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ object: 'list', data: [{ id: deps.model, object: 'model' }] })); return;
+        const catalog = 'catalog' in inference ? await inference.catalog() : { models: [{ id: deps.model, name: deps.model }], defaultModel: deps.model };
+        await deps.assertLive(); await deps.assertOwner();
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({ object: 'list', default_model: catalog.defaultModel, data: catalog.models.map(model => ({ ...model, object: 'model', owned_by: deps.provider })) })); return;
       }
       const requestPath = ['/v1/responses', '/backend-api/codex/responses'].includes(url) ? '/v1/responses' : url === '/v1/chat/completions' ? '/v1/chat/completions' : null;
       if (req.method !== 'POST' || !requestPath || count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(req.headers['x-aglit-session-id'])) { res.writeHead(403); res.end(); return; }

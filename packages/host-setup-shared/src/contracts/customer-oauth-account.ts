@@ -4,14 +4,15 @@ export type CustomerOAuthProvider = typeof customerOAuthProviders[number];
 // https://antigravity.google/docs/faq/#why-cant-i-use-third-party-software-such-as-claude-code-openclaw-or-opencode-with-my-antigravity-login
 export const customerOAuthUnsupportedProviders = ['antigravity'] as const;
 export type CustomerOAuthAccountRequest = { provider: CustomerOAuthProvider; mode: 'connect' | 'refresh' };
-export type CustomerOAuthAccountView = {
-  provider: CustomerOAuthProvider;
+export type CustomerModelAccountView = {
+  provider: CustomerOAuthProvider | 'codex';
   status: 'sign-in-required' | 'connected' | 'unavailable';
   accountId?: string;
   models: { id: string; name: string }[];
   issue?: 'provider-setup-required' | 'provider-not-supported';
   defaultModel?: string | null;
 };
+export type CustomerOAuthAccountView = CustomerModelAccountView & { provider: CustomerOAuthProvider };
 export const customerOAuthAccountRequestSchema = {
   type: 'object', additionalProperties: false, required: ['provider', 'mode'],
   properties: { provider: { enum: customerOAuthProviders }, mode: { enum: ['connect', 'refresh'] } },

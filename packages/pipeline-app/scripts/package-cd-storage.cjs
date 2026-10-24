@@ -82,7 +82,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission = assertCapacity(config);
   let result,outcome;
-  let child, pressure, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
+  let child, pressure, spawnFailure, spawnCloseDeadline, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
     if (!child?.pid) return false;
     try { process.kill(-child.pid, 0); return true; }
@@ -133,11 +133,19 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
           if (forwardOutput && !process[name].write(bytes)) { child[name].pause(); process[name].once('drain', () => child[name].resume()); }
         });
       }
-      child.once('error', reject);
+      child.once('error', error => {
+        if (child.pid) { reject(error); return; }
+        // Native spawn failures emit error before close. No PID was admitted,
+        // but still await that terminal event before recording retry closure.
+        spawnFailure = error;
+        spawnCloseDeadline = setTimeout(() => reject(Object.assign(error, { nativeClosureUnconfirmed: true })), 25000);
+      });
       child.once('close', (code, signal) => {
+        clearTimeout(spawnCloseDeadline);
         closed = true;
         outcome={packageCommandExitCode:code,packageCommandSignal:signal};
         if (pressure) reject(Object.assign(pressure,outcome));
+        else if (spawnFailure) reject(Object.assign(spawnFailure,outcome));
         else if (code === 0) resolve({exitCode:code,signal});
         else {
           const frame = terminal?.finish(code, signal);
@@ -153,7 +161,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
     if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false });
     throw error;
   } finally {
-    clearTimeout(escalation); clearTimeout(abort);
+    clearTimeout(escalation); clearTimeout(abort); clearTimeout(spawnCloseDeadline);
     try {
       if (pressure && child?.pid) {
         if (process.platform === 'win32') {

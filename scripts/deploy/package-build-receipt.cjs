@@ -6,6 +6,7 @@ const { execFileSync } = require('node:child_process');
 const files = require('./package-receipt-files.cjs');
 const { assetNames } = require('./github-package-contract.cjs');
 const buildSchema = require('./package-native-build-receipt.schema.json');
+const sourcePolicy = ['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const { need, hash } = files;
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 function identity(packageName, platform) { need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'Exact native package identity required'); }
@@ -59,6 +60,7 @@ async function begin(options) {
   if (previous) validateBuild(JSON.parse(previous.bytes), packageName, platform);
   const resourceJobId = process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
+  const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;
   const id = crypto.randomUUID(), outputSuffix = resourceJobId ?? id;
   const releaseRoot = path.join(home, '.aglit-ai', 'release-artifacts');
   files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
@@ -73,10 +75,10 @@ async function begin(options) {
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');
   if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
   const file = path.join(capsule, 'operation.json');
-  let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building', selectReceipt, ...(allocation ? {outputLifecycleVersion:1,allocationSha256} : {}) };
+  let record = { kind: 'aglit-native-package-build-operation-v1', version: 1, id, action: 'build', packageName, platform, sourceRoot, source, marketingVersion: version, stateFile, resourceJobId: resourceJobId ?? null, outputSuffix, plannedOutputs: outputs, createdAt: new Date().toISOString(), owner: { pid: process.pid, parentPid: process.ppid, platform: process.platform }, previousReceiptSha256: previous?.sha256 || null, state: 'building', selectReceipt, ...(sourceAdmission ? {sourceAdmission} : {}), ...(allocation ? {outputLifecycleVersion:1,allocationSha256} : {}) };
   files.exclusive(file, `${JSON.stringify(record)}\n`);
-  if (allocation) files.exclusive(path.join(capsule,'original-operation.json'), `${JSON.stringify(record)}\n`);
-  let expected = files.read(file), closed = false, published = false, archived = false;
+  if (allocation || sourceAdmission) files.exclusive(path.join(capsule,'original-operation.json'), `${JSON.stringify(record)}\n`);
+  let expected = files.read(file), closed = false, published = false, archived = false, completedBytes;
   const reservation = { id, evidence: file, sha256: expected.sha256 };
   function update(fields) { const next = { ...record, ...fields }; files.replace(file, `${JSON.stringify(next)}\n`, expected); record = next; expected = files.read(file); }
   return {
@@ -88,7 +90,7 @@ async function begin(options) {
       try {
         need(JSON.stringify(held.assets) === JSON.stringify(built.assets), 'Completed package bytes differ from build receipt');
         const bytes = Buffer.from(`${JSON.stringify(built)}\n`);
-        files.exclusive(path.join(capsule, 'built-package-receipt.json'), bytes); archived = true;
+        files.exclusive(path.join(capsule, 'built-package-receipt.json'), bytes); archived = true; completedBytes = bytes;
         if (!selectReceipt) { need(sourceHead(sourceRoot)===source,'Package source changed; preserve original build'); held.assertUnchanged(); update({state:'built',builtReceiptSha256:hash(bytes),selectedReceiptPublished:false}); return; }
         update({ state: 'selecting', builtReceiptSha256: hash(bytes) });
         files.canonical(path.dirname(stateFile));
@@ -101,6 +103,7 @@ async function begin(options) {
     async finish(success) {
       need(!closed && typeof success === 'boolean' && (!success || published || !selectReceipt && archived), 'Original unfinished package build required');
       update({ state: success ? 'built' : 'build-attention', selectedReceiptPublished: published, finishedAt: new Date().toISOString(), nativeDescendantClosureVerified: false }); closed = true;
+      if (success && published && sourceAdmission) sourcePolicy.selectBuild({sourceRoot, packageName, capsule, record, builtBytes:completedBytes});
       if (allocation) {
         try { return await require('./package-output-retention.cjs').afterBuild(capsule); }
         catch { console.warn('[PackageOutput] Original build result is complete; output collection deferred with payload and custody preserved.'); return { disposition: 'preserved' }; }

@@ -79,11 +79,14 @@ async function retire(id,apply=false,windowsOptions){
 }
 module.exports={retire};
 if(require.main===module){
- const [id,mode,...rest]=process.argv.slice(2);need(['--inspect','--apply'].includes(mode),'Exact stage and inspect/apply required');let options;
+ const [id,mode,...rest]=process.argv.slice(2);need(['--inspect','--apply','--inspect-orphaned','--apply-orphaned'].includes(mode),'Exact stage and inspect/apply required');let options;
  if(rest.length){
   need(process.platform==='win32'&&rest.length===10,'Exact Windows retirement bindings required');const values={};
   for(let n=0;n<rest.length;n+=2){need(['--operation-sha256','--config','--config-sha256','--owner-sid','--hardware-uuid'].includes(rest[n])&&!Object.hasOwn(values,rest[n]),'Unknown or duplicate retirement input');values[rest[n]]=rest[n+1];}
   options={operationSha256:values['--operation-sha256'],configPath:values['--config'],configSha256:values['--config-sha256'],expectedHost:{sid:values['--owner-sid'],hardwareUuid:values['--hardware-uuid']}};
  }
- retire(id,mode==='--apply',options).then(v=>console.log(JSON.stringify(v))).catch(e=>{console.error(e.message);process.exitCode=1;});
+ const result=mode.endsWith('-orphaned')
+  ? (need(process.platform==='win32'&&options,'Exact Windows orphaned-copy bindings required'),require('./retire-closed-windows-package-publication.cjs').retireOrphanedCopy({stageId:id,apply:mode==='--apply-orphaned',...options}))
+  : retire(id,mode==='--apply',options);
+ result.then(v=>console.log(JSON.stringify(v))).catch(e=>{console.error(e.message);process.exitCode=1;});
 }

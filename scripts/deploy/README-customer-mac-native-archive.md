@@ -18,6 +18,10 @@ process so the existing company-asset builder requires an empty public output.
 The archive config rejects missing public-build flags. Keep signing disabled during compilation,
 then remove compilation flags for the actual signing/package operation.
 
+The current original Agle admission pins Homebrew Node `24.22.0`, its exact native
+VM fingerprint, and possession of the registered Agle device key. Other Node
+installations or VM fingerprints remain denied.
+
 The archive builder rejects a legacy Git enrollment/feed selection. It preserves
 the separately signed portable Git executables as tools, verifies their exact
 native bytes before/after signing, exports only public fleet key exclusions from

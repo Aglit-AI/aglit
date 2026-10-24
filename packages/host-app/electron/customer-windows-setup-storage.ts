@@ -2,32 +2,37 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parseCustomerLocalDraft, recoverStoredCustomerLocalDraft } from './customer-local-setup-storage';
-import { readCustomerWindowsNativeFacts } from './customer-windows-native';
+import { readCustomerWindowsNativeOwner } from './customer-windows-native';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 import { isPrivateCustomerProfile } from './customer-host-package';
+import { parseCustomerHostComputerCatalog } from '../../host-setup-shared/src/contracts/customer-host-computers';
+import type { CustomerControllerStorage } from './customer-controller-storage';
 import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { windowsRecordStorage, type CustomerWindowsStorage } from './customer-windows-record-storage';
 
 /** Native Windows preferences only; no Aglit user, account authority or credentials. */
 export function createCustomerWindowsSetupStorage(deps: {
   profile: string;
   assertRuntime(): void;
-  protectedStorage: { isEncryptionAvailable(): boolean; encryptString(value: string): Buffer; decryptString(value: Buffer): string };
+  protectedStorage: CustomerWindowsStorage;
 }) {
+  const storage = windowsRecordStorage(deps.protectedStorage);
   const directory = path.win32.join(deps.profile, 'customer-windows-setup-v1');
   const file = path.win32.join(directory, 'choices.dpapi');
+  const catalogFile = path.win32.join(directory, 'computers.dpapi');
   let owner: { sid: string; hostBinding: string } | undefined;
   let saving = false;
   const live = async () => {
     deps.assertRuntime();
-    if (process.platform !== 'win32' || !isPrivateCustomerProfile(deps.profile) || !deps.protectedStorage.isEncryptionAvailable())
+    if (process.platform !== 'win32' || !isPrivateCustomerProfile(deps.profile) || !storage.isAvailable())
       throw new Error('Private native Windows setup required');
-    const facts = await readCustomerWindowsNativeFacts();
+    const facts = await readCustomerWindowsNativeOwner();
     if (owner && (owner.sid !== facts.sid || owner.hostBinding !== facts.hostBinding)) throw new Error('Original Windows user and computer required');
     owner ??= { sid: facts.sid, hostBinding: facts.hostBinding };
     await ensureCustomerWindowsPrivateDirectory(directory);
     return owner;
   };
-  const readStatus = async (): Promise<ReturnType<typeof recoverStoredCustomerLocalDraft> | null> => {
+  const readRecord = async (file: string, kind: string, keys: string): Promise<Record<string, unknown> | null> => {
     const scope = await live();
     let before: fs.Stats;
     try { before = await fs.promises.lstat(file); }
@@ -50,17 +55,46 @@ export function createCustomerWindowsSetupStorage(deps: {
       const current = await fs.promises.lstat(file);
       if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs ||
           current.ino !== stat.ino || current.dev !== stat.dev) throw new Error('Windows setup changed');
-      const value = JSON.parse(deps.protectedStorage.decryptString(encrypted));
+      const value = JSON.parse(storage.decodeString(encrypted));
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
-          Object.keys(value).sort().join(',') !== 'draft,hostBinding,kind,sid' || value.kind !== 'customer-windows-setup-v1' ||
+          Object.keys(value).sort().join(',') !== keys || value.kind !== kind ||
           value.sid !== scope.sid || value.hostBinding !== scope.hostBinding) throw new Error('Native Windows setup owner changed');
-      const recovered = recoverStoredCustomerLocalDraft(value.draft);
       await live();
-      return recovered;
+      return value;
     } finally { encrypted?.fill(0); await handle.close(); }
+  };
+  const readStatus = async (): Promise<ReturnType<typeof recoverStoredCustomerLocalDraft> | null> => {
+    const value = await readRecord(file, 'customer-windows-setup-v1', 'draft,hostBinding,kind,sid');
+    return value ? recoverStoredCustomerLocalDraft(value.draft) : null;
+  };
+  const catalogAddress = (namespace: string, key: string) => {
+    if (namespace !== 'customer-host-computers-v1' || key !== 'catalog') throw Error('Windows computer catalog record required');
+  };
+  const catalogStorage: CustomerControllerStorage = {
+    async get<T>(namespace: string, key: string): Promise<T | null> {
+      catalogAddress(namespace, key);
+      const value = await readRecord(catalogFile, 'customer-windows-computer-catalog-v1', 'catalog,hostBinding,kind,sid');
+      return value ? parseCustomerHostComputerCatalog(value.catalog) as T : null;
+    },
+    async put<T>(namespace: string, key: string, catalog: T): Promise<void> {
+      catalogAddress(namespace, key);
+      const parsed = parseCustomerHostComputerCatalog(catalog);
+      if (saving) throw Error('Windows setup save is already pending');
+      saving = true;
+      let encrypted: Buffer | undefined, temporary: string | undefined;
+      try {
+        const scope = await live();
+        await catalogStorage.get(namespace, key);
+        encrypted = deps.protectedStorage.encryptString(JSON.stringify({ kind: 'customer-windows-computer-catalog-v1', ...scope, catalog: parsed }));
+        temporary = path.win32.join(directory, randomUUID() + '.partial');
+        await fs.promises.writeFile(temporary, encrypted, { flag: 'wx' });
+        await live(); await fs.promises.rename(temporary, catalogFile); temporary = undefined; await live();
+      } finally { encrypted?.fill(0); if (temporary) await fs.promises.unlink(temporary).catch(() => {}); saving = false; }
+    },
   };
   const read = async (): Promise<CustomerLocalDraft | null> => (await readStatus())?.draft ?? null;
   return {
+    catalogStorage,
     read,
     readStatus,
     async readReady() {
@@ -77,7 +111,7 @@ export function createCustomerWindowsSetupStorage(deps: {
       try {
         const scope = await live();
         await read(); // Reject foreign/damaged preferences before replacement.
-        encrypted = deps.protectedStorage.encryptString(JSON.stringify({ kind: 'customer-windows-setup-v1', ...scope, draft }));
+        encrypted = storage.encodeString(JSON.stringify({ kind: 'customer-windows-setup-v1', ...scope, draft }));
         temporary = path.win32.join(directory, randomUUID() + '.partial');
         await fs.promises.writeFile(temporary, encrypted, { flag: 'wx' });
         await live();

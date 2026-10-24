@@ -1,6 +1,13 @@
 import {spawn} from 'node:child_process';
 import {guestProgram,guestPrelude,guestEnd} from './customer-guest-configuration';
 
+/** Closed private native observation, never a renderer readiness assertion. */
+export const CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA={type:'object',additionalProperties:false,
+ required:['kind','providerInvocations','taskRuns','webRtcSessions','hostReadStartedAt','hostReadCompletedAt'],properties:{
+ hostReadStartedAt:{type:'integer',minimum:1},hostReadCompletedAt:{type:'integer',minimum:1},
+ kind:{const:'aglit-customer-native-drain-pending-v1'},providerInvocations:{type:'integer',minimum:0,maximum:1024},
+ taskRuns:{type:'integer',minimum:0,maximum:1024},webRtcSessions:{type:'integer',minimum:0,maximum:1024}}} as const;
+
 /** Fixed read-only program. The native transport supplies the original owner;
  * there is no renderer-selected path, command, token or readiness assertion.
  * Only digests and bounded binding fields leave the guest. */
@@ -40,6 +47,26 @@ if(process.platform==='darwin')need(account.version===1&&account.state==='ready'
 else need(account.guestSid===owner.guestSid&&((account.kind==='customer-windows-provider-copy-v1'&&/^[a-f0-9]{64}$/.test(account.sha256))||(selection.provider==='claude'&&account.kind==='customer-windows-claude-import-v1'&&account.configSlot==='profile-claude'&&/^[a-f0-9]{64}$/.test(account.initialSha256))));
 const cfg=json('ipc/sdk-ipc.json');need(typeof cfg.token==='string'&&cfg.token.length>0);
 const sdk=async(route,body)=>{const r=await fetch('http://127.0.0.1:49117'+route,{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':cfg.token,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(12000)});need(r.ok);need(r.body);const reader=r.body.getReader(),chunks=[];let size=0;try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>8388608){await reader.cancel();throw Error('Bounded native SDK evidence required')}chunks.push(Buffer.from(next.value))}const raw=Buffer.concat(chunks);try{return JSON.parse(raw.toString('utf8'))}finally{raw.fill(0)}}finally{reader.releaseLock();for(const chunk of chunks)chunk.fill(0)}};
+// Fixed native qualification shutdown checks the existing runtime drain authority.
+// No renderer field or model assertion can make a busy guest idle.
+const readIdle=async()=>{
+ const value=await sdk('/system/deploy/drain-status');
+ need(value&&Object.keys(value).sort().join(',')==='activeProviderInvocations,activeProviderSessionIds,activeTaskRuns,activeWebRtcSessionIds,activeWebRtcSessions,generationId,providerTaskLinkages,success,timestamp,unknownProviderLinkages');
+ need(value.success===true&&value.unknownProviderLinkages===0&&
+  ['activeProviderInvocations','activeWebRtcSessions'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0&&value[k]<=1024)&&
+  ['activeProviderSessionIds','activeTaskRuns','activeWebRtcSessionIds','providerTaskLinkages'].every(k=>Array.isArray(value[k])&&value[k].length<=1024)&&
+  (value.generationId===null||typeof value.generationId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value.generationId))&&
+  typeof value.timestamp==='string'&&Date.parse(value.timestamp)>=guestReadStartedAt&&Date.parse(value.timestamp)<=Date.now());
+ return value;
+};
+const pendingDrain=value=>{
+ if(value.activeProviderInvocations===0&&value.activeWebRtcSessions===0&&['activeProviderSessionIds','activeTaskRuns','activeWebRtcSessionIds','providerTaskLinkages'].every(k=>value[k].length===0))return false;
+ // Inconsistent/unknown runtime projections are a hold, never a retry signal.
+ need(value.activeProviderInvocations>0||value.activeWebRtcSessions>0);
+ process.stdout.write(JSON.stringify({kind:'aglit-customer-native-drain-pending-v1',providerInvocations:value.activeProviderInvocations,taskRuns:value.activeTaskRuns.length,webRtcSessions:value.activeWebRtcSessions}));return true;
+};
+const idleBefore=data.requireIdle===true?await readIdle():undefined;
+if(idleBefore&&pendingDrain(idleBefore))return;
 const proof=await sdk('/customer-guest/session-authority',{action:'status'});
 need(proof.state==='validated'&&proof.reason==='verified'&&proof.local_installation_id===owner.installationId&&Number.isSafeInteger(proof.validatedAt)&&proof.validatedAt<=Date.now());
 const asset=/^\/session-assets\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/native-control\/browser\/([1-9][0-9]{0,15})\/([a-f0-9]{64})\.(png|jpg)$/.exec(proof.imageAssetUri);need(asset&&asset[2]===proof.sessionId);
@@ -123,9 +150,50 @@ for(const message of candidateReplies){
  need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
 }
 need(replies.length>0&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
+// Fresh public acceptance additionally joins the actual completed native
+// browser/computer/terminal artifacts. Model prose and JS source are not proof.
+const freshNativeTools=()=>{
+ const rows=chat.toolExecutions||[];
+ const completed=x=>x&&x.isError===false&&x.toolExecutionContext?.status==='completed'&&x.metadata?.isExecuting===false&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.arguments?.userInitiated!==true&&x.metadata?.source!=='user';
+ const response=x=>x.fullToolData?.response??x.result;
+ const visual=(name,type)=>rows.filter(x=>completed(x)&&x.toolName===name&&x.id?.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.provider==='codex'&&x.metadata?.source==='codex_native_control'&&x.metadata?.imageAssetUri?.includes('/native-control/'+type+'/')&&response(x)?.isError===false&&response(x)?.structuredContent?.success===true&&response(x)?.structuredContent?.imageAssetUri===x.metadata.imageAssetUri);
+ const browser=visual('codex_native_browser','browser').find(x=>x.metadata.imageAssetUri===proof.imageAssetUri);
+ const computer=visual('codex_native_cua','app').at(-1);
+ if(!browser||!computer)return;
+ let nonce;try{const url=new URL(browser.metadata.url);if(url.origin!=='https://example.com')return;nonce=url.searchParams.get('aglit-native-proof');}catch{return;}
+ if(typeof nonce!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(nonce))return;
+ const marker='AGLIT_FRESH_TERMINAL_'+nonce;
+ const terminal=rows.find(x=>{
+  if(!completed(x)||response(x)?.isError!==false)return false;
+  const original=response(x),result=original?._meta?.result;
+  if(x.toolName==='p1_terminal'&&x.arguments?.action==='type'&&x.metadata?.provider==='mcp')return result?.commandExitCode===0&&result?.isProcessRunning===false&&result?.submitCommand===true&&result?.commandAlreadyRunning===false&&result?.inputAppendedNotExecuted===false&&typeof result?.output==='string'&&result.output.trim()===marker;
+  // Admit native exec only when the original provider result carries typed
+  // stdout and exit status. A human-readable 'exit 0' string is insufficient.
+  const native=original?.structuredContent;
+  return x.id?.startsWith('codex-native-')&&x.metadata?.source==='codex-lifecycle-hook'&&['exec_command','functions.exec_command','Bash'].includes(x.metadata?.nativeToolName)&&native?.exit_code===0&&typeof native?.stdout==='string'&&native.stdout.trim()===marker;
+ });
+ if(!terminal)return;
+ const artifact=x=>{
+  const name=x.metadata.toolUseFileName;need(typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+x.id+'.json'));
+  const raw=bytes('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,2097152);let a,sha;try{a=JSON.parse(raw.toString('utf8'));sha=digest(raw)}finally{raw.fill(0)};
+  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name,sha);
+  need(a.request?.toolName===x.toolName&&canonical(a.request.arguments)===canonical(x.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.isExecuting===false&&a.response?.isError===false&&canonical(a.response)===canonical(response(x))&&canonical(a.request)===canonical(x.fullToolData?.request));
+  return{executionId:x.id,artifactSha256:sha,resultSha256:digest(canonical(a.response))};
+ };
+ const image=x=>{
+  const prefix='/session-assets/'+encodeURIComponent(agentId)+'/'+encodeURIComponent(sessionId)+'/';
+  need(x.metadata.imageAssetUri.startsWith(prefix));const relative=x.metadata.imageAssetUri.slice(prefix.length);
+  need(/^native-control\/(?:browser|app)\/[A-Za-z0-9_-]{1,256}\/[a-f0-9]{64}\.(?:png|jpg)$/.test(relative));
+  const b=bytes('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,14680064);let sha;try{need(b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217);sha=digest(b)}finally{b.fill(0)};
+  replyArtifacts.set('agents/'+agentId+'/sessions/'+sessionId+'/'+relative,sha);
+  return{...artifact(x),imageSha256:sha};
+ };
+ const nonceSha256=digest(nonce);return{kind:'aglit-customer-fresh-native-tools-v1',sessionId,nonceSha256,ledgerSha256:digest(canonical([browser,computer,terminal])),browser:image(browser),computer:image(computer),terminal:{...artifact(terminal),stdoutSha256:digest(marker),nonceSha256,exitCode:0}};
+};
+const nativeToolChecks=freshNativeTools();
 const taskId=chat.taskId||chat.sessionContext?.taskId||null;need(taskId===null||typeof taskId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(taskId));
 const result={configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
- runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model}};
+ runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model,...(nativeToolChecks?{nativeToolChecks}:{})}};
 if(data.viewer){
  const view=data.viewer;need(['chatSessionId','sessionId','streamId'].every(k=>typeof view[k]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(view[k])));
  const log=json('sessions/'+view.chatSessionId+'/user-actions.json',1048576);need(log.sessionId===view.chatSessionId&&Array.isArray(log.actions));
@@ -137,6 +205,7 @@ need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
 need(dispatchSha256===digest(canonical({snapshot:json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
 for(const [relative,expected] of replyArtifacts){const b=bytes(relative,2097152);try{need(digest(b)===expected)}finally{b.fill(0)}}
+if(idleBefore){const after=await readIdle();need(after.generationId===idleBefore.generationId&&Date.parse(after.timestamp)>=Date.parse(idleBefore.timestamp));if(pendingDrain(after))return;}
 for(const file of privateWindows)checkWindows(file);result.guestReadStartedAt=guestReadStartedAt;result.guestReadCompletedAt=Date.now();process.stdout.write(JSON.stringify(result));`;
 
 // A read whose closure is uncertain blocks further reads; it cannot accumulate

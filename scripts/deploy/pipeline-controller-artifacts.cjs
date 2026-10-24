@@ -72,7 +72,7 @@ function verifyRuntimeArtifacts(app,records){
      // Mac packaging omits this Windows executable but preserves its original
      // cross-platform manifest metadata. Only a strict original-publisher app
      // with no bytes in either location may retain that exact inactive record.
-     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:30000});
+     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:120000});
      assertArchive();if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
      retainedInactiveRecords.push({...record});continue;
     }
@@ -106,25 +106,34 @@ async function controllerCandidate(directory,source,receiptDigest){
   return {...prepared,admission:{version:2,releaseId,source,parentReceiptDigest:receiptDigest,archiveSha256:admitted.sha256,nativeAdmission:admitted.admission}};
  }catch(error){prepared.dispose();throw error;}
 }
+function installedVersionEnvironment(source,revision,info){
+ const version=require('./package-release-version.cjs').packageVersion(source,'desktop-app',revision,true);
+ if(info.version!==version)throw Error('Signed installed baseline version differs from original source');
+ return {AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:'desktop-app',AGLIT_PACKAGE_CD_SOURCE_COMMIT:revision};
+}
 async function assembleControllerRevision(options){
- const keys=['baselineDirectory','baselineSource','baselineSha','baselineReceiptDigest','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory','signingIdentity','signingKeychain'];
- if(!options||typeof options!=='object'||Object.keys(options).some(k=>!keys.includes(k))||keys.some(k=>typeof options[k]!=='string'))throw Error('Invalid controller assembly inputs');
+ const installed=Object.hasOwn(options||{},'installedBaseline');
+ const keys=['baselineSource','baselineSha','controllerDirectory','controllerSha','controllerReceiptDigest','outputDirectory','signingIdentity','signingKeychain',...(installed?['installedBaseline']:['baselineDirectory','baselineReceiptDigest'])];
+ if(!options||typeof options!=='object'||Object.keys(options).length!==keys.length||Object.keys(options).some(k=>!keys.includes(k))||keys.filter(k=>k!=='installedBaseline').some(k=>typeof options[k]!=='string'))throw Error('Invalid controller assembly inputs');
  for(const k of ['baselineSha','controllerSha'])if(!/^[a-f0-9]{40}$/.test(options[k]))throw Error('Controller assembly requires exact source revisions');
- for(const k of ['baselineReceiptDigest','controllerReceiptDigest'])if(!/^[a-f0-9]{64}$/.test(options[k]))throw Error('Controller assembly requires sealed receipts');
+ for(const k of [...(installed?[]:['baselineReceiptDigest']),'controllerReceiptDigest'])if(!/^[a-f0-9]{64}$/.test(options[k]))throw Error('Controller assembly requires sealed receipts');
  if(process.platform!=='darwin'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(options.signingIdentity))throw Error('Controller assembly requires the configured Developer ID identity on macOS');
- for(const k of ['baselineDirectory','baselineSource','controllerDirectory','outputDirectory','signingKeychain'])if(!path.isAbsolute(options[k])||/[\r\n]/.test(options[k]))throw Error('Controller assembly paths must be absolute');
+ for(const k of [...(installed?[]:['baselineDirectory']),'baselineSource','controllerDirectory','outputDirectory','signingKeychain'])if(!path.isAbsolute(options[k])||/[\r\n]/.test(options[k]))throw Error('Controller assembly paths must be absolute');
  const output=path.resolve(options.outputDirectory);
- for(const key of ['baselineDirectory','baselineSource','controllerDirectory']){
+ if(installed){const baseline='/Applications/Aglit AI.app';if(output===baseline||output.startsWith(baseline+path.sep)||baseline.startsWith(output+path.sep))throw Error('Installed controller output must be isolated from the original app');}
+ for(const key of [...(installed?[]:['baselineDirectory']),'baselineSource','controllerDirectory']){
   const input=path.resolve(options[key]);
   if(output===input||output.startsWith(input+path.sep)||input.startsWith(output+path.sep))throw Error('Controller output must be isolated from source artifacts');
  }
- for(const [directory,digest] of [[options.baselineDirectory,options.baselineReceiptDigest],[options.controllerDirectory,options.controllerReceiptDigest]]){
+ const receipts=[...(installed?[]:[[options.baselineDirectory,options.baselineReceiptDigest]]),[options.controllerDirectory,options.controllerReceiptDigest]];
+ for(const [directory,digest] of receipts){
   if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed');
  }
  const preparations=[];
  try{
- const baselinePrepared=await controllerCandidate(options.baselineDirectory,options.baselineSha,options.baselineReceiptDigest);preparations.push(baselinePrepared);
+ const baselinePrepared=installed?await require('./pipeline-installed-controller-baseline.cjs').readInstalledBaseline(options.installedBaseline):await controllerCandidate(options.baselineDirectory,options.baselineSha,options.baselineReceiptDigest);preparations.push(baselinePrepared);
  const controllerPrepared=await controllerCandidate(options.controllerDirectory,options.controllerSha,options.controllerReceiptDigest);preparations.push(controllerPrepared);
+ if(installed&&!controllerPrepared.admission)throw Error('Installed baseline requires an original admitted controller archive');
  const baseline=baselinePrepared.payload,controller=controllerPrepared.payload;
  const before=runtimeRecord(baseline.sourceApp),replacement=runtimeRecord(controller.sourceApp);
  if(before.info.gitCommit!==options.baselineSha||replacement.info.gitCommit!==options.controllerSha)throw Error('Controller source manifest revision mismatch');
@@ -136,6 +145,7 @@ async function assembleControllerRevision(options){
  if(serviceRecords.length!==1)throw Error('Controller service identity is ambiguous');
  const bytes=fs.readFileSync(path.join(replacement.root,service));
  if(sha(bytes)!==serviceRecords[0].sha256||bytes.length!==serviceRecords[0].bytes)throw Error('Controller service bytes do not match sealed manifest');
+ const versionEnvironment=installed?installedVersionEnvironment(options.baselineSource,options.baselineSha,before.info):{};
  if(fs.existsSync(options.outputDirectory))throw Error('Controller revision already exists; never overwrite sealed artifacts');
  fs.mkdirSync(options.outputDirectory,{recursive:false,mode:0o700});
  const stat=fs.lstatSync(output),owned={dev:stat.dev,ino:stat.ino,real:fs.realpathSync(output)};
@@ -154,16 +164,18 @@ async function assembleControllerRevision(options){
  // declare that normalization separately instead of claiming the owner changed.
  const dist=path.join(options.outputDirectory,'manifest-work');
  fs.mkdirSync(dist);fs.symlinkSync(assembled.root,path.join(dist,'desktop-app'));
- const env={...process.env,AGLIT_ELECTRON_DIST_DIR:dist,AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE:baselineManifest,AGLIT_DEPLOY_SOURCE_COMMIT:options.baselineSha};
+ const env={...process.env,...versionEnvironment,AGLIT_ELECTRON_DIST_DIR:dist,AGLIT_CONTROLLER_SERVICE_REVISION_BASELINE:baselineManifest,AGLIT_DEPLOY_SOURCE_COMMIT:options.baselineSha};
  delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
  const rewrite=()=>execFileSync(process.execPath,[path.join(options.baselineSource,'packages/desktop-app/scripts/write-build-info.js')],{cwd:options.baselineSource,env,stdio:'pipe',timeout:30000});
  rewrite();
  const normalized=runtimeRecord(app).info;
+ if(installed&&normalized.version!==before.info.version)throw Error('Installed baseline version changed during normalization');
  if(normalized.supervisorFingerprint!==before.info.supervisorFingerprint||normalized.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(normalized.files)!==JSON.stringify(before.info.files)||JSON.stringify(normalized.uiBuild)!==JSON.stringify(before.info.uiBuild))throw Error('Baseline component identity cannot be reproduced; controller artifact remains unsealed');
  fs.writeFileSync(path.join(assembled.root,service),bytes);
  rewrite();
  const after=runtimeRecord(app).info;
  const retained=before.info.files.filter(f=>f.path!==service);
+ if(installed&&after.version!==before.info.version)throw Error('Installed baseline version changed during assembly');
  if(after.gitCommit!==options.baselineSha||after.publisherFingerprint!==before.info.publisherFingerprint||JSON.stringify(after.files.filter(f=>f.path!==service))!==JSON.stringify(retained))throw Error('Controller assembly changed a retained artifact identity');
  // Re-seal only the outer application. Never deep-force-sign retained nested code.
  execFileSync('/usr/bin/codesign',['--force','--keychain',options.signingKeychain,'--sign',options.signingIdentity,'--preserve-metadata=entitlements,requirements,flags','--options','runtime','--timestamp=none',app],{stdio:'pipe',timeout:90000});
@@ -171,10 +183,11 @@ async function assembleControllerRevision(options){
  verifyRuntimeArtifacts(app,after.files);
  if(runtimeRecord(app).info.fingerprint!==after.fingerprint)throw Error('Signing changed controller manifest identity');
  // Installation remains the baseline application, with separately declared controller provenance.
- for(const [directory,digest]of[[options.baselineDirectory,options.baselineReceiptDigest],[options.controllerDirectory,options.controllerReceiptDigest]])if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed before sealing');
- const receipt={version:2,kind:'controller-service',baselineRevision:options.baselineSha,controllerRevision:options.controllerSha,
-  baselineReceiptDigest:options.baselineReceiptDigest,controllerReceiptDigest:options.controllerReceiptDigest,
-  ...(baselinePrepared.admission?{baselineAdmission:baselinePrepared.admission}:{}),...(controllerPrepared.admission?{controllerAdmission:controllerPrepared.admission}:{}),
+ for(const [directory,digest]of receipts)if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed before sealing');
+ if(installed)await baselinePrepared.assertUnchanged();
+ const receipt={version:installed?3:2,kind:'controller-service',baselineRevision:options.baselineSha,controllerRevision:options.controllerSha,
+  ...(installed?{installedBaseline:{...options.installedBaseline,admission:baselinePrepared.admission}}:{baselineReceiptDigest:options.baselineReceiptDigest}),controllerReceiptDigest:options.controllerReceiptDigest,
+  ...(!installed&&baselinePrepared.admission?{baselineAdmission:baselinePrepared.admission}:{}),...(controllerPrepared.admission?{controllerAdmission:controllerPrepared.admission}:{}),
   baselineFingerprint:before.info.fingerprint,baselineNormalizedFingerprint:normalized.fingerprint,baselineFingerprintReproduced:normalized.fingerprint===before.info.fingerprint,
   fingerprint:after.fingerprint,supervisorFingerprint:after.supervisorFingerprint,
   service:{path:service,sha256:sha(bytes),bytes:bytes.length},retainedArtifacts:retained,

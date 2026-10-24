@@ -1,3 +1,4 @@
+import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { CUSTOMER_HOST_SOURCE_UI_PREFIX } from '../../host-setup-shared/src/contracts/customer-host-console';
 import {isNativeCustomerFactoryActivation} from './customer-mac-guest-authority';
 import { spawn, spawnSync, type ChildProcess } from 'child_process';
@@ -386,12 +387,68 @@ export class LocalMacGuestController {
     await this.assertActivation(generation);
     await this.activation!.install(customerGuestSshOptions(options, 'bootstrap'), `${options.sshUser}@${guestIp}`, this.cancellation!.signal);
     await this.assertActivation(generation);
-    this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
+    this.socketDirectory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-')));
     fs.chmodSync(this.socketDirectory, 0o700);
     const socketPath = path.join(this.socketDirectory, 'api.sock');
     const sourceUiSocket = this.activation!.sourceDevelopment ? path.join(this.socketDirectory, 'source-ui.sock') : undefined;
-    let tunnelError: Error | null = null;
-    this.tunnel = spawn(
+    const activation=this.activation!,cancellation=this.cancellation!,directory=this.socketDirectory;
+    const directoryIdentity=fs.lstatSync(directory);
+    const sockets=new Map<string,string>(),ownedTunnels=new WeakSet<ChildProcess>(),closedTunnels=new WeakSet<ChildProcess>(),tunnelErrors=new WeakMap<ChildProcess,Error>();
+    const socketStamp=(info:fs.Stats)=>[info.dev,info.ino,info.uid,info.gid,info.mode,info.nlink,info.mtimeMs,info.ctimeMs].join(':');
+    let renewAt=Date.now()+10*60*1000,transportNeeded=false,transportFailures=0,nextTransportAt=0;
+    const assertOriginalTransport=async()=>{
+      if(this.activation!==activation||this.cancellation!==cancellation||cancellation.signal.aborted)throw Error('Original guest transport revoked');
+      await this.assertActivation(generation);
+      if(this.activation!==activation||this.cancellation!==cancellation||cancellation.signal.aborted)throw Error('Original guest transport revoked');
+    };
+    const assertSocketDirectory=()=>{
+      const current=fs.lstatSync(directory);
+      if(this.socketDirectory!==directory||!current.isDirectory()||current.isSymbolicLink()||current.uid!==process.getuid!()||
+          (current.mode&0o777)!==0o700||current.dev!==directoryIdentity.dev||current.ino!==directoryIdentity.ino||fs.realpathSync(directory)!==directory)
+        throw Error('Original guest transport directory changed');
+    };
+    const captureSockets=()=>{
+      assertSocketDirectory();
+      for(const file of [socketPath,...(sourceUiSocket?[sourceUiSocket]:[])]){
+        let info:fs.Stats;try{info=fs.lstatSync(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error;}
+        if(!info.isSocket()||info.isSymbolicLink()||info.uid!==process.getuid!()||info.nlink!==1||sockets.has(file)&&sockets.get(file)!==socketStamp(info))
+          throw Error('Original guest transport socket changed');
+        sockets.set(file,socketStamp(info));
+      }
+    };
+    const denyViewerConnection=()=>{
+      if(generation!==this.generation||this.activation!==activation)return;
+      closeManagedViewerAuthorization(activation);this.viewerAuthorized=false;renewAt=Date.now()+30000;
+      for(const connection of this.connections)connection.destroy();
+      this.setStatus({mode:'local',state:'recovering',vmId:options.vmId,error:'Mini computer authorization is reconnecting'});
+    };
+    const openOriginalTunnel=async()=>{
+      await assertOriginalTransport();
+      const previous=this.tunnel,settlement=this.tunnelSettlement;
+      if(previous&&!ownedTunnels.has(previous))throw Error('Unknown guest SSH transport preserved');
+      const continuing=previous&&previous.exitCode===null&&previous.signalCode===null&&!closedTunnels.has(previous);
+      if(previous&&!continuing){
+        if(!settlement)throw Error('Original guest SSH closure unavailable');
+        await settlement;await assertOriginalTransport();
+        if(this.tunnel!==previous)throw Error('Original guest SSH transport changed');
+        assertSocketDirectory();
+        for(const file of [socketPath,...(sourceUiSocket?[sourceUiSocket]:[])]){
+          let info:fs.Stats;try{info=fs.lstatSync(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT'){sockets.delete(file);continue;}throw error;}
+          if(!sockets.has(file)||sockets.get(file)!==socketStamp(info)||!info.isSocket()||info.isSymbolicLink())throw Error('Unknown guest transport socket preserved');
+          fs.unlinkSync(file);sockets.delete(file);
+        }
+        if(activation.ownedVm)guestIp=await activation.ownedVm.privateAddress(cancellation.signal);
+        await assertOriginalTransport();
+        if(net.isIP(guestIp)!==4||!(guestIp.startsWith('192.168.')||guestIp.startsWith('10.')))throw Error('Original private guest address unavailable');
+      }
+      let child=previous;
+      if(!continuing){
+      assertSocketDirectory();
+      for(const file of [socketPath,...(sourceUiSocket?[sourceUiSocket]:[])]){
+        try{fs.lstatSync(file);throw Error('Unknown guest transport socket preserved');}
+        catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+      }
+      child = spawn(
       'ssh',
       [
         '-N',
@@ -406,31 +463,26 @@ export class LocalMacGuestController {
       ],
       { stdio: 'ignore' }
     );
-    this.tunnelSettlement = new Promise<void>(resolve => { this.tunnel!.once('close', () => resolve()); });
-    this.tunnel.on('error', error => {
-      tunnelError = error;
-    });
-    this.tunnel.on('exit', () => {
-      if (generation === this.generation && this.status.state === 'ready') {
-        if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
-        this.token?.fill(0); this.token = null;
-        for (const connection of this.connections) connection.destroy();
-        this.setStatus({
-          mode: 'local',
-          state: 'recovering',
-          vmId: options.vmId,
-          error: 'Guest connection lost',
-        });
+      const spawned=child;ownedTunnels.add(spawned);this.tunnel=spawned;
+      this.tunnelSettlement=new Promise<void>(resolve=>spawned.once('close',()=>{closedTunnels.add(spawned);resolve();}));
+      spawned.on('error',error=>{tunnelErrors.set(spawned,error);});
+      spawned.on('exit',()=>{
+        if(generation!==this.generation||this.activation!==activation||this.tunnel!==spawned)return;
+        if(this.status.state==='ready'||this.status.state==='recovering'){
+          transportNeeded=true;nextTransportAt=0;denyViewerConnection();
+        }
+      });
       }
-    });
+      if(!child)throw Error('Original guest SSH transport unavailable');
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      await this.assertActivation(generation);
-      if (tunnelError) throw tunnelError;
-      if (this.tunnel.exitCode !== null)
+      await assertOriginalTransport();
+      const tunnelError=tunnelErrors.get(child);if(tunnelError)throw tunnelError;
+      if (this.tunnel !== child || child.exitCode !== null || child.signalCode !== null)
         throw new Error('Authenticated guest SSH connection failed');
+      captureSockets();
       if (fs.existsSync(socketPath)) {
         try {
-          await new Promise<void>((resolve, reject) => {
+          const ready = await new Promise<boolean>((resolve, reject) => {
             const request = http.get({ socketPath, path: '/health', timeout: 2000 }, response => {
               const chunks: Buffer[] = []; let bytes = 0;
               response.on('data', chunk => {
@@ -440,19 +492,23 @@ export class LocalMacGuestController {
               });
               response.on('error', reject);
               response.on('end', () => {
-                let health: { localGuestSafe?: boolean; status?: string } = {};
+                let health: { localGuestSafe?: boolean; status?: string; server?: string; runtimeReady?: boolean } = {};
                 try {
                   health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 } catch {}
-                response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)
-                  ? resolve()
-                  : reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
+                if (response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)) resolve(true);
+                else if (!managed && [200, 503].includes(response.statusCode ?? 0) &&
+                  health.server === 'deploy-supervisor' && health.status === 'starting' && health.runtimeReady === false) {
+                  // A starting supervisor has not established isolation yet. Keep
+                  // checking original native custody; do not expose the viewer.
+                  resolve(false);
+                } else reject(new Error(managed&&response.statusCode===503?'Guest API did not become healthy':'Guest is not an isolated, remote-disabled local guest'));
               });
             });
             request.on('error', reject);
             request.on('timeout', () => request.destroy(new Error('Guest health timed out')));
           });
-          break;
+          if (ready) break;
         } catch (error) {
           if (
             error instanceof Error &&
@@ -465,20 +521,17 @@ export class LocalMacGuestController {
       if (attempt === 29) throw new Error('Guest API did not become healthy');
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
+      await assertOriginalTransport();captureSockets();
+      if([socketPath,...(sourceUiSocket?[sourceUiSocket]:[])].some(file=>!sockets.has(file)))throw Error('Original guest transport sockets unavailable');
+      if(this.tunnel!==child||child.exitCode!==null||child.signalCode!==null)throw Error('Original guest SSH transport closed');
+    };
+    await openOriginalTunnel();
     await this.assertActivation(generation);
     if(!managed)await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
     this.viewerAuthorized=true;
     await this.assertActivation(generation);
     this.token = randomBytes(32);
     const token = this.token.toString('hex');
-    let renewAt=Date.now()+10*60*1000;
-    const denyViewerConnection=()=>{
-      if(generation!==this.generation)return;
-      if(this.activation)closeManagedViewerAuthorization(this.activation);
-      this.viewerAuthorized=false;renewAt=Date.now()+30000;
-      for(const connection of this.connections)connection.destroy();
-      this.setStatus({mode:'local',state:'recovering',vmId:options.vmId,error:'Mini computer authorization is reconnecting'});
-    };
     const authorized = (request: http.IncomingMessage): boolean => {
       const supplied = request.headers['x-aglit-local-guest-token'];
       const candidate =
@@ -571,12 +624,20 @@ export class LocalMacGuestController {
       if (this.checkingAuthorization) return;
       this.checkingAuthorization = true;
       void (async()=>{
-        await this.assertActivation(generation);
+        await assertOriginalTransport();
+        if(transportNeeded){
+          if(Date.now()<nextTransportAt)return;
+          await openOriginalTunnel();renewAt=0;
+        }
         if(Date.now()<renewAt)return;
-        await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
-        await this.assertActivation(generation);
+        const child=this.tunnel;
+        if(!child||child.exitCode!==null||child.signalCode!==null)throw Error('Original guest SSH transport unavailable');
+        await openCustomerViewerAuthorization(activation,sshOptions,`${options.sshUser}@${guestIp}`,cancellation.signal);
+        await assertOriginalTransport();
+        if(this.tunnel!==child||child.exitCode!==null||child.signalCode!==null)throw Error('Original guest SSH transport changed');
         this.viewerAuthorized=true;
-        assertCustomerViewerAuthorizationLive(this.activation!);
+        assertCustomerViewerAuthorizationLive(activation);
+        transportNeeded=false;transportFailures=0;nextTransportAt=0;
         // A renewed native authorization lease fences presentation receipts even
         // when the original VM remains ready and no status label changes.
         this.onStatus(this.getStatus());
@@ -588,6 +649,7 @@ export class LocalMacGuestController {
         // while the original native VM child/activation/SSH custody remains.
         // A credential refresh failure is never an instruction to stop a VM.
         denyViewerConnection();
+        if(transportNeeded){transportFailures=Math.min(transportFailures+1,5);nextTransportAt=Date.now()+Math.min(30000,1000*2**transportFailures);}
       }).finally(() => { this.checkingAuthorization = false; });
     }, 1000);
     this.authorizationTimer.unref();
@@ -623,7 +685,7 @@ export class LocalMacGuestController {
     }
   }
 
-  async stop(vmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
+  async stop(vmId?: string,intent?:CustomerHostVmCloseIntent): Promise<LocalMacGuestStatus> {
     const activeVmId = this.status.vmId;
     if (vmId !== undefined && vmId !== activeVmId)
       throw new Error('VM does not match the active guest');
@@ -634,7 +696,12 @@ export class LocalMacGuestController {
     finally { if (this.stopping === stopping) this.stopping = null; }
   }
 
-  private async stopActive(activeVmId?: string,intent?:'user-stop'): Promise<LocalMacGuestStatus> {
+  private async stopActive(activeVmId?: string,intent?:CustomerHostVmCloseIntent): Promise<LocalMacGuestStatus> {
+    if(intent==='host-close'){
+      const owned=(this.cleanupActivation??this.activation)?.ownedVm;
+      if(owned){if(!owned.suspendOriginal)throw new Error('Native mini computer suspension is unavailable; running work is preserved');await owned.suspendOriginal();}
+      else if(this.guestProcess)throw new Error('Native owned mini computer suspension is required');
+    }
     if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
@@ -642,7 +709,7 @@ export class LocalMacGuestController {
     if (this.pending) await this.pending.catch(() => undefined);
     let cleanupError: unknown;
     try { await this.cleanup(intent); } catch (error) { cleanupError = error; }
-    if (activeVmId && this.guestProcess) {
+    if (activeVmId && this.guestProcess && intent!=='host-close') {
       try {
         runTart(['stop', activeVmId], this.tartExecutable);
         this.guestProcess = null;
@@ -656,7 +723,7 @@ export class LocalMacGuestController {
     return this.getStatus();
   }
 
-  private async cleanup(intent?:'user-stop'): Promise<void> {
+  private async cleanup(intent?:CustomerHostVmCloseIntent): Promise<void> {
     this.token?.fill(0); this.token = null;
     if (this.authorizationTimer) clearInterval(this.authorizationTimer);
     this.authorizationTimer = null;

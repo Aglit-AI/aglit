@@ -81,28 +81,68 @@ function parseOwner(value){
 function response(value,owner){
  closed(value,['version','state','binding','expiresAt','authorized']);need(value.version===1&&LIVE.has(value.state)&&same(value.binding,owner.binding)&&Number.isSafeInteger(value.expiresAt)&&value.expiresAt>=0&&typeof value.authorized==='boolean');return value;
 }
+function macCredential(){
+ const policy=require('./package-publication-mac-auth.schema.json'),keychain=require('../dev/deployer-secrets.cjs'),binding=policy['x-aglit-auth'].keychain;
+ need(process.platform==='darwin'&&process.arch==='arm64','package-publication-mac-native-required');
+ need(keychain.SERVICE===binding.service,'package-publication-mac-credential-unavailable');
+ try{
+  const options={project:binding.project},before=keychain.describeSecret(binding.name,options);
+  const value=keychain.readSecretJson(binding.name,options);
+  const after=keychain.describeSecret(binding.name,options);
+  need(same(before,after));
+  closed(value,['version','token']);need(value.version===1&&typeof value.token==='string'&&new RegExp(policy.$defs.credential.properties.token.pattern).test(value.token));
+  return{token:value.token,custody:before};
+ }catch{throw Error('package-publication-mac-credential-unavailable');}
+}
+async function macReady(){
+ const original=macCredential();
+ let result;
+ try{result=await fetch('https://pipelines.aglit.ai/api/pipeline/runner',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+original.token,'Content-Type':'application/json'},body:JSON.stringify({action:'package-publication-ready'}),signal:AbortSignal.timeout(15000)});}
+ catch{throw Error('package-publication-readiness-unavailable');}
+ need(same(macCredential(),original),'package-publication-mac-credential-changed');
+ need(result.ok&&/^application\/json(?:\s*;|$)/i.test(result.headers.get('content-type')||''),'package-publication-readiness-denied');
+ need(result.body,'package-publication-readiness-denied');const reader=result.body.getReader(),parts=[];let count=0;
+ try{for(;;){const value=await reader.read();if(value.done)break;count+=value.value.length;need(count<=256,'package-publication-readiness-denied');parts.push(Buffer.from(value.value));}}
+ finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+ need(Buffer.concat(parts).toString('utf8')==='{"ready":true}','package-publication-readiness-denied');
+ need(same(macCredential(),original),'package-publication-mac-credential-changed');
+}
 function client(owner){
  const configFile=held(owner.configPath,true),config=JSON.parse(configFile.bytes);
- need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
- // This NEW metadata-only mutex is central across Mac and Windows. Select its
- // fixed authority upfront; native job execution retains its existing transport.
- // The retired device-local runtime cannot own a distributed publication mutex.
+ const explicit=Object.hasOwn(config,'commandCredentialPath')||Object.hasOwn(config,'ingressCredentialPath');
+ const mac=process.platform==='darwin'&&!explicit;
+ const original=mac?macCredential():null;
+ if(!mac)need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
+ // Mac publication uses an independent Keychain principal with no runner or
+ // ingress authority. Existing Windows native credential custody is unchanged.
  const endpoint='https://pipelines.aglit.ai/api/pipeline/runner';
  return async(action,settlement)=>{
   unchanged(owner.configPath,configFile,true);
-  const role=held(config.commandCredentialPath),ingress=held(config.ingressCredentialPath),token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
-  need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+  let role,ingress,headers;
+  if(mac){
+   need(owner.binding.platform==='mac','package-publication-mac-native-required');
+   need(same(macCredential(),original),'package-publication-mac-credential-changed');
+   headers={Authorization:'Bearer '+original.token,'Content-Type':'application/json'};
+  }else{
+   role=held(config.commandCredentialPath);ingress=held(config.ingressCredentialPath);
+   const token=role.bytes.toString('utf8').trim(),gate=ingress.bytes.toString('utf8').trim();
+   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+   headers={Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'};
+  }
   const body={action,binding:owner.binding,ownerNonce:owner.ownerNonce,...(settlement?{settlement}:{})};
   require('./package-publication.cjs').parsePackagePublicationRequest(body);
   let remote;
-  try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':gate,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
+  try{remote=await fetch(endpoint,{method:'POST',redirect:'error',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});}
   catch{throw Error('package-publication-coordinator-unavailable');}
-  unchanged(owner.configPath,configFile,true);unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);
+  unchanged(owner.configPath,configFile,true);
+  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
+  else{unchanged(config.commandCredentialPath,role);unchanged(config.ingressCredentialPath,ingress);}
   need(remote.ok,'package-publication-coordinator-http-'+remote.status);
   need(/^application\/json(?:\s*;|$)/i.test(remote.headers.get('content-type')||''),'package-publication-coordinator-content-type');
   need(remote.body);const reader=remote.body.getReader(),chunks=[];let total=0;
   try{for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;need(total<=32768);chunks.push(Buffer.from(part.value));}}
   finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  if(mac)need(same(macCredential(),original),'package-publication-mac-credential-changed');
   return response(JSON.parse(Buffer.concat(chunks).toString('utf8')),owner);
  };
 }
@@ -150,8 +190,12 @@ async function nativeChild(mode,inputFile,authorityFile){
  const result=await completed;let nativeClosed=false;
  if(windows){try{const proof=JSON.parse(Buffer.concat(chunks).toString('utf8'));closed(proof,['kind','writerPid','writerBirth','exitCode','nativeOwnerClosed']);const record=JSON.parse(held(path.join(path.dirname(inputFile),mode==='verify'?'publication-verification-child.json':'publication-child.json')).bytes);nativeClosed=proof.kind==='aglit-package-publication-windows-child-v1'&&record.ownerPid===process.pid&&record.nativeOwnerPid===child.pid&&proof.writerPid===record.writerPid&&proof.writerBirth===record.writerBirth&&proof.exitCode===result.code&&proof.nativeOwnerClosed===true;}catch{/* Unknown closure retains central ownership. */}}
  else if(Number.isSafeInteger(child.pid)&&child.pid>1){const deadline=Date.now()+5000;do{try{nativeClosed=groupAbsent(child.pid);}catch{break;}if(nativeClosed)break;await new Promise(resolve=>setTimeout(resolve,100));}while(Date.now()<deadline);}
- const failure=nativePublicationFailure(Buffer.concat(errorChunks).toString('utf8'));for(const bytes of errorChunks)bytes.fill(0);
- return{nativeClosed,success:!spawnFailed&&!overflow&&result.code===0&&!result.signal,failure};
+ const stderr=Buffer.concat(errorChunks).toString('utf8'),failure=nativePublicationFailure(stderr),success=!spawnFailed&&!overflow&&result.code===0&&!result.signal;
+ const summary=!success&&!overflow?require('./github-package-contract.cjs').parsePublicationFailure(stderr):null;
+ // Preserve only a closed diagnostic before any coordinator settlement can fail.
+ if(summary)process.stderr.write('Package release failure: '+JSON.stringify(summary)+'\n');
+ for(const bytes of errorChunks)bytes.fill(0);
+ return{nativeClosed,success,failure};
 }
 async function authorize(authorityFile,inputFile){
  const original=held(authorityFile),owner=parseOwner(JSON.parse(original.bytes));need(authorityFile===path.join(path.dirname(inputFile),'publication-authority.json')&&owner.input===inputFile);assertOwnerAncestor(owner.owner);
@@ -173,14 +217,25 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  need(process.platform==='darwin'&&process.getuid()>0&&Number.isSafeInteger(releaseId)&&releaseId>0,'package-publication-incomplete-draft-denied');
  const originals=[];
  const read=file=>{const original=held(file);originals.push({file,original});return JSON.parse(original.bytes);};
- const owner=parseOwner(read(authorityFile)),input=read(owner.input),inputSchema=require('./package-native-publication.schema.json');
- const contract=require('./github-package-contract.cjs');closed(input,inputSchema.required);
- for(const [key,rule]of Object.entries(inputSchema.properties))if(key!=='receipt')need(contract.fields(input[key],rule));
+ const owner=parseOwner(read(authorityFile)),input=require('./github-package-release.cjs').parsePublicationInput(read(owner.input));
+ const contract=require('./github-package-contract.cjs');
  const receipt=contract.parseReceipt(input.receipt),workspace=path.dirname(authorityFile);
+ const sourceAdmission=Object.hasOwn(input,'sourceAdmission')?require('./package-source-policy.cjs').publication(input.sourceRoot,input.package,input.platform,input.source,receipt,input.sourceAdmission):null;
+ need(!Object.hasOwn(input,'sourceAdmission')||sourceAdmission,'package-publication-incomplete-draft-source');
  need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-incomplete-draft-input');
  need(input.package==='desktop-app'&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
  const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts','desktop-mac');
- need(path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot))));
+ let assertProducer=()=>{};
+ const savedAttempt=path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot)));
+ if(!savedAttempt){
+  const admission=sourceAdmission?.admission,stateDirectory=path.join(os.homedir(),'.aglit-ai/package-cd/state');
+  need(admission&&admission.targetId==='desktop-mac'&&admission.stateFile===path.join(stateDirectory,'desktop-mac.json')&&admission.sourceRoot===input.sourceRoot&&admission.source===input.source,'package-publication-incomplete-draft-producer');
+  const config=read(path.join(path.dirname(stateDirectory),'config.json'));
+  const targets=Array.isArray(config.targets)?config.targets.filter(row=>row.id===admission.targetId):[];
+  need(config.stateDirectory===stateDirectory&&targets.length===1&&targets[0].directory===input.sourceRoot&&targets[0].package==='packages/desktop-app'&&targets[0].platform==='darwin','package-publication-incomplete-draft-producer');
+  const git=args=>execFileSync('git',['--no-optional-locks','-C',input.sourceRoot,...args],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
+  assertProducer=()=>need(git(['rev-parse','HEAD'])===input.source&&git(['status','--porcelain','--untracked-files=normal'])==='','package-publication-incomplete-draft-producer');assertProducer();
+ }
  need(workspace===path.join(input.sourceRoot,'release','github-stage-'+input.operationId)&&authorityFile===path.join(workspace,'publication-authority.json')&&owner.input===path.join(workspace,'publication-input.json'));
  need(input.stageEvidence===path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId,'operation.json'));
  const terminalStage=read(input.stageEvidence);let stage=terminalStage,closedAt;
@@ -206,6 +261,7 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  });
  const resultPath=path.join(workspace,'publication-writer-result.json');
  function assertClosed(){
+  sourceAdmission?.assertUnchanged();assertProducer();
   for(const row of originals)unchanged(row.file,row.original);
   need(files.read(resultPath)===null,'package-publication-result-already-recorded');
   const pids=[owner.owner.pid,stage.owner?.pid,...terminalStage.nativeChildren.flatMap(child=>[child.pid,-child.pid]),...children.flatMap(child=>[child.writerPid,-child.group])];
@@ -249,14 +305,82 @@ async function incompleteDraft(authorityFile,releaseId,settle){
   return{kind:'aglit-abandoned-incomplete-draft-v1',repositoryId:repository.id,releaseId,tag:release.tag_name,createdAt:release.created_at,updatedAt:release.updated_at,assets:snapshots,tagAbsent:true};
  }
  const api=client(owner);assertClosed();
- const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-draft-required');
+ const recoverable=value=>value.authorized===true&&(value.state==='held'||value.state==='active'&&value.expiresAt<=Date.now());
+ const selected=await api('package-publication-inspect');need(recoverable(selected),'package-publication-original-held-draft-required');
  const first=snapshot();assertClosed();const second=snapshot();need(same(first,second),'package-publication-incomplete-draft-changed');assertClosed();
  const evidence={releaseId,snapshotSha256:files.hash(json(first))};
  if(!settle)return{version:1,state:selected.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
- const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-draft-required');assertClosed();
+ const latest=await api('package-publication-inspect');need(recoverable(latest),'package-publication-original-held-draft-required');assertClosed();
  const settled=await api('package-publication-settle',{outcome:'abandoned-incomplete-draft',nativeOwnerClosed:true,publicSnapshotSha256:null,incompleteDraft:evidence});
  need(settled.state==='closed','package-publication-incomplete-draft-settlement-held');assertClosed();
  return{version:1,state:settled.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
+}
+function recoveryFailure(error,phase){return Error(/^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect|settlement)$/.test(error?.message)?error.message:'package-publication-recovery-'+phase);}
+async function unpublished(authorityFile,settle){
+ let phase='source-admission';try{
+ need(process.platform==='win32'&&process.arch==='x64','package-publication-unpublished-native-required');
+ canonical(authorityFile);
+ const custodySchema=require('./package-publication-windows-recovery-custody.schema.json'),sourceHashes={},custody=require('./customer-controller-windows-custody.cjs');
+ for(const name of custodySchema.properties.sourceHashes.required)sourceHashes[name]=files.hash(custody.heldBytes(path.join(__dirname,name),2097152));
+ const request={authority:authorityFile,settle,node:process.execPath,toolingRoot:ROOT,sourceHashes};need(require('./github-package-contract.cjs').fields(request,custodySchema));
+ // The native parent holds the complete source, credential and evidence set
+ // through the child's natural exit. No timeout signals a custody owner.
+ phase='parent-custody';
+ const text=await new Promise((resolve,reject)=>{
+  const child=spawn('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'package-publication-windows-recovery-custody.ps1')],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:process.env});
+  const chunks=[];let bytes=0,errors=0,failed=false;const diagnostics=[];
+  child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes<=32768)chunks.push(chunk);});child.stderr.on('data',chunk=>{errors+=chunk.length;if(errors<=4096)diagnostics.push(chunk);});
+  child.once('error',()=>{failed=true;});child.stdin.on('error',()=>{failed=true;});child.stdin.end(json(request));
+  child.once('close',(code,signal)=>{if(failed||code!==0||signal||bytes>32768||errors)reject(recoveryFailure(Error(Buffer.concat(diagnostics).toString('utf8').trim()),'parent-custody'));else resolve(Buffer.concat(chunks).toString('utf8'));});
+ });
+ const value=JSON.parse(text);closed(value,['version','state','binding','nativeOwnerClosed','unpublished']);need(value.version===1&&value.nativeOwnerClosed===true&&value.state===(settle?'closed':'held')&&value.binding.platform==='win'&&value.binding.packageName==='desktop-app'&&value.binding.channel==='canary');return value;
+ }catch(error){throw recoveryFailure(error,phase);}
+}
+async function unpublishedHeld(authorityFile,settle,gate){
+ let phase='parent-custody';try{
+ need(process.platform==='win32'&&process.arch==='x64','package-publication-unpublished-native-required');
+ require('./package-publication-windows-recovery.cjs').assertCustodyParent(gate,authorityFile,ROOT);
+ phase='source-admission';
+ const originals=[];
+ const read=(file,configuration=false)=>{const original=held(file,configuration);originals.push({file,original,configuration});return JSON.parse(original.bytes);};
+ const owner=parseOwner(read(authorityFile)),input=require('./github-package-release.cjs').parsePublicationInput(read(owner.input));
+ const contract=require('./github-package-contract.cjs'),receipt=contract.parseReceipt(input.receipt),workspace=path.dirname(authorityFile);
+ need(input.package==='desktop-app'&&input.platform==='win'&&input.channel==='canary','package-publication-unpublished-scope');
+ need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-unpublished-input');
+ need(authorityFile===path.join(workspace,'publication-authority.json')&&workspace===path.join(input.sourceRoot,'release','github-stage-'+input.operationId)&&owner.input===path.join(workspace,'publication-input.json'));
+ need(input.stageEvidence===path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId,'operation.json'));
+ const stage=read(input.stageEvidence),completionPath=path.join(path.dirname(input.stageEvidence),'completion.json'),completion=read(completionPath),completionSha256=originals.at(-1).original.sha256;
+ const verification=read(path.join(workspace,'publication-verification-result.json'));closed(verification,['kind','binding','receiptSha256']);need(verification.kind==='aglit-native-package-publication-verification-v1'&&same(verification.binding,owner.binding)&&verification.receiptSha256===input.receiptSha256,'package-publication-unpublished-verification');
+ const children=['publication-child.json','publication-verification-child.json'].map(name=>{const child=read(path.join(workspace,name));closed(child,schema.$defs.child.required);return child;});
+ const config=read(owner.configPath,true);
+ phase='native-proof';
+ const native=require('./package-publication-windows-recovery.cjs').prepare({owner,input,terminalStage:stage,children,completionSha256,githubExecutable:config.githubExecutable,read:file=>{need(file===completionPath);return completion;}});
+ need(!Object.hasOwn(input,'sourceAdmission'),'package-publication-unpublished-source');
+ function assertClosed(){
+  phase='source-admission';for(const row of originals)unchanged(row.file,row.original,row.configuration);
+  need(files.read(path.join(workspace,'publication-writer-result.json'))===null,'package-publication-result-already-recorded');phase='native-proof';native.assertClosed();
+ }
+ const repo='Aglit-AI/desktop-app-release-canary',tag='v'+input.version;
+ function github(args,absent=false){
+  try{return JSON.parse(execFileSync(native.gh,['api',...args,'--hostname','github.com'],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
+  catch(error){if(absent&&error.status===1&&/\(HTTP 404\)/.test(String(error.stderr))){try{if(JSON.parse(String(error.stdout)).status==='404')return null;}catch{}}throw Error('package-publication-unpublished-read-unavailable');}
+ }
+ function snapshot(){phase='github';
+  const repository=github(['repos/'+repo]);need(Number.isSafeInteger(repository.id)&&repository.id>0&&repository.full_name===repo&&repository.private===false&&repository.archived===false&&repository.permissions?.push===true,'package-publication-unpublished-repository');
+  const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
+  const graph=github(['graphql','-f','query='+query,'-f','owner=Aglit-AI','-f','name=desktop-app-release-canary','-f','tag='+tag]);
+  need(!graph.errors&&graph.data?.repository&&Object.hasOwn(graph.data.repository,'release')&&graph.data.repository.release===null,'package-publication-unpublished-release-exists');
+  need(github(['repos/'+repo+'/releases/tags/'+tag],true)===null&&github(['repos/'+repo+'/git/ref/tags/'+tag],true)===null,'package-publication-unpublished-release-exists');
+  return{kind:'aglit-abandoned-unpublished-v1',repositoryId:repository.id,repository:repo,tag,releaseAbsent:true,tagAbsent:true};
+ }
+ phase='source-admission';const api=client(owner);assertClosed();phase='central-inspect';const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-unpublished-required');
+ const first=snapshot();assertClosed();const second=snapshot();need(same(first,second),'package-publication-unpublished-changed');assertClosed();
+ const evidence={snapshotSha256:files.hash(json(first))};
+ if(!settle)return{version:1,state:selected.state,binding:owner.binding,nativeOwnerClosed:true,unpublished:evidence};
+ phase='central-inspect';const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-unpublished-required');assertClosed();
+ phase='settlement';const result=await api('package-publication-settle',{outcome:'abandoned-unpublished',nativeOwnerClosed:true,publicSnapshotSha256:null,unpublished:evidence});
+ need(result.state==='closed','package-publication-unpublished-settlement-held');assertClosed();return{version:1,state:result.state,binding:owner.binding,nativeOwnerClosed:true,unpublished:evidence};
+ }catch(error){throw recoveryFailure(error,phase);}
 }
 async function own(inputFile){
  const input=await admission(inputFile);let timer,activeHeartbeat,stopping=false,centralHeld=false,api,owner;const authorityFile=path.join(path.dirname(inputFile),'publication-authority.json');
@@ -291,6 +415,18 @@ async function own(inputFile){
  finally{clearTimeout(timer);await activeHeartbeat?.catch(()=>{});clearTimeout(timer);process.removeListener('SIGINT',interrupted);process.removeListener('SIGTERM',interrupted);process.removeListener('SIGHUP',interrupted);input.close();}
 }
 async function main(){const a=process.argv.slice(2);
+ if(a.length===1&&a[0]==='--preflight-mac'){
+  need(process.platform==='darwin','package-publication-mac-native-required');
+  const file=canonical(process.env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(os.homedir(),'.aglit-ai/pipeline/config.json')),saved=held(file,true),config=JSON.parse(saved.bytes);
+  if(Object.hasOwn(config,'commandCredentialPath')||Object.hasOwn(config,'ingressCredentialPath')){
+   need(typeof config.commandCredentialPath==='string'&&typeof config.ingressCredentialPath==='string');
+   const token=held(config.commandCredentialPath).bytes.toString('utf8').trim(),gate=held(config.ingressCredentialPath).bytes.toString('utf8').trim();
+   need(token.length>0&&token.length<=8192&&gate.length>0&&gate.length<=8192&&!/[\r\n]/.test(token+gate));
+  }else await macReady();
+  unchanged(file,saved,true);return{kind:'aglit-mac-publication-credential-ready-v1',ready:true};
+ }
+ if(a.length===2&&['--inspect-unpublished-held','--settle-unpublished-held'].includes(a[0])){const raw=fs.readFileSync(0,'utf8');need(raw.length>0&&raw.length<=8192);return unpublishedHeld(a[1],a[0]==='--settle-unpublished-held',JSON.parse(raw));}
+ if(a.length===2&&['--inspect-unpublished','--settle-unpublished'].includes(a[0]))return unpublished(a[1],a[0]==='--settle-unpublished');
  if(a.length===4&&['--inspect-incomplete-draft','--settle-incomplete-draft'].includes(a[0])&&a[2]==='--release-id'&&/^[1-9][0-9]{0,15}$/.test(a[3]))return incompleteDraft(a[1],Number(a[3]),a[0]==='--settle-incomplete-draft');
  if(a.length===2&&a[0]==='--inspect'){
   need(['darwin','win32'].includes(process.platform));const original=held(a[1]),owner=parseOwner(JSON.parse(original.bytes));
@@ -302,5 +438,5 @@ async function main(){const a=process.argv.slice(2);
   need(['darwin','win32'].includes(process.platform)&&fs.readFileSync(0,'utf8')==='run\n');const args=a[0]==='--verify-gate'?['--native-verify',a[1]]:['--native-write',a[1],a[2]];const result=spawnSync(process.execPath,[path.join(__dirname,'github-package-release.cjs'),...args],{cwd:ROOT,env:process.env,stdio:'inherit',windowsHide:true});need(!result.error&&result.status===0&&!result.signal);return;
  }throw Error('package-publication-arguments-denied');
 }
-module.exports={nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
+module.exports={incompleteDraft,nativePublicationFailure,authorizePackagePublication,assertPublicationAncestor,assertPublicationStageRole};
 if(require.main===module)main().then(value=>{if(value)process.stdout.write(JSON.stringify(value)+'\n');}).catch(error=>{console.error(/^[a-z0-9-]{1,80}$/.test(error.message)?error.message:'package-publication-owner-held');process.exitCode=1;});

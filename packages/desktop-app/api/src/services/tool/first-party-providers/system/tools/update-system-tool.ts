@@ -117,23 +117,6 @@ The "install" action keeps the current runtime serving until its replacement is 
     // Get current status first
     const status = updaterService.getUpdateStatus();
 
-    // If already downloaded, report that
-    if (status.updateDownloaded) {
-      return this.createSuccessResult(
-        {
-          success: true,
-          action: 'update',
-          updateAction: 'check',
-          updateAvailable: true,
-          updateDownloaded: true,
-          availableVersion: status.version,
-          message: `Update v${status.version} has already been downloaded and is ready to install. Call with action="update", updateAction="install" to apply it.`,
-        },
-        'system',
-        `Update v${status.version} is downloaded and ready to install.`
-      );
-    }
-
     // If already checking, wait a bit for result
     if (status.isChecking) {
       return this.createSuccessResult(
@@ -150,7 +133,7 @@ The "install" action keeps the current runtime serving until its replacement is 
       );
     }
 
-    // Trigger the check
+    // Refresh even with a pending download; the service preserves its verified archive.
     await updaterService.checkForUpdates();
 
     // Wait briefly for the check to complete

@@ -9,6 +9,11 @@ const {processIdentity,hashFile}=require('../../host-setup-shared/src/native/cus
 const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
 
 type Viewer={sessionId:string;chatSessionId:string;streamId:string;target:Record<string,unknown>;createdAt:number;connectedObservedAt:number};
+export type CustomerDownloadQualification={
+ readonly phase:'first'|'reopen';readonly sourceCommit:string;readonly scopeId:string;
+ assert():Promise<void>;observe():Promise<void>;
+ progress():Readonly<Record<'configuration'|'guest'|'runtime'|'viewer'|'input',boolean>>;
+};
 export type CustomerDownloadObservation={configuration:Record<string,unknown>;guest:Record<string,unknown>;runtime:Record<string,unknown>;input?:Record<string,unknown>};
 
 
@@ -21,13 +26,16 @@ export function createCustomerDownloadObserver(deps:{
  assertOwner():Promise<void>;assertCleanup():Promise<void>;
  read(since:number,producerSourceCommit:string,viewer?:Viewer):Promise<CustomerDownloadObservation>;
 }){
+ // The command-line switch requests a run; only the installed package, original
+ // native owner and active root maintenance receipt below can authorize it.
+ const qualificationRequested=process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1';
  const startedAt=Date.now();let disabled=deps.adopted,ready=false,closed=false,busy=false;
  let sequence=0,previous:string|null=null,viewer:Viewer|undefined,viewerCount=0,activeReceiptSha256:string|undefined;
  const peers=new Set<string>();
  const events=new Set<string>();let timer:ReturnType<typeof setInterval>|undefined;
  const witness=customerHostProfileCreationWitness();
  let journal:number|undefined,journalSize=0,journalIdentity:string|undefined;
- let producerSourceCommit='';
+ let producerSourceCommit='';let qualification:CustomerDownloadQualification|null=null;
  const fail=()=>{disabled=true;if(timer)clearInterval(timer);if(journal!==undefined){fs.closeSync(journal);journal=undefined;}};
  const send=async(value:object)=>{
   if(journal===undefined)throw Error('Original native event journal required');
@@ -51,7 +59,9 @@ export function createCustomerDownloadObserver(deps:{
    await deps.assertOwner();const current=await deps.read(startedAt,producerSourceCommit,viewer);
    if(!events.has('configuration'))await emit('configuration',current.configuration);
    if(!events.has('guest'))await emit('guest',current.guest);
-   if(!events.has('runtime'))await emit('runtime',current.runtime);
+   // Do not freeze the one runtime event before the genuine native tool ledger
+   // is complete. Legacy passive observers retain their original contract.
+   if(!events.has('runtime')&&(!qualificationRequested||current.runtime.nativeToolChecks))await emit('runtime',current.runtime);
    if(viewer&&!events.has('viewer'))await observeVideo(viewer);
    if(current.input&&!events.has('input')&&events.has('viewer'))await emit('input',current.input);
   }catch{/* Missing, pending or revoked native evidence is never converted into success. */}
@@ -117,10 +127,28 @@ export function createCustomerDownloadObserver(deps:{
   }
   const js=fs.fstatSync(journal!);journalSize=js.size;journalIdentity=[js.dev,js.ino].join(':');
   await emit('launch',{scopeId:scope.scopeId,sourceCommit:entry.sourceCommit,entrySha256,appAsarSha256,executableSha256,appPath:path.resolve(process.execPath),profileIdentitySha256:profileIdentity(),nativeOwnerSha256:contract.hash(contract.canonical(deps.owner)),phase,pid:process.pid,birthDigest:identity.birthDigest,startedAt});
-  ready=true;timer=setInterval(()=>{void observe();},4000);
+  ready=true;
+  if(qualificationRequested){
+   const admittedProfileIdentity=profileIdentity();
+   qualification=Object.freeze({phase,sourceCommit:entry.sourceCommit,scopeId:scope.scopeId,
+    async assert(){
+     if(disabled||closed||!ready||deps.adopted)throw Error('Active original public qualification required');
+     await deps.assertOwner();const current=readMaintenance();
+     if(current.sha256!==activeReceiptSha256||current.receipt.phase!=='active'||profileIdentity()!==admittedProfileIdentity||
+      path.resolve(process.execPath)!==expectedExecutable||hashFile(entryFile)!==entrySha256||
+      hashFile(path.join(deps.resourcesPath,'app.asar'))!==appAsarSha256||hashFile(process.execPath)!==executableSha256)throw Error('Original installed public qualification changed');
+    },
+    async observe(){await qualification!.assert();await observe();},
+    progress:()=>Object.freeze({configuration:events.has('configuration'),guest:events.has('guest'),runtime:events.has('runtime'),viewer:events.has('viewer'),input:events.has('input')}),
+   });
+  }
+  timer=setInterval(()=>{void observe();},4000);
  };
- if(!disabled)void initialize().catch(fail);
+ const initialized=disabled?Promise.resolve():initialize().catch(fail);
  return{
+  /** Main-process-only capability. No caller flag, renderer event or claimed
+   * employee ID can substitute for the native admission performed above. */
+  async qualification():Promise<CustomerDownloadQualification|null>{await initialized;if(qualification)await qualification.assert();return qualification;},
   /** Called only after the authenticated SDK response and original frame/lease checks. */
   response(method:string,route:string,status:number,bytes:Buffer){
    if(disabled||closed||status<200||status>=300)return;

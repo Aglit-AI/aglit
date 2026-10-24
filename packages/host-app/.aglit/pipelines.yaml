@@ -14,6 +14,7 @@ inputs:
   - ../../scripts/vm/mac/customer-factory-qualification
   - ../desktop-app/scripts/utils/build-info-fingerprint.js
   - ../host-setup-shared
+  - ../model-proxy-service/src/oauth-proxy-library.ts
   - ../types
 stages:
   - parallel:
@@ -33,6 +34,9 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
         - id: default
           name: Production
           command: deploy
@@ -43,6 +47,9 @@ stages:
             - id: verify-production
               name: Production verification
               command: deploy:verify-production
+              runner:
+                platform: darwin
+                employeeId: employee-6274c588cc041450
       windows:
         - id: build
           name: Build
@@ -50,7 +57,7 @@ stages:
           runner:
             platform: win32
         - id: canary
-          name: Canary
+          name: GitHub Canary
           command: deploy:canary
           metadata:
             - label: Release repository
@@ -59,13 +66,21 @@ stages:
             - id: verify-canary
               name: Canary verification
               command: deploy:verify-canary
+              runner:
+                platform: win32
+                employeeId: employee-ecc0ab8810cb1ebf
         - id: default
-          name: Production
+          name: GitHub Production
           command: deploy
           metadata:
             - label: Release repository
               url: https://github.com/Aglit-AI/host-app-release
+            - label: Store draft (not published)
+              url: https://partner.microsoft.com/en-us/dashboard/products/9NXF276M579P/overview
           workflows:
             - id: verify-production
               name: Production verification
               command: deploy:verify-production
+              runner:
+                platform: win32
+                employeeId: employee-ecc0ab8810cb1ebf

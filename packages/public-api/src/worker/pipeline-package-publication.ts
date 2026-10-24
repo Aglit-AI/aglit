@@ -20,9 +20,10 @@ export function installPackagePublicationStorage(storage:DurableObjectStorage):v
  * independently admit its native artifact, GitHub credential, source and gates.
  * A timed-out owner is retained; elapsed time never grants a successor access. */
 export async function coordinatePackagePublication(storage:DurableObjectStorage,scope:string,raw:unknown):Promise<Response>{
- if(scope!=='runner'&&scope!=='build-runner')return Response.json({error:'Native runner authentication required'},{status:401});
+ if(scope!=='runner'&&scope!=='build-runner'&&scope!=='mac-package-publisher')return Response.json({error:'Native runner authentication required'},{status:401});
  let request:Readonly<PackagePublicationRequest>;
  try{request=parsePackagePublicationRequest(raw);}catch{return Response.json({error:'Invalid package publication request'},{status:400});}
+ if(scope==='mac-package-publisher'&&request.binding.platform!=='mac')return Response.json({error:'Mac publication scope required'},{status:403});
  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(request.ownerNonce)));
  const nonce=Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
  const b=request.binding,binding=JSON.stringify(b),now=Date.now();
@@ -63,6 +64,7 @@ export async function coordinatePackagePublication(storage:DurableObjectStorage,
   const settlement=JSON.stringify(s);
   if(row!.state==='closed')return row!.settlement===settlement?response():conflict('Original native publication settlement changed');
   if(s.outcome==='verified'&&row!.authorized_at===null||s.outcome==='no-write'&&row!.authorized_at!==null)return conflict('Native publication write admission and settlement disagree');
+  if(s.outcome==='abandoned-unpublished'&&(scope!=='runner'&&scope!=='build-runner'||row!.state!=='held'||row!.authorized_at===null))return conflict('Original held Windows publication required');
   if(s.outcome==='abandoned-incomplete-draft'&&(row!.state!=='held'||row!.authorized_at===null))return conflict('Original held draft publication required');
   row!.state=s.outcome==='uncertain'?'held':'closed';row!.settlement=settlement;save();event('settled',{binding:b,settlement:s});return response();
  });

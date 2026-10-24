@@ -8,6 +8,7 @@ import {
   isRemoteChatPagePath,
 } from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { buildRemoteDeviceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
@@ -456,7 +457,9 @@ export function useTerminalStream({
           const pathWithQuery =
             query.size > 0 ? `${terminalStreamPath}?${query.toString()}` : terminalStreamPath;
           const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
-          const response = await runtimeAPI.fetchRaw('POST', pathWithQuery, {}, {
+          const streamBody =
+            runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView() ? undefined : {};
+          const response = await runtimeAPI.fetchRaw('POST', pathWithQuery, streamBody, {
             sessionId,
             headers: { Accept: 'text/event-stream' },
             signal: controller.signal,
@@ -747,14 +750,15 @@ export function useTerminalStream({
       return;
     }
 
+    const nativeHostScope = runtimeAPI.getContext() === 'desktop' && isCustomerHostGuestView();
     const requiresRemoteScope =
       isPublicRemoteTerminalSurface() ||
       isRemoteTerminalSurface ||
       Boolean(explicitScope.deviceId);
     const explicitAgentId = (extractAgentId(metadataRecord) ?? agentId)?.trim();
     if (
-      requiresRemoteScope &&
-      (!explicitScope.deviceId?.trim() ||
+      (requiresRemoteScope || nativeHostScope) &&
+      ((!nativeHostScope && !explicitScope.deviceId?.trim()) ||
         !sessionId.trim() ||
         !explicitAgentId)
     ) {
@@ -762,7 +766,7 @@ export function useTerminalStream({
       console.warn('[TerminalStream] Refusing input without explicit remote terminal scope');
       return;
     }
-    const inputScope = requiresRemoteScope
+    const inputScope = requiresRemoteScope || nativeHostScope
       ? {
           ...buildRemoteDeviceAuthQuery(explicitScope),
           sessionId: sessionId.trim(),

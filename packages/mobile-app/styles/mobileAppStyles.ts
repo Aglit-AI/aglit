@@ -338,9 +338,6 @@ export const mobileAppStyles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 14,
   },
-  logoBadgeLogo: {
-    tintColor: '#f8fafc',
-  },
   logoBadgeLogoHero: {
     width: 18,
     height: 18,

@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { parseCustomerHostComputerCatalog, parseCustomerHostComputerSelection } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerHostComputerOption } from '../../host-setup-shared/src/contracts/customer-host-computers';
 import type { CustomerControllerStorage } from './customer-controller-storage';
 
 export interface CustomerHostComputerContext {
-  assertSelectionIdle?(): void;
+  assertSelectionIdle?(): void | Promise<void>;
   describe(): Promise<Omit<CustomerHostComputerOption, 'id' | 'selected'>>;
   show(): Promise<void>;
   shutdown(): Promise<void>;
@@ -19,11 +20,13 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
   assertOwner(): Promise<void>;
   open(profile: string): Promise<T>;
   selected(context: T): void;
+  privateDirectory?(directory: string, create: boolean): Promise<void>;
 }) {
   const namespace = 'customer-host-computers-v1', contexts = new Map<string, T>([['original', deps.original]]);
   let selectedId = 'original', busy = false;
   const root = path.join(deps.profile, 'computers');
-  const privateDirectory = (directory: string, create = false) => {
+  const privateDirectory = async (directory: string, create = false) => {
+    if (deps.privateDirectory) return deps.privateDirectory(directory, create);
     if (create) fs.mkdirSync(directory, { mode: 0o700 });
     const stat = fs.lstatSync(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) ||
@@ -33,18 +36,20 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
     await deps.assertOwner();
     const value = await deps.storage.get<{ version: 1; ids: string[] }>(namespace, 'catalog');
     if (!value) return [];
-    if (Object.keys(value).sort().join(',') !== 'ids,version' || value.version !== 1 || !Array.isArray(value.ids) ||
-        new Set(value.ids).size !== value.ids.length || value.ids.some(id => typeof id !== 'string' ||
-          !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)))
-      throw Error('Original computer catalog required');
-    return value.ids;
+    return parseCustomerHostComputerCatalog(value).ids;
   }
   async function resolve(id: string): Promise<T> {
     const ids = await catalog();
     if (id !== 'original' && !ids.includes(id)) throw Error('Original native computer required');
     const existing = contexts.get(id); if (existing) return existing;
-    privateDirectory(root); const profile = path.join(root, id); privateDirectory(profile);
+    await privateDirectory(root); const profile = path.join(root, id); await privateDirectory(profile);
     const context = await deps.open(profile); contexts.set(id, context); return context;
+  }
+  async function selectContext(id: string, persist: boolean) {
+    const context = await resolve(id);
+    if (persist) await deps.storage.put(namespace, 'selection', { version: 1, id });
+    await deps.assertOwner();selectedId = id;deps.selected(context);
+    return context;
   }
   async function exclusive(action: () => Promise<void>) {
     if (busy) throw Error('Finish the current computer action first');
@@ -52,6 +57,13 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
   }
   return {
     current: () => contexts.get(selectedId)!,
+    restore: () => exclusive(async () => {
+      const saved = await deps.storage.get<unknown>(namespace, 'selection');
+      if (saved == null) return; // Existing installations keep their original default.
+      const { id } = parseCustomerHostComputerSelection(saved);
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
+      await selectContext(id, false);
+    }),
     hasAdditionalComputers: () => contexts.size > 1,
     async list(): Promise<CustomerHostComputerOption[]> {
       const options = [];
@@ -61,21 +73,21 @@ export function createCustomerHostComputers<T extends CustomerHostComputerContex
       return options;
     },
     create: () => exclusive(async () => {
-      contexts.get(selectedId)!.assertSelectionIdle?.();
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
       const ids = await catalog();
-      try { privateDirectory(root); } catch (error) {
+      try { await privateDirectory(root); } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        privateDirectory(root, true);
+        await privateDirectory(root, true);
       }
-      const id = randomUUID(), profile = path.join(root, id); privateDirectory(profile, true);
+      const id = randomUUID(), profile = path.join(root, id); await privateDirectory(profile, true);
       // Persist before starting native setup. A failed/cancelled setup remains
       // recoverable as this employee; retry must never allocate over another.
       await deps.storage.put(namespace, 'catalog', { version: 1, ids: [...ids, id] });
-      const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
+      const context = await selectContext(id, true); await context.show();
     }),
     select: (id: string) => exclusive(async () => {
-      contexts.get(selectedId)!.assertSelectionIdle?.();
-      const context = await resolve(id); selectedId = id; deps.selected(context); await context.show();
+      await contexts.get(selectedId)!.assertSelectionIdle?.();
+      const context = await selectContext(id, true); await context.show();
     }),
     shutdown: (id: string) => exclusive(async () => { await (await resolve(id)).shutdown(); }),
     async dispose() { for (const context of contexts.values()) if (context !== deps.original) await context.dispose(); },

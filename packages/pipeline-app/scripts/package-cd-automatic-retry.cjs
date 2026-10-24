@@ -36,7 +36,7 @@ function automaticRetryDecision({state,target,signature,sourceCommit,intervalSec
   if(state.execution!==undefined){
     let execution;try{execution=parsePipelineExecution(state.execution);}catch{return {due:false};}
     const steps=[{id:'build',script:target.buildScript??'build'},...target.stages.map(id=>({id,script:id==='default'?'deploy':'deploy:'+id}))];
-    if(execution.run.sourceCommit!==sourceCommit||execution.run.pipelineId!==runnerId+':'+target.id||JSON.stringify(execution.steps)!==JSON.stringify(steps))return {due:false};
+    if(execution.run.sourceCommit!==sourceCommit||execution.run.pipelineId!==runnerId+':'+target.id||JSON.stringify(execution.steps.map(({id,script})=>({id,script})))!==JSON.stringify(steps))return {due:false};
     const latest=execution.attempts.filter(attempt=>attempt.stepId===stage).sort((a,b)=>b.attempt-a.attempt)[0];
     if(!latest||latest.status!=='blocked'||latest.exitCode===null&&latest.signal===null||latest.completedAt===null||Date.parse(latest.completedAt)>failedAt)return {due:false};
     ordinal=latest.attempt;

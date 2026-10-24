@@ -6,6 +6,7 @@ const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
 const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
 const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
+const {legacySpawnFailure,admitLegacySpawnFailure}=require('./package-cd-spawn-failure.cjs');
 
 const commit=/^[a-f0-9]{40}$/;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -16,18 +17,17 @@ const git=(directory,args)=>execFileSync('git',['--no-optional-locks','-c','core
   env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},
 }).trim();
 function releaseSignature(config,target) {
-  const build=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(build==='build'?[]:[build]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}])]);
+  return require('./package-cd.cjs').releaseSignature(config,target);
 }
 // Parse the old configured plan without authorizing its resumption. A NEW
 // source may use a changed current plan only within the same package/root/branch.
 function targetForSignature(config,target,signature) {
   let value;try{value=JSON.parse(signature);}catch{throw Error('Original failed command signature unavailable');}
-  if(!Array.isArray(value)||value.length<5||value.length>8||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
+  if(!Array.isArray(value)||value.length<5||value.length>10||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
       !Array.isArray(value[3])||!value[3].length||value[3].length>16||new Set(value[3]).size!==value[3].length||value[3].some(stage=>typeof stage!=='string'||stage==='build'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))||
       !Array.isArray(value[4])||value[4].some(input=>typeof input!=='string'||!/^[A-Za-z0-9._/-]+$/.test(input)||input.startsWith('/')||input.split('/').includes('..')))throw Error('Original failed command plan identity changed');
   const previous={...target,stages:value[3],inputs:value[4]};
-  for(const key of ['buildScript','rootScriptScope','nativeBuildInput'])delete previous[key];
+  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','pipelinePlan'])delete previous[key];
   let index=5;
   if(typeof value[index]==='string'){
     if(!/^[a-z0-9][a-z0-9:-]*$/.test(value[index]))throw Error('Original build script invalid');
@@ -40,6 +40,30 @@ function targetForSignature(config,target,signature) {
     const field=item[key];
     if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field)))throw Error('Original command plan metadata invalid');
     previous[key]=field;index++;
+  }
+  const policy=value[index];
+  if(policy&&typeof policy==='object'&&!Array.isArray(policy)&&['macPublicationSourcePolicy','windowsPublicationSourcePolicy'].some(key=>Object.hasOwn(policy,key))){
+    const key=process.platform==='darwin'?'macPublicationSourcePolicy':process.platform==='win32'?'windowsPublicationSourcePolicy':null;
+    if(Object.keys(policy).length!==1||key===null||policy[key]!=='finish-admitted'||
+       !['packages/desktop-app','packages/host-app'].includes(previous.package))throw Error('Original native source policy invalid');
+    previous.pipelinePlan={sourcePolicy:'finish-admitted',steps:[]};index++;
+  }
+  const commands=value[index];
+  if(commands&&typeof commands==='object'&&!Array.isArray(commands)&&Object.hasOwn(commands,'pipelineCommands')){
+    const steps=commands.pipelineCommands,ids=['build',...previous.stages];
+    if(Object.keys(commands).length!==1||!Array.isArray(steps)||steps.length!==ids.length)throw Error('Original pipeline command plan invalid');
+    for(let i=0;i<steps.length;i++){
+      const step=steps[i];
+      if(!step||typeof step!=='object'||Array.isArray(step)||Object.keys(step).some(key=>!['id','name','script','employeeId','platform'].includes(key))||
+         step.id!==ids[i]||typeof step.name!=='string'||!step.name.trim()||step.name.length>160||/[\x00-\x1f\x7f]/.test(step.name)||
+         typeof step.script!=='string'||!/^[a-z0-9][a-z0-9:-]{0,127}$/.test(step.script)||i===0&&step.script!==(previous.buildScript??'build'))throw Error('Original pipeline command metadata invalid');
+      if(Object.hasOwn(step,'employeeId')||Object.hasOwn(step,'platform')){
+        if(previous.package!=='packages/host-app'||!['darwin','win32'].includes(step.platform)||step.platform!==process.platform||
+           !['verify-canary','verify-production'].includes(step.id)||step.script!=='deploy:'+step.id||
+           typeof step.employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(step.employeeId))throw Error('Original selected employee command invalid');
+      }
+    }
+    previous.pipelinePlan={...previous.pipelinePlan,steps};index++;
   }
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
   return previous;
@@ -106,10 +130,11 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const stageIndex=previousTarget.stages.indexOf(state.stage);
   const completed=state.stage==='build'?[]:stageIndex>=0?previousTarget.stages.slice(0,stageIndex):undefined;
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
+  const historicalSpawn=process.platform==='darwin'&&legacySpawnFailure(state);
   const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
   if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
-      state.failureCommandClosed!==true&&!historicalHost&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
+      state.failureCommandClosed!==true&&!historicalHost&&!historicalSpawn&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
       Date.parse(state.startedAt)>Date.parse(state.failedAt) || state.capacityBeforeFetch===true ||
       state.legacyPublicationSettlement!==undefined || state.legacyStageMigrationRequired===true || !recoveryClosed(state,assertRecoveryClosed)) return false;
@@ -146,12 +171,12 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
     for(const row of sourceCustodyFiles)files.unchanged(row.file,row.original);
   }
   const predecessor=nativeClosure();
-  const preparationProof=()=>historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
+  const preparationProof=()=>historicalSpawn?admitLegacySpawnFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
   const prePackageFailure=preparationProof();
   if(historicalHost&&!prePackageFailure)return false;
   let preparedSourceCommit=state.sha,sourceCustody;
   const sourceCustodyFiles=[];
-  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
     stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{})});
   // A closed serial tick can FF and then fail before saving the new occurrence.
   // Only its existing private pre-FF admission can witness that later HEAD.

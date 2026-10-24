@@ -162,6 +162,16 @@ async function publicChecks(snapshot,deadline){
   for(const [id,url]of [['pipeline-auth','https://pipelines.aglit.ai/api/pipeline/package-cd'],['team-auth','https://teams.aglit.ai/api/team/access']]){
     const {response,bytes}=await request(url,401,deadline,65536);if(!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||typeof JSON.parse(bytes).error!=='string'||!/no-store/i.test(response.headers.get('cache-control')||''))fail();probes.push({id,status:401});
   }
+  for(const [id,authorization]of [['pipeline-publication-auth',undefined],['pipeline-publication-wrong-bearer','Bearer invalid-publication-proof']]){
+    const response=await fetch('https://pipelines.aglit.ai/api/pipeline/runner',{method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
+      headers:{'Content-Type':'application/json','Cache-Control':'no-cache',Pragma:'no-cache',...(authorization?{Authorization:authorization}:{})},
+      body:JSON.stringify({action:'package-publication-ready'}),signal:AbortSignal.any([deadline,AbortSignal.timeout(15000)])});
+    if(response.status!==404){await response.body?.cancel();fail();}
+    const bytes=await body(response,1024);let denial;try{denial=JSON.parse(bytes);}catch{fail();}
+    closed(denial,['error']);
+    if(denial.error!=='Not found'||!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||!/no-store/i.test(response.headers.get('cache-control')||''))fail();
+    probes.push({id,status:404});
+  }
   return probes;
 }
 module.exports={root,packageRoot,accountId,bindings,uuid,sha,fail,equal,ordered,closed,owner,read,snapshot,unchanged,token,active,version,inspect,verifyUi,publicChecks};

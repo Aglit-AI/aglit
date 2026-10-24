@@ -94,6 +94,8 @@ TECHNICAL_LITERAL_PROVENANCE = None
 RENDERER_LITERAL_PROVENANCE = None
 SDK_SOURCE_BLOBS = None
 DOTNET_SOURCE_BLOBS = None
+OAUTH_PROXY_SOURCE_BLOBS = None
+OAUTH_PROXY_MODULE = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
@@ -120,6 +122,16 @@ SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 
 def owned_source_paths():
     return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())))
+
+
+def oauth_proxy():
+    global OAUTH_PROXY_MODULE
+    if OAUTH_PROXY_MODULE is None:
+        spec = importlib.util.spec_from_file_location('release_public_oauth_proxy',
+            pathlib.Path(__file__).with_name('public_oauth_proxy_provenance.py'))
+        OAUTH_PROXY_MODULE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(OAUTH_PROXY_MODULE)
+    return OAUTH_PROXY_MODULE
 
 PUBLIC_BYTE_PREFIXES = {}
 NATIVE_ELICITATION_CONTRACT = None
@@ -231,23 +243,25 @@ def read_source_input(raw, source):
         return value
     try:
         value = json.loads(raw, object_pairs_hook=unique)
+        expected = set(owned_source_paths())
+        optional = set(oauth_proxy().SOURCE_PATHS) if TARGET_PLATFORM == 'mac' else set()
         need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
              value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
-             type(value['owned']) is dict and set(value['owned']) == set(owned_source_paths()), 'source-blob-proof')
+             type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
         def decode(text, maximum):
             need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
             data = base64.b64decode(text, validate=True)
             need(0 < len(data) <= maximum and base64.b64encode(data).decode() == text, 'source-blob-proof')
             return data
         return decode(value['lock'], 4 * 1024**2), (decode(value['builderPatch'], 65536) if value['builderPatch'] is not None else None), {
-            name: decode(value['owned'][name], 2 * 1024**2) for name in owned_source_paths()}
+            name: decode(text, 2 * 1024**2) for name, text in value['owned'].items()}
     except Exception:
         raise Rejected('source-blob-proof') from None
 
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -259,6 +273,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     RENDERER_LITERAL_PROVENANCE = None
     SDK_SOURCE_BLOBS = None
     DOTNET_SOURCE_BLOBS = None
+    OAUTH_PROXY_SOURCE_BLOBS = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -270,6 +285,15 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         builder_patch = release_source_blob(source, 'patches/app-builder-lib@26.15.3.patch', 65536) if TARGET_PLATFORM == 'win' else None
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
+        if TARGET_PLATFORM == 'mac':
+            repo = pathlib.Path(__file__).resolve().parents[2]
+            for name in oauth_proxy().SOURCE_PATHS:
+                found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
+                    'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+                need(found.returncode == 0, 'source-blob-proof')
+                if found.stdout:
+                    owned_blobs[name] = release_source_blob(source, name, 65536)
     need(type(lock_bytes) is bytes and 0 < len(lock_bytes) <= 4 * 1024**2, 'source-lock-proof')
     try:
         npm_provenance = public_npm.Provenance(lock_bytes,
@@ -313,6 +337,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
     if TARGET_PLATFORM == 'mac':
+        OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
+                                  if owned_blobs is not None and name in owned_blobs}
         try:
             need(type(owned_blobs) is dict and all(name in owned_blobs for name in SDK_SOURCE_PATHS),
                  'public-sdk-proof-unavailable')
@@ -494,6 +520,23 @@ def inspect_owned_entry(name, stream, length):
     digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
+
+
+def inspect_oauth_proxy_entry(name, stream, length):
+    need(count < MAX_ENTRIES and 0 < length <= 128 * 1024**2 and total + length <= MAX_TOTAL,
+         'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    try:
+        prefix = oauth_proxy().admitted_prefix(name, body, SOURCE_COMMIT,
+                                               OAUTH_PROXY_SOURCE_BLOBS, TARGET_PLATFORM)
+    except Exception:
+        raise Rejected('public-oauth-proxy-proof-unavailable') from None
+    # Only independently pinned public code/license bytes are classified public.
+    # Every changed Apple signature byte still passes all normal private rules.
+    digest = scan_stream(io.BytesIO(body), length, public_prefix=prefix)
+    PUBLIC_BYTE_PREFIXES[(name, length, digest)] = prefix
     return digest
 
 
@@ -897,6 +940,8 @@ def _inspect_entry(name, stream, length, depth, asar_context=None):
             need(copied == length, 'entry-size')
             saved.seek(0)
             return scan_stream(saved, length)
+    if TARGET_PLATFORM == 'mac' and oauth_proxy().applies(name, TARGET_PLATFORM):
+        return inspect_oauth_proxy_entry(name, stream, length)
     if public_vendor.applies(name, TARGET_PLATFORM):
         need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')
         with tempfile.TemporaryFile() as saved:

@@ -95,7 +95,7 @@ export class CodexNativeControlService {
         (item.status !== 'completed' && item.status !== 'failed')) return false;
     const result = nativeRecord(item.result);
     const kind = nativeRecord(nativeRecord(result._meta)['codex/toolSurface']).kind;
-    if (kind !== 'browserUse' && kind !== 'computerUse') return false;
+    if (kind !== 'browserUse' && kind !== 'computerUse' && !nativeRecord(result._meta)['aglit/windowsNativeCapture']) return false;
     const id = nativeString(item.id);
     if (!id) return false;
     if (!context.invocationId || !/^[a-zA-Z0-9_-]+$/.test(context.invocationId)) {
@@ -160,6 +160,7 @@ export class CodexNativeControlService {
     const matches = [...state.targets.values()].filter(target => target.streamId === streamId);
     if (matches.length !== 1) throw new Error('Native stream target is missing or ambiguous; capture it again.');
     const target = matches[0];
+    if (!target.canFocus) throw new Error('Native stream has no verified focus adapter.');
     if (browserOnly && !target.tabId) throw new Error('Browser focus cannot target an app.');
     if (target.tabId && target.appId === 'com.google.Chrome') {
       const result = await this.ports.focusChromeTab(Number(target.tabId));
@@ -240,7 +241,9 @@ export class CodexNativeControlService {
     item: NativeRecord, timestamp: number, record = true): Promise<NativeControlProjection | undefined> {
     const started = performance.now();
     const result = nativeRecord(item.result); const meta = nativeRecord(result._meta);
-    const observation = this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
+    const windowsCapture = meta['aglit/windowsNativeCapture'] != null;
+    const observation = windowsCapture ? this.cua.observe(result) :
+      this.browser.observe(result, [...state.targets.values()], context.capturedTabId) ?? this.cua.observe(result);
     if (!observation) return;
     const executionId = `${context.invocationId}:${String(item.id)}`;
     const diagnostics = observation.diagnostic ? [observation.diagnostic] : [];
@@ -251,7 +254,7 @@ export class CodexNativeControlService {
       for (const target of observation.targets) {
         const canonical = resolveCanonicalToolAppIcon(target.appId, null);
         target.appIcon = canonical ?? await this.ports.resolveAppIcon?.(target.appId).catch(() => null) ?? undefined;
-        if (!target.tabId && this.ports.resolveAppCaptureWindow) {
+        if (!target.tabId && !target.nativeWindowIdentity && this.ports.resolveAppCaptureWindow) {
           try {
             const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);
             if (binding && /^[1-9]\d*$/.test(binding.windowId) &&
@@ -301,7 +304,7 @@ export class CodexNativeControlService {
         fs.renameSync(`${bindingsPath}.tmp`, bindingsPath);
       }
     }
-    const browser = nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
+    const browser = !windowsCapture && nativeRecord(meta['codex/toolSurface']).kind === 'browserUse';
     const target = observation.frameTarget && accepted.has(observation.frameTarget.key)
       ? observation.frameTarget : observation.targets.find(t => accepted.has(t.key));
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';

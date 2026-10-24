@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "authority",
+    "settle",
+    "node",
+    "toolingRoot",
+    "sourceHashes"
+  ],
+  "properties": {
+    "authority": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z]:\\\\"
+    },
+    "node": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z]:\\\\"
+    },
+    "toolingRoot": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z]:\\\\"
+    },
+    "settle": {
+      "type": "boolean"
+    },
+    "sourceHashes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package-publication-owner.cjs",
+        "package-publication-owner.schema.json",
+        "package-receipt-files.cjs",
+        "pipeline-windows-private.cjs",
+        "customer-controller-windows-custody.cjs",
+        "customer-controller-windows-custody.schema.json",
+        "package-publication.cjs",
+        "package-publication.schema.json",
+        "github-package-release.cjs",
+        "github-package-release.schema.json",
+        "github-package-contract.cjs",
+        "customer-installer-manifest.schema.json",
+        "customer-installer-windows-manifest.schema.json",
+        "package-release-version.cjs",
+        "package-release-inputs.cjs",
+        "package-native-publication.schema.json",
+        "package-publication-windows-recovery.cjs",
+        "package-publication-windows-recovery.ps1",
+        "package-publication-windows-recovery.schema.json",
+        "package-publication-windows-retirement.schema.json",
+        "package-publication-windows-recovery-custody.ps1",
+        "package-publication-windows-recovery-custody.schema.json"
+      ],
+      "properties": {
+        "package-publication-owner.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-owner.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-receipt-files.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "pipeline-windows-private.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "customer-controller-windows-custody.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "customer-controller-windows-custody.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "github-package-release.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "github-package-release.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "github-package-contract.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "customer-installer-manifest.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "customer-installer-windows-manifest.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-release-version.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-release-inputs.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-native-publication.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-recovery.cjs": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-recovery.ps1": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-recovery.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-retirement.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-recovery-custody.ps1": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-publication-windows-recovery-custody.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

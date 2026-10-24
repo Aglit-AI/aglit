@@ -735,7 +735,7 @@ type ProductScene = {
 const PRODUCT_SCENES: ProductScene[] = [
   {
     id: 'new-chat',
-    title: 'A virtual employee with a real computer',
+    title: 'An agent with its own mini computer',
     shortTitle: 'Computer work',
     caption: 'It opens apps, browses, runs terminal commands, and shows progress as it works.',
     mode: 'new-chat',
@@ -2701,14 +2701,14 @@ function MarketingHomePage() {
           data-analytics-section="hero"
         >
           <div className="home-reference-copy animate-fade-in-up">
-            <div className="home-reference-kicker">AGLIT / VIRTUAL WORKFORCE</div>
+            <div className="home-reference-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div>
             <h1>
-              Your 1 click
+              Give your agent
               <br />
-              <span>virtual employee</span>
+              <span>a mini computer</span>
             </h1>
             <p>
-              Give a virtual employee a real computer, clear boundaries, and an outcome. Watch the
+              Give your agent its own browser, files, and apps, with clear boundaries and an outcome. Watch the
               work happen live—then review the proof.
             </p>
             <div className="home-reference-cta">
@@ -2837,7 +2837,7 @@ function MarketingHomePage() {
                 Many machines.
               </h2>
               <p>
-                Assign specialized virtual employees to research, operations, support, and recurring
+                Assign specialized agents to research, operations, support, and recurring
                 work—each with its own machine, permissions, tasks, and audit trail.
               </p>
             </div>
@@ -2853,7 +2853,7 @@ function MarketingHomePage() {
                     <i /> ONLINE
                   </header>
                   <div>
-                    <small>VIRTUAL EMPLOYEE</small>
+                    <small>AGENT</small>
                     <strong>{title}</strong>
                     <p>{status}</p>
                   </div>
@@ -2876,7 +2876,7 @@ function MarketingHomePage() {
             <small>AN AI COMPUTER OF ITS OWN</small>
             <h2>A mini computer for Mac and Windows.</h2>
             <p>
-              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC
+              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC
               with an Intel or AMD processor.
               Your AI can use its browser, files, and apps while you keep working on your own computer.
             </p>
@@ -2884,7 +2884,7 @@ function MarketingHomePage() {
           <div className="home-platforms-deck" aria-label="Supported computers">
             {[
               ['01', 'Apple Silicon Mac', 'MAC APPS + BROWSER', '⌘'],
-              ['02', 'Windows 11', 'WINDOWS APPS + BROWSER', '⊞'],
+              ['02', 'Windows 11 Pro', 'WINDOWS APPS + BROWSER', '⊞'],
             ].map(([index, name, detail, mark], platformIndex) => (
               <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
                 <header>
@@ -3201,7 +3201,7 @@ function MarketingHomePage() {
                         onChange={event => setDemoWorkflowDescriptionInput(event.target.value)}
                         disabled={isDemoRequestSubmitting}
                         className="mt-1 min-h-24 w-full resize-y rounded-lg border border-black/15 bg-white px-3 py-2 text-base text-black outline-none transition-colors focus:border-black sm:text-sm"
-                        placeholder="What should the virtual employee do?"
+                        placeholder="What should your agent do?"
                         required
                       />
                     </div>

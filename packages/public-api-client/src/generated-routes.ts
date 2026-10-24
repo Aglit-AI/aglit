@@ -992,7 +992,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt","buildSourceCommit"],
+    requestBodyKeys: ["key","requestId","action","targetId","sourceCommit","stage","failedAt","buildSourceCommit","expectedBuildRevision"],
   },
   '/pipeline/package-cd/gates': {
     pathTemplate: '/pipeline/package-cd/gates',

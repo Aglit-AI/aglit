@@ -36,8 +36,9 @@
     },
     "native": {
       "keys": ["mode", "stageId", "operation", "operationSha256", "toolingRoot", "sourceFiles", "typeSource", "requesterPid", "node", "expectedHost"],
-      "modes": ["inspect", "apply", "fresh", "inspect-missing", "reconcile-missing", "recheck-missing"],
-      "policy": "closed-original-windows-copy-v1"
+      "modes": ["inspect", "apply", "fresh", "inspect-missing", "reconcile-missing", "recheck-missing", "inspect-orphaned", "apply-orphaned"],
+      "policy": "closed-original-windows-copy-v1",
+      "orphanedPolicy": "closed-windows-copy-original-build-absent-v1"
     },
     "reconciliation": {
       "type": "object", "additionalProperties": false,

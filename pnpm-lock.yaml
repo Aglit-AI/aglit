@@ -1070,6 +1070,9 @@ importers:
       wrangler:
         specifier: ^4.123.0
         version: 4.123.0
+      yaml:
+        specifier: 2.8.4
+        version: 2.8.4
 
   packages/host-setup-shared:
     dependencies:

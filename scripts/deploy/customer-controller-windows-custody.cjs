@@ -159,7 +159,7 @@ function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:sy
 function native(operation,file,maximum,privacy,bytes){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
  const env=nativeEnvironment();
  const request={operation,file,maximum,private:privacy,pid:process.pid};if(operation==='write-private-file'){need(privacy&&Buffer.isBuffer(bytes)&&bytes.length===maximum&&maximum<=4194304);request.bytes=bytes.toString('base64');}else need(bytes===undefined);
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files'].includes(operation)?262144:65536});}catch(error){
+ let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{input:JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files'].includes(operation)?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
   const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-write-private-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
@@ -199,7 +199,7 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
  worker="$sequence=1\nwhile($null -ne ($line=[Console]::In.ReadLine())){\n"+worker+"\n}\n";
  const program=path.win32.join('C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
  need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()==='c:\\windows');
- const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
+ const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
  let failure=null,pending=null,buffer='',stderrBytes=0,sequence=0,closing=false,exit=null,chain=Promise.resolve();
  const unavailable=()=>Error('Native Windows compiler custody session unavailable');
  const fail=()=>{failure??=unavailable();if(pending){clearTimeout(pending.timer);pending.reject(failure);pending=null;}if(!child.stdin.destroyed)child.stdin.end();};
@@ -306,7 +306,7 @@ function admitWindowsArtifactFiles(files,privacy=false){
   return Object.freeze(result.files.map(proof=>Object.freeze(proof)));
  }finally{for(const row of held)fs.closeSync(row.fd);}
 }
-function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===19&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1');
+function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===os.constants.priority.PRIORITY_NORMAL&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1');
  const before=native('queues',absolute(process.execPath),134217728,false);closed(before,['kind','sid','processes','finiteRoot','interpreter']);need(before.kind==='aglit-windows-build-queue-proof-v1'&&typeof before.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(before.sid)&&Array.isArray(before.processes)&&before.processes.length===2);
  const interpreter=fileProof(before.interpreter,false);need(interpreter.sid===before.sid&&interpreter.bytes>0&&interpreter.sha256!==null);
  const rows=new Map();for(const row of before.processes){closed(row,schema.$defs.processProof.required);need(['heavy','finite'].includes(row.kind)&&!rows.has(row.kind)&&Number.isSafeInteger(row.pid)&&row.pid>1&&Number.isSafeInteger(row.parent)&&row.parent>0&&Number.isSafeInteger(row.birth)&&row.birth>0);absolute(row.script);rows.set(row.kind,row);}

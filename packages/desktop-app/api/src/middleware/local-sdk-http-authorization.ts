@@ -1,5 +1,5 @@
 import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
-import { admitCustomerGuestConsole, customerGuestConsoleDenialReason } from './customer-guest-console-authorization';
+import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
@@ -78,6 +78,12 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(() => {
       if (!req.aborted && !res.destroyed && !res.writableEnded) next();
     }).catch(error => {
+      if (error instanceof CustomerGuestToolInputError) {
+        if (!res.headersSent) res.status(400).json({ error: 'invalid_native_tool_input',
+          details: 'Read p1_system view_action_input_schema for this action, then correct its arguments.' });
+        else res.destroy();
+        return;
+      }
       try {
         console.warn('[LocalSDK] Native console scope denied', {
           operationId: matched.operationId, reason: customerGuestConsoleDenialReason(error),

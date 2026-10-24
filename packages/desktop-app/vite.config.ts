@@ -21,10 +21,6 @@ const reactPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/re
 const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react-dom'));
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
-const micromarkUtilSymbolPath = path.resolve(
-  monorepoNodeModulesPath,
-  'micromark-util-symbol/lib/default.js'
-);
 
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
 
@@ -391,6 +387,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       hmr: {
         overlay: true,
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
+        ...(process.env.AGLIT_SOURCE_HOST_UI === '1'
+          ? { protocol: 'ws' as const, host: '127.0.0.1', clientPort: desktopPort }
+          : {}),
       },
       watch: {
         // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows
@@ -599,11 +598,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         'react-dom': reactDomPath,
         // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
         'highlight.js': highlightJsPath,
-        'micromark-util-symbol$': micromarkUtilSymbolPath,
-        'micromark-util-symbol/codes.js': micromarkUtilSymbolPath,
-        'micromark-util-symbol/constants.js': micromarkUtilSymbolPath,
-        'micromark-util-symbol/types.js': micromarkUtilSymbolPath,
-        'micromark-util-symbol/values.js': micromarkUtilSymbolPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/crypto': path.resolve(__dirname, '../crypto/src'),
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),

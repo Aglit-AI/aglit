@@ -1,13 +1,17 @@
+import { customerGuestBrowserPhases, customerGuestBrowserPolicyPhases, customerGuestBrowserPolicyReasons } from '../electron/customer-guest-browser-bootstrap';
+import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import { customerMacGuestAwakeCommand } from '../electron/customer-mac-guest-awake';
 // Development-only composition. Production bootstrap still uses its signed
 // installed runtime; development provisions an official standalone Node first.
 import { app } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { captureDevelopmentSource } from './source-packet.cjs';
+import { probeDevelopmentSourceRuntime } from './source-resume';
 import { spawn } from 'node:child_process';
 import type { CustomerMacVendorConsumer } from '../electron/customer-mac-vendor-consumer';
 import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { customerGuestLocalOwnerProgram } from '../electron/customer-guest-local-owner';
-import { customerGuestDevelopmentNativeBootstrapProgram as customerGuestNativeBootstrapProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
+import { customerGuestDevelopmentNativeBootstrapLaunchProgram as customerGuestNativeBootstrapLaunchProgram, parseCustomerGuestNativeInstalledReceipt } from '../electron/customer-guest-native-bootstrap';
 import { customerGuestAccountCopyProgram } from '../electron/customer-guest-account-copy';
 import type { CustomerLocalOsPrincipal } from '../electron/customer-local-os-owner';
 import type { CustomerControllerStorage } from '../electron/customer-controller-storage';
@@ -69,11 +73,11 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         while ((end = progressBuffer.indexOf('\n')) >= 0) {
           const line = progressBuffer.slice(0,end); progressBuffer = progressBuffer.slice(end+1);
           try { const value = JSON.parse(line);
-            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start'].includes(value.phase))
-              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':'Connecting your AI…');
+            if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-development-source-progress-v1'&&['dependencies','build','start','first-login-assistant','browser-first-launch'].includes(value.phase))
+              deps.progress(value.phase==='dependencies'?'Preparing local development…':value.phase==='build'?'Building local development…':value.phase==='first-login-assistant'?'Finishing macOS setup…':value.phase==='browser-first-launch'?'Starting your browser…':'Connecting your AI…');
             if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-guest-prerequisite-progress-v1' &&
                 ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase))
-              deps.progress(value.phase === 'vendor-policy' ? 'Preparing app security…' : value.phase === 'computer-tools' ? 'Connecting computer tools…' : value.phase === 'microphone' ? 'Preparing audio…' : 'Preparing your apps…');
+              deps.progress(customerNativeBootstrapPhaseLabel(value.phase));
           } catch { /* Never expose vendor output. */ }
         }
       }); child.stdin.on('error', () => child.kill());
@@ -82,13 +86,19 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
         let phase: string | undefined, nativeFailure: object | undefined;
         for (const line of diagnostics.split('\n')) try { const value = JSON.parse(line);
           if (Object.keys(value).sort().join(',') === 'kind,phase' && value.kind === 'aglit-development-source-failed-v1' &&
-              ['source', 'dependencies', 'build', 'start', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
-          if (Object.keys(value).sort().join(',') === 'command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
+              ['resume-owner','resume-plist','resume-manifest','resume-files','resume-selection','resume-account','resume-credential','resume-vendor','resume-capture','resume-container','resume-listener','resume-image','resume-ancestry','resume-health','resume-continuity','source', 'dependencies', 'build', 'start', 'prepare-electron', 'first-login-assistant', 'browser-first-launch', 'stage-electron-signature', 'stage-input', 'stage-owner', 'stage-manifest', 'stage-directory', 'stage-archive', 'stage-list', 'stage-unpack', 'stage-payload', 'stage-worker', 'stage-workspace', 'stage-fleet', 'stage-native', 'stage-signature', 'stage-permissions'].includes(value.phase)) phase = value.phase;
+          if(Object.keys(value).sort().join(',')==='kind,phase,policyPhase,reason,status'&&value.kind==='aglit-development-browser-failed-v1'&&
+             customerGuestBrowserPhases.includes(value.phase)&&(value.policyPhase===null||customerGuestBrowserPolicyPhases.includes(value.policyPhase))&&
+             (value.reason===null||customerGuestBrowserPolicyReasons.includes(value.reason))&&(value.status===null||Number.isSafeInteger(value.status)))nativeFailure=value;
+          if (Object.keys(value).sort().join(',') === 'browserPhase,browserPolicyPhase,browserPolicyReason,command,kind,nativeCode,phase,reason,status,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' && value.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(value.phase) &&
-              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','open','python3'].includes(value.command) &&
+              [null,'curl','hdiutil','codesign','spctl','ditto','xattr','PlistBuddy','sysctl','uname','sh','bash','open','python3'].includes(value.command) &&
               (value.status === null || Number.isSafeInteger(value.status)) && typeof value.timedOut === 'boolean' &&
               [null,'Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'].includes(value.reason) &&
               [null,'ENOENT','EEXIST','EACCES','ENOSPC'].includes(value.nativeCode) &&
+              (value.browserPhase === null || customerGuestBrowserPhases.includes(value.browserPhase)) &&
+              (value.browserPolicyPhase === null || customerGuestBrowserPolicyPhases.includes(value.browserPolicyPhase)) &&
+              (value.browserPolicyReason === null || customerGuestBrowserPolicyReasons.includes(value.browserPolicyReason)) &&
               [null,'preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(value.vendorPolicyPhase) &&
               (value.vendorPolicyErrorCode === null || Number.isSafeInteger(value.vendorPolicyErrorCode)) &&
               Array.isArray(value.vendorPolicyControls) && value.vendorPolicyControls.length <= 8 && value.vendorPolicyControls.every((row: Record<string, unknown>) =>
@@ -110,6 +120,27 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   const revision = saved?.revision ?? randomUUID();
   if (!saved) await deps.storage.put('customer-development-runtime-v1', record.vmId, { installationId: owner.installationId, vmId: record.vmId, revision });
   const identity = { kind: 'customer-local-guest-owner-v1', installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: record.vmId, enrollmentRevision: revision };
+  deps.progress('Preparing local development…');
+  const packet = await captureDevelopmentSource(deps.signal);
+  const sourceSha256 = createHash('sha256').update(JSON.stringify(packet.sourceManifest)).digest('hex');
+  const selectionSha256 = createHash('sha256').update(JSON.stringify(deps.selection)).digest('hex');
+  type Resume = {kind:'aglit-development-prerequisites-v1';identity:typeof identity;sourceSha256:string;selectionSha256:string;compiledRuntime:string;provider:'codex';accountId:string;browserAccountId:string;native:object};
+  const previous = await deps.storage.get<Resume>('customer-development-runtime-v1', record.vmId+':prerequisites');
+  if(previous && (Object.keys(previous).sort().join(',')!=='accountId,browserAccountId,compiledRuntime,identity,kind,native,provider,selectionSha256,sourceSha256' ||
+      previous.kind!=='aglit-development-prerequisites-v1'||JSON.stringify(previous.identity)!==JSON.stringify(identity)||previous.provider!=='codex'||
+      !/^[a-f0-9-]{36}$/.test(previous.accountId)||previous.browserAccountId!==previous.accountId||
+      !/^[a-f0-9]{64}$/.test(previous.sourceSha256)||!/^[a-f0-9]{64}$/.test(previous.selectionSha256)))throw Error('Original development prerequisite receipt required');
+  const resume = previous && previous.sourceSha256===sourceSha256 && previous.selectionSha256===selectionSha256 && previous.compiledRuntime===packet.compiledRuntime ? previous : undefined;
+  const resumeNative=resume?parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native)):undefined;
+  prerequisiteStep='resume';
+  const resumed = await probeDevelopmentSourceRuntime({rpc,node,owner:identity,packet,
+    ...(resume?{account:{accountId:resume.accountId,browserAccountId:resume.browserAccountId,model:deps.selection.model!,native:{chrome:resumeNative!.chrome.version,codex:resumeNative!.codex.version}}}:{})});
+  if(resumed.state==='ready' && resume){
+    const native=parseCustomerGuestNativeInstalledReceipt(JSON.stringify(resume.native));
+    deps.progress('Reconnecting your AI…');
+    return {packet,revision,native,provider:resume.provider,accountId:resume.accountId,browserAccountId:resume.browserAccountId,record,destination,ssh,node,rpc};
+  }
+  if(resumed.state==='loaded')throw Error('Stop the original development runtime before changing its bootstrap or source');
   deps.progress('Preparing the development runtime…');
   if (await rpc('/bin/sh -c ' + shellQuote(prepareNode), undefined) !== 'ready') throw Error('Official development Node unavailable');
   prerequisiteStep = 'native-owner';
@@ -149,7 +180,13 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   copied.length = 0;
   prerequisiteStep = 'native-apps';
   deps.progress('Preparing your mini computer…');
-  const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapProgram), Buffer.from(JSON.stringify(identity))));
-  deps.progress('Development guest prerequisites are installed.');
-  return { revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
+  const native = parseCustomerGuestNativeInstalledReceipt(await rpc(node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram), Buffer.from(JSON.stringify(identity))));
+  deps.progress('Preparing your mini computer…');
+  if(primaryProvider==='codex'&&deps.selection.providers.length===1&&browserAccountId===accountId){
+    const {state,chrome,codex,microphoneCable}=native;
+    await live();
+    await deps.storage.put('customer-development-runtime-v1',record.vmId+':prerequisites',{kind:'aglit-development-prerequisites-v1',identity,sourceSha256,selectionSha256,compiledRuntime:packet.compiledRuntime,
+      provider:primaryProvider,accountId,browserAccountId,native:{state,chrome,codex,microphoneCable}});
+  }
+  return { packet, revision, native, provider: primaryProvider, accountId, browserAccountId, record, destination, ssh, node, rpc };
 }

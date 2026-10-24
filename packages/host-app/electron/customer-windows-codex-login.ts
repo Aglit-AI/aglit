@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
+import {customerWindowsCodexDependencyProgram} from './customer-windows-codex-dependency-program';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
+import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+
+type WindowsCodexLoginOptions={profile:string;assertOwner():Promise<unknown>;signal:AbortSignal};
+/** Reuse the official installed CLI, or fetch the pinned signed dependency into
+ * this private app profile. Does not register an app or open a browser. */
+export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='automatic'):Promise<string>{
+ await options.assertOwner();options.signal.throwIfAborted();
+ if(!['automatic','dependency'].includes(mode))throw Error('Closed native Codex dependency operation required');
+ const root=path.win32.join(options.profile,'codex-sign-in-'+customerWindowsCodexRelease.version);
+ await ensureCustomerWindowsPrivateDirectory(root);
+ const bytes=Buffer.concat([Buffer.from([239,187,191]),Buffer.from(customerWindowsCodexDependencyProgram)]),hash=createHash('sha256').update(bytes).digest('hex');
+ const helper=path.win32.join(root,'dependency-'+hash+'.ps1');
+ try{await fs.promises.writeFile(helper,bytes,{flag:'wx'});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+ const stat=await fs.promises.lstat(helper);
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!(await fs.promises.readFile(helper)).equals(bytes))throw Error('Original native Codex dependency worker required');
+ const command=await new Promise<string>((resolve,reject)=>{
+  const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',helper],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
+  let result='',failed=false;const timeout=setTimeout(()=>{failed=true;child.kill();},300000);
+  child.stdout.on('data',bytes=>{result+=bytes.toString();if(result.length>4096){failed=true;child.kill();}});child.stdin.on('error',()=>{});
+  child.on('error',()=>{failed=true;});child.once('close',code=>{clearTimeout(timeout);if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});
+  child.stdin.end(JSON.stringify({root,mode}));
+ });
+ await options.assertOwner();options.signal.throwIfAborted();
+ if(!path.win32.isAbsolute(command)||command.includes(String.fromCharCode(10))||command.includes(String.fromCharCode(13)))throw Error('Official Codex CLI required');return command;
+}
+
+/** Login uses only the current user's verified official Store CLI. No shell,
+ * inherited Codex profile, token output or renderer-provided executable. */
+export async function loginCustomerWindowsCodex(options:{profile:string;assertOwner():Promise<unknown>;signal:AbortSignal}):Promise<Buffer>{
+ await options.assertOwner();options.signal.throwIfAborted();
+ const command=await resolveCustomerWindowsCodexCommand(options);
+ await options.assertOwner();options.signal.throwIfAborted();
+ const directory=await fs.promises.mkdtemp(path.join(options.profile,'codex-login-'));
+ await ensureCustomerWindowsPrivateDirectory(directory);
+ const home=path.join(directory,'home'),codex=path.join(home,'.codex');
+ await ensureCustomerWindowsPrivateDirectory(home);await ensureCustomerWindowsPrivateDirectory(codex);
+ const controller=new AbortController();const abort=()=>controller.abort();options.signal.addEventListener('abort',abort,{once:true});
+ if(options.signal.aborted)abort();
+ const timeout=setTimeout(abort,240000);
+ const env:NodeJS.ProcessEnv={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,COMSPEC:path.win32.join(process.env.SystemRoot!,'System32','cmd.exe'),
+  USERPROFILE:home,HOME:home,CODEX_HOME:codex,APPDATA:home,LOCALAPPDATA:home,TEMP:directory,TMP:directory,
+  PATH:path.win32.join(process.env.SystemRoot!,'System32')};
+ const run=(args:string[])=>new Promise<void>((resolve,reject)=>{
+  const child=spawn(command,['--config','cli_auth_credentials_store="file"','--config','forced_login_method="chatgpt"',...args],{cwd:home,env,windowsHide:true,shell:false,stdio:'ignore',signal:controller.signal});
+  let failed=false;child.on('error',()=>{failed=true;});child.once('close',code=>{if(failed||code!==0||controller.signal.aborted)reject(Error('Codex sign-in did not finish'));else resolve();});
+ });
+ let bytes:Buffer|undefined;
+ try{
+  await run(['login']);await run(['login','status']);await options.assertOwner();options.signal.throwIfAborted();
+  const file=path.join(codex,'auth.json'),stat=await fs.promises.lstat(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>65536)throw Error('Codex login unavailable');
+  bytes=await fs.promises.readFile(file);return Buffer.from(bytes);
+ }finally{bytes?.fill(0);clearTimeout(timeout);options.signal.removeEventListener('abort',abort);
+  // Exclusively created, canonical, private test/login directory only.
+  if((await fs.promises.realpath(directory)).toLowerCase()===directory.toLowerCase()&&!(await fs.promises.lstat(directory)).isSymbolicLink())await fs.promises.rm(directory,{recursive:true});
+ }
+}

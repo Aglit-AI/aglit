@@ -24,7 +24,7 @@ function option(name, fallback) {
 
 const label = option('--label', 'heavy-deploy');
 // Finite retention needs enough scheduling time to run its safety inventory.
-// Keep the original maintenance nice=15; build workloads retain PRIORITY_LOW.
+// Keep POSIX maintenance nice=15 and build PRIORITY_LOW; retain Windows caller priority.
 const finiteWorktreeMaintenance = ['pipeline-merged-worktree-retention', 'pipeline-merged-worktree-install'].includes(label);
 const maintenanceRuntimeMs = 20 * 60 * 1000;
 let maintenanceTimer;
@@ -445,7 +445,10 @@ async function main() {
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
   // Keep any already-lower priority; never compete with interactive device control.
   try {
-    const floor = finiteWorktreeMaintenance ? 15 : os.constants.priority.PRIORITY_LOW;
+    // Windows Idle and BelowNormal can starve dependency and compiler startup.
+    // Windows retains caller scheduling; the existing worker/thread caps still bound builds.
+    const floor = process.platform === 'win32' ? os.constants.priority.PRIORITY_NORMAL
+      : finiteWorktreeMaintenance ? 15 : os.constants.priority.PRIORITY_LOW;
     os.setPriority(Math.max(os.getPriority(), floor));
   } catch (error) {
     console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);

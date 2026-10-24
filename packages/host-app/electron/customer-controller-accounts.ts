@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, dialog, safeStorage, shell } from 'electron';
@@ -12,13 +13,16 @@ import { customerOAuthAccount } from './customer-oauth-account';
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Account access is bound to the original local OS principal. */
-export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string } = {}) {
+export function mountCustomerControllerAccounts(assertRuntime: () => void, options: { oauthLibraryPath?: string; profile?: string } = {}) {
+  // Source-held context selection; a renderer never supplies this profile.
+  const profile = options.profile ?? app.getPath('userData');
+  if (!path.isAbsolute(profile) || path.resolve(profile) !== profile) throw new Error('Original absolute account profile required');
   let vault: LocalAccountVault | undefined, key: Buffer | undefined, closed = false, pending = false;
   const ensure = () => {
     assertRuntime();
     if (closed || !app.isReady() || process.platform !== 'darwin') throw new Error('Protected account import unavailable');
     if (vault) return vault;
-    const root = path.join(app.getPath('userData'), 'protected-local-accounts');
+    const root = path.join(profile, 'protected-local-accounts');
     let fresh = false;
     try { fs.mkdirSync(root, { mode: 0o700 }); fresh = true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     const store = new LocalAccountKeyStore(root, safeStorage);
@@ -33,9 +37,22 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
   };
   return {
     list: (ownerId: string) => ensure().list(ownerId),
-    listExisting: (ownerId: string) => fs.existsSync(path.join(app.getPath('userData'), 'protected-local-accounts'))
+    listExisting: (ownerId: string) => fs.existsSync(path.join(profile, 'protected-local-accounts'))
       ? ensure().list(ownerId) : [],
     credential: (ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
+    async codexModels(principal: CustomerLocalOsPrincipal, signal: AbortSignal, assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
+      const live = async () => {
+        assertRuntime(); signal.throwIfAborted();
+        if (closed || principal.uid !== process.getuid?.()) throw new Error('Account access revoked');
+        await assertScope(principal);
+      };
+      await live();
+      const account = this.listExisting(principal.installationId).find(value => value.provider === 'codex');
+      const credential = account ? this.credential(principal.installationId, account.id, 'codex') :
+        await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
+      try { return await readCodexAccountModels(credential, signal, live); }
+      finally { credential.fill(0); }
+    },
     async oauthAccount(principal: CustomerLocalOsPrincipal, provider: CustomerOAuthProvider,
       mode: 'connect' | 'refresh', signal: AbortSignal,
       assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
@@ -52,7 +69,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       try {
         return await customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
           executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
-          profileRoot: path.join(app.getPath('userData'), 'protected-local-accounts', 'oauth-profiles'),
+          profileRoot: path.join(profile, 'protected-local-accounts', 'oauth-profiles'),
           assertOwner: live,
           async openOAuthUrl(url, userCode) {
             if (userCode) {
@@ -102,7 +119,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
         const accounts = ensure();
         const previous = accounts.list(owner.installationId).find(account => account.provider === 'codex');
         const command = await resolveCustomerCodexLoginCommand(app.getPath('home'), live, signal);
-        credential = await loginCustomerCodex({ root: app.getPath('userData'), command, assertOwner: live, signal });
+        credential = await loginCustomerCodex({ root: profile, command, assertOwner: live, signal });
         await live();
         if (previous) {
           accounts.rotate(owner.installationId, previous.id, 'codex', credential);

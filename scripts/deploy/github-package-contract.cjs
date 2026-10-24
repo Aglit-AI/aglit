@@ -4,10 +4,12 @@ const receiptSchema=require('./github-package-release.schema.json');
 const macSchema=require('./customer-installer-manifest.schema.json');
 const windowsSchema=require('./customer-installer-windows-manifest.schema.json');
 function fields(value,rule){
+ if(Array.isArray(rule.type))return rule.type.some(type=>fields(value,{...rule,type}));
  if(rule.$ref){if(rule.$ref!=='customer-installer-windows-manifest.schema.json#/properties/publisher')return false;return fields(value,windowsSchema.properties.publisher);}
  if(Object.hasOwn(rule,'const')&&value!==rule.const)return false;
  if(rule.enum&&!rule.enum.includes(value))return false;
  switch(rule.type){
+  case 'null':return value===null;
   case 'boolean':return typeof value==='boolean';
   case 'integer':return Number.isSafeInteger(value)&&(rule.minimum===undefined||value>=rule.minimum)&&(rule.maximum===undefined||value<=rule.maximum);
   case 'string':return typeof value==='string'&&(rule.minLength===undefined||value.length>=rule.minLength)&&(rule.maxLength===undefined||value.length<=rule.maxLength)&&(!rule.pattern||new RegExp(rule.pattern).test(value));
@@ -15,6 +17,13 @@ function fields(value,rule){
   case 'object':return value!==null&&typeof value==='object'&&!Array.isArray(value)&&rule.required.every(key=>Object.hasOwn(value,key))&&Object.keys(value).every(key=>Object.hasOwn(rule.properties,key)&&fields(value[key],rule.properties[key]));
   default:return Object.hasOwn(rule,'const')||Boolean(rule.enum);
  }
+}
+function parsePublicationFailure(stderr){
+ if(typeof stderr!=='string'||stderr.length>131072||new TextEncoder().encode(stderr).length>131072)return null;
+ const lines=stderr.split(/\r?\n/).filter(line=>line.startsWith('Package release failure: '));
+ if(lines.length!==1||new TextEncoder().encode(lines[0]).length>2048)return null;
+ const raw=lines[0].slice('Package release failure: '.length);
+ try{const value=JSON.parse(raw);return JSON.stringify(value)===raw&&fields(value,receiptSchema.$defs.failure)?Object.freeze(value):null;}catch{return null;}
 }
 function publicReleaseUrl(packageName,value){
  if(!['host-app','desktop-app'].includes(packageName))throw Error('package-release-url');
@@ -55,4 +64,4 @@ function customerInstaller(receipt){
  const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed,notarized:!windows,...(windows&&signed?{publisher:receipt.publisher}:{})};
  if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
 }
-module.exports={fields,publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};
+module.exports={fields,parsePublicationFailure,publicReleaseUrl,assetNames,releaseAssetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};

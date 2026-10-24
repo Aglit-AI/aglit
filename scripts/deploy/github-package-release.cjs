@@ -6,10 +6,30 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
-const {assetNames,releaseAssetNames,updater,parseReceipt,fields}=require('./github-package-contract.cjs');
+const {assetNames,releaseAssetNames,updater,parseReceipt,fields,parsePublicationFailure}=require('./github-package-contract.cjs');
 const {continuousVersion}=require('./package-release-version.cjs');
 const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const receiptFiles=require('./package-receipt-files.cjs');
+// Committed safety deadlines, not transfer predictions. The 128 KiB/s floor is
+// below the observed ~0.25 MB/s release upload, not a guaranteed transfer rate.
+// Safety ceilings preserve the existing 2 GiB asset envelope; slow work can
+// occupy the original release lane longer. These are not ETAs or promised speed.
+// No environment or caller-supplied policy can extend an admitted publication.
+const uploadPolicy=Object.freeze({bytesPerSecond:128*1024,overheadMs:5*60*1000,minimumAssetMs:30*60*1000,maximumAssetMs:5*60*60*1000,reserveMs:60*60*1000,minimumOwnerMs:3*60*60*1000,maximumOwnerMs:16*60*60*1000});
+function publicationBudget(assets){
+ const need=value=>{if(!value)throw Error('package-publication-upload-budget');};
+ need(Array.isArray(assets)&&assets.length>0&&assets.length<=8);
+ const uploads=new Map();let total=uploadPolicy.reserveMs;
+ for(const row of assets){
+  need(row&&typeof row.name==='string'&&row.name.length>0&&row.name.length<=255&&!uploads.has(row.name)&&Number.isSafeInteger(row.size)&&row.size>0&&row.size<=2*1024**3);
+  const timeout=Math.max(uploadPolicy.minimumAssetMs,uploadPolicy.overheadMs+Math.ceil(row.size*1000/uploadPolicy.bytesPerSecond));
+  // Never clamp a too-large asset to a deadline below the calculated allowance.
+  need(Number.isSafeInteger(timeout)&&timeout<=uploadPolicy.maximumAssetMs);total+=timeout;
+  need(Number.isSafeInteger(total)&&total<=uploadPolicy.maximumOwnerMs);uploads.set(row.name,timeout);
+ }
+ return{uploads,ownerMs:Math.max(uploadPolicy.minimumOwnerMs,total)};
+}
+const sourcePolicy=['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const nativePublicationSchema=require('./package-native-publication.schema.json');
 const evidenceStamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.gid,s.nlink,s.mtimeNs,s.ctimeNs].map(String).join(':');
 const root = path.resolve(__dirname, '../..');
@@ -68,12 +88,15 @@ function parseJson(value,operation) {
   try { return JSON.parse(value); } catch(error) { throw rememberFailure(error,operation); }
 }
 function need(value, reason) { if (!value) throw Error(reason); }
+function nativeOwnerCommand(program,args){return program===process.execPath&&args.length===3&&args[0]===path.join(__dirname,'package-publication-owner.cjs')&&args[1]==='--input';}
 function nativeOwnerFailure(program,args,stderr) {
   // Only this frozen local owner emits the bounded category. Never forward
   // arbitrary subprocess output, paths, matched bytes or remote messages.
-  if(program!==process.execPath||args.length!==3||args[0]!==path.join(__dirname,'package-publication-owner.cjs')||args[1]!=='--input')return null;
-  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>128)return null;
-  const value=stderr.trim();
+  if(!nativeOwnerCommand(program,args))return null;
+  if(typeof stderr!=='string'||Buffer.byteLength(stderr)>4096)return null;
+  const summary=parsePublicationFailure(stderr),lines=stderr.trim().split(/\r?\n/),categories=lines.filter(line=>!line.startsWith('Package release failure: '));
+  if(categories.length!==1||lines.length!==(summary?2:1))return null;
+  const value=categories[0];
   return /^(?:(?:package|native)-publication-[a-z0-9-]{1,44}|release-source-superseded)$/.test(value)?value:null;
 }
 function command(program, args, options = {}) {
@@ -87,7 +110,8 @@ function command(program, args, options = {}) {
   }
   return result.stdout;
   } catch(error) {
-    rememberFailure(error,commandOperation(program,args));
+    const primary=nativeOwnerCommand(program,args)?parsePublicationFailure(error?.stderr):null;
+    if(primary)failureContexts.set(error,primary);else rememberFailure(error,commandOperation(program,args));
     const category=nativeOwnerFailure(program,args,error?.stderr);
     if(category){const classified=Error(category);failureContexts.set(classified,failureSummary(error));throw classified;}
     throw error;
@@ -186,14 +210,22 @@ function sourceBlob(source,relative,maximum) {
   return bytes;
 }
 function sourceLock(source) {return sourceBlob(source,'pnpm-lock.yaml',4*1024**2);}
-function latestSourceAdmission(packageName,platform,source){
+function optionalSourceBlob(source,relative,maximum) {
+  const found=spawnSync('gh',['api','--include',`repos/${SOURCE_REPO}/contents/${relative}?ref=${source}`],
+    {encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:4*1024**2,...sourceReadOptions()});
+  if(!found.error&&found.status===1&&/^HTTP\/\S+\s+404\b/m.test(found.stdout))return null;
+  need(!found.error&&found.status===0,'source-lock-proof');
+  return sourceBlob(source,relative,maximum);
+}
+function latestSourceAdmission(packageName,platform,source,admission){
+  admission?.assertUnchanged();
   const head=()=>{
     const value=api(`repos/${SOURCE_REPO}/git/ref/heads/master`,true);
     need(value?.ref==='refs/heads/master'&&value.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(value.object.sha),'release-head-unavailable');return value.object.sha;
   };
   let inputs;
   for(let attempt=0;attempt<3;attempt++){
-    const current=head();if(current===source)return;
+    const current=head();if(current===source){admission?.assertUnchanged();return;}
     const comparison=api(`repos/${SOURCE_REPO}/compare/${source}...${current}`,true);
     // GitHub's first compare page contains at most 300 net changed paths. A
     // capped/unknown inventory cannot prove a queued candidate is still current.
@@ -207,8 +239,9 @@ function latestSourceAdmission(packageName,platform,source){
     }
     // This compares the source and current trees, so a reverted change with no
     // net input difference does not discard an otherwise genuine candidate.
-    need(![...names].some(file=>affectsRelease(inputs,file)),'release-source-superseded');
-    if(head()===current)return;
+    need(Boolean(admission)||![...names].some(file=>affectsRelease(inputs,file)),'release-source-superseded');
+    admission?.assertUnchanged();
+    if(head()===current){admission?.assertUnchanged();return;}
   }
   throw Error('release-head-changed');
 }
@@ -247,6 +280,11 @@ function sourceInspectionInput(source,platform) {
   ];
   if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
+  if(platform==='mac'){
+    const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
+    const contract=optionalSourceBlob(source,name,65536);
+    if(contract)owned[name]=contract.toString('base64');
+  }
   const builderPatch=platform==='win'?sourceBlob(source,'patches/app-builder-lib@26.15.3.patch',65536).toString('base64'):null;
   const input=JSON.stringify({kind:'aglit-release-inspection-sources-v2',sourceCommit:source,lock:sourceLock(source).toString('base64'),builderPatch,owned});
   need(Buffer.byteLength(input)<=16*1024**2,'source-lock-proof');
@@ -399,6 +437,7 @@ function parse(argv) {
   return {packageName, platform, options};
 }
 async function stage(packageName, platform, options) {
+  if(platform==='mac')command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{stdio:'pipe',timeout:185000,maxBuffer:4096});
   const policy = windowsSigningPolicy(packageName,platform,options['--windows-signing-policy']);
   const source=options['--source'],version=options['--version'],directory=options['--release-dir'];
   need(/^[a-f0-9]{40}$/.test(source??'')&&/^\d+\.\d+\.\d+$/.test(version??'')&&typeof directory==='string'&&path.isAbsolute(directory),'saved-native-build-required');
@@ -407,9 +446,11 @@ async function stage(packageName, platform, options) {
   const channel = releaseChannel(options['--channel']);
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
+  const builtReceipt=receiptFiles.read(path.join(root,'.deploy-state',packageName+'-package.json'));
+  const policyAdmission=sourcePolicy?.publication(root,packageName,platform,source,builtReceipt?JSON.parse(builtReceipt.bytes):{});
   const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
   // Presence skips only this early check; the native writer rechecks the full publication.
-  if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source);}
+  if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source,policyAdmission);}
   failurePhase='staging';
   const staging = await require('./package-publication-stage.cjs').prepare({sourceRoot:root,directory,packageName,platform,version,source});
   const {workspace,directory:stageRoot} = staging;
@@ -428,13 +469,16 @@ async function stage(packageName, platform, options) {
   staging.pending();
   const evidence=receiptFiles.read(staging.evidence);need(evidence,'publication-stage-evidence');
   const operation=JSON.parse(evidence.bytes);
+  const uploadBudget=publicationBudget(operation.assets);
   const input={kind:'aglit-native-package-publication-v1',operationId:operation.id,package:packageName,channel,platform,source,version,
     receiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n')),sourceRoot:root,directory:stageRoot,
-    stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt};
+    stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt,...(policyAdmission?{sourceAdmission:policyAdmission.reference}:{})};
+  policyAdmission?.assertUnchanged();
+  if(policyAdmission)sourcePolicy.publication(root,packageName,platform,source,receipt,policyAdmission.reference).assertUnchanged();
   const inputPath=path.join(workspace,'publication-input.json');receiptFiles.exclusive(inputPath,JSON.stringify(input)+'\n');
   readPublicationInput(inputPath).close();
   failurePhase='publication';
-  const output=command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--input',inputPath],{timeout:3*60*60*1000,maxBuffer:65536});
+  const output=command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--input',inputPath],{timeout:uploadBudget.ownerMs,maxBuffer:65536});
   const published=JSON.parse(output);need(published?.published===true&&published.package===packageName&&published.platform===platform&&published.sourceCommit===source&&published.version===version&&published.repository===repo&&/^[a-f0-9]{64}$/.test(published.publicSnapshotSha256),'publication-readback');
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   console.error('Publication staging: '+JSON.stringify(await staging.complete(published)));
@@ -442,14 +486,21 @@ async function stage(packageName, platform, options) {
   } catch(error) { console.error('Publication staging: '+JSON.stringify(await staging.attention())); throw error; }
   finally { publicationStage = previousStage; }
 }
+function parsePublicationInput(input){
+  const rule=nativePublicationSchema;
+  need(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length>=rule.required.length&&Object.keys(input).length<=rule.required.length+1&&rule.required.every(k=>Object.hasOwn(input,k))&&
+    Object.entries(input).every(([k,v])=>k==='receipt'||k==='sourceAdmission'&&Object.hasOwn(rule.properties,k)&&fields(v,require('./package-source-admission.schema.json').$defs.reference)||Object.hasOwn(rule.properties,k)&&fields(v,rule.properties[k])),'native-publication-input');
+  parseReceipt(input.receipt);return input;
+}
 function readPublicationInput(file,{parent}={}){
   const original=receiptFiles.read(file);need(original,'native-publication-input');
-  const input=JSON.parse(original.bytes),rule=nativePublicationSchema;
-  need(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===rule.required.length&&rule.required.every(k=>Object.hasOwn(input,k))&&
-    Object.entries(input).every(([k,v])=>k==='receipt'||Object.hasOwn(rule.properties,k)&&fields(v,rule.properties[k])),'native-publication-input');
+  const input=JSON.parse(original.bytes);
+  parsePublicationInput(input);
   const receipt=parseReceipt(input.receipt);
   need(input.sourceRoot===root&&input.package===receipt.package&&input.platform===receipt.platform&&input.source===receipt.sourceCommit&&input.version===receipt.version&&
     receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n'))===input.receiptSha256,'native-publication-receipt');
+  const policyAdmission=Object.hasOwn(input,'sourceAdmission')?sourcePolicy?.publication(root,input.package,input.platform,input.source,receipt,input.sourceAdmission):null;
+  need(!Object.hasOwn(input,'sourceAdmission')||policyAdmission,'native-publication-source-admission');
   const evidence=receiptFiles.read(input.stageEvidence);need(evidence?.sha256===input.stageEvidenceSha256,'native-publication-stage');
   const stage=JSON.parse(evidence.bytes);
   const capsule=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId);
@@ -502,14 +553,15 @@ function readPublicationInput(file,{parent}={}){
     }
     ownerIdentity=nativeOwner();nativeStage();
     const assertUnchanged=()=>{
-      need(!closed,'native-publication-input-closed');
+      need(!closed,'native-publication-input-closed');policyAdmission?.assertUnchanged();
       receiptFiles.unchanged(file,original);receiptFiles.unchanged(input.stageEvidence,evidence);
       for(const row of descriptors)need(evidenceStamp(fs.fstatSync(row.fd,{bigint:true}))===row.stamp,'native-publication-input-changed');
       nativeStage();
       need(JSON.stringify(nativeOwner())===JSON.stringify(ownerIdentity)&&command('git',['rev-parse','HEAD']).trim()===stage.sourceRevision&&!command('git',['status','--porcelain','--untracked-files=normal']).trim()&&JSON.stringify(stage.tooling)===JSON.stringify(require('./package-publication-stage.cjs').tooling()),'native-publication-source-changed');
     };
     const close=()=>{if(!closed){closed=true;for(const row of descriptors)fs.closeSync(row.fd);}};
-    assertUnchanged();return{input:Object.freeze(input),stage:Object.freeze(stage),assertUnchanged,close};
+    publicationBudget(stage.assets);
+    assertUnchanged();return{input:Object.freeze(input),stage:Object.freeze(stage),policyAdmission,assertUnchanged,close};
   }catch(error){for(const row of descriptors)fs.closeSync(row.fd);throw error;}
 }
 function publicationBinding(input){return{packageName:input.package,channel:input.channel,platform:input.platform,source:input.source,version:input.version,receiptSha256:input.receiptSha256,operationId:input.operationId};}
@@ -541,13 +593,19 @@ async function publicDownload(url,expected){
   return{name:expected.name,size:count,sha256:expected.sha256};
 }
 async function writeNativePublication(inputPath,authorityPath){
-  const admitted=readPublicationInput(inputPath),{input,stage}=admitted,receipt=parseReceipt(input.receipt);
+  return writeAdmittedPublication(readPublicationInput(inputPath),inputPath,authorityPath);
+}
+// Native admission stays above this orchestration boundary. Kept separate so
+// isolated HTTP fixtures can exercise mutations without publication authority.
+async function writeAdmittedPublication(admitted,inputPath,authorityPath){
+  const {input,stage}=admitted,receipt=parseReceipt(input.receipt);
   const {package:packageName,platform,source,version,directory,channel}=input,repo=repository(packageName,platform,channel),names=releaseAssetNames(version,platform,packageName);
   let held,authorized=false;
   const previousAdmission=nativeWriteAdmission;
   try{
     held=await receiptFiles.holdAssets(directory,names,2*1024**3);
     need(JSON.stringify(held.assets)===JSON.stringify(stage.assets),'native-publication-assets');
+    const uploadBudget=publicationBudget(held.assets);
     need(fs.readFileSync(path.join(directory,`github-release-${platform}.json`),'utf8')===JSON.stringify(receipt)+'\n'&&fs.readFileSync(path.join(directory,platform==='mac'?'latest-mac.yml':'latest.yml'),'utf8')===updater(receipt),'native-publication-metadata');
     sourceAdmission(packageName,version,source);publicRepository(repo);admitted.assertUnchanged();held.assertUnchanged();
     const final=publishedAt(repo,version),alreadyPublished=Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
@@ -556,7 +614,7 @@ async function writeNativePublication(inputPath,authorityPath){
       if(authorized)return;
       // Exact immutable reuse can reconcile its monotonic OS pointer. New bytes
       // must still be the latest net relevant source after native inspection.
-      if(!alreadyPublished)latestSourceAdmission(packageName,platform,source);
+      if(!alreadyPublished)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
       const authority=require('./package-publication-owner.cjs').authorizePackagePublication(authorityPath,inputPath);
       need(authority?.authorized===true,'publication-authorization');authorized=true;
       admitted.assertUnchanged();held.assertUnchanged();
@@ -574,11 +632,11 @@ async function writeNativePublication(inputPath,authorityPath){
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
       else gh(['release','create',tag,'--repo',repo,'--draft','--title',`${packageName} v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`]);
       // Keep the platform receipt last: clients cannot admit a partial append.
-      for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:1800000});}
-      if(!previous){const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source);gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);}
+      for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});}
+      if(!previous){const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);}
     }
     const release=publishedAt(repo,version),published=publication(release,receipt);
-    publishPlatformPointer(repo,receipt,directory,()=>latestSourceAdmission(packageName,platform,source));
+    publishPlatformPointer(repo,receipt,directory,()=>latestSourceAdmission(packageName,platform,source,admitted.policyAdmission));
     const readback=[];
     for(const name of names){const row=held.assets.find(a=>a.name===name);readback.push(await publicDownload(`https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(name)}`,row));}
     const pointer=platformPointer(repo,packageName,platform);need(pointer&&!pointer.release.draft&&pointer.assetReceipt&&pointerVersionCompare(pointer.receipt.version,version)>=0,'platform-pointer-integrity');
@@ -609,4 +667,4 @@ function reportFailure(error) {
   try { console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the native output and publication ownership for inspection.'); } catch {}
 }
 if(require.main===module) main(process.argv.slice(2)).catch(reportFailure);
-module.exports={nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};
+module.exports={stage,parsePublicationInput,latestSourceAdmission,nativeOwnerFailure,releaseChannel,candidateChannel,repository,releaseTag,assetNames,updater,parse,inspect,publication,readPublicationInput,verifyNativePublication,writeNativePublication};

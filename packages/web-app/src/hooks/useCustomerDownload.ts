@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
+import type { components } from '@aglit-ai/types/generated/public-api-types';
+
+import { API_BASE_URL } from '../config';
 
 import { detectCustomerDownloadPlatform } from '../lib/customerPlatform';
 
 const HOST_RELEASE_REPOSITORY = 'Aglit-AI/host-app-release';
 const HOST_RELEASES_URL = `https://github.com/${HOST_RELEASE_REPOSITORY}/releases`;
 
-export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Only Available on Apple Silicon and Windows 11';
+export const CUSTOMER_DOWNLOAD_SUPPORT_CAPTION = 'Available on Apple Silicon Macs and Windows 11 Pro';
 
 export type CustomerDownloadState =
   | { kind: 'checking' | 'unsupported' | 'unavailable' | 'error' }
@@ -17,7 +20,7 @@ export function customerDownloadCaption(state: CustomerDownloadState): string | 
     case 'checking': return 'Checking download availability…';
     case 'unavailable': return 'Download is not available yet. Please check again soon.';
     case 'error': return 'Download is temporarily unavailable. Please try again later.';
-    case 'ready': return null;
+    case 'ready': return state.platform === 'windows' ? 'Requires Windows 11 Pro.' : null;
   }
 }
 
@@ -46,34 +49,36 @@ export function useCustomerDownload(): CustomerDownloadState {
           return;
         }
         const target = platform === 'windows' ? 'windows' : 'mac';
-        const response = await request(`https://api.github.com/repos/${HOST_RELEASE_REPOSITORY}/releases?per_page=20`);
+        const response = await request(`${API_BASE_URL.replace(/\/$/, '')}/downloads/customer/${target}`);
         if (response.status === 404) {
           if (active) setState({ kind: 'unavailable' });
           return;
         }
         if (!response.ok) throw new Error('Installer lookup unavailable');
-        const releases: unknown = await response.json();
-        if (!Array.isArray(releases) || releases.length > 20) throw new Error('Invalid installer lookup');
-        for (const release of releases) {
-          if (!release || typeof release !== 'object' || release.draft !== false || release.prerelease !== false ||
-              typeof release.tag_name !== 'string' || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) ||
-              typeof release.published_at !== 'string' || !Number.isFinite(Date.parse(release.published_at)) || !Array.isArray(release.assets)) continue;
-          // The native publisher uploads this platform's receipt last.
-          const receiptName = `github-release-${target === 'windows' ? 'win' : 'mac'}.json`;
-          if (release.assets.filter((asset: unknown) => asset && typeof asset === 'object' &&
-            'name' in asset && asset.name === receiptName && 'state' in asset && asset.state === 'uploaded' &&
-            'size' in asset && Number.isSafeInteger(asset.size) && (asset.size as number) > 0 && (asset.size as number) <= 65536).length !== 1) continue;
-          const version = release.tag_name.slice(1);
-          const fileName = `Aglit.Customer-${version}-${target === 'windows' ? 'windows-x64.exe' : 'mac-arm64.dmg'}`;
-          const assets = release.assets.filter((asset: unknown) => asset && typeof asset === 'object' &&
-            'name' in asset && asset.name === fileName && 'state' in asset && asset.state === 'uploaded' &&
-            'size' in asset && Number.isSafeInteger(asset.size) && (asset.size as number) > 0);
-          if (assets.length !== 1) continue;
-          if (active) setState({ kind: 'ready', platform: target, fileName,
-            url: `${HOST_RELEASES_URL}/download/${release.tag_name}/${encodeURIComponent(fileName)}` });
-          return;
+        const value: unknown = await response.json();
+        if (!value || typeof value !== 'object' || Array.isArray(value) ||
+            Object.keys(value).sort().join(',') !== 'assets,platform,success,tagName')
+          throw new Error('Invalid installer metadata');
+        const release = value as components['schemas']['PublicCustomerDownload'] |
+          components['schemas']['PublicCustomerWindowsDownload'];
+        if (release.success !== true || release.platform !== (target === 'windows' ? 'win' : 'mac') ||
+            typeof release.tagName !== 'string' || !/^v\d+\.\d+\.\d+$/.test(release.tagName) ||
+            !Array.isArray(release.assets) || release.assets.length !== 2)
+          throw new Error('Invalid installer metadata');
+        const version = release.tagName.slice(1);
+        const fileName = `Aglit.Customer-${version}-${target === 'windows' ? 'windows-x64.exe' : 'mac-arm64.dmg'}`;
+        const manifestName = target === 'windows' ? 'customer-installer-windows.json' : 'customer-installer.json';
+        const expectedNames = new Set([fileName, manifestName]);
+        for (const asset of release.assets) {
+          if (!asset || typeof asset !== 'object' || Array.isArray(asset) ||
+              Object.keys(asset).sort().join(',') !== 'contentType,name,size' ||
+              typeof asset.name !== 'string' || !expectedNames.delete(asset.name) ||
+              !Number.isSafeInteger(asset.size) || asset.size <= 0 ||
+              typeof asset.contentType !== 'string' || !asset.contentType.trim())
+            throw new Error('Invalid installer metadata');
         }
-        if (active) setState({ kind: 'unavailable' });
+        if (active) setState({ kind: 'ready', platform: target, fileName,
+          url: `${HOST_RELEASES_URL}/download/${release.tagName}/${encodeURIComponent(fileName)}` });
       } catch {
         if (active) setState({ kind: 'error' });
       } finally {

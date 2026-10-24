@@ -8,6 +8,10 @@ function ensurePackageDependencies(directory){
  if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative)||fs.realpathSync(pkg)!==pkg||fs.realpathSync(root)!==root)throw Error('Original workspace package directory required');
  const manifest=JSON.parse(fs.readFileSync(path.join(pkg,'package.json'),'utf8'));
  if(typeof manifest.name!=='string'||!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(manifest.name))throw Error('Named workspace package required');
+ if(process.platform==='darwin'&&manifest.name==='@aglit-ai/desktop-app'&&relative===path.join('packages','desktop-app')&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'')){
+  const checked=spawnSync(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe',shell:false,env:process.env});
+  if(checked.error||checked.status!==0)throw Error('Mac publication credential unavailable; dependency preparation has not started.');
+ }
  const pnpm=nativePackageManager('pnpm');
  // pnpm's frozen shared-lockfile install restores unrelated workspace/root
  // dependencies despite --filter. Model builds need only their native protocol
@@ -29,11 +33,17 @@ function ensurePackageDependencies(directory){
   const args=[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-build-dependencies','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',pnpm.executable,...pnpm.args,
    'install',...(model?['--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...']),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
   const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:process.env});
-  if(result.error||result.status!==0)throw Error('Package dependency preparation failed; preserve the command output.');
+  if(result.error||result.status!==0)throw Object.assign(Error('Package dependency preparation failed; preserve the command output.'),
+   {exitCode:result.status===75?75:1});
  }
 }
 module.exports={ensurePackageDependencies};
 if(require.main===module){
  try{if(process.argv.length!==2)throw Error('Run dependency preparation from the package directory without arguments.');ensurePackageDependencies(process.cwd());}
- catch(error){console.error(error.message);process.exitCode=1;}
+ catch(error){
+  // Preserve the child's terminal capacity frame. The outer native runner still
+  // validates that frame and confirms command closure before waiting.
+  if(error.exitCode!==75)console.error(error.message);
+  process.exitCode=error.exitCode===75?75:1;
+ }
 }

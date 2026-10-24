@@ -15,9 +15,12 @@ const {executionRecorder}=require('./package-cd-executions.cjs');
 const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,parsePipelineRunIndex,parsePipelineCurrent}=require('../src/package-cd-report.cjs');
 const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
+const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
+const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
+const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
 const controller=require('./package-cd-controller.cjs');
@@ -66,6 +69,10 @@ function configAt(file) {
   return config;
 }
 const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
+function descendant(directory,source,next){
+  try{git(directory,['merge-base','--is-ancestor',source,next]);return true;}
+  catch(error){if(error.status===1)return false;throw error;}
+}
 function protectWorkspace(directory) {
   const root = fs.realpathSync(path.resolve(git(directory, ['rev-parse', '--show-toplevel'])));
   if (root !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
@@ -80,23 +87,42 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
+  delete env[sourcePolicy.ENV];
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
+  delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
+  delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
+  if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
-  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();},onOutput);
+  const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();
 }
 
 function stageScript(stage,target) {
   const step=target?.pipelinePlan?.steps.find(value=>value.id===stage);
-  if(step){if(!step.script)throw Error('Agent workflow requires the device task runtime');return step.script;}
+  if(step){
+    if(!step.script)throw Error('Agent workflow requires the device task runtime');
+    if(step.employeeId&&(target.package!=='packages/host-app'||!['deploy:verify-canary','deploy:verify-production'].includes(step.script)||step.platform!==process.platform))
+      throw Error('Selected employee step requires the registered task runtime or original physical Host qualifier');
+    return step.script;
+  }
   return stage === 'default' ? 'deploy' : `deploy:${stage}`;
 }
 function applyPackagePipeline(target,directory,sourceCommit,config){
   const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
   target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
+}
+function targetForRecovery(config,target,state){
+  const selected={...target};
+  if(['attention','build-failed'].includes(state.phase)||state.recovery?.status==='deferred'){
+    if(!/^[a-f0-9]{40}$/.test(state.sha||''))throw Error('Original recovery source required');
+    // Compare the original committed plan, including its source policy, before
+    // retry admission. Loading it inside release() is too late for this check.
+    applyPackagePipeline(selected,selected.directory,state.sha,config);
+  }
+  return selected;
 }
 
 function manifest(directory, packagePath, buildScript) {
@@ -190,7 +216,7 @@ function runnerAuthorization(report) {
     const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath '"+file.replace(/'/g,"''")+"';if($sid -ne 'S-1-5-21-1778931381-4266543411-850914771-1001' -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or -not $a.AreAccessRulesProtected){exit 1};foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Value -ne $sid){exit 1}}";
     const powershell=path.join(process.env.SystemRoot||'C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
     // Windows PowerShell cannot load the parent PowerShell 7 module directory.
-    execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',timeout:3000,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
+    execFileSync(powershell,['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')],{stdio:'pipe',windowsHide:true,timeout:3000,env:{...process.env,PSModulePath:path.join(path.dirname(powershell),'Modules')}});
     const token=fs.readFileSync(fd,'utf8').trim(),after=fs.lstatSync(file),last=fs.fstatSync(fd);
     if(!packageCdRunnerToken.test(token)||after.dev!==held.dev||after.ino!==held.ino||after.size!==held.size||after.mtimeMs!==held.mtimeMs||last.ctimeMs!==held.ctimeMs||fs.realpathSync(file)!==file)throw Error('Queue credential changed');
     const authorization='Bearer '+token;runnerCredentials.set(report,authorization);return authorization;
@@ -255,7 +281,9 @@ async function writeReport(config) {
     const reportContext=target=>freshBuild.context(config,target,reportJournal);
     const mobileReaderReady=deployedReaderIncludes(config,'74fb272023a5ae725dc2b93a8664474c7bdab38b',reportJournal);
     const mobileCandidateReaderReady=deployedReaderIncludes(config,'63b15a29d39f19c0d88d247f8fda3543ce72c804',reportJournal);
-    const recordedRecoveryReaderReady=deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
+    // The scoped Windows ingress uses the shared closed runner report contract.
+    // This runner has no public-api target from which to infer Mac reader adoption.
+    const recordedRecoveryReaderReady=config.report.runner===packageCdRunner.id||deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
       let current = reportContext(target), file = current.stateFile;
@@ -277,7 +305,7 @@ async function writeReport(config) {
         value.phase='attention';
         value.stage=state.stage||'build';
       }
-      if (currentBuildSources.has(target.id) && !current.record) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (currentBuildSources.has(target.id) && (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state')) value.buildCurrentSource = currentBuildSources.get(target.id);
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;
@@ -291,6 +319,7 @@ async function writeReport(config) {
         if(capability)value.mobileRelease={...capability,...(candidate?.sourceCommit===state.sha?{candidate}:{})};
       }
       for (const [output, input] of Object.entries({sourceCommit:'sha',deployedCommit:'deployedSha',observedCommit:'observedSha',stage:'stage',startedAt:'startedAt',completedAt:'completedAt',failedAt:'failedAt',checkedAt:'checkedAt'})) if (state[input] !== undefined) value[output] = state[input];
+      if(state.queuedSource!==undefined)value.queuedSourceCommit=state.queuedSource;
       return value;
     }));
     const body = JSON.stringify(parsePackageCdReport(JSON.stringify({ reportedAt: new Date().toISOString(), intervalSeconds: config.intervalSeconds, targets,...(mobileStores===undefined?{}:{mobileStores}) })));
@@ -390,16 +419,25 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.pipelinePlan&&target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
   const directory = target.directory;
   const statusFile = recovery.stateFile || path.join(config.stateDirectory, `${target.id}.json`);
   let recorder;
-  const save = async () => { recorder?.syncStatus();write(statusFile, state); await publishReport(config); };
-  let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
-  let recoveredStage = false, superseded = false;
+  const initialState=fs.existsSync(statusFile)?fs.readFileSync(statusFile,'utf8'):'{}';
+  let state=JSON.parse(initialState);
+  const pausedCanary = !retry && sourcePolicy.pausedCanary(state,target);
+  let recoveredStage = false, superseded = false, preserveState = false;
+  let pausedSnapshot=pausedCanary&&receiptFiles.read(statusFile);
+  if(pausedCanary&&(!pausedSnapshot||!pausedSnapshot.bytes.equals(Buffer.from(initialState))))throw Error('Original paused state changed before observation');
+  const assertPausedState=()=>{try{if(!pausedSnapshot)throw Error('Original paused state unavailable');receiptFiles.unchanged(statusFile,pausedSnapshot);}catch(error){preserveState=true;throw error;}};
+  const persist=()=>{
+    if(pausedSnapshot)assertPausedState();write(statusFile,state);
+    if(pausedSnapshot)try{const next=receiptFiles.read(statusFile);if(!next||!next.bytes.equals(Buffer.from(JSON.stringify(state,null,2)+'\n')))throw Error('Paused state changed during persistence');pausedSnapshot=next;}catch(error){preserveState=true;throw error;}
+  };
+  const save = async () => { recorder?.syncStatus();persist(); await publishReport(config); };
   const result = () => ({ completed: recoveredStage, ...(superseded ? {superseded:true} : {}) });
   const onCommand = () => {
     if (recovery.assertAdmission) recovery.assertAdmission();
@@ -407,10 +445,10 @@ async function release(config, target, retry, stopped, recovery = {}) {
     // A new native child cannot inherit the previous command's closure proof,
     // including when optional execution telemetry is unavailable after a crash.
     state.failureCommandClosed = false;
-    write(statusFile, state);
+    persist();
   };
   const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
-  if(!recordedDefinition)applyPackagePipeline(target,directory,git(directory,['rev-parse','HEAD']),config);
+  if(!recordedDefinition||recovery.commandSuccessor)applyPackagePipeline(target,directory,recovery.commandSuccessor?.nextSource||git(directory,['rev-parse','HEAD']),config);
   let buildScript = target.buildScript ?? 'build';
   const rootScriptScope = target.rootScriptScope ?? 'all';
   // Preserve default build/scope receipts while binding explicit alternatives.
@@ -451,6 +489,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (recovery.sourceCommit && git(directory, ['rev-parse','HEAD']) !== recovery.sourceCommit) throw Error('Admitted new-build source changed');
   if(commandSuccessor && stopped())return {...result(),metadataOnly:true};
   commandSuccessor?.assertUnchanged();
+  await commandSuccessor?.assertGate?.();
   if (!resuming && !recovery.sourceCommit) {
     if(recovery.packageSourceCommit) {
       if(!/^[a-f0-9]{40}$/.test(recovery.packageSourceCommit))throw Error('Complete package dispatch source required');
@@ -468,6 +507,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
   if (!resuming && !recovery.sourceCommit && sha !== (recovery.packageSourceCommit||git(directory, ['rev-parse', 'FETCH_HEAD']))) throw Error('Dedicated checkout differs from the admitted integrated source');
   if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
   commandSuccessor?.assertUnchanged(false);
+  await commandSuccessor?.assertGate?.();
   recovery.onSource?.(sha,target.id);
   if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return result();
   const pkg = manifest(directory, target.package, buildScript);
@@ -475,16 +515,20 @@ async function release(config, target, retry, stopped, recovery = {}) {
   for (const stage of target.stages) if (!pkg.scripts[stageScript(stage,target)]) throw Error(`${target.package} has no deploy command for ${stage}`);
   const changed = Boolean(commandSuccessor) || state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs, rootScriptScope);
   if (!resuming && !retry && !changed) {
+    delete state.queuedSource;
     state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
     await save(); return result();
   }
-  if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
-  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded)write(statusFile,state);},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
+  if (!resuming) state = { id: target.id, package: target.package, packageName: pkg.name, sha, signature, deployedSha: state.deployedSha, completedAt: state.completedAt, gateObservations: state.gateObservations, dependencyInstall: state.dependencyInstall, completedStages: [], phase: 'building', startedAt: new Date().toISOString(), ...(sourcePolicy.selected(target)?{sourcePolicyEligible:true}:{}) };
+  try{recorder=executionRecorder({state,target,runnerId:config.report?.runner||'agle',persist:()=>{if(!superseded&&!preserveState)persist();},...executionPublisher(config)});}catch{console.error('Package command execution reporting unavailable; command progress is unchanged.');}
   await save();
   try {
+    if(recovery.commandSuccessor?.prepareOnly){state.phase='paused';state.stage='build';await save();return result();}
     if (!resuming || pendingBuild) {
       state.phase = 'building'; state.stage = 'build'; await save();
+      let admittedHead;
       const admitBuild = async () => {
+        if(state.sourcePolicyEligible===true)admittedHead=await latestRemoteHead(directory,config.branch,config.stateDirectory);
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
         const gate = await readGate(config, target, 'build');
         state.gateObservations = [...state.gateObservations.filter(value => value.stage !== 'build'), gate];
@@ -496,13 +540,24 @@ async function release(config, target, retry, stopped, recovery = {}) {
           state.phase = 'waiting'; state.error = error.message; await save(); return false;
         }
         if (stopped()) { state.phase = 'waiting'; await save(); return false; }
-        write(statusFile, state);
+        persist();
         return true;
       };
       if (stopped()) { state.phase = 'waiting'; await save(); return result(); }
       if (!await admitBuild()) return result();
       console.log(`${target.id}: ${buildScript} ${sha}`);
-      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build');
+      if(target.pipelinePlan?.steps[0]?.employeeId)stageScript('build',target);
+      await run(directory, ['--dir', target.package, 'run', buildScript], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,'build',undefined,env=>{
+        // A new actual build attempt cannot inherit a previous attempt's proof.
+        if(state.sourceAdmission){delete state.sourceAdmission;persist();}
+        if(state.sourcePolicyEligible!==true||!sourcePolicy.selected(target))return;
+        // A changed head before native admission retains the strict legacy
+        // publication rule; it cannot retrospectively qualify this build.
+        const current=git(directory,['ls-remote','--exit-code','--refs','origin','refs/heads/'+config.branch]).split(/\s+/)[0];
+        if(current!==sha||admittedHead!==sha)return;
+        state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
+        env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
+      });
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -518,6 +573,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
         storage.assertCapacity(storage.configuration(directory, config.stateDirectory));
         newest = await latestRemoteHead(directory, config.branch, config.stateDirectory);
       } catch (error) {
+        if(pausedCanary)assertPausedState();
         if(error.nativeClosureUnconfirmed){state.stage=stage;throw error;}
         state.phase = 'waiting'; state.stage = stage;
         state.error = error.capacityReason ? 'Release source check is waiting for storage capacity'
@@ -529,21 +585,38 @@ async function release(config, target, retry, stopped, recovery = {}) {
       // Enabled package-owned stages finish the admitted frozen run. An
       // explicitly paused stage yields at this closed-command boundary so a
       // newer source can build without changing the publication gate.
-      if (newest !== sha && affected(directory, target.package, sha, newest, target.inputs, rootScriptScope) &&
-          (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false)) {
+      const relevant=newest!==sha&&affected(directory,target.package,sha,newest,target.inputs,rootScriptScope);
+      if(pausedCanary)assertPausedState();
+      const qualified=sourcePolicy.observeSuccessor(state,target,newest,relevant);
+      let publishedYield=false,publishedClosure;
+      if(qualified&&relevant&&pausedCanary&&stage==='verify-canary'&&recovery.assertSuccessfulPausedTarget&&
+          descendant(directory,sha,newest)&&
+          (await readGate(config,target,stage)).enabled===false){
+        publishedClosure=recovery.assertSuccessfulPausedTarget(sha,target.id,pausedCanary.completedAt);
+        // The proof does not grant a gate. Recheck both frozen admission and the
+        // explicitly disabled QA boundary immediately before archiving.
+        assertPausedState();sourcePolicy.controllerAdmission(state,target);
+        publishedYield=(await readGate(config,target,stage)).enabled===false&&!stopped()&&
+          sourcePolicy.pausedCanary(state,target)?.id===pausedCanary.id&&releaseSignature(config,target)===state.signature;
+      }
+      if (relevant && (publishedYield || !qualified &&
+          (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false))) {
+        if(publishedYield)assertPausedState();
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
         const archiveName=`${target.id}-${sha}-${randomUUID()}.json`;
         // Close execution telemetry as superseded without persisting an interim
         // state before the durable archive/current-state pair is available.
         superseded=true;state.phase='superseded';await recorder?.close();recorder=undefined;
+        if(publishedYield)assertPausedState();
         write(path.join(history, archiveName), {
           ...state, phase:'superseded', pendingStage:stage, supersededBy:newest,
           supersededAt, commandClosed:true,
+          ...(publishedYield?{publishedCanaryClosure:{attemptId:publishedClosure.id,worker:{pid:publishedClosure.worker_pid,birth:publishedClosure.worker_birth},targetId:publishedClosure.target_id,source:publishedClosure.target_source_commit,completedAt:pausedCanary.completedAt,finishedAt:publishedClosure.finished_at,closedPredecessors:publishedClosure.closed_predecessors}}:{}),
         });
         state.phase='idle';state.checkedAt=supersededAt;state.supersededRelease=archiveName;
         delete state.observedSha;delete state.stage;delete state.error;
-        write(statusFile,state);
+        persist();
         recovery.onSuperseded?.();
         await publishReport(config);
         console.log(`${target.id}: completed source ${sha} superseded by affected changes at ${newest}; selecting latest on the next check`);
@@ -551,15 +624,17 @@ async function release(config, target, retry, stopped, recovery = {}) {
       }
       // Read again at the command boundary; observation does not cancel an in-flight command.
       const gate = await readGate(config, target, stage);
+      if(pausedCanary)assertPausedState();
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
+        if(pausedCanary)assertPausedState();
         state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
       }
       if (stopped()) return result();
-      state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
+      state.phase = 'deploying'; state.stage = stage; persist();
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
@@ -570,10 +645,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
   } catch (error) {
     // Preserve the exact archived state if its journal/report settlement fails;
     // existing reconciliation binds it before another command is admitted.
-    if(superseded)throw error;
-    state.phase = error.nativeClosureUnconfirmed ? 'attention'
-      : error.packageCommandStarted === true ? state.stage === 'build' ? 'build-failed' : 'attention'
-      : error.capacityReason ? 'waiting' : state.phase === 'deploying' ? 'attention' : 'build-failed';
+    if(superseded||preserveState)throw error;
+    state.phase = commandFailurePhase(error,state.stage,state.phase);
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
@@ -581,8 +654,19 @@ async function release(config, target, retry, stopped, recovery = {}) {
     throw error;
   } finally {await recorder?.close();}
 }
+function commandFailurePhase(error, stage, phase) {
+  if (error.nativeClosureUnconfirmed) return 'attention';
+  // A nested capacity gate may defer after the package wrapper started. Only
+  // its positively closed command may wait; started work is never relabelled.
+  if (error.capacityReason && (error.packageCommandStarted === false || error.packageCommandClosed === true)) return 'waiting';
+  if (error.packageCommandStarted === true) return stage === 'build' ? 'build-failed' : 'attention';
+  return phase === 'deploying' ? 'attention' : 'build-failed';
+}
 function canRequeueBuild(current) {
   return current.record?.status === 'blocked' && current.record.reason === 'native-work-active';
+}
+function canObserveBuildSelection(current) {
+  return !current.record || canRequeueBuild(current) || current.record.status==='blocked'&&current.record.reason==='stale-state';
 }
 async function observeTargets(config, targets, stopped, writable) {
   const observed = [], recoveries = new Map(), builds = new Map();
@@ -599,7 +683,7 @@ async function observeTargets(config, targets, stopped, writable) {
       const [gates,recovery,build] = await Promise.all([
         Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),
         readRecovery(config,target),
-        buildJournal && (!current.record || canRequeueBuild(current)) ? readBuildCurrent(config,target) : undefined,
+        buildJournal && canObserveBuildSelection(current) ? readBuildCurrent(config,target) : undefined,
       ]);
       gateReports.set(target.id,gates); recoveries.set(target.id,recovery); builds.set(target.id,build);
       // The coordinator reads live worker state; it never overwrites it with an
@@ -610,7 +694,13 @@ async function observeTargets(config, targets, stopped, writable) {
   }));
   return {observed,recoveries,builds,failed};
 }
+function nativeBuildInputReady(target) {
+  if(sourcePolicy.buildInputConfigured(target))return true;
+  console.error(`${target.id}: Host native build input is not configured; target admission deferred.`);
+  return false;
+}
 async function runPass(config,targets,options,stopped,onSource,packageSourceCommit,workerAdmission) {
+  targets=targets.filter(nativeBuildInputReady);
   let recoveryJournal, nativeHeld = false, packageWorkAttempted = false;
   const observation = await observeTargets(config,targets,stopped,true);
   const {recoveries,builds}=observation;
@@ -635,6 +725,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           if (currentContext.record && !freshBuild.continuesQueue(currentContext.record) && !canRequeueBuild(currentContext) && freshBuild.originalQueueContext(currentContext).record) continue;
 
           const readState = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+          target=targetForRecovery(config,target,readState());
           const report = async recovery => {
             const state = readState(), next = parsePackageCdRecoveryStatus(recovery);
             const previous = state.recovery === undefined ? undefined : parsePackageCdRecoveryStatus(state.recovery);
@@ -657,11 +748,12 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             if(outcome.retried||outcome.hold)continue;
           }
           const buildRequest=builds.get(target.id);
-          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext)) && !recoveryJournal.deferred(target.id)) {
-            if ((await readGate(config,target,'build')).enabled !== true || stopped()) continue;
+          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || buildRequest.expectedBuildRevision!==undefined&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
+            const buildGate=await readGate(config,target,'build');
+            if ((buildRequest.expectedBuildRevision===undefined ? buildGate.enabled!==true : buildGate.enabled!==false||buildGate.revision!==buildRequest.expectedBuildRevision) || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
             packageWorkAttempted=true;targetWorkAttempted=true;
-            await freshBuild.admitBuild({config,target,request:buildRequest,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
+            await freshBuild.admitBuild({config,target,request:buildRequest,buildGate,assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,journal:buildJournal,signature:releaseSignature(config,target),recoveryJournal,readState,sourceCommit:packageSourceCommit,publish:()=>publishReport(config)});
             currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
             await publishReport(config);
             if (!currentContext.record) continue;
@@ -671,6 +763,16 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const retryPending=!recoveryClaim||['deferred','running'].includes(recoveryClaim.status)||recoveryClaim.reason==='interrupted';
           const matchingRetry=options['--retry']===target.id || retryPending && requestedRecovery && requestedRecovery.sourceCommit===failedBuild.sha && requestedRecovery.stage===failedBuild.stage && requestedRecovery.failedAt===failedBuild.failedAt;
           let ordinarySuccessor;
+          if(options['--prepare-unstarted-build']){
+            if(currentContext.record||recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))throw Error('Unstarted preparation cannot replace recovery work');
+            const nextSource=packageSourceCommit||await observeHead(config,target),nextTarget={...originalTarget};
+            applyPackagePipeline(nextTarget,target.directory,nextSource,config);
+            ordinarySuccessor=await preserveUnstartedBuild({config,target:nextTarget,stateFile:file,requestFile:options['--prepare-unstarted-build'],nextSource,
+              signature:releaseSignature(config,nextTarget),readBuildGate:()=>readGate(config,target,'build'),
+              assertNativeUnstarted:(createdAt,source)=>workerAdmission?.assertUnstartedTarget?.(target.id,createdAt,source),
+              assertRecoveryClosed:()=>{if(recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))throw Error('Unstarted recovery custody changed');}});
+            target=nextTarget;
+          }
           const failedCommand=['build-failed','attention'].includes(failedBuild.phase)||failedBuild.phase==='waiting'&&failedBuild.error&&failedBuild.failureCommandClosed===true;
           if(failedCommand&&!matchingRetry&&options['--retry']!==target.id){
             const nextSource=packageSourceCommit||await observeHead(config,currentContext.target);
@@ -680,7 +782,9 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               storage.assertCapacity(storage.configuration(currentContext.target.directory,config.stateDirectory));
               let successor;
               try{
-                successor=await freshBuild.admitLatestCommandSuccessor({config,target:originalTarget,journal:buildJournal,signature:releaseSignature(config,originalTarget),recoveryJournal,packageSourceCommit:nextSource,
+                const successorTarget={...originalTarget};
+                applyPackagePipeline(successorTarget,currentContext.target.directory,nextSource,config);
+                successor=await freshBuild.admitLatestCommandSuccessor({config,target:successorTarget,journal:buildJournal,signature:releaseSignature(config,successorTarget),recoveryJournal,packageSourceCommit:nextSource,
                   publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
               }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
               ordinarySuccessor=successor?.ordinary;
@@ -700,7 +804,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             currentContext=freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget));
             target=currentContext.target; file=currentContext.stateFile;
           }
-          const freshOptions={packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
+          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&!recoveries.get(target.id)?.request?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget}:{}),packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
@@ -769,7 +873,7 @@ async function publishReadOnlyStatus(config,targets) {
     await Promise.all(targets.map(async target=>{
       const current=targetContext(config,target);
       const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
-        freshBuild.supported(config,target)&&(!current.record||canRequeueBuild(current))?readBuildCurrent(config,target):undefined]);
+        freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
       gateReports.set(target.id,gates);
     }));
     await publishReport(config);
@@ -797,11 +901,12 @@ async function runMain(setInvocation) {
   for(let i=0;i<args.length;i++) {
     const key=args[i];
     if(['--watch','--status','--plan'].includes(key)) options[key]=true;
-    else if(['--config','--target','--retry','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
-    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id>]');
+    else if(['--config','--target','--retry','--prepare-unstarted-build','--package-worker','--dispatch-reserved','--controller-generation'].includes(key) && args[i+1] && !args[i+1].startsWith('--') && !Object.hasOwn(options,key)) options[key]=args[++i];
+    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id> | --prepare-unstarted-build <private-request.json>]');
   }
   if(!options['--config'])throw Error('Provide --config <file>');
   if(options['--watch']&&options['--retry'])throw Error('Retry is a one-time operator action');
+  if(options['--prepare-unstarted-build']&&(!options['--target']||['--watch','--retry','--status','--plan'].some(key=>options[key])||!path.isAbsolute(options['--prepare-unstarted-build'])))throw Error('Unstarted preparation requires one explicit finite target and private request');
   const configPath=fs.realpathSync(path.resolve(options['--config'])),config=configAt(configPath);
   let invocation;
   if(options['--controller-generation']) {
@@ -890,8 +995,10 @@ async function runMain(setInvocation) {
         if(!noted){workerJournal.noteSource(workerBinding.owner,sha);noted=true;}
       },packageSourceCommit,
         {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
+          assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
           assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
+          assertSuccessfulPausedTarget:(source,targetId,completedAt)=>workerJournal.assertSuccessfulPausedTarget(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
       // This receipt is written while the package lease is still held and only
       // after all awaited command/cleanup paths have returned. It says nothing
@@ -902,8 +1009,9 @@ async function runMain(setInvocation) {
     }
     if(reservation) {
       let failed=false;
-      const workerArgs=['--target','--retry'].flatMap(key=>options[key]?[key,options[key]]:[]);
+      const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
+        admit:async(_owner,configured)=>configured.filter(nativeBuildInputReady).map(target=>target.id),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
             const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
@@ -945,4 +1053,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace };
+module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };

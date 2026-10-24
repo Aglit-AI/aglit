@@ -101,6 +101,7 @@ async function main(){
  if(!['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
+  if(platform==='mac'&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)execFileSync(process.execPath,[path.join(root,'scripts/deploy/package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe'});
   const nativeAdmission=await prepareNativeBuild(source);
   let operation;
   try{
@@ -118,6 +119,11 @@ async function main(){
    console.log('Built host-app '+version+': '+directory);
   }catch(error){try{await operation.finish(false);}catch{/* Preserve original capsule and failure. */}throw error;}
   }finally{await closeNativeBuildInputs(nativeAdmission,operation);}
+  if(platform==='win'&&nativeAdmission?.policy==='unsigned-build-only'){
+   const store=spawnSync(process.execPath,[path.join(__dirname,'package-windows-store.cjs')],{cwd:root,env:process.env,stdio:'inherit',windowsHide:true});
+   if(store.error)throw store.error;
+   if(store.status!==0||store.signal)throw Error('Windows Store package did not finish; preserve the original Host build and Store output');
+  }
   return;
  }
  if(!fs.existsSync(state))throw Error('Run pnpm run build first in this checkout.');
@@ -138,6 +144,10 @@ async function main(){
  }
  receiptFiles.unchanged(state,originalReceipt);
  if(verificationChannel){
+  if(process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID!==undefined){
+   await require('../../../scripts/deploy/original-package-qualification.cjs').verifyPublished(verificationChannel,process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID);
+   receiptFiles.unchanged(state,originalReceipt);
+  }
   const verification=spawnSync(process.execPath,[path.join(root,'scripts/deploy/verify-package-release-cohort.cjs'),'--package','host-app','--channel',verificationChannel,'--build-receipt',state],{cwd:root,stdio:'inherit',env:process.env});
   if(verification.error||verification.status!==0)throw Error('Required Host '+verificationChannel+' cohort verification failed; saved build is retained.');
   receiptFiles.unchanged(state,originalReceipt);acceptance?.verify();

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/host-app",
-  "version": "5.0.84",
+  "version": "5.0.85",
   "private": true,
   "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
   "type": "commonjs",
@@ -12,6 +12,7 @@
     ]
   },
   "scripts": {
+    "prepare:windows-application": "node scripts/prepare-windows-development-application.cjs",
     "dev": "node scripts/dev.cjs",
     "build": "node scripts/package-commands.cjs build",
     "package:mac": "electron-builder --publish never --config electron-builder.customer.config.cjs --mac --arm64",
@@ -45,7 +46,8 @@
     "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",
-    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local"
+    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local",
+    "build:windows:store": "node scripts/package-windows-store.cjs"
   },
   "dependencies": {
     "ws": "8.21.0"
@@ -61,6 +63,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwindcss": "^3.4.10",
-    "wrangler": "^4.123.0"
+    "wrangler": "^4.123.0",
+    "yaml": "2.8.4"
   }
 }

@@ -1,5 +1,6 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
+import type { CustomerHostVmLifecycleAdapter } from './customer-host-vm-lifecycle';
 import type { CustomerHostEnvironment } from './customer-host-environment';
 
 export const CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION = 2 as const;
@@ -14,6 +15,18 @@ export interface CustomerHostComputer {
   readonly controls: CustomerHostVmControlState;
 }
 
+/** Native-only vendor media selected by an independently admitted OS owner.
+ * It grants neither a Windows license nor access to an existing computer. */
+export interface CustomerHostInstallationMedia {
+  readonly platform: CustomerHostPlatform;
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+export interface CustomerHostInstallationMediaAdapter {
+  selectInstallationMedia(signal: AbortSignal): Promise<CustomerHostInstallationMedia | null>;
+}
+
 /** Main-process migration target for both platform implementations.
  * Each operation must resolve the computer in this OS owner's native catalog.
  * Implementations retain existing enrollment, credential and process custody.
@@ -23,6 +36,7 @@ export interface CustomerHostPlatformAdapter {
   readonly version: typeof CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION;
   readonly platform: CustomerHostPlatform;
   readonly environment: CustomerHostEnvironment;
+  readonly lifecycle?: CustomerHostVmLifecycleAdapter;
   listComputers(): Promise<readonly CustomerHostComputer[]>;
   /** Allocate a separate identity/profile/disk; never reset an existing computer. */
   createComputer(signal: AbortSignal): Promise<CustomerHostComputer>;
@@ -85,6 +99,16 @@ function ready(setup: CustomerLocalSetupState): boolean {
     setup.vm.nativeValidation?.state === 'validated';
 }
 
+/** A configured guest can open its product UI to perform native onboarding.
+ * This does not promote installation to validated readiness. */
+export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): boolean {
+  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
+    ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
+    setup.vm.runtime?.state === 'ready' &&
+    (!setup.vm.nativeValidation ||
+      ['waiting-for-native-onboarding', 'validating', 'validated'].includes(setup.vm.nativeValidation.state));
+}
+
 /** One platform-neutral continuation: reuse login or OAuth, bootstrap, then public UI.
  * A successful installer/script exit alone never completes setup.
  */
@@ -99,12 +123,16 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
-  if (!ready(setup)) {
+  if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
     await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);
     setup = await adapter.getSetupState(computerId, signal);
     signal.throwIfAborted();
   }
   if (!ready(setup)) {
+    // Native browser proof needs an active conversation in this product UI.
+    // Open the configured guest without claiming that proof has completed.
+    if (canOpenCustomerHostProduct(setup)) await adapter.selectComputer(computerId, signal);
+    signal.throwIfAborted();
     progress('needs-attention');
     return { computerId, state: 'needs-attention', setup };
   }

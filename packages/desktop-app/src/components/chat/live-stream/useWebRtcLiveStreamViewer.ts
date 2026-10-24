@@ -1731,11 +1731,11 @@ export const useWebRtcLiveStreamViewer = ({
         if (hasRemoteVideoTrack) {
           return true;
         }
-        return peer
-          .getReceivers()
-          .some(
-            receiver => receiver.track?.kind === 'video' && receiver.track.readyState !== 'ended'
-          );
+        // A recvonly transceiver has a live placeholder track before an answer.
+        // It must not cancel the handshake timeout or report a blank viewer ready.
+        return peer.connectionState === 'connected' && peer.currentRemoteDescription !== null &&
+          peer.getReceivers().some(receiver => receiver.track?.kind === 'video' &&
+            receiver.track.readyState !== 'ended' && !receiver.track.muted);
       };
 
       const markInteractiveConnectionReady = (): void => {

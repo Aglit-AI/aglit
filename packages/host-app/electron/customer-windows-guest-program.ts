@@ -12,7 +12,7 @@ $__aglitHardware=[string]$packet.scope.guestHardwareId
 $__aglitSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $__aglitProcess=$PID
 function AssertOriginalGuest {
- if($PID -ne $__aglitProcess -or (Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $__aglitHardware -or [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $__aglitSid -or $__aglitSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or ($null -ne $packet.scope.guestSid -and $packet.scope.guestSid -cne $__aglitSid)){throw 'Original guest process custody changed'}
+ if($PID -ne $__aglitProcess -or !((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $__aglitHardware -or [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $__aglitSid -or $__aglitSid -cnotmatch '^S-1-5-21-(\d+-){3}\d+$' -or ($null -ne $packet.scope.guestSid -and $packet.scope.guestSid -cne $__aglitSid)){throw 'Original guest process custody changed'}
 }
 AssertOriginalGuest
 $__aglitCode=$null;$__aglitData=$null;$__aglitReader=$null

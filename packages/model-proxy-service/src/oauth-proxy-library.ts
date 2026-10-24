@@ -1,10 +1,11 @@
+import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '@aglit-ai/host-setup-shared/oauth-proxy-release';
+import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '../../host-setup-shared/src/contracts/oauth-proxy-release.cjs';
 export { oauthProxyLibraryRelease };
 
 export type OAuthProxyProvider = 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude';
@@ -334,10 +335,8 @@ export async function startOAuthProxyLibrary(deps: {
       return { id: item.id, name };
     }).filter(model => registered.has(model.id) && (!allowed || allowed.has(model.id)) && (!accountModels || accountModels.has(model.id)));
     await live();
-    // Initial Responses-harness screenshot checks passed these models. Prefer
-    // the faster passing model, only when the live account catalog admits it.
-    const defaultModel = deps.provider === 'grok' ? ['grok-4.7-build-fast', 'grok-4.7', 'grok-4.6']
-      .find(id => values.some(model => model.id === id)) ?? null : null;
+    // Rank only models admitted by this protected account and live provider routes.
+    const defaultModel = accountModelDefault(deps.provider, values);
     return { provider: deps.provider, status: 'connected', models: values, defaultModel };
   };
   try {

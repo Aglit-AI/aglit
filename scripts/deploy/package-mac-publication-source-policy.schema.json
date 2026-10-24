@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source-committed Mac package publication policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "policy"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "policy": {
+      "enum": [
+        "latest-relevant",
+        "finish-admitted"
+      ]
+    }
+  }
+}

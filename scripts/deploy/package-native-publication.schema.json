@@ -78,6 +78,9 @@
     },
     "receipt": {
       "$ref": "github-package-release.schema.json"
+    },
+    "sourceAdmission": {
+      "$ref": "package-source-admission.schema.json#/$defs/reference"
     }
   },
   "$defs": {

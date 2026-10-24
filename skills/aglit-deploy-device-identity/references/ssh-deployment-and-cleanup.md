@@ -20,6 +20,17 @@ existing key-based host transport. On Mac hosts, if Tart exec/vsock fails, resol
 its existing enrolled key. Tart's installed path varies by host; do not assume
 `/opt/homebrew/bin/tart` exists everywhere.
 
+A managed device's DNS name can identify its physical host rather than the
+registered Tart guest. Resolve that original VM's current `tart ip` on its
+authenticated host before choosing the guest destination; preserve the DNS
+fallback when address discovery is unavailable. Use an existing enrolled guest
+pin (`aglit-managed-<vm>.known_hosts` or `aglit-host-<vm>-known_hosts`, alias
+`aglit-guest-<vm>`) with strict host-key checking when present. Reject an unsafe
+pin or key mismatch; never rewrite the registry, pin or global SSH alias to make
+an update pass. The app's RSA device identity is distinct from its host-to-guest
+SSH key. Miki's original host key authenticated its `tahoe-base` guest at the
+discovered vmnet address even though an app-identity SSH probe was denied.
+
 For Windows, use host SSH to execute the committed PowerShell installer/probe.
 When PowerShell Direct fails, check the existing enrolled guest SSH or scoped recovery
 configuration before requesting user intervention. A reachable port is insufficient:
@@ -51,6 +62,8 @@ the supported probe. Do not enumerate passwords, reset accounts, or repeatedly a
 the same credential. Continue authorized independent deployment/cleanup while one
 boundary is unavailable. Report the exact failing boundary and verified alternatives;
 never describe a default password as a saved account credential.
+
+Large managed policy bundles belong in the existing stdin envelope, not the SSH command or process environment. A 316 KB command caused Miki's SSH server to reset the connection before Python started; the same four policy digests arrived intact with a 260-byte command and a 422 KB stdin envelope. After a disconnect, inspect original-host process closure, locks, guest generations and active supervisor before retrying; a completed host upload does not prove guest installation.
 
 ## Frozen release inputs
 

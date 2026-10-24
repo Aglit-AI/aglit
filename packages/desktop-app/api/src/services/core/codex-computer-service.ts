@@ -12,7 +12,7 @@ import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareC
 import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
-import { prepareCodexSkyDiagnostics } from './desktop/codex-sky-diagnostics';
+import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -34,7 +34,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       ? { command: path.win32.join(process.env.SystemRoot || 'C:\\Windows',
           'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
           args: ['-NoProfile', '-NonInteractive', '-Command',
-            "$ErrorActionPreference='Stop'; (Get-CimInstance Win32_ComputerSystem).Model"] }
+            "$ErrorActionPreference='Stop';$c=Get-CimInstance Win32_ComputerSystem;if($c.Model -ceq 'VirtualBox'){'VirtualBox'}elseif($c.Model -ceq 'Virtual Machine' -and $c.Manufacturer -ceq 'Microsoft Corporation'){'Hyper-V'}"] }
       : undefined;
   if (!probe) return false;
   return new Promise(resolve => {
@@ -44,7 +44,7 @@ async function usesVmNativePermissionPolicy(): Promise<boolean> {
       // Same kernel/model proofs as the existing native customer guest composition.
       const model = stdout.trim();
       resolve(process.platform === 'darwin'
-        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox');
+        ? /^VirtualMac[0-9,]+$/.test(model) : model === 'VirtualBox' || model === 'Hyper-V');
     });
   });
 }
@@ -72,6 +72,13 @@ export async function inspectExecutedCustomerNativeRuntime(agentId: string, sess
 
 type ManagedCaptureConsent = {
   status: 'completed' | 'stopped' | 'failed'; allowedCaptureDialogs?: number; error?: string;
+  cleanupFailure?: {
+    code: 'EPERM' | 'EACCES' | 'EINVAL' | 'other';
+    stage: 'starting' | 'watching' | 'completing' | 'deadline';
+    requestedSignal: 'SIGTERM' | 'SIGKILL';
+    childExitedAtSignal: boolean; childExitCode: number | null;
+    childSignal: 'SIGTERM' | 'SIGKILL' | 'SIGHUP' | 'SIGALRM' | 'other' | null;
+  };
 };
 type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent>; complete: () => Promise<ManagedCaptureConsent> };
 // Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
@@ -114,6 +121,8 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
   let child: ChildProcessWithoutNullStreams | undefined;
   let deadline: NodeJS.Timeout | undefined, killTimer: NodeJS.Timeout | undefined;
   let failure: string | undefined;
+  let deadlineExpired = false;
+  let cleanupFailure: Omit<NonNullable<ManagedCaptureConsent['cleanupFailure']>, 'childExitCode' | 'childSignal'> | undefined;
   let resolveDone!: (result: ManagedCaptureConsent) => void;
   const done = new Promise<ManagedCaptureConsent>(resolve => { resolveDone = resolve; });
   const finish = (result: ManagedCaptureConsent) => {
@@ -121,13 +130,29 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     finished = true;
     if (deadline) clearTimeout(deadline);
     if (killTimer) clearTimeout(killTimer);
-    resolveDone(result);
+    const exitCode = child?.exitCode;
+    const signal = child?.signalCode;
+    resolveDone(cleanupFailure ? { ...result, cleanupFailure: { ...cleanupFailure,
+      childExitCode: typeof exitCode === 'number' && Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255 ? exitCode : null,
+      childSignal: !signal ? null : signal === 'SIGTERM' || signal === 'SIGKILL' || signal === 'SIGHUP' || signal === 'SIGALRM' ? signal : 'other',
+    } } : result);
   };
-  const signalOwnedGroup = (signal: NodeJS.Signals) => {
+  const signalOwnedGroup = (signal: 'SIGTERM' | 'SIGKILL') => {
     // close, rather than Python's exit, confirms inherited pipes/children settled.
     if (child?.pid && !finished) {
       try { process.kill(-child.pid, signal); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = 'Consent helper cleanup failed.'; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ESRCH') {
+          cleanupFailure ??= {
+            code: code === 'EPERM' || code === 'EACCES' || code === 'EINVAL' ? code : 'other',
+            stage: deadlineExpired ? 'deadline' : completionRequested ? 'completing' : ready ? 'watching' : 'starting',
+            requestedSignal: signal,
+            childExitedAtSignal: child.exitCode !== null || child.signalCode !== null,
+          };
+          failure = 'Consent helper cleanup failed.';
+        }
+      }
     }
   };
   const stop = () => {
@@ -199,6 +224,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
         } else finish({ status: 'failed', error: 'Managed native capture consent verification failed.' });
       });
       deadline = setTimeout(() => {
+        deadlineExpired = true;
         failure = 'Managed native capture consent handler exceeded its bounded lifetime.';
         void stop();
       }, 35_000);
@@ -364,8 +390,9 @@ export class CodexComputerService {
         });
         relayBaseUrl = customerBrowser.proxyBaseUrl;
     }
-    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1';
-    if (localBrowser || relayBaseUrl || skyDiagnostics) {
+    const windowsCapture = !this.browserOnly && process.platform === 'win32';
+    const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_SKY_DIAGNOSTICS === '1';
+    if (localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -381,11 +408,12 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if ((localBrowser || relayBaseUrl || skyDiagnostics) && relative === '.tmp/plugins') continue;
+      if ((localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-      if (!fs.existsSync(to)) fs.symlinkSync(from, to, 'dir');
+      // Directory junctions work for standard Windows users without Developer Mode.
+      if (!fs.existsSync(to)) fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir');
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
@@ -395,7 +423,8 @@ export class CodexComputerService {
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
     if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
-    const preparedPlugin = browserRuntime ?? (skyDiagnostics ? prepareCodexSkyDiagnostics(source, home) : undefined);
+    const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics
+      ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : 'diagnostics') : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
       `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
