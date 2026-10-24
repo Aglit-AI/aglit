@@ -197,6 +197,13 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/windows_electron_inspection.py',
  'scripts/deploy/with-heavy-deploy-lease.js',
  'scripts/deploy/write-customer-windows-manifest.cjs',
+ // Authored resources imported by the shared Host bootstrap in Desktop.
+ 'scripts/deploy/initialize-windows-native-chrome-profile.ps1',
+ 'scripts/deploy/install-managed-chrome-file-url-policy.sh',
+ 'scripts/deploy/windows-guest-power-settings.ps1',
+ 'scripts/vm/windows/complete-new-windows-guest-boot.ps1',
+ 'scripts/vm/windows/provision-windows-virtual-disk.ps1',
+ 'scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1',
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
