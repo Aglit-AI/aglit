@@ -102,9 +102,14 @@ platform/stage, with existing operator, CSRF and revision checks. Missing gates
 remain unavailable; a command already running finishes normally.
 No retired controller dispatch or device-service control request runs.
 
-The visible overview or selected page refreshes its small KV report every 15 seconds, on return
-to a visible tab and after an action or Refresh. Hiding or leaving stops the timer
-and cancels reads. An authentication denial stops automatic reads until reload.
+The overview and selected page read once on entry and again only with Refresh.
+Package reports load alongside employee-device discovery, and each available result
+renders immediately. A selected employee device is checked first, with at most three
+device reads in flight. The entire refresh has a 20-second deadline; expiry cancels
+outstanding reads, retains completed results and identifies unavailable status.
+Previously retained device results stay unknown until read again. Leaving the page,
+losing access or starting a write cancels the sweep, so late results cannot restore
+stale controls. Navigation, focus and device events do not start another sweep.
 Progression writes keep the existing operator, CSRF, revision and runner gates.
 Opening or closing the dashboard never starts or cancels a build or deployment.
 

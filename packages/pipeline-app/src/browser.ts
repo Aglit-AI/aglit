@@ -6,8 +6,9 @@ import type { PipelinePageRoute } from './contracts';
 export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typeof managementComponents) {
   const legacyPageRoutes = [...pageRoutes];
   type View = components['schemas']['PipelineView'];
+  type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
   type Remote = {
-    api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>):Promise<{handled:boolean;value?:unknown}>;
+    api(name:string,body?:unknown,query?:string,parameters?:Record<string,string>,options?:RefreshOptions):Promise<{handled:boolean;value?:unknown}>;
     pageRoutes?():PipelinePageRoute[];
   };
   const remote = () => (window as unknown as {aglitPipelineRemote?:Remote}).aglitPipelineRemote;
@@ -76,9 +77,14 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     if (location.pathname !== next || location.hash) history.replaceState(null, '', next + location.search);
   }
   function stopReads() { for (const read of reads) read.abort(); reads.clear(); }
-  async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}): Promise<unknown> {
+  async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}, options?: RefreshOptions): Promise<unknown> {
+    // A write invalidates any status sweep already in flight. Its late snapshots
+    // must not restore controls after the action marks the read model stale.
+    if (body) { stopReads(); markReadModelStale(); }
     const revision = accessRevision;
-    const delegated = await remote()?.api(name, body, query, parameters);
+    const delegated = await remote()?.api(name, body, query, parameters, { ...options, onProgress: value => {
+      if (active && revision === accessRevision && !options?.signal?.aborted) options?.onProgress?.(value);
+    } });
     if (revision !== accessRevision) throw Error('Employee access changed. Refresh to read current pipelines.');
     if (delegated?.handled) return delegated.value;
     const controller = new AbortController(); if (!body) reads.add(controller);
@@ -656,24 +662,35 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
     readAvailable = false; gateReadAt = undefined;
     sync.textContent = 'Refresh to read the latest status';
   }
-  // One initial snapshot. Further roster reads require the explicit Refresh button;
-  // focus, navigation, device events and writes must not restart discovery fan-out.
+  function applyReadModel(value: ReadModel, complete: boolean) {
+    if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
+    const discovered = remote()?.pageRoutes?.();
+    if (discovered) {
+      const selected = page();
+      const legacy = legacyPageRoutes.filter(route => !complete || route.path === selected?.path || value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
+      const devices = discovered.filter(route => value.pipelines.some(view => view.definition.id === route.pipelineId));
+      pageRoutes.splice(0, pageRoutes.length, ...legacy, ...devices);
+    }
+    pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) }));
+    gateReadAt = Number.isFinite(Date.parse(value.readAt)) ? Date.now() : undefined; readAvailable = true;
+    message.textContent = ''; render();
+  }
+  // One initial refresh. Results arrive independently; only an explicit Refresh
+  // starts another roster read, never navigation, focus, device events or writes.
   async function refresh() {
     if (pending || !active || needsSignIn) return;
+    const controller = new AbortController(); reads.add(controller);
     pending = true; refreshButton.disabled = true; sync.textContent = 'Updating…';
     try {
-      const value = await api('pipelines') as ReadModel;
-      if (!active) return;
-      if (!value || !Array.isArray(value.pipelines)) throw Error('Pipeline response is unavailable.');
-      const discovered = remote()?.pageRoutes?.();
-      if (discovered) {
-        const legacy = legacyPageRoutes.filter(route => value.pipelines.some(view => view.reportKey.startsWith('package-cd:') && view.definition.packageName === route.packageName));
-        pageRoutes.splice(0, pageRoutes.length, ...legacy, ...discovered);
-      }
-      pipelines = value.pipelines.map(view => ({ ...view, key: view.reportKey, gates: view.gates.map(gate => observedGate(view.reportKey, gate)) })); gateReadAt = Number.isFinite(Date.parse(value.readAt)) ? Date.now() : undefined; readAvailable = true;
-      message.textContent = ''; sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); render();
-    } catch (error) { if (active) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
-    finally { pending = false; refreshButton.disabled = false; }
+      const value = await api('pipelines', undefined, '', {}, {
+        signal: controller.signal,
+        onProgress: value => applyReadModel(value as ReadModel, false),
+      }) as ReadModel;
+      if (!active || controller.signal.aborted) return;
+      applyReadModel(value, true);
+      sync.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (error) { if (active && !controller.signal.aborted) { readAvailable = false; message.textContent = error instanceof Error ? error.message : 'Pipelines unavailable.'; sync.textContent = 'Current status unavailable'; render(); } }
+    finally { reads.delete(controller); pending = false; refreshButton.disabled = false; }
   }
   function navigate() { canonicalize(); render(); }
   refreshButton.onclick = () => { histories.clear(); runDetails.clear(); archives.clear(); logs.clear(); void refresh(); };
