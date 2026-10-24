@@ -51,6 +51,12 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
     var components = URLComponents(); components.scheme = "aglit-workspace"; components.host = "preview"; components.path = root + url.path
     return components.url?.absoluteString
   }
+  func publicMessage(_ message: String) -> String {
+    guard !host.isEmpty else { return message }
+    var components = URLComponents(); components.scheme = "aglit-workspace"; components.host = "preview"; components.path = root
+    guard let prefix = components.url?.absoluteString else { return message }
+    return message.replacingOccurrences(of: "aglit-workspace://" + host, with: prefix)
+  }
   func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
     guard let url = urlSchemeTask.request.url, admits(url), urlSchemeTask.request.httpMethod == "GET" || urlSchemeTask.request.httpMethod == "HEAD" else {
       urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorNoPermissionsToReadFile)); return
@@ -76,6 +82,8 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var vitreDelegate: WKNavigationDelegate?
   private let website: WorkspaceWebsite
   private var localWebsite = false
+  // Track the committed document, rather than a requested/failed navigation URL.
+  private var committedLocalWebsite = false
   private var previewCompletion: (id: UUID, complete: (Error?) -> Void)?
   private var previewNavigation: WKNavigation?
   @objc var onChange: RCTBubblingEventBlock?
@@ -129,17 +137,24 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     vitreDelegate?.webView?(webView, didStartProvisionalNavigation: navigation)
     changed()
   }
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    committedLocalWebsite = webView.url?.scheme == "aglit-workspace"
+    localWebsite = committedLocalWebsite
+    vitreDelegate?.webView?(webView, didCommit: navigation)
+  }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     vitreDelegate?.webView?(webView, didFinish: navigation)
     if let previewNavigation, navigation === previewNavigation, localWebsite && website.admits(webView.url) { finishPreview(nil) }
     changed()
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    localWebsite = committedLocalWebsite
     vitreDelegate?.webView?(webView, didFail: navigation, withError: error)
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
   }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    localWebsite = committedLocalWebsite
     vitreDelegate?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
@@ -153,23 +168,32 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     let id = UUID(); previewCompletion = (id, completion)
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-      if self?.previewCompletion?.id == id { self?.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)) }
+      guard let self, self.previewCompletion?.id == id else { return }
+      self.web.stopLoading(); self.localWebsite = self.committedLocalWebsite
+      self.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
     }
     localWebsite = true; previewNavigation = web.load(URLRequest(url: url))
   }
-  func back() { localWebsite = website.admits(web.backForwardList.backItem?.url); web.goBack() }
+  func back() {
+    guard let item = web.backForwardList.backItem else { return }
+    if item.url.scheme == "aglit-workspace" && !website.admits(item.url) { return }
+    localWebsite = item.url.scheme == "aglit-workspace"
+    web.goBack()
+  }
   func exchange(_ id: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     #if AGLIT_VITRE_EMBEDDED
     guard let host else { reject("unavailable", "Vitre is unavailable", nil); return }
+    var remoteNavigation = false
     // Only the trusted native MCP caller can leave a project for a remote website.
     if let data = message.data(using: .utf8), let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       request["method"] as? String == "tools/call", let params = request["params"] as? [String: Any], params["name"] as? String == "navigate",
-      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, mobileWebsite(URL(string: url)) { localWebsite = false }
+      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, mobileWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
     var finished = false
     let call = host.exchange(message: message, completion: { [weak self] result, error in
       finished = true
       self?.calls.removeValue(forKey: id)
-      if let error { reject("vitre", error, nil) } else { resolve(result ?? "") }
+      if let self, remoteNavigation { self.localWebsite = self.committedLocalWebsite }
+      if let error { reject("vitre", error, nil) } else { resolve(self?.website.publicMessage(result ?? "") ?? result ?? "") }
     })
     if !finished { calls[id] = call }
     #else
