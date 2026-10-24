@@ -4700,3 +4700,48 @@ html.aglit-mobile-webview-embed[data-aglit-mobile-chat-viewport='true'][data-agl
   .aglit-new-chat-main-shell-padded {
   padding-bottom: 0;
 }
+
+
+/* The private phone host uses the same viewport-owned preview/composer column
+   as the authenticated mobile wrapper, without its injected remote bridge. */
+html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
+  :is(.aglit-new-chat-surface, .aglit-new-chat-main-shell) {
+  min-height: 0 !important;
+  height: 100% !important;
+  overflow: hidden !important;
+}
+html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-main-shell > main {
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop) {
+  display: flex !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+}
+html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-stream-stage {
+  position: relative !important;
+  inset: auto !important;
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: hidden !important;
+}
+html[data-aglit-native-runtime='mobile']:not([data-aglit-mobile-stream-fullscreen='true'])
+  .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop)
+  .aglit-new-chat-composer-dock {
+  position: relative !important;
+  inset: auto !important;
+  bottom: auto !important;
+  flex: 0 0 auto !important;
+  padding-inline: 0 !important;
+}
