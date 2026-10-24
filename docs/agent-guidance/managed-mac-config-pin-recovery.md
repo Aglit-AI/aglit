@@ -33,7 +33,9 @@ The exact fixed root program then executes a read-only preflight through existin
 `sudo -n` authorization. Missing legitimate administrator authorization refuses
 before owner contact. No password reader or authentication fallback is added.
 Only after preflight succeeds does the existing capability/nonce update protocol
-request idle Host quiescence and wait for the exact process to exit. Busy or
+require a fresh native HID idle time of at least 60 seconds, request Host
+quiescence and wait for the exact process to exit. Existing warm-generation
+records refuse the legacy recovery path. Busy or
 invalid owners refuse; no VM stop, kill, clone, SSH access grant or key transfer
 occurs.
 

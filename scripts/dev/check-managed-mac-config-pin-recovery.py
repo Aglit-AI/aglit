@@ -79,6 +79,7 @@ def quiesce(*args):
     original_run=w.run
     calls=[]
     def native_run(argv,data=None,limit=65536):
+        if argv==['/usr/sbin/ioreg','-r','-c','IOHIDSystem']:return b'"HIDIdleTime" = 61000000000'
         if argv[0]=='/usr/bin/sudo':
             payload=json.loads(data);calls.append(payload['action'])
             saved_stdin=__import__('sys').stdin
@@ -126,6 +127,13 @@ def quiesce(*args):
     rejects('busy owner => no pin write',lambda:w.recover_config_pin(req,record,target,root))
     assert not marker.exists() and target.read_bytes()==oldraw
     w.CUSTODY_SOURCE=fixture_helper
+    def active_user(argv,data=None,limit=65536):
+        if argv==['/usr/sbin/ioreg','-r','-c','IOHIDSystem']:return b'"HIDIdleTime" = 1000000000'
+        return native_run(argv,data,limit)
+    w.run=active_user
+    rejects('active native user => no owner contact',lambda:w.recover_config_pin(req,record,target,root))
+    assert not marker.exists() and target.read_bytes()==oldraw
+    w.run=native_run
     # A concurrent root-record write after authenticated ACK must survive CAS.
     def race_run(argv,data=None,limit=65536):
         if argv[0]=='/usr/bin/sudo' and json.loads(data)['action']=='commit':target.write_bytes(oldraw+b' ')

@@ -172,6 +172,8 @@ def recover_config_pin(request, record, target, home):
     socket_stat=os.lstat(owner['endpoint'])
     c['need'](stat.S_ISSOCK(socket_stat.st_mode) and socket_stat.st_uid==record['uid'] and stat.S_IMODE(socket_stat.st_mode)==0o600)
     c['need'](not os.path.lexists(target.with_name('host-vm-enrollment.config-pin-recovery-'+value['requestId']+'.json')))
+    for leaf in ['host-generation-current.json','host-generation-pending.json']:
+        c['need'](not os.path.lexists(paths['profile']/leaf))
     vm={'vmDirectory':record['vmDirectory'],'vmDisk':c['identity'](pathlib.Path(record['vmDirectory'])/'disk.img',record['uid'],private=False)}
     processes=c['original_vm_processes'](native_value,vm)
     if request['install']:
@@ -182,6 +184,8 @@ def recover_config_pin(request, record, target, home):
         # before contacting the owner. No administrator access means no quit.
         run(command,json.dumps(payload).encode(),256)
         step('recovery-quiesce')
+        idle=re.findall(r'"HIDIdleTime"\s*=\s*(\d+)',run(['/usr/sbin/ioreg','-r','-c','IOHIDSystem']).decode())
+        c['need'](len(idle)==1 and int(idle[0])>=60_000_000_000)
         quiesced=c['quiesce'](native_value,paths,app)
         if quiesced != value['hostProcess']: raise RuntimeError('Quiesced owner differs')
         c['original_vm_processes'](native_value,vm,processes)
