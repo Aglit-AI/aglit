@@ -72,7 +72,7 @@ function verifyRuntimeArtifacts(app,records){
      // Mac packaging omits this Windows executable but preserves its original
      // cross-platform manifest metadata. Only a strict original-publisher app
      // with no bytes in either location may retain that exact inactive record.
-     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:30000});
+     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:120000});
      assertArchive();if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
      retainedInactiveRecords.push({...record});continue;
     }
