@@ -662,7 +662,13 @@ async function observeTargets(config, targets, stopped, writable) {
   }));
   return {observed,recoveries,builds,failed};
 }
+function nativeBuildInputReady(target) {
+  if(sourcePolicy.buildInputConfigured(target))return true;
+  console.error(`${target.id}: Host native build input is not configured; target admission deferred.`);
+  return false;
+}
 async function runPass(config,targets,options,stopped,onSource,packageSourceCommit,workerAdmission) {
+  targets=targets.filter(nativeBuildInputReady);
   let recoveryJournal, nativeHeld = false, packageWorkAttempted = false;
   const observation = await observeTargets(config,targets,stopped,true);
   const {recoveries,builds}=observation;
@@ -972,6 +978,7 @@ async function runMain(setInvocation) {
       let failed=false;
       const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
+        admit:async(_owner,configured)=>configured.filter(nativeBuildInputReady).map(target=>target.id),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
             const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
