@@ -13,13 +13,15 @@ const macHostInputPaths = new Set([
 ]);
 // Preserve only these existing, non-secret build paths; never import caller values.
 const retainedMacBuildPaths = new Set([
-  'AGLIT_DEPLOY_CONFIG_ROOT', 'AGLIT_IOS_PROJECT_ARCHIVE', 'ANDROID_HOME',
+  'AGLIT_DEPLOY_CONFIG_ROOT', 'ANDROID_HOME',
   'ANDROID_SDK_ROOT', 'DEVELOPER_DIR', 'GRADLE_USER_HOME', 'JAVA_HOME',
 ]);
 function validateMacHostSetting(key, value) {
   if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('Invalid public Mac Host setting');
   if (retainedMacBuildPaths.has(key)) {
     if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid retained Mac build path');
+  } else if (key === 'AGLIT_IOS_PROJECT_ARCHIVE') {
+    if (!['0', '1'].includes(value)) throw Error('Invalid retained iOS project archive flag');
   } else if (macHostInputPaths.has(key)) {
     if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value) throw Error('Invalid public Mac Host input path');
   } else if (key === 'APPLE_NOTARY_PROFILE') {
