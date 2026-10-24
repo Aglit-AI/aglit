@@ -56,7 +56,9 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  }
  await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
 
- const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',define:sourceUiDefine,target:'es2022',jsx:'automatic',alias,nodePaths:[tooling],metafile:true,sourcemap:true});
+ const browserAlias={...alias};
+ for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(resolve(name+'/package.json')));
+ const browser=await esbuild.build({entryPoints:[path.join(root,'src/setup-renderer.tsx')],outfile:path.join(output,'setup.js'),bundle:true,platform:'browser',format:'iife',define:sourceUiDefine,target:'es2022',jsx:'automatic',alias:browserAlias,nodePaths:[tooling],metafile:true,sourcemap:true});
  const tailwind=require(resolve('tailwindcss')),postcss=require(resolve('postcss'));
  const content=Object.keys(browser.metafile.inputs).filter(file=>!file.includes('node_modules/')).map(file=>({raw:fs.readFileSync(file,'utf8'),extension:'tsx'}));
  const css=await postcss([tailwind({content,theme:{extend:{}},plugins:[]})]).process(fs.readFileSync(path.join(root,'src/setup.css'),'utf8'),{from:path.join(root,'src/setup.css')});
@@ -65,7 +67,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,define:sourceUiDefine,platform:'node',format:'cjs',external:['electron']});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
- if(process.platform==='win32')await require('./prepare-development-console.cjs')();
+ if(process.platform==='win32'&&!accountsOnly)await require('./prepare-development-console.cjs')();
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
