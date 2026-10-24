@@ -13,7 +13,7 @@ const { nativePackageManager } = require('../../../scripts/deploy/native-package
 const storage = require('./package-cd-storage.cjs');
 const {executionRecorder}=require('./package-cd-executions.cjs');
 const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,parsePipelineRunIndex,parsePipelineCurrent}=require('../src/package-cd-report.cjs');
-const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery } = require('./package-cd-recovery.cjs');
+const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery, historicalCanaryRecovery } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
 const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
@@ -429,8 +429,9 @@ async function release(config, target, retry, stopped, recovery = {}) {
   const initialState=fs.existsSync(statusFile)?fs.readFileSync(statusFile,'utf8'):'{}';
   let state=JSON.parse(initialState);
   let recoveredStage = false, superseded = false, preserveState = false, completedRecovery;
-  const assertCompletedRecovery=value=>{try{const proof=recovery.assertCompletedCanaryRecovery?.(value);if(!proof||completedRecovery&&JSON.stringify(proof)!==JSON.stringify(completedRecovery))throw Error('Completed publication recovery changed');completedRecovery=proof;return proof;}catch(error){preserveState=true;throw error;}};
+  const assertCompletedRecovery=value=>{try{const proof=(recovery.assertCompletedCanaryRecovery||recovery.assertHistoricalCanaryRecovery)?.(value);if(!proof||completedRecovery&&JSON.stringify(proof)!==JSON.stringify(completedRecovery))throw Error('Completed publication recovery changed');completedRecovery=proof;return proof;}catch(error){preserveState=true;throw error;}};
   const pausedCanary = !retry && sourcePolicy.pausedCanary(state,target,assertCompletedRecovery);
+  if(pausedCanary&&recovery.assertHistoricalCanaryRecovery)assertCompletedRecovery(state);
   let pausedSnapshot=pausedCanary&&receiptFiles.read(statusFile);
   if(pausedCanary&&(!pausedSnapshot||!pausedSnapshot.bytes.equals(Buffer.from(initialState))))throw Error('Original paused state changed before observation');
   const assertPausedState=()=>{try{if(!pausedSnapshot)throw Error('Original paused state unavailable');receiptFiles.unchanged(statusFile,pausedSnapshot);}catch(error){preserveState=true;throw error;}};
@@ -808,7 +809,12 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           const reported=readState();let completedRecoveryEligible=false;
           const assertCompletedCanaryRecovery=state=>{const current=recoveries.get(target.id);if(current?.available!==true)throw Error('Current recovery selector unavailable');return completedCanaryRecovery({state,target,journal:recoveryJournal,requested:current.request});};
           if(reported.recovery!==undefined)completedRecoveryEligible=Boolean(sourcePolicy.pausedCanary(reported,target,assertCompletedCanaryRecovery));
-          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&(!recoveries.get(target.id)?.request||completedRecoveryEligible)?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget,...(completedRecoveryEligible?{assertCompletedCanaryRecovery}:{})}:{}),packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
+          let historicalRecoveryEligible=false;
+          const assertHistoricalCanaryRecovery=state=>{const current=recoveries.get(target.id);if(current?.available!==true)throw Error('Current recovery selector unavailable');return historicalCanaryRecovery({state,target,journal:recoveryJournal,requested:current.request,isAncestor:(source,next)=>descendant(target.directory,source,next)});};
+          if(reported.recovery===undefined&&recoveries.get(target.id)?.available===true&&recoveries.get(target.id)?.request&&sourcePolicy.pausedCanary(reported,target)) {
+            try{assertHistoricalCanaryRecovery(reported);historicalRecoveryEligible=true;}catch{/* Unknown or current recovery remains held. */}
+          }
+          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&(!recoveries.get(target.id)?.request||completedRecoveryEligible||historicalRecoveryEligible)?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget,...(completedRecoveryEligible?{assertCompletedCanaryRecovery}:{}),...(historicalRecoveryEligible?{assertHistoricalCanaryRecovery}:{})}:{}),packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
