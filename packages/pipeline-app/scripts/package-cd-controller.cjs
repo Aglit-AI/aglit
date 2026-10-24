@@ -383,14 +383,14 @@ async function runController(options) {
           try {
             const newest = await master(repo);
             if (newest !== selected.sourceCommit) {
-              // Keep the current immutable dispatcher admitting independent
-              // package lanes. A source upgrade is not an operator stop: the
-              // finite pass closes naturally once its package queues settle.
-              // Missing objects defer comparison until that normal closure.
+              // Stop new admissions so a continuously busy package lane cannot
+              // starve source adoption. The selected child drains admitted work
+              // naturally; only its positive closure permits replacement.
               ancestor(repo, selected.sourceCommit, newest);
               if (closureHash(repo, newest) !== selected.closureSha256 && !updatePending) {
                 updatePending = true;
-                console.log('Package CD controller update pending; independent package lanes continue.');
+                drainChild();
+                console.log('Package CD controller update pending; draining admitted package work.');
               }
             }
           } catch { /* Preserve this selected generation on transport/object failure. */ }
