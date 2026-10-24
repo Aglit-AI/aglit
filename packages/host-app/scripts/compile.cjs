@@ -174,7 +174,7 @@ async function build(output){
   const tailwind=own('tailwindcss'),tailwindRequire=createRequire(require.resolve('tailwindcss/package.json',{paths:[controller]}));
   const content=Object.keys(results[1].metafile.inputs).map(name=>{const snapshot=snapshots.get(fs.realpathSync(path.resolve(name)));return snapshot&&!snapshot.relative.includes('node_modules/')?{raw:snapshot.bytes.toString('utf8'),extension:'tsx'}:null;}).filter(Boolean);
   const css=(await tailwindRequire('postcss')([tailwind({content,theme:{extend:{}},plugins:[]})]).process(snapshots.get(stylePath).bytes.toString('utf8'),{from:stylePath,map:false})).css;
-  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
+  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Mini Computer</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
  compileStage='native-input-close';
   if(compilerCustody)await compilerCustody.close();
  compileStage='output';

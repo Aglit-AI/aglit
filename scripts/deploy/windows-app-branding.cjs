@@ -8,13 +8,15 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
   if (context.electronPlatformName !== 'win32' ||
       context.packager.platformSpecificBuildOptions.signAndEditExecutable !== false) return;
   const { appInfo } = context.packager;
-  if (appInfo.productName !== 'Aglit AI' || appInfo.productFilename !== 'Aglit AI') {
+  if (appInfo.productName !== 'Aglit Mini Computer' || appInfo.productFilename !== 'Aglit AI') {
     throw new Error('Expected Aglit product and executable required');
   }
   const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
   const { executeAppBuilder } = builderRequire('builder-util');
   await executeAppBuilder(['rcedit', '--args', JSON.stringify([
     path.join(context.appOutDir, 'Aglit AI.exe'),
+    '--set-version-string', 'ProductName', 'Aglit Mini Computer',
+    '--set-version-string', 'FileDescription', 'Aglit Mini Computer',
     '--set-icon', path.resolve(__dirname, '../../assets/icons/icon.ico'),
   ])]);
 }

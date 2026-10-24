@@ -60,7 +60,7 @@ if(original)computers=createCustomerHostComputers({profile,storage:original.stor
  assertOwner:()=>original.assertOwner(),open:async computerProfile=>openComputer(computerProfile),
  selected:()=>nativeSdk?.revoke(),
 });
-const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Host Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;left:16px;top:12px;font:12px system-ui;color:#737373">Local Dev</div><div id="root"'+(accountsOnly?' data-account-settings="true"':'')+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
+const page='<!doctype html><html><head><meta charset="utf-8"><title>Aglit Mini Computer Development</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div style="position:fixed;left:16px;top:12px;font:12px system-ui;color:#737373">Local Dev</div><div id="root"'+(accountsOnly?' data-account-settings="true"':'')+(process.argv.includes('--paused')?' data-vm-start-paused="true"':'')+'></div></body></html>';
 let url='';
 const server=http.createServer((request,response)=>{
  const asset=request.method==='GET'&&new Map([['/setup.js',['setup.js','application/javascript']],['/setup.css',['setup.css','text/css']]]).get(request.url??'');
@@ -109,7 +109,7 @@ void app.whenReady().then(async()=>{
  await computers?.restore();
  await computers?.list();
  assertDevelopment();await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('Development UI unavailable');url=`http://127.0.0.1:${address.port}/setup/local-employee`;
- window=new BrowserWindow({width:1000,height:800,show:true,title:fresh?'Aglit Host Development':'Aglit Host Development — existing mini computer',webPreferences:{additionalArguments:['--aglit-host-environment=development'],preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+ window=new BrowserWindow({width:1000,height:800,show:true,title:fresh?'Aglit Mini Computer Development':'Aglit Mini Computer Development — existing mini computer',webPreferences:{additionalArguments:['--aglit-host-environment=development'],preload:path.join(__dirname,'setup-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  if(!managed)Menu.setApplicationMenu(Menu.buildFromTemplate([{role:'appMenu'},{role:'fileMenu'},{role:'editMenu'},
   {label:'View',submenu:[{label:'Open mini computer',click:()=>{if(closing||quitting||catalogPending)return;void computers!.current().request({action:'open-vm-setup'}).catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened.'));}},{type:'separator'},{role:'reload'},{role:'toggleDevTools'},{role:'togglefullscreen'}]},{role:'windowMenu'}]));
  if(fresh && !accountsOnly && CUSTOMER_HOST_CONSOLE_ORIGIN==='https://console.aglit.app'){

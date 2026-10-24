@@ -12,6 +12,9 @@
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\Aglit AI.lnk"
+  Delete "$DESKTOP\Aglit AI.lnk"
+  Delete "$SMPROGRAMS\Aglit.lnk"
+  Delete "$DESKTOP\Aglit.lnk"
 
   CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
@@ -27,4 +30,7 @@
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\Aglit AI.lnk"
+  Delete "$DESKTOP\Aglit AI.lnk"
+  Delete "$SMPROGRAMS\Aglit.lnk"
+  Delete "$DESKTOP\Aglit.lnk"
 !macroend

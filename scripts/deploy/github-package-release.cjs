@@ -408,7 +408,7 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
   if(previous){
     gh(['release','edit',tag,'--repo',repo,'--notes-file',file,'--latest=false']);
   }else{
-    gh(['release','create',tag,'--repo',repo,'--draft','--latest=false','--title',`${packageName} ${platform} update pointer`,'--notes-file',file]);
+    gh(['release','create',tag,'--repo',repo,'--draft','--latest=false','--title',`Aglit Mini Computer ${platform} update pointer`,'--notes-file',file]);
   }
   const planned=platformPointer(repo,packageName,platform);
   need(planned && JSON.stringify(planned.receipt)===JSON.stringify(receipt),'platform-pointer-integrity');
@@ -630,7 +630,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       }
       const tag=releaseTag(packageName,version);
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
-      else gh(['release','create',tag,'--repo',repo,'--draft','--title',`${packageName} v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`]);
+      else gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);
       // Keep the platform receipt last: clients cannot admit a partial append.
       for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});}
       if(!previous){const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);}
