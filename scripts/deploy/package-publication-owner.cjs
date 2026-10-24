@@ -300,7 +300,9 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  need(settled.state==='closed','package-publication-incomplete-draft-settlement-held');assertClosed();
  return{version:1,state:settled.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
 }
+function recoveryFailure(error,phase){return Error(/^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect|settlement)$/.test(error?.message)?error.message:'package-publication-recovery-'+phase);}
 async function unpublished(authorityFile,settle){
+ let phase='source-admission';try{
  need(process.platform==='win32'&&process.arch==='x64','package-publication-unpublished-native-required');
  canonical(authorityFile);
  const custodySchema=require('./package-publication-windows-recovery-custody.schema.json'),sourceHashes={},custody=require('./customer-controller-windows-custody.cjs');
@@ -308,18 +310,22 @@ async function unpublished(authorityFile,settle){
  const request={authority:authorityFile,settle,node:process.execPath,toolingRoot:ROOT,sourceHashes};need(require('./github-package-contract.cjs').fields(request,custodySchema));
  // The native parent holds the complete source, credential and evidence set
  // through the child's natural exit. No timeout signals a custody owner.
+ phase='parent-custody';
  const text=await new Promise((resolve,reject)=>{
   const child=spawn('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',path.join(__dirname,'package-publication-windows-recovery-custody.ps1')],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:process.env});
-  const chunks=[];let bytes=0,errors=0,failed=false;
-  child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes<=32768)chunks.push(chunk);});child.stderr.on('data',chunk=>{errors+=chunk.length;});
+  const chunks=[];let bytes=0,errors=0,failed=false;const diagnostics=[];
+  child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes<=32768)chunks.push(chunk);});child.stderr.on('data',chunk=>{errors+=chunk.length;if(errors<=4096)diagnostics.push(chunk);});
   child.once('error',()=>{failed=true;});child.stdin.on('error',()=>{failed=true;});child.stdin.end(json(request));
-  child.once('close',(code,signal)=>{if(failed||code!==0||signal||bytes>32768||errors)reject(Error('package-publication-recovery-custody-held'));else resolve(Buffer.concat(chunks).toString('utf8'));});
+  child.once('close',(code,signal)=>{if(failed||code!==0||signal||bytes>32768||errors)reject(recoveryFailure(Error(Buffer.concat(diagnostics).toString('utf8').trim()),'parent-custody'));else resolve(Buffer.concat(chunks).toString('utf8'));});
  });
  const value=JSON.parse(text);closed(value,['version','state','binding','nativeOwnerClosed','unpublished']);need(value.version===1&&value.nativeOwnerClosed===true&&value.state===(settle?'closed':'held')&&value.binding.platform==='win'&&value.binding.packageName==='desktop-app'&&value.binding.channel==='canary');return value;
+ }catch(error){throw recoveryFailure(error,phase);}
 }
 async function unpublishedHeld(authorityFile,settle,gate){
+ let phase='parent-custody';try{
  need(process.platform==='win32'&&process.arch==='x64','package-publication-unpublished-native-required');
  require('./package-publication-windows-recovery.cjs').assertCustodyParent(gate,authorityFile,ROOT);
+ phase='source-admission';
  const originals=[];
  const read=(file,configuration=false)=>{const original=held(file,configuration);originals.push({file,original,configuration});return JSON.parse(original.bytes);};
  const owner=parseOwner(read(authorityFile)),input=require('./github-package-release.cjs').parsePublicationInput(read(owner.input));
@@ -332,18 +338,19 @@ async function unpublishedHeld(authorityFile,settle,gate){
  const verification=read(path.join(workspace,'publication-verification-result.json'));closed(verification,['kind','binding','receiptSha256']);need(verification.kind==='aglit-native-package-publication-verification-v1'&&same(verification.binding,owner.binding)&&verification.receiptSha256===input.receiptSha256,'package-publication-unpublished-verification');
  const children=['publication-child.json','publication-verification-child.json'].map(name=>{const child=read(path.join(workspace,name));closed(child,schema.$defs.child.required);return child;});
  const config=read(owner.configPath,true);
+ phase='native-proof';
  const native=require('./package-publication-windows-recovery.cjs').prepare({owner,input,terminalStage:stage,children,completionSha256,githubExecutable:config.githubExecutable,read:file=>{need(file===completionPath);return completion;}});
  need(!Object.hasOwn(input,'sourceAdmission'),'package-publication-unpublished-source');
  function assertClosed(){
-  for(const row of originals)unchanged(row.file,row.original,row.configuration);
-  need(files.read(path.join(workspace,'publication-writer-result.json'))===null,'package-publication-result-already-recorded');native.assertClosed();
+  phase='source-admission';for(const row of originals)unchanged(row.file,row.original,row.configuration);
+  need(files.read(path.join(workspace,'publication-writer-result.json'))===null,'package-publication-result-already-recorded');phase='native-proof';native.assertClosed();
  }
  const repo='Aglit-AI/desktop-app-release-canary',tag='v'+input.version;
  function github(args,absent=false){
   try{return JSON.parse(execFileSync(native.gh,['api',...args,'--hostname','github.com'],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
   catch(error){if(absent&&error.status===1&&/\(HTTP 404\)/.test(String(error.stderr))){try{if(JSON.parse(String(error.stdout)).status==='404')return null;}catch{}}throw Error('package-publication-unpublished-read-unavailable');}
  }
- function snapshot(){
+ function snapshot(){phase='github';
   const repository=github(['repos/'+repo]);need(Number.isSafeInteger(repository.id)&&repository.id>0&&repository.full_name===repo&&repository.private===false&&repository.archived===false&&repository.permissions?.push===true,'package-publication-unpublished-repository');
   const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
   const graph=github(['graphql','-f','query='+query,'-f','owner=Aglit-AI','-f','name=desktop-app-release-canary','-f','tag='+tag]);
@@ -351,13 +358,14 @@ async function unpublishedHeld(authorityFile,settle,gate){
   need(github(['repos/'+repo+'/releases/tags/'+tag],true)===null&&github(['repos/'+repo+'/git/ref/tags/'+tag],true)===null,'package-publication-unpublished-release-exists');
   return{kind:'aglit-abandoned-unpublished-v1',repositoryId:repository.id,repository:repo,tag,releaseAbsent:true,tagAbsent:true};
  }
- const api=client(owner);assertClosed();const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-unpublished-required');
+ phase='source-admission';const api=client(owner);assertClosed();phase='central-inspect';const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-unpublished-required');
  const first=snapshot();assertClosed();const second=snapshot();need(same(first,second),'package-publication-unpublished-changed');assertClosed();
  const evidence={snapshotSha256:files.hash(json(first))};
  if(!settle)return{version:1,state:selected.state,binding:owner.binding,nativeOwnerClosed:true,unpublished:evidence};
- const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-unpublished-required');assertClosed();
- const result=await api('package-publication-settle',{outcome:'abandoned-unpublished',nativeOwnerClosed:true,publicSnapshotSha256:null,unpublished:evidence});
+ phase='central-inspect';const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-unpublished-required');assertClosed();
+ phase='settlement';const result=await api('package-publication-settle',{outcome:'abandoned-unpublished',nativeOwnerClosed:true,publicSnapshotSha256:null,unpublished:evidence});
  need(result.state==='closed','package-publication-unpublished-settlement-held');assertClosed();return{version:1,state:result.state,binding:owner.binding,nativeOwnerClosed:true,unpublished:evidence};
+ }catch(error){throw recoveryFailure(error,phase);}
 }
 async function own(inputFile){
  const input=await admission(inputFile);let timer,activeHeartbeat,stopping=false,centralHeld=false,api,owner;const authorityFile=path.join(path.dirname(inputFile),'publication-authority.json');
