@@ -109,7 +109,7 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  // Copy managed archives without compression's per-worker memory allocation.
  ...(managed?{compression:'store'}:{}),
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
+ win:{icon:defaults.win.icon,signAndEditExecutable:true,signExecutable:signed,requestedExecutionLevel:'requireAdministrator',signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async context=>{if(context.packager.appInfo.version!==entry.version)throw Error('Packaged Host version differs');verifyInputs();},afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();await prepareElevateHelper(context);verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{verifyCopied(path.join(context.appOutDir,'resources'));if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},

@@ -46,11 +46,19 @@ async function build(mode){
  const inspection=JSON.parse(execFileSync('python',['-I','-B',path.join(__dirname,'inspect-windows-store-package.py'),artifact,path.join(output,'win-unpacked'),expectedPath],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
  need(inspection.kind==='aglit-native-windows-store-byte-inspection-v1'&&inspection.storeSigned===false&&inspection.installed===false,'Actual native Store byte inspection required');
  const proof=custody.admitWindowsArtifactFiles([artifact])[0];
+ let upload;
+ if(mode==='store'){
+  const uploadFile=path.join(output,name.replace(/\.appx$/,'.appxupload'));
+  const wrapped=JSON.parse(execFileSync('python',['-I','-B',path.join(__dirname,'create-windows-store-upload.py'),artifact,uploadFile,proof.sha256],{cwd:root,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:65536}));
+  const admitted=custody.admitWindowsArtifactFiles([uploadFile])[0];
+  need(wrapped.kind==='aglit-windows-store-upload-container-v1'&&wrapped.appxSha256===proof.sha256&&wrapped.sha256===admitted.sha256&&wrapped.bytes===admitted.bytes&&wrapped.published===false&&wrapped.storeSigned===false,'Original Store upload container required');
+  upload={file:uploadFile,bytes:admitted.bytes,sha256:admitted.sha256};
+ }
  need(custody.heldPrivateWindowsBytes(receiptPath,65536).equals(receiptBytes)&&receipts.sourceHead(root)===source,'Original Host source or build selector changed');
  await admission.verify();
- const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,storeSigned:false,published:false,installationVerified:false};
+ const record={kind:'aglit-windows-store-upload-build-v1',mode,sourceCommit:source,version:built.version,productId:identity.productId,identity:expected,file:artifact,bytes:proof.bytes,sha256:proof.sha256,originalHostReceiptSha256:crypto.createHash('sha256').update(receiptBytes).digest('hex'),inspection,...(upload?{upload}:{}),storeSigned:false,published:false,installationVerified:false};
  custody.writePrivateWindowsFile(path.join(work,'store-package.json'),Buffer.from(JSON.stringify(record,null,2)+'\n'));
- console.log(JSON.stringify({output,artifact,record:path.join(work,'store-package.json'),storeSigned:false,published:false,installationVerified:false}));
+ console.log(JSON.stringify({output,artifact,...(upload?{uploadArtifact:upload.file}:{}),record:path.join(work,'store-package.json'),storeSigned:false,published:false,installationVerified:false}));
  }finally{await admission.verify();}
 }
 async function main(){

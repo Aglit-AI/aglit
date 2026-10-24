@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parseComputerSetupInput, type ComputerSetupInput } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { backgroundDevelopment } from './background';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 
 const flag = '--set-up-computer=';
 /** Explicit local development command, never a production or renderer flag. */
@@ -35,4 +36,26 @@ export async function runWindowsDevelopmentOperation(window: BrowserWindow, prof
   } catch (error) {
     record('failed', { reason: error instanceof Error ? error.message.slice(0, 512) : 'Native setup unavailable' });
   }
+}
+
+/** Reconnect through the same native preload used by setup's Continue button. */
+export async function resumeWindowsDevelopmentComputer(window: BrowserWindow, profile: string, entry: string) {
+  if (app.isPackaged || !backgroundDevelopment || window.isVisible() || window.webContents.getURL() !== entry) throw Error('Hidden native development resume required');
+  const file = path.join(profile, 'development-resume-' + randomUUID() + '.json');
+  const record = (phase: string, detail?: string) => fs.writeFileSync(file, JSON.stringify({kind:'aglit-windows-development-resume-v1',phase,...(detail?{detail}:{})}), {mode:0o600});
+  record('connecting');
+  try {
+    const state = await window.webContents.executeJavaScript('window.electronAPI.customerSetup.getState()');
+    if (state?.vm?.state !== 'enrolled') throw Error('Existing enrolled development computer required');
+    // The renderer automatically resumes an enrolled computer. Observe that
+    // real continuation rather than racing it with a second activation.
+    const at = process.argv.indexOf('--duration-ms');
+    const deadline = Date.now() + Math.max(10000, Number(process.argv[at + 1] ?? 60000) - 15000);
+    while (!window.isDestroyed() && window.webContents.getURL() !== CUSTOMER_HOST_CONSOLE_ORIGIN + '/') {
+      if (Date.now() > deadline) throw Error('Native Desktop did not connect within the bounded run');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    if (window.isDestroyed()) throw Error('Development Host closed before Desktop connected');
+    record('connected');
+  } catch (error) { record('failed', error instanceof Error ? error.message.slice(0,512) : 'Native resume unavailable'); }
 }

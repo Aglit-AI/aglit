@@ -21,7 +21,7 @@ import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-window
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
-import { windowsDevelopmentOperation, runWindowsDevelopmentOperation } from './windows-operation';
+import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 
 // This entry is never admitted into a production controller bundle.
 process.env.NODE_ENV = 'development';
@@ -128,7 +128,7 @@ async function start() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment,
       offscreen: accountsOnly && backgroundDevelopment && process.argv.includes('--capture-setup') } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
-  await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
+  if(!process.argv.includes('--resume-mini-computer'))await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -189,6 +189,7 @@ async function start() {
   if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
+  if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];

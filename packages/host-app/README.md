@@ -362,3 +362,5 @@ flowchart LR
   Retry --> Poll
   Poll -->|Disconnect, quit or update| Hold[Recovery suppressed]
 ```
+
+Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --background --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path uses the installed guest UI and does not require rebuilding the separate Desktop frontend. Normal source UI development still prepares the local console bundle. Each bounded run stops its own VM on normal exit.
