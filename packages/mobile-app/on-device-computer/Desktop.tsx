@@ -1,4 +1,5 @@
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { InputPressable as Pressable } from './DesktopInputSurface';
 
 export type DesktopApp = 'terminal' | 'files' | 'browser';
 const apps: Array<{ id: DesktopApp; name: string }> = [
@@ -60,9 +61,9 @@ export function WindowBar({ title, close, minimize, maximize, assistant, openAss
       { name: 'Close window', color: '#ff6058', action: close },
       { name: 'Minimize window', color: '#febc2e', action: minimize },
       { name: 'Toggle full screen', color: '#29c840', action: maximize },
-    ].map(light => <Pressable key={light.name} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
+    ].map(light => <Pressable key={light.name} inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
     <Text numberOfLines={1} style={d.windowTitle}>{title}</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={busy ? 'Stop operation' : 'Open Aglit'} onPress={busy ? stop : openAssistant} style={d.windowAssistant}><Text style={d.windowAssistantText}>{busy ? '■' : assistant.slice(0, 1)}</Text></Pressable>
+    <Pressable inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={busy ? 'Stop operation' : 'Open Aglit'} onPress={busy ? stop : openAssistant} style={d.windowAssistant}><Text style={d.windowAssistantText}>{busy ? '■' : assistant.slice(0, 1)}</Text></Pressable>
   </View>;
 }
 
