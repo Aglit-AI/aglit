@@ -79,15 +79,16 @@ function native(mode,id,operation,original,owned,expectedHost){
  const result=JSON.parse(child.stdout);need(result.nativePid===child.pid&&result.handlesClosed===true&&result.stageId===id&&result.operationSha256===original.sha256);
  return result;
 }
-async function perform(id,expectedSha,apply,fresh,expectedHost,missing=false){
+async function perform(id,expectedSha,apply,fresh,expectedHost,missing=false,orphaned=false){
  const owned=sources(),root=path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging'),operation=path.join(root,id,'operation.json');
  const unlock=mutex(root);
  try{
   const original=files.read(operation);need(original&&original.sha256===expectedSha,'windows-closed-copy-operation-changed');const r=JSON.parse(original.bytes);need(json(r).equals(original.bytes));admitRecord(r,id);
   if(missing)need(['attention','cleanup-deferred'].includes(r.state));
+  if(orphaned)need(!missing&&!fresh&&['staging','attention','cleanup-deferred'].includes(r.state)&&r.windowsRetirement&&r.workspaceIdentity&&r.outputIdentity&&path.dirname(path.dirname(r.originalDirectory))===path.join(r.sourceRoot,'release'),'windows-orphaned-copy-binding-required');
   if(fresh)need(r.owner.pid===process.pid&&r.sourceRoot===ROOT&&r.state==='attention');
   for(const [leaf,sha]of Object.entries(r.tooling))need(files.hash(Buffer.from(git(['show',r.sourceRevision+':scripts/deploy/'+leaf])))===sha,'windows-closed-copy-original-tooling-changed');
-  const result=native(missing?(apply?'reconcile-missing':'inspect-missing'):fresh?'fresh':apply?'apply':'inspect',id,operation,original,owned,expectedHost);
+  const result=native(missing?(apply?'reconcile-missing':'inspect-missing'):orphaned?(apply?'apply-orphaned':'inspect-orphaned'):fresh?'fresh':apply?'apply':'inspect',id,operation,original,owned,expectedHost);
   need(sources().head===owned.head);files.unchanged(operation,original);
   if(missing){
    need(result.registeredNamespaceAbsent===true&&result.logicalBytesUnlinked===0);
@@ -100,21 +101,22 @@ async function perform(id,expectedSha,apply,fresh,expectedHost,missing=false){
   if(apply||fresh){
    need(result.removed===true&&HEX.test(result.completionSha256));
    const completion=files.read(path.join(root,id,'completion.json'));need(completion?.sha256===result.completionSha256);
-   const c=JSON.parse(completion.bytes);need(c.kind==='aglit-package-publication-stage-complete-v1'&&c.id===id&&c.policy===schema.$defs.native.policy&&c.originalOperationSha256===original.sha256&&c.nativeDescendantClosureVerified===false);
+   const c=JSON.parse(completion.bytes);need(c.kind==='aglit-package-publication-stage-complete-v1'&&c.id===id&&c.policy===(orphaned?schema.$defs.native.orphanedPolicy:schema.$defs.native.policy)&&c.originalOperationSha256===original.sha256&&c.nativeDescendantClosureVerified===false);
+   if(orphaned)need(c.originalFilesVerified===0&&c.originalBuildRetained===false&&c.originalBuildAbsenceVerified===true);
    files.replace(operation,json({...r,state:'cleaned',completionSha256:completion.sha256}),original);
   }
   return {...result,inspectionSource:owned.head,disposition:apply||fresh?'removed':'eligible',originalBuildMutationPerformed:false,publicationClaimed:false,historicalDescendantClosureVerified:false};
  }finally{unlock();}
 }
-async function retire(options,missing=false){
+async function retire(options,missing=false,orphaned=false){
  need(process.platform==='win32'&&process.arch==='x64'&&fields(options,{...schema.$defs.options,properties:{...schema.$defs.options.properties,expectedHost:schema.$defs.host}}),'windows-closed-copy-options-required');canonical(options.configPath);
  const configSnapshot=files.read(options.configPath);need(configSnapshot?.sha256===options.configSha256);const config=JSON.parse(configSnapshot.bytes);
  need(config.stateDirectory===path.join(path.dirname(options.configPath),'state')&&Array.isArray(config.targets)&&config.targets.length>=1&&config.targets.length<=6);files.directory(config.stateDirectory,true);
  const lock=path.join(config.stateDirectory,'runner-lock.sqlite'),s=fs.lstatSync(lock);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size===0&&fs.realpathSync(lock)===lock,'windows-closed-copy-original-queue-required');
  const queueStamp=value=>[value.dev,value.ino,value.birthtimeMs,value.mode,value.nlink,value.size].join(':');const queueBefore=queueStamp(s);
  const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(lock);let acquired=false;
- try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost,missing);need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
+ try{db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');acquired=true;need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);const result=await perform(options.stageId,options.operationSha256,options.apply,false,options.expectedHost,missing,orphaned);need(queueStamp(fs.lstatSync(lock))===queueBefore,'windows-closed-copy-original-queue-changed');files.unchanged(options.configPath,configSnapshot);return {...result,originalQueueExclusive:true};}
  finally{if(acquired)db.exec('ROLLBACK');db.close();}
 }
 async function fresh(token,record,expectedOperation){const expectedHost=require('./package-publication-windows-retirement.cjs').consumeFailure(token,record,expectedOperation);return perform(record.id,expectedOperation.sha256,true,true,expectedHost);}
-module.exports={retire:options=>retire(options),reconcileMissing:options=>retire(options,true),fresh,admitRecord,verifyReconciliation};
+module.exports={retire:options=>retire(options),retireOrphanedCopy:options=>retire(options,false,true),reconcileMissing:options=>retire(options,true),fresh,admitRecord,verifyReconciliation};
