@@ -221,7 +221,17 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-incomplete-draft-input');
  need(input.package==='desktop-app'&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
  const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts','desktop-mac');
- need(path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot))));
+ let assertProducer=()=>{};
+ const savedAttempt=path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot)));
+ if(!savedAttempt){
+  const admission=sourceAdmission?.admission,stateDirectory=path.join(os.homedir(),'.aglit-ai/package-cd/state');
+  need(admission&&admission.targetId==='desktop-mac'&&admission.stateFile===path.join(stateDirectory,'desktop-mac.json')&&admission.sourceRoot===input.sourceRoot&&admission.source===input.source,'package-publication-incomplete-draft-producer');
+  const config=read(path.join(path.dirname(stateDirectory),'config.json'));
+  const targets=Array.isArray(config.targets)?config.targets.filter(row=>row.id===admission.targetId):[];
+  need(config.stateDirectory===stateDirectory&&targets.length===1&&targets[0].directory===input.sourceRoot&&targets[0].package==='packages/desktop-app'&&targets[0].platform==='darwin','package-publication-incomplete-draft-producer');
+  const git=args=>execFileSync('git',['--no-optional-locks','-C',input.sourceRoot,...args],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
+  assertProducer=()=>need(git(['rev-parse','HEAD'])===input.source&&git(['status','--porcelain','--untracked-files=normal'])==='','package-publication-incomplete-draft-producer');assertProducer();
+ }
  need(workspace===path.join(input.sourceRoot,'release','github-stage-'+input.operationId)&&authorityFile===path.join(workspace,'publication-authority.json')&&owner.input===path.join(workspace,'publication-input.json'));
  need(input.stageEvidence===path.join(os.homedir(),'.aglit-ai','release-artifacts','.package-publication-staging',input.operationId,'operation.json'));
  const terminalStage=read(input.stageEvidence);let stage=terminalStage,closedAt;
@@ -247,7 +257,7 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  });
  const resultPath=path.join(workspace,'publication-writer-result.json');
  function assertClosed(){
-  sourceAdmission?.assertUnchanged();
+  sourceAdmission?.assertUnchanged();assertProducer();
   for(const row of originals)unchanged(row.file,row.original);
   need(files.read(resultPath)===null,'package-publication-result-already-recorded');
   const pids=[owner.owner.pid,stage.owner?.pid,...terminalStage.nativeChildren.flatMap(child=>[child.pid,-child.pid]),...children.flatMap(child=>[child.writerPid,-child.group])];
@@ -291,11 +301,12 @@ async function incompleteDraft(authorityFile,releaseId,settle){
   return{kind:'aglit-abandoned-incomplete-draft-v1',repositoryId:repository.id,releaseId,tag:release.tag_name,createdAt:release.created_at,updatedAt:release.updated_at,assets:snapshots,tagAbsent:true};
  }
  const api=client(owner);assertClosed();
- const selected=await api('package-publication-inspect');need(selected.state==='held'&&selected.authorized===true,'package-publication-original-held-draft-required');
+ const recoverable=value=>value.authorized===true&&(value.state==='held'||value.state==='active'&&value.expiresAt<=Date.now());
+ const selected=await api('package-publication-inspect');need(recoverable(selected),'package-publication-original-held-draft-required');
  const first=snapshot();assertClosed();const second=snapshot();need(same(first,second),'package-publication-incomplete-draft-changed');assertClosed();
  const evidence={releaseId,snapshotSha256:files.hash(json(first))};
  if(!settle)return{version:1,state:selected.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
- const latest=await api('package-publication-inspect');need(latest.state==='held'&&latest.authorized===true,'package-publication-original-held-draft-required');assertClosed();
+ const latest=await api('package-publication-inspect');need(recoverable(latest),'package-publication-original-held-draft-required');assertClosed();
  const settled=await api('package-publication-settle',{outcome:'abandoned-incomplete-draft',nativeOwnerClosed:true,publicSnapshotSha256:null,incompleteDraft:evidence});
  need(settled.state==='closed','package-publication-incomplete-draft-settlement-held');assertClosed();
  return{version:1,state:settled.state,binding:owner.binding,nativeOwnerClosed:true,incompleteDraft:evidence};
