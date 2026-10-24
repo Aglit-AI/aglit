@@ -31,10 +31,51 @@ function createControllerParentRetention(){
   close(){return record({phase:'closed'});}
  };
 }
+function deadParentRetainsGeneration(pid){
+ const absent=()=>{try{process.kill(pid,0);return false;}catch(error){return error.code==='ESRCH';}};
+ if(!absent())return true;
+ const directory=root();let before;
+ try{before=fs.lstatSync(directory);}catch(error){return error.code==='ENOENT'?!absent():true;}
+ const held=[];
+ const privateDirectory=stat=>stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync(directory)===directory&&
+  stat.uid===process.getuid()&&!(stat.mode&0o077);
+ const stamp=stat=>[stat.dev,stat.ino,stat.uid,stat.mode,stat.nlink,stat.size,stat.mtimeMs,stat.ctimeMs].join(':');
+ try{
+  if(!privateDirectory(before))return true;
+  const names=fs.readdirSync(directory).sort();if(names.length>4096)return true;
+  for(const name of names.filter(name=>name.startsWith(pid+'-'))){
+   if(!new RegExp('^'+pid+'-[a-f0-9]{64}\\.json$').test(name))return true;
+   const file=path.join(directory,name),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+   const record={file,fd};held.push(record);const stat=fs.fstatSync(fd);
+   if(!stat.isFile()||stat.nlink!==1||stat.size>32768||stat.uid!==process.getuid()||(stat.mode&0o077))return true;
+   record.stamp=stamp(stat);const bytes=Buffer.alloc(32769),size=fs.readSync(fd,bytes,0,bytes.length,0);
+   if(size!==stat.size)return true;record.bytes=bytes.subarray(0,size);const value=JSON.parse(record.bytes),parent=value.parent;
+   if(value.version!==1||parent?.pid!==pid||typeof parent.birth!=='string'||!parent.birth||
+    parent.birth.length>96||/[\x00-\x1f\x7f]/.test(parent.birth)||
+    Object.keys(parent).sort().join(',')!=='birth,pid'||filename(parent)!==file||
+    Object.keys(value).sort().join(',')!=='parent,phase,version'||value.phase!=='closed')return true;
+  }
+  const after=fs.lstatSync(directory);
+  if(!privateDirectory(after)||stamp(before)!==stamp(after)||
+   JSON.stringify(names)!==JSON.stringify(fs.readdirSync(directory).sort()))return true;
+  for(const record of held){
+   const bytes=Buffer.alloc(record.bytes.length+1),size=fs.readSync(record.fd,bytes,0,bytes.length,0);
+   if(stamp(fs.fstatSync(record.fd))!==record.stamp||stamp(fs.lstatSync(record.file))!==record.stamp||
+    size!==record.bytes.length||!bytes.subarray(0,size).equals(record.bytes))return true;
+  }
+  const final=fs.lstatSync(directory);
+  if(!privateDirectory(final)||stamp(before)!==stamp(final)||
+   JSON.stringify(names)!==JSON.stringify(fs.readdirSync(directory).sort()))return true;
+ }catch{return true;}
+ finally{for(const record of held)fs.closeSync(record.fd);}
+ return !absent();
+}
 function controllerParentRetainsGeneration(pid){
+ if(!Number.isSafeInteger(pid)||pid<=0)return true;
  let identity;try{identity=nativeProcessIdentity(pid);}catch{return true;}
- // Missing native birth is unknown custody, not a hashable record identity.
- if(typeof identity.birth!=='string'||!identity.birth)return true;
+ // An absent parent can still retain detached work in its historical record.
+ // Clear only this guard after native absence and no held/unknown exact-PID record.
+ if(typeof identity.birth!=='string'||!identity.birth)return process.platform==='darwin'?deadParentRetainsGeneration(pid):true;
  const file=filename(identity);
  let value;try{value=read(file);}catch(error){if(error.code==='ENOENT')return false;return true;}
  if(value.version!==1||value.parent?.pid!==identity.pid||value.parent?.birth!==identity.birth)return true;
