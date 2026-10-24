@@ -74,6 +74,7 @@ def quiesce(*args):
     (root/'.tart/vms').mkdir(parents=True);(root/'.tart/vms/test-vm').symlink_to(vm)
     fixture_helper+='\nENROLLMENT=pathlib.Path('+repr(str(target))+')\n'
     w.CUSTODY_SOURCE=fixture_helper
+    w.recovery_root_python=lambda:'/fixture/proven-root-python'
     real_canonical=w.canonical
     w.canonical=lambda file,uid,private=False,directory=False:real_canonical(file,UID if uid==0 else uid,private,directory)
     original_run=w.run
@@ -93,6 +94,12 @@ def quiesce(*args):
             return b'{}'
         return original_run(argv,data,limit)
     w.run=native_run
+    before_calls=list(calls)
+    def unavailable_interpreter():raise FileNotFoundError('Fixture root-safe interpreter unavailable')
+    w.recovery_root_python=unavailable_interpreter;w.run=native_run
+    rejects('missing root-safe interpreter => no sudo or owner contact',lambda:w.recover_config_pin(req,record,target,root))
+    assert calls==before_calls and not marker.exists() and target.read_bytes()==oldraw
+    w.recovery_root_python=lambda:'/fixture/proven-root-python'
     # Denied exact admin program must prevent the owner contact and all writes.
     def no_admin(argv,data=None,limit=65536):
         if argv[0]=='/usr/bin/sudo':raise PermissionError('Fixture administrator unavailable')

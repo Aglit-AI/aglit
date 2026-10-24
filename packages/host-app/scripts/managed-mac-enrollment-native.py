@@ -84,6 +84,31 @@ def recovery_request(value, request, record, previous_bytes):
         raise RuntimeError('Exact differing legacy record required; use normal additive upgrade when raw matches')
     return {**previous,'vmConfigCanonicalSha256':record['vmConfigCanonicalSha256']}
 
+def recovery_root_python():
+    # Never invoke /usr/bin/python3: on an unprovisioned Mac it is an installer
+    # launcher. Never elevate a user-writable Homebrew interpreter either.
+    framework=pathlib.Path('/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework')
+    executable=(pathlib.Path('/Library/Developer/CommandLineTools/usr/bin/python3')).resolve(strict=True)
+    if framework.resolve()!=framework or framework not in executable.parents:
+        raise RuntimeError('Existing root-safe native Python required')
+    for parent in [framework,*framework.parents]: canonical(parent,0,directory=True)
+    count=0
+    for directory,dirs,files in os.walk(framework,followlinks=False):
+        for name in [*dirs,*files]:
+            count+=1
+            if count>20000: raise RuntimeError('Bounded protected interpreter required')
+            file=pathlib.Path(directory)/name;s=file.lstat()
+            if s.st_uid!=0 or (not stat.S_ISLNK(s.st_mode) and s.st_mode&0o022):
+                raise RuntimeError('Root-owned interpreter resources required')
+            if stat.S_ISLNK(s.st_mode) and framework not in file.resolve(strict=True).parents:
+                raise RuntimeError('Protected interpreter resource escaped')
+    canonical(executable,0)
+    run(['/usr/bin/codesign','--verify','--deep','--strict','-R','=anchor apple',str(framework)])
+    probe=run([str(executable),'-I','-S','-c','import sys;print(sys.executable);print(sys.version_info.major);print(sys.version_info.minor)'],limit=4096).decode().splitlines()
+    if len(probe)!=3 or probe[0]!=str(executable) or probe[1]!='3' or not probe[2].isdigit() or int(probe[2])<9:
+        raise RuntimeError('Existing native interpreter probe differs')
+    return str(executable)
+
 # Same fixed reviewed native custody code as qualification maintenance. This is
 # embedded by the source-only preparer, never accepted in operator JSON.
 RECOVERY_COMMIT = r'''
@@ -177,9 +202,10 @@ def recover_config_pin(request, record, target, home):
     vm={'vmDirectory':record['vmDirectory'],'vmDisk':c['identity'](pathlib.Path(record['vmDirectory'])/'disk.img',record['uid'],private=False)}
     processes=c['original_vm_processes'](native_value,vm)
     if request['install']:
-        command=['/usr/bin/sudo','-n','/usr/bin/python3','-I','-S','-c','CUSTODY_SOURCE = '+repr(CUSTODY_SOURCE)+'\n'+RECOVERY_COMMIT]
-        payload={'action':'preflight','request':value,'vmProcesses':processes}
         step('recovery-admin')
+        interpreter=recovery_root_python()
+        command=['/usr/bin/sudo','-n',interpreter,'-I','-S','-c','CUSTODY_SOURCE = '+repr(CUSTODY_SOURCE)+'\n'+RECOVERY_COMMIT]
+        payload={'action':'preflight','request':value,'vmProcesses':processes}
         # Execute the exact fixed privileged program in read-only preflight mode
         # before contacting the owner. No administrator access means no quit.
         run(command,json.dumps(payload).encode(),256)

@@ -30,7 +30,10 @@ same Tart/Virtualization PID births, responsibility and exact disk handle using
 the existing qualification-maintenance custody code.
 
 The exact fixed root program then executes a read-only preflight through existing
-`sudo -n` authorization. Missing legitimate administrator authorization refuses
+`sudo -n` authorization. It admits and probes only an already installed,
+Apple-signed direct Command Line Tools Python with protected root-owned resources.
+It never invokes the `/usr/bin/python3` installer launcher or elevates a writable
+Homebrew interpreter. Missing that interpreter or legitimate administrator authorization refuses
 before owner contact. No password reader or authentication fallback is added.
 Only after preflight succeeds does the existing capability/nonce update protocol
 require a fresh native HID idle time of at least 60 seconds, request Host
