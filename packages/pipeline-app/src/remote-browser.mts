@@ -88,14 +88,15 @@ function path(device: Device, suffix = '') {
     throw Error('Invalid employee pipeline transport.');
   return url.pathname + suffix + url.search;
 }
-async function read<T>(device: Device, suffix = '', query = ''): Promise<T> {
+async function read<T>(device: Device, suffix = '', query = '', signal?: AbortSignal): Promise<T> {
   const expectedEpoch = epoch; assertScope(device.deviceId, expectedEpoch);
   try {
-    const result = await transport.requestScopedRemoteJson<T>({ deviceId: device.deviceId }, path(device, suffix) + query, 'GET', undefined, { timeoutMs: 30000 });
+    const result = await transport.requestScopedRemoteJson<T>({ deviceId: device.deviceId }, path(device, suffix) + query, 'GET', undefined, { timeoutMs: 30000, signal });
+    signal?.throwIfAborted();
     assertScope(device.deviceId, expectedEpoch);
     return result;
   } catch (error) {
-    if (epoch === expectedEpoch && (error as { status?: number })?.status === 403) forgetDevice(device.deviceId);
+    if (!signal?.aborted && epoch === expectedEpoch && (error as { status?: number })?.status === 403) forgetDevice(device.deviceId);
     throw error;
   }
 }
@@ -184,66 +185,116 @@ function project(device: Device, pipeline: Json, run?: Json, expectedEpoch = epo
     config: { file: pipeline.configPath, sourceCommit: run?.sourceCommit || pipeline.sourceCommit,
       sha256: run?.configRevision || pipeline.configRevision, branch: pipeline.branch || '' } };
 }
-async function legacy(name: string, query = ''): Promise<Json | null> {
+async function legacy(name: string, query = '', signal?: AbortSignal): Promise<Json | null> {
   const route = host.pipelineRoutes[name];
   if (!route) return null;
-  const response = await fetch(route + query, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  const response = await fetch(route + query, { credentials: 'same-origin', cache: 'no-store', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) });
   // Legacy Aglit releases retain their separate operator policy.
   if (response.status === 403) return null;
   if (!response.ok) throw Error('Existing pipeline history is temporarily unavailable.');
   return response.json();
 }
-async function aggregate() {
-  const current = await discover(), aggregateEpoch = epoch;
-  const authorized = new Set(current.devices.map(device => device.deviceId));
-  for (const value of owners.values()) if (!authorized.has(value.device.deviceId)) forgetDevice(value.device.deviceId);
+type RefreshOptions = { signal?: AbortSignal; onProgress?: (value: unknown) => void };
+async function waitForRefresh<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  try {
+    return await Promise.race([pending, new Promise<never>((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+    })]);
+  } finally { signal.removeEventListener('abort', abort); }
+}
+async function aggregate(options?: RefreshOptions) {
+  const controller = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+  const timeout = setTimeout(() => controller.abort(new DOMException('Pipeline refresh timed out.', 'TimeoutError')), 20000);
+  const initialAccount = account;
+  let aggregateEpoch = epoch, accepting = true, catalogReady = false, received = false;
+  let prior: Json | null = null;
   const failures: string[] = [];
-  const queue = [...current.devices], deadline = Date.now() + 20000;
-  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
-    while (queue.length) {
-      const device = queue.shift()!;
-      if (epoch !== aggregateEpoch) return;
-      assertScope(device.deviceId, aggregateEpoch);
-      if (Date.now() >= deadline) {
-        failures.push(device.name + ': Not checked within this refresh budget.');
-        for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId) {
-          const previous = views.get(key); if (previous) views.set(key, { ...previous, available: false, status: 'unknown', reportedAt: null });
-        }
-        continue;
-      }
-      try {
-        const result = await read<Json>(device);
-        assertScope(device.deviceId, aggregateEpoch);
-        if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
-        const present = new Set<string>();
-        for (const pipeline of result.pipelines) {
-          const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
-          const latest = pipeline.currentRun;
-          const projected = project(device, pipeline, latest, aggregateEpoch);
-          views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
-            packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: (latest?.config || pipeline.config).stages,
-            targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
-            reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
-            ...(pipeline.configurationError ? {configurationError:String(pipeline.configurationError).slice(0,2000)} : {}),
-            available: !pipeline.currentRunUnavailable && !pipeline.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
-            run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
-            controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, sourceCommit: pipeline.sourceCommit,
-              gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
-              ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
-              ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
-            target: null, gates: [], recoveries: [], builds: [] });
-        }
-        for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
-      } catch (error) {
-        if (epoch !== aggregateEpoch) return;
-        failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
-        if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); continue; }
-        for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId) {
-          const previous = views.get(key); if (previous) views.set(key, { ...previous, available: false, status: 'unknown', reportedAt: null });
-        }
-      }
+  const snapshot = () => ({ readAt: new Date().toISOString(), pipelines: [...(prior?.pipelines || []), ...(catalogReady ? views.values() : [])] });
+  const check = () => {
+    signal.throwIfAborted();
+    if (!accepting || epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
+  };
+  const publish = () => {
+    check();
+    const status = document.getElementById('pipeline-device-status');
+    if (status) status.textContent = failures.join(' · ');
+    if (received) options?.onProgress?.(snapshot());
+  };
+  const releases = async () => {
+    try {
+      prior = await legacy('pipelines', '', signal);
+      check(); received ||= prior !== null; publish();
+    } catch (error) {
+      if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
+      failures.push(error instanceof Error ? error.message : 'Existing release status unavailable'); publish();
     }
-  }));
+  };
+  const devices = async () => {
+    let current: Catalog;
+    try { current = await discover(); }
+    catch (error) {
+      check(); failures.push(error instanceof Error ? error.message : 'Employee devices unavailable.'); publish(); return;
+    }
+    signal.throwIfAborted();
+    if (!accepting) return;
+    if (initialAccount !== null && initialAccount !== account) throw Error('Employee access changed. Refresh to read current pipelines.');
+    aggregateEpoch = epoch; catalogReady = true; received = true;
+    // Retained device results remain unknown until this refresh reads them again.
+    for (const [key, view] of views) views.set(key, { ...view, available: false, status: 'unknown', reportedAt: null });
+    publish();
+    const selectedDeviceId = /^\/p\/([^/]+)\//.exec(location.pathname)?.[1];
+    const queue = [...current.devices].sort((a, b) => Number(b.deviceId === selectedDeviceId) - Number(a.deviceId === selectedDeviceId));
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
+      while (queue.length && !signal.aborted && accepting && epoch === aggregateEpoch) {
+        const device = queue.shift()!;
+        try {
+          const result = await read<Json>(device, '', '', signal);
+          check();
+          if (result.deviceId !== device.deviceId || !Array.isArray(result.pipelines)) throw Error('Pipeline device identity mismatch.');
+          const present = new Set<string>();
+          for (const pipeline of result.pipelines) {
+            const key = id(device, pipeline); present.add(key); owners.set(key, { device, pipeline });
+            const latest = pipeline.currentRun;
+            const projected = project(device, pipeline, latest, aggregateEpoch);
+            views.set(key, { definition: { id: key, name: pipeline.name, description: device.name + ' · ' + pipeline.packagePath,
+              packageName: pipeline.packagePath, steps: projected.steps, stages: projected.stages, config: projected.config, layout: (latest?.config || pipeline.config).stages,
+              targetMetadata: latest?.targetMetadata || pipeline.targetMetadata || [] }, runnerId: device.deviceId, targetId: pipeline.id,
+              reportKey: 'device-pipeline:' + device.deviceId, status: pipeline.currentRunUnavailable ? 'unknown' : projected.run?.status || 'queued',
+              ...(pipeline.configurationError ? {configurationError:String(pipeline.configurationError).slice(0,2000)} : {}),
+              available: !pipeline.currentRunUnavailable && !pipeline.configurationError, reportedAt: pipeline.currentRunUnavailable ? null : new Date().toISOString(), intervalSeconds: 15,
+              run: projected.run, attempts: projected.attempts, attemptsTruncated: false,
+              controlMode: 'configuration', management: { canManage: result.permissions?.manage === true, sourceCommit: pipeline.sourceCommit,
+                gates: pipeline.gates || {}, revision: pipeline.gateRevision || 0,
+                ...(pipeline.activeRunId ? {activeRunId:pipeline.activeRunId} : {}), ...(pipeline.lastRunId ? {lastRunId:pipeline.lastRunId} : {}),
+                ...(pipeline.pendingSourceCommit ? {pendingSourceCommit:pipeline.pendingSourceCommit} : {}), ...(pipeline.lastRequestId ? {lastRequestId:pipeline.lastRequestId} : {}) },
+              target: null, gates: [], recoveries: [], builds: [] });
+          }
+          for (const [key, owner] of owners) if (owner.device.deviceId === device.deviceId && !present.has(key)) { owners.delete(key); views.delete(key); }
+        } catch (error) {
+          if (signal.aborted || !accepting || epoch !== aggregateEpoch) return;
+          failures.push(device.name + ': ' + (error instanceof Error ? error.message : 'Unavailable'));
+          if ((error as { status?: number })?.status === 403) { forgetDevice(device.deviceId); return; }
+        }
+        publish();
+      }
+    }));
+  };
+  try {
+    check();
+    // Package reports and device discovery are independent reads. A slow employee
+    // must not hold the selected package or other employees behind its timeout.
+    await waitForRefresh(Promise.all([releases(), devices()]), signal);
+  } catch (error) {
+    if (options?.signal?.aborted || epoch !== aggregateEpoch) throw error;
+    if (!signal.aborted) throw error;
+    failures.push('Refresh timed out. Some pipeline statuses are unavailable. Use Refresh to retry.');
+  } finally {
+    accepting = false; clearTimeout(timeout); controller.abort();
+  }
   if (epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
   for (const [key, value] of runs) if (!owners.has(id(value.device, value.pipeline))) runs.delete(key);
   for (const [key, value] of attempts) if (!owners.has(id(value.device, value.pipeline))) attempts.delete(key);
@@ -251,12 +302,8 @@ async function aggregate() {
   while (attempts.size > 2048) attempts.delete(attempts.keys().next().value!);
   const status = document.getElementById('pipeline-device-status');
   if (status) status.textContent = failures.join(' · ');
-  let prior: Json | null = null;
-  try { prior = await legacy('pipelines'); } catch (error) {
-    if (status) status.textContent += (status.textContent ? ' · ' : '') + (error instanceof Error ? error.message : 'Existing release status unavailable');
-  }
-  if (epoch !== aggregateEpoch) throw Error('Employee access changed. Refresh to read current pipelines.');
-  return { readAt: new Date().toISOString(), pipelines: [...(prior?.pipelines || []), ...views.values()] };
+  if (!received) throw Error(failures.join(' · ') || 'Pipeline response is unavailable.');
+  return snapshot();
 }
 function pageRoutes() {
   return [...owners.values()].map(({ device, pipeline }) => ({
@@ -265,8 +312,8 @@ function pageRoutes() {
     aliases: [], pipelineId: id(device, pipeline),
   }));
 }
-async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}) {
-  if (name === 'pipelines') return { handled: true, value: await aggregate() };
+async function api(name: string, body?: unknown, query = '', parameters: Record<string, string> = {}, options?: RefreshOptions) {
+  if (name === 'pipelines') return { handled: true, value: await aggregate(options) };
   const selection = new URLSearchParams(query), requestEpoch = epoch;
   if (['deviceRun', 'deviceGate', 'deviceRetry'].includes(name)) {
     const owner = owners.get(parameters.pipelineId);
