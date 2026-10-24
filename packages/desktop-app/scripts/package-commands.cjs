@@ -28,6 +28,8 @@ async function main() {
   if (!['canary','stable'].includes(channel) || verificationChannel && channel!==verificationChannel) throw Error('Use the required canary or stable verification channel.');
   const source = git('rev-parse', 'HEAD');
   if (action === 'build') {
+    if(platform==='mac'&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)execFileSync(process.execPath,[path.join(root,'scripts/deploy/package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe'});
+
     let nativeAdmission;
     if (platform === 'win' && (process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT !== undefined || process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT !== undefined)) {
       const native = require('../../../scripts/deploy/package-cd-windows-native-input.cjs');

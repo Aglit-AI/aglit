@@ -40,6 +40,7 @@ export type PipelineEnv = {
   SCOPED_REMOTE_DEVICES?: import('@cloudflare/workers-types').KVNamespace;
   PIPELINE_DEVICE_SERVICE_READY?: string;
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
+  PIPELINE_MAC_PACKAGE_PUBLICATION_TOKEN?: string;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
 };
 const repo = 'Aglit-AI/monorepo';
@@ -1001,6 +1002,7 @@ export class PipelineState {
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
+      if(operation==='mac-package-publisher')return coordinatePackagePublication(this.ctx.storage,operation,body);
       if((operation==='runner'||operation==='build-runner')&&typeof (body as {action?:unknown})?.action==='string'&&(body as {action:string}).action.startsWith('package-publication-'))return coordinatePackagePublication(this.ctx.storage,operation,body);
       if (['command','control','store-review-note'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if(operation==='recovery-capabilities')return Response.json({version:1,listenerCapability:'guarded-listeners-v2'});

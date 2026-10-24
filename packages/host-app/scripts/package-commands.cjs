@@ -101,6 +101,7 @@ async function main(){
  if(!['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
  if(args[0]==='build'){
+  if(platform==='mac'&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)execFileSync(process.execPath,[path.join(root,'scripts/deploy/package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe'});
   const nativeAdmission=await prepareNativeBuild(source);
   let operation;
   try{
