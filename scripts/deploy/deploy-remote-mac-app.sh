@@ -286,67 +286,6 @@ preserve_native_host_controller() {
   return "$found"
 }
 
-remove_physical_host_app_copies() {
-  if [[ "$(uname -s)" != "Darwin" ]]; then
-    return 0
-  fi
-
-  if [[ -x /opt/homebrew/bin/tart-guest-agent || -x /usr/local/bin/tart-guest-agent ]]; then
-    echo "Skipping physical host app cleanup because the Tart guest agent is installed in this guest."
-    return 0
-  fi
-
-  if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
-    echo "Skipping physical host app cleanup because this deploy command is running inside a Tart guest."
-    return 0
-  fi
-
-  local preservation_status
-  if preserve_native_host_controller; then return 0; else preservation_status=$?; fi
-  if [[ "$preservation_status" != 1 ]]; then return "$preservation_status"; fi
-
-  process_match_pattern() {
-    local pattern="$1"
-    if [[ "$pattern" == /* ]]; then
-      printf "^[/]%s" "${pattern#/}"
-    else
-      printf "%s" "$pattern"
-    fi
-  }
-
-  local home_app="$HOME/Applications/Aglit AI.app"
-  if [[ "$SOURCE_APP" == "/Applications/Aglit AI.app" || "$SOURCE_APP" == "$home_app" ]]; then
-    echo "Refusing managed rollout with a physical host install as --source-app: $SOURCE_APP" >&2
-    echo "Package into release/mac-arm64 and deploy that artifact to the managed guests instead." >&2
-    exit 1
-  fi
-
-  echo "Ensuring physical host does not have a runnable Aglit AI install..."
-  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "$home_app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app.asar.unpacked/node_modules/cloudflared")" >/dev/null 2>&1 || true
-  pkill -f "$(process_match_pattern "$SOURCE_APP/Contents/Resources/app/node_modules/cloudflared")" >/dev/null 2>&1 || true
-
-  launchctl bootout "gui/$(id -u)/ai.aglit.desktop.managed" >/dev/null 2>&1 || true
-  rm -f "$HOME/Library/LaunchAgents/ai.aglit.desktop.managed.plist"
-  rm -rf "/Applications/Aglit AI.app" "$home_app"
-  find /Applications -maxdepth 1 -type d \( \
-    -name 'Aglit AI.app.backup*' -o \
-    -name 'Aglit AI.app.prev*' -o \
-    -name 'Aglit AI.app.broken*' -o \
-    -name 'Aglit AI.app.failed*' \
-  \) -exec rm -rf {} + 2>/dev/null || true
-
-  if pgrep -f "$(process_match_pattern "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1 ||
-    pgrep -f "$(process_match_pattern "$home_app/Contents/MacOS/Aglit AI")" >/dev/null 2>&1; then
-    echo "Physical host Aglit AI process is still running after cleanup; aborting managed rollout." >&2
-    exit 1
-  fi
-}
-
 resolve_args=(resolve-mac --registry "$MANAGED_DEVICE_REGISTRY_PATH")
 if [[ -n "$HOST_ID" ]]; then
   resolve_args+=(--host-id "$HOST_ID")
@@ -575,7 +514,10 @@ for (const device of devices) {
 fi
 
 if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
-  remove_physical_host_app_copies
+  # This process may be running on an unrelated operator Mac. The selected
+  # physical host is checked below through run_host_shell, after transport
+  # resolution; local apps must never participate in a remote VM rollout.
+  echo "VM-only rollout: preserving operator applications; checking the selected host over its authenticated transport."
 else
   echo "Host runtime target selected; preserving physical host Aglit install for managed runtime."
 fi
