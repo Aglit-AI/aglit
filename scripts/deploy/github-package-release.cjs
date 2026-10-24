@@ -10,6 +10,25 @@ const {assetNames,releaseAssetNames,updater,parseReceipt,fields,parsePublication
 const {continuousVersion}=require('./package-release-version.cjs');
 const {releaseInputs,affectsRelease}=require('./package-release-inputs.cjs');
 const receiptFiles=require('./package-receipt-files.cjs');
+// Committed safety deadlines, not transfer predictions. The 128 KiB/s floor is
+// below the observed ~0.25 MB/s release upload, not a guaranteed transfer rate.
+// Safety ceilings preserve the existing 2 GiB asset envelope; slow work can
+// occupy the original release lane longer. These are not ETAs or promised speed.
+// No environment or caller-supplied policy can extend an admitted publication.
+const uploadPolicy=Object.freeze({bytesPerSecond:128*1024,overheadMs:5*60*1000,minimumAssetMs:30*60*1000,maximumAssetMs:5*60*60*1000,reserveMs:60*60*1000,minimumOwnerMs:3*60*60*1000,maximumOwnerMs:16*60*60*1000});
+function publicationBudget(assets){
+ const need=value=>{if(!value)throw Error('package-publication-upload-budget');};
+ need(Array.isArray(assets)&&assets.length>0&&assets.length<=8);
+ const uploads=new Map();let total=uploadPolicy.reserveMs;
+ for(const row of assets){
+  need(row&&typeof row.name==='string'&&row.name.length>0&&row.name.length<=255&&!uploads.has(row.name)&&Number.isSafeInteger(row.size)&&row.size>0&&row.size<=2*1024**3);
+  const timeout=Math.max(uploadPolicy.minimumAssetMs,uploadPolicy.overheadMs+Math.ceil(row.size*1000/uploadPolicy.bytesPerSecond));
+  // Never clamp a too-large asset to a deadline below the calculated allowance.
+  need(Number.isSafeInteger(timeout)&&timeout<=uploadPolicy.maximumAssetMs);total+=timeout;
+  need(Number.isSafeInteger(total)&&total<=uploadPolicy.maximumOwnerMs);uploads.set(row.name,timeout);
+ }
+ return{uploads,ownerMs:Math.max(uploadPolicy.minimumOwnerMs,total)};
+}
 const sourcePolicy=['darwin','win32'].includes(process.platform)?require('./package-source-policy.cjs'):null;
 const nativePublicationSchema=require('./package-native-publication.schema.json');
 const evidenceStamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.gid,s.nlink,s.mtimeNs,s.ctimeNs].map(String).join(':');
@@ -450,6 +469,7 @@ async function stage(packageName, platform, options) {
   staging.pending();
   const evidence=receiptFiles.read(staging.evidence);need(evidence,'publication-stage-evidence');
   const operation=JSON.parse(evidence.bytes);
+  const uploadBudget=publicationBudget(operation.assets);
   const input={kind:'aglit-native-package-publication-v1',operationId:operation.id,package:packageName,channel,platform,source,version,
     receiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n')),sourceRoot:root,directory:stageRoot,
     stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt,...(policyAdmission?{sourceAdmission:policyAdmission.reference}:{})};
@@ -458,7 +478,7 @@ async function stage(packageName, platform, options) {
   const inputPath=path.join(workspace,'publication-input.json');receiptFiles.exclusive(inputPath,JSON.stringify(input)+'\n');
   readPublicationInput(inputPath).close();
   failurePhase='publication';
-  const output=command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--input',inputPath],{timeout:3*60*60*1000,maxBuffer:65536});
+  const output=command(process.execPath,[path.join(__dirname,'package-publication-owner.cjs'),'--input',inputPath],{timeout:uploadBudget.ownerMs,maxBuffer:65536});
   const published=JSON.parse(output);need(published?.published===true&&published.package===packageName&&published.platform===platform&&published.sourceCommit===source&&published.version===version&&published.repository===repo&&/^[a-f0-9]{64}$/.test(published.publicSnapshotSha256),'publication-readback');
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
   console.error('Publication staging: '+JSON.stringify(await staging.complete(published)));
@@ -540,6 +560,7 @@ function readPublicationInput(file,{parent}={}){
       need(JSON.stringify(nativeOwner())===JSON.stringify(ownerIdentity)&&command('git',['rev-parse','HEAD']).trim()===stage.sourceRevision&&!command('git',['status','--porcelain','--untracked-files=normal']).trim()&&JSON.stringify(stage.tooling)===JSON.stringify(require('./package-publication-stage.cjs').tooling()),'native-publication-source-changed');
     };
     const close=()=>{if(!closed){closed=true;for(const row of descriptors)fs.closeSync(row.fd);}};
+    publicationBudget(stage.assets);
     assertUnchanged();return{input:Object.freeze(input),stage:Object.freeze(stage),policyAdmission,assertUnchanged,close};
   }catch(error){for(const row of descriptors)fs.closeSync(row.fd);throw error;}
 }
@@ -584,6 +605,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   try{
     held=await receiptFiles.holdAssets(directory,names,2*1024**3);
     need(JSON.stringify(held.assets)===JSON.stringify(stage.assets),'native-publication-assets');
+    const uploadBudget=publicationBudget(held.assets);
     need(fs.readFileSync(path.join(directory,`github-release-${platform}.json`),'utf8')===JSON.stringify(receipt)+'\n'&&fs.readFileSync(path.join(directory,platform==='mac'?'latest-mac.yml':'latest.yml'),'utf8')===updater(receipt),'native-publication-metadata');
     sourceAdmission(packageName,version,source);publicRepository(repo);admitted.assertUnchanged();held.assertUnchanged();
     const final=publishedAt(repo,version),alreadyPublished=Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
@@ -610,7 +632,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
       else gh(['release','create',tag,'--repo',repo,'--draft','--title',`${packageName} v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`${packageName} installers and updater assets. Platform receipts record source and signing policy.`]);
       // Keep the platform receipt last: clients cannot admit a partial append.
-      for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:1800000});}
+      for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});}
       if(!previous){const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);}
     }
     const release=publishedAt(repo,version),published=publication(release,receipt);
