@@ -77,18 +77,30 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     if (iap.connected && !status?.entitled) void iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' });
   }, [iap.connected, iap.fetchProducts, status?.entitled]);
   const product = iap.subscriptions.find(item => item.id === PRODUCT_ID);
-  const androidOffer = product?.platform === 'android'
-    ? product.subscriptionOffers.find(offer => offer.basePlanIdAndroid === 'monthly' && offer.id === 'trial-30-days')
-      ?? product.subscriptionOffers.find(offer => offer.basePlanIdAndroid === 'monthly' && !offer.pricingPhasesAndroid?.pricingPhaseList.some(phase => phase.priceAmountMicros === '0'))
+  const androidTrialOffer = product?.platform === 'android'
+    ? product.subscriptionOffers.find(offer => {
+      const phase = offer.pricingPhasesAndroid?.pricingPhaseList[0];
+      return offer.basePlanIdAndroid === 'monthly' && offer.id === 'trial-14-days'
+        && phase?.priceAmountMicros === '0' && Number(phase.billingCycleCount) === 1
+        && (phase.billingPeriod === 'P14D' || phase.billingPeriod === 'P2W');
+    })
     : null;
+  const androidOffer = androidTrialOffer ?? (product?.platform === 'android'
+    ? product.subscriptionOffers.find(offer => offer.basePlanIdAndroid === 'monthly' && !offer.pricingPhasesAndroid?.pricingPhaseList.some(phase => phase.priceAmountMicros === '0'))
+    : null);
   const androidPhases = androidOffer?.pricingPhasesAndroid?.pricingPhaseList;
-  const hasAndroidTrial = androidPhases?.[0]?.priceAmountMicros === '0' && androidPhases[0].billingPeriod === 'P30D';
+  const hasAndroidTrial = Boolean(androidTrialOffer);
   useEffect(() => {
     setIntroEligible(false);
     if (product?.platform !== 'ios' || !product.subscriptionGroupIdIOS) return;
     let cancelled = false;
     void isEligibleForIntroOfferIOS(product.subscriptionGroupIdIOS).then(eligible => {
-      if (!cancelled) setIntroEligible(eligible && product.introductoryPricePaymentModeIOS === 'free-trial' && product.introductoryPriceSubscriptionPeriodIOS === 'month');
+      const period = product.introductoryPriceSubscriptionPeriodIOS;
+      const count = Number(product.introductoryPriceNumberOfPeriodsIOS);
+      const twoWeeks = (period === 'week' && count === 2) || (period === 'day' && count === 14);
+      if (!cancelled) setIntroEligible(eligible && product.introductoryPricePaymentModeIOS === 'free-trial'
+        && product.introductoryPriceAsAmountIOS != null
+        && Number(product.introductoryPriceAsAmountIOS) === 0 && twoWeeks);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [product]);
@@ -123,7 +135,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     <Text style={s.title}>Anywhere Access</Text>
     <Text style={s.description}>Use your computer and agents from your phone, wherever you are.</Text>
     {checking ? <ActivityIndicator accessibilityLabel="Checking subscription" /> : <>
-      <Text style={s.price}>{trial ? (Platform.OS === 'ios' ? '1 month free' : '30 days free') : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
+      <Text style={s.price}>{trial ? '2 weeks free' : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
       {trial && regularPrice ? <Text style={s.terms}>Then {regularPrice} per month. Renews automatically unless cancelled.</Text> : null}
       {regularPrice ? <Text style={s.terms}>Payment is charged to your {Platform.OS === 'ios' ? 'Apple' : 'Google Play'} account. Cancel in your store subscription settings before renewal to avoid the next charge.</Text> : null}
       <TouchableOpacity accessibilityRole="button" style={[s.primary, (!product || busy || !status) && s.disabled]} disabled={!product || busy || !status} onPress={() => void subscribe()}>
