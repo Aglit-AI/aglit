@@ -10,7 +10,7 @@ const {targetPipeline,macPublicationPolicy}=require('../../packages/pipeline-app
 const {latestSourceAdmission}=require('../deploy/github-package-release.cjs');
 const json=value=>JSON.stringify(value)+'\n',hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});fs.writeFileSync(file,typeof value==='string'?value:json(value),{mode:0o600});};
-const home=fs.mkdtempSync('/private/tmp/aglit-admitted-source-'),repo=path.join(home,'.aglit-ai/package-cd/state/build-attempts/desktop-mac',crypto.randomUUID(),'source'),serverState=path.join(home,'server.json'),bin=path.join(home,'bin');
+const home=fs.mkdtempSync('/private/tmp/aglit-admitted-source-'),repo=path.join(home,'Projects/aglit-cd/desktop-mac'),serverState=path.join(home,'server.json'),bin=path.join(home,'bin');
 const prior={HOME:process.env.HOME,PATH:process.env.PATH,env:process.env[policy.ENV]};
 let worker;const results=[];function check(name,fn){fn();results.push(name);}
 function git(...args){return execFileSync('git',args,{cwd:repo,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();}
@@ -31,12 +31,13 @@ async function main(){
  check('new shared YAML parser stays unchanged',()=>assert.deepEqual(newParser.parsePipelineConfig(parsed),require(oldParser).parsePipelineConfig(parsed)));
  const legacy=commit('Legacy source without Mac policy');check('missing Mac policy stays legacy',()=>assert.equal(macPublicationPolicy(repo,'packages/desktop-app',legacy),null));
  const policyFile=path.join(repo,'packages/desktop-app/.aglit/mac-publication-source-policy.json');write(policyFile,{version:1,policy:'finish-admitted'});
- const source=commit('Original opted-in source'),stateFile=path.join(home,'state/desktop-mac.json');
+ const source=commit('Original opted-in source'),stateFile=path.join(home,'.aglit-ai/package-cd/state/desktop-mac.json');
  for(const [name,value]of [['unknown field',{version:1,policy:'finish-admitted',bypass:true}],['unknown policy',{version:1,policy:'bypass'}]]){write(policyFile,value);const bad=commit('Invalid policy fixture');check('committed '+name+' denied before admission',()=>assert.throws(()=>macPublicationPolicy(repo,'packages/desktop-app',bad),/Invalid source-committed/));git('reset','--hard',source);}
  fs.unlinkSync(policyFile);fs.symlinkSync('pipelines.yaml',policyFile);const link=commit('Symlink policy fixture');check('nonregular committed Mac policy denied',()=>assert.throws(()=>macPublicationPolicy(repo,'packages/desktop-app',link),/regular committed/));git('reset','--hard',source);
  const target={id:'desktop-mac',package:'packages/desktop-app',directory:repo,platform:'darwin',stages:['canary'],pipelinePlan:targetPipeline(repo,{id:'desktop-mac',package:'packages/desktop-app',pipelineBranch:'',platform:'darwin'},source,[repo])};
  check('Windows ignores Mac-only source policy',()=>assert.equal(targetPipeline(repo,{id:'desktop-win',package:'packages/desktop-app',pipelineBranch:'',platform:'win32'},source,[repo]).sourcePolicy,'latest-relevant'));
  const state={id:target.id,package:target.package,sha:source,signature:'fixture-frozen-plan',phase:'building',sourcePolicyEligible:true};
+ const cdConfig=path.join(home,'.aglit-ai/package-cd/config.json'),cdValue={stateDirectory:path.dirname(stateFile),targets:[{id:'desktop-mac',directory:repo,package:'packages/desktop-app',platform:'darwin'}]};write(cdConfig,cdValue);
  const persist=()=>write(stateFile,state);persist();
  check('prepare-only cannot qualify',()=>assert.throws(()=>policy.admit({state,target,stateFile}),/Native build command/));
  check('legacy target keeps latest policy',()=>assert.equal(policy.selected({...target,pipelinePlan:{...target.pipelinePlan,sourcePolicy:'latest-relevant'}}),false));
@@ -90,9 +91,27 @@ async function main(){
  check('publication input rejects malformed optional reference',()=>assert.throws(()=>publisher.parsePublicationInput({...input,sourceAdmission:{...admitted.reference,unknown:true}}),/native-publication-input/));
  const binding={packageName:input.package,channel:input.channel,platform:input.platform,source,version:input.version,receiptSha256:input.receiptSha256,operationId:opId};
  const configPath=path.join(home,'owner-config.json');write(configPath,{commandCredentialPath:path.join(home,'unused-role'),ingressCredentialPath:path.join(home,'unused-ingress')});
- async function incomplete(value){write(inputFile,value);write(authorityFile,{kind:'aglit-native-package-publication-owner-v1',input:inputFile,inputSha256:files.read(inputFile).sha256,configPath,binding,ownerNonce:'a'.repeat(64),owner:{pid:process.pid,birth:'fixture-live-owner'},createdAt:Date.now()});write(path.join(workspace,'publication-verification-result.json'),{kind:'aglit-native-package-publication-verification-v1',binding,receiptSha256:input.receiptSha256});for(const name of ['publication-child.json','publication-verification-child.json'])write(path.join(workspace,name),{kind:'aglit-native-package-publication-child-v1',ownerPid:process.pid,nativeOwnerPid:childResult.pid,nativeOwnerBirth:'fixture-closed-child',writerPid:childResult.pid,writerBirth:'fixture-closed-child',platform:'darwin',group:childResult.pid});await assert.rejects(require('../deploy/package-publication-owner.cjs').incompleteDraft(authorityFile,1,false),/package-publication-native-closure-held/);}
- await incomplete(input);results.push('actual legacy incomplete-draft path reaches native live-owner denial before network');
- await incomplete({...input,sourceAdmission:admitted.reference});results.push('actual qualified incomplete-draft path preserves native live-owner denial before network');
+ async function incomplete(value,expected){write(inputFile,value);write(authorityFile,{kind:'aglit-native-package-publication-owner-v1',input:inputFile,inputSha256:files.read(inputFile).sha256,configPath,binding,ownerNonce:'a'.repeat(64),owner:{pid:process.pid,birth:'fixture-live-owner'},createdAt:Date.now()});write(path.join(workspace,'publication-verification-result.json'),{kind:'aglit-native-package-publication-verification-v1',binding,receiptSha256:input.receiptSha256});for(const name of ['publication-child.json','publication-verification-child.json'])write(path.join(workspace,name),{kind:'aglit-native-package-publication-child-v1',ownerPid:process.pid,nativeOwnerPid:childResult.pid,nativeOwnerBirth:'fixture-closed-child',writerPid:childResult.pid,writerBirth:'fixture-closed-child',platform:'darwin',group:childResult.pid});await assert.rejects(require('../deploy/package-publication-owner.cjs').incompleteDraft(authorityFile,1,false),expected);}
+ await incomplete(input,/package-publication-incomplete-draft-producer/);results.push('actual unqualified producer path denied before native/network');
+ await incomplete({...input,sourceAdmission:admitted.reference},/package-publication-native-closure-held/);results.push('actual admitted canonical producer reaches native live-owner denial before network');
+ // Exercise the exact private path guard without exposing an authority seam.
+ const ownerSource=fs.readFileSync(path.join(root,'scripts/deploy/package-publication-owner.cjs'),'utf8');
+ const guardSource=ownerSource.slice(ownerSource.indexOf(' const captures=',ownerSource.indexOf('async function incompleteDraft(')),ownerSource.indexOf(' need(workspace===',ownerSource.indexOf('async function incompleteDraft(')));
+ assert.ok(guardSource.includes('const savedAttempt=')&&guardSource.includes('config.stateDirectory'));
+ const guard=new Function('input','sourceAdmission','read','path','os','execFileSync','need',guardSource+';return assertProducer;');
+ const sourceGuard=(value=input,proof=admitted)=>guard(value,proof,file=>JSON.parse(files.read(file).bytes),path,os,execFileSync,files.need);
+ const oldOwner=execFileSync('git',['show','ccd107e6081287f23feb293e9cb629b4f5dff885:scripts/deploy/package-publication-owner.cjs'],{cwd:root,encoding:'utf8',env:{...process.env,GIT_NO_LAZY_FETCH:'1'}});
+ const oldPathGuard=oldOwner.split('\n').find(line=>line.startsWith(' need(path.dirname(path.dirname(input.sourceRoot))===captures'));
+ assert.ok(oldPathGuard);check('original saved-attempt-only guard rejects genuine configured producer',()=>assert.throws(()=>new Function('input','captures','path','need',oldPathGuard)(input,path.join(home,'.aglit-ai/package-cd/state/build-attempts/desktop-mac'),path,files.need)));
+ check('exact private producer guard accepts genuine immutable build proof',()=>sourceGuard());
+ const retainedProducerCheck=sourceGuard();write(path.join(repo,'packages/desktop-app/code.js'),'changed-after-admission');check('producer changes after initial admission deny later closure checks',()=>assert.throws(()=>retainedProducerCheck(),/producer/));git('checkout','--','packages/desktop-app/code.js');
+ check('exact saved-attempt branch stays accepted without producer proof',()=>sourceGuard({...input,sourceRoot:path.join(home,'.aglit-ai/package-cd/state/build-attempts/desktop-mac',crypto.randomUUID(),'source')},null));
+ check('arbitrary source root without proof stays denied',()=>assert.throws(()=>sourceGuard({...input,sourceRoot:home},null),/producer/));
+ for(const [name,patch]of [['wrong target',{targetId:'desktop-other'}],['wrong state path',{stateFile:path.join(home,'other.json')}],['wrong root',{sourceRoot:home}],['wrong source',{source:'b'.repeat(40)}]])check(name+' producer proof denied',()=>assert.throws(()=>sourceGuard(input,{...admitted,admission:{...admitted.admission,...patch}}),/producer/));
+ write(cdConfig,{...cdValue,targets:[{...cdValue.targets[0],directory:home}]});check('wrong configured producer denied',()=>assert.throws(()=>sourceGuard(),/producer/));write(cdConfig,cdValue);
+ write(path.join(repo,'packages/desktop-app/code.js'),'dirty');check('dirty original producer denied',()=>assert.throws(()=>sourceGuard(),/producer/));git('checkout','--','packages/desktop-app/code.js');
+ const stateBytes=fs.readFileSync(stateFile);state.execution.run.id=crypto.randomUUID();persist();check('real source proof rejects changed native run',()=>assert.throws(()=>policy.publication(repo,'desktop-app','mac',source,publicReceipt,admitted.reference),/run differs/));fs.writeFileSync(stateFile,stateBytes);state.execution.run.id=JSON.parse(stateBytes).execution.run.id;
+
  scenario();
  const portFile=path.join(home,'port');
  worker=new Worker(path.join(__dirname,'check-admitted-source-publication-http.cjs'),{workerData:{state:serverState,port:portFile}});
@@ -105,7 +124,10 @@ async function main(){
  // Real shipping stage admission and mutation orchestration, with only the
  // external native-owner/central-authority collaborators replaced by fixtures.
  // This does not claim native inspector, signature or publication authority.
- const localFile=path.join(repo,'scripts/deploy/github-package-release.cjs'),localPublisher=require(localFile);
+ const localFile=path.join(repo,'scripts/deploy/github-package-release.cjs'),localModule=new (require('node:module').Module)(localFile,module);localModule.filename=localFile;localModule.paths=require('node:module').Module._nodeModulePaths(path.dirname(localFile));
+ // This source-policy fixture does not claim real Keychain readiness.
+ localModule.require=name=>name==='node:child_process'?{...require('node:child_process'),execFileSync(command,args,options){if(command===process.execPath&&args?.[1]==='--preflight-mac')return'{"ready":true}';return execFileSync(command,args,options);}}:require('node:module').Module.prototype.require.call(localModule,name);
+ localModule._compile(fs.readFileSync(localFile,'utf8'),localFile);const localPublisher=localModule.exports;
  check('shipping module exposes no admitted-writer authority seam',()=>assert.equal(Object.hasOwn(localPublisher,'writeAdmittedPublication'),false));
  const fixtureModule=new (require('node:module').Module)(localFile,module);fixtureModule.filename=localFile;fixtureModule.paths=require('node:module').Module._nodeModulePaths(path.dirname(localFile));
  // Append a fixture-only export in memory. Shipping bytes and Git stay intact.
