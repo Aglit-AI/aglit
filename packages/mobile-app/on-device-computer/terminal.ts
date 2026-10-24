@@ -1,0 +1,93 @@
+import { Bash, InMemoryFs } from 'just-bash/browser';
+import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
+
+export const TERMINAL_HELP = `Aglit mobile shell · just-bash
+Use Bash commands, pipes, redirection and small scripts in /home/mobile or /tmp.
+Files are shared with the editor. Try: echo "Hello" > Documents/hello.txt
+codex exec "request" uses Lucas and your ChatGPT account.
+open <https-url> opens the browser. Native binaries and package installation are unavailable.`;
+
+/** Deliberately small shell grammar. Never evaluate user or model text as JavaScript. */
+export function tokenizeCommand(command: string): string[] {
+  if (!command.trim() || command.length > 16000 || command.includes('\0')) throw new Error('Enter a command (maximum 16000 characters)');
+  const tokens: string[] = [];
+  let current = '', quote = '', escaped = false, started = false;
+  for (const character of command) {
+    if (escaped) { current += character; escaped = false; started = true; continue; }
+    if (character === '\\' && quote !== "'") { escaped = true; started = true; continue; }
+    if (quote) {
+      if (character === quote) quote = '';
+      else current += character;
+      continue;
+    }
+    if (character === '"' || character === "'") { quote = character; started = true; continue; }
+    if (/[|;&`$<>\n\r]/.test(character)) {
+      if (character !== '>') throw new Error('Quote literal text; shell operators and substitutions are unavailable');
+      if (started) { tokens.push(current); current = ''; started = false; }
+      tokens.push('\0>'); continue;
+    }
+    if (/\s/.test(character)) {
+      if (started) { tokens.push(current); current = ''; started = false; }
+    } else { current += character; started = true; }
+  }
+  if (quote || escaped) throw new Error('Unclosed quote or escape');
+  if (started) tokens.push(current);
+  return tokens;
+}
+
+const writable = (path: string) => path.startsWith('/home/mobile/') || path.startsWith('/tmp/');
+
+export class MobileTerminal {
+  cwd = '/home/mobile';
+  constructor(private readonly workspace: MobileWorkspace, private readonly open: (url: string) => Promise<string>) {}
+
+  async execute(command: string, signal?: AbortSignal): Promise<string> {
+    if (!command.trim() || command.length > 16000 || command.includes('\0')) throw new Error('Enter a command (maximum 16000 characters)');
+    if (command.trim() === 'help') return TERMINAL_HELP;
+    if (command.trim() === 'clear') return '';
+    if (/^open\s/.test(command.trim())) {
+      const args = tokenizeCommand(command);
+      if (args.length !== 2) throw new Error('Use open <https-url>');
+      return this.open(args[1]);
+    }
+    const outcome = await this.workspace.transaction(async nodes => {
+      if (signal?.aborted) throw new Error('Stopped');
+      const fs = new InMemoryFs({}, { maxTotalBytes: 4 * 1024 * 1024 });
+      for (const [path, node] of Object.entries(nodes).sort(([a], [b]) => a.length - b.length)) {
+        if (node.kind === 'directory') fs.mkdirSync(path, { recursive: true });
+        else fs.writeFileSync(path, node.content);
+      }
+      const bash = new Bash({ fs, cwd: nodes[this.cwd]?.kind === 'directory' ? this.cwd : '/home/mobile',
+        env: { HOME: '/home/mobile', USER: 'mobile' },
+        commands: ['pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'printf', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'grep', 'find', 'sed', 'awk', 'jq', 'basename', 'dirname', 'date', 'true', 'false', 'seq', 'tee'],
+        defenseInDepth: { enabled: 'auto' },
+        executionLimitProfile: 'hardened',
+        executionLimits: { maxSourceBytes: 16000, maxCommandCount: 500, maxLoopIterations: 1000,
+          maxWorkUnits: 10000, maxTraversalEntries: 1000, maxFileSystemBytes: 4 * 1024 * 1024,
+          maxExecutionTimeMs: 5000, maxOutputSize: 32768, maxStringLength: 262144, maxArrayElements: 1000 },
+      });
+      const snapshot = async () => {
+        const result: WorkspaceSnapshot = {};
+        for (const path of fs.getAllPaths()) {
+          const stat = await fs.lstat(path);
+          if (stat.isSymbolicLink) throw new Error('Symbolic links are unavailable in this workspace');
+          result[path] = stat.isDirectory ? { kind: 'directory' } : { kind: 'file', content: await fs.readFile(path) };
+        }
+        return result;
+      };
+      // just-bash adds virtual command stubs. They are readable but never persisted.
+      const before = await snapshot();
+      const result = await bash.exec(command, { signal });
+      if (signal?.aborted) throw new Error('Stopped');
+      const after = await snapshot();
+      for (const path of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (!writable(path) && JSON.stringify(before[path]) !== JSON.stringify(after[path])) throw new Error('Write inside /home/mobile or /tmp');
+      }
+      const next: WorkspaceSnapshot = Object.fromEntries(Object.entries(nodes).filter(([path]) => !writable(path)));
+      for (const [path, node] of Object.entries(after)) if (writable(path)) next[path] = node;
+      return { nodes: next, result: { cwd: bash.getCwd(), text: (result.stdout + result.stderr).slice(0, 32768) } };
+    });
+    this.cwd = outcome.cwd;
+    return outcome.text;
+  }
+}

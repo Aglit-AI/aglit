@@ -99,6 +99,57 @@ components:
         to widen the terminal profile.
 
   schemas:
+    OnDeviceComputerState:
+      type: object
+      additionalProperties: false
+      required: [device_id, name, assistant_name, model, configured, provider_connected, execution_target, platform]
+      properties:
+        device_id: { type: string }
+        name: { type: string }
+        assistant_name: { type: string }
+        model: { type: string }
+        configured: { type: boolean }
+        provider_connected: { type: boolean }
+        execution_target: { type: string, const: on-device-computer }
+        platform: { type: string, enum: [ios, android, web] }
+    OnDeviceComputerDesktopState:
+      type: object
+      additionalProperties: false
+      required: [active_app, windows, terminal_text, terminal_cwd, terminal_running]
+      properties:
+        active_app: { type: string, enum: [desktop, terminal, files, browser] }
+        windows:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [app, state, maximized]
+            properties:
+              app: { type: string, enum: [terminal, files, browser] }
+              state: { type: string, enum: [closed, open, minimized] }
+              maximized: { type: boolean }
+        terminal_text: { type: string, maxLength: 64000 }
+        terminal_cwd: { type: string, maxLength: 512 }
+        terminal_running: { type: boolean }
+    OnDeviceComputerToolResult:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string }
+        path: { type: string }
+        url: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, path, kind]
+            properties:
+              name: { type: string }
+              path: { type: string }
+              kind: { type: string, enum: [file, directory] }
     AgentDeviceSettings:
       type: object
       additionalProperties: false
@@ -5879,3 +5930,106 @@ paths:
                     type: array
                     items:
                       type: object
+
+  /on-device-computer:
+    get:
+      operationId: getOnDeviceComputer
+      summary: Read this installation's native-owned mini computer
+      description: In-process mobile transport only. No HTTP listener or remote authorization exception. Caller must hold the native runtime capability; IDs never authorize access.
+      responses:
+        '200':
+          description: Local state without secrets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerState' }
+    put:
+      operationId: configureOnDeviceComputer
+      summary: Save the native mini computer configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":80},"assistant_name":{"type":"string","minLength":1,"maxLength":80},"model":{"type":"string","minLength":1,"maxLength":120}}}
+      responses:
+        '200':
+          description: Saved local configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerState' }
+  /on-device-computer/desktop:
+    get:
+      operationId: getOnDeviceComputerDesktop
+      summary: Read the native mini desktop and shared terminal transcript
+      description: In-process capability only; never an HTTP authorization exception.
+      responses:
+        '200':
+          description: Shared desktop state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+    put:
+      operationId: controlOnDeviceComputerWindow
+      summary: Open, minimize, close or resize a mini desktop app
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["app","operation"],"properties":{"app":{"type":"string","enum":["terminal","files","browser"]},"operation":{"type":"string","enum":["open","minimize","close","maximize","restore"]}}}
+      responses:
+        '200':
+          description: Updated desktop state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+  /on-device-computer/stop:
+    post:
+      operationId: stopOnDeviceComputerOperation
+      summary: Stop the current mini computer command and model turn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: {} }
+      responses:
+        '200':
+          description: Current desktop state after requesting cancellation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+  /on-device-computer/tools:
+    post:
+      operationId: executeOnDeviceComputerTool
+      summary: Execute a bounded native mini computer tool
+      description: In-process capability only. Validate the complete schema before any side effect. Browser writes require native user approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"description":"Native-owned workspace tools. Paths are virtual, rooted at /home/mobile. Never grants access to host files, Aglit auth, or other applications.","oneOf":[{"type":"object","additionalProperties":false,"required":["action","path"],"properties":{"action":{"type":"string","enum":["files_list","files_read","files_mkdir","files_delete"]},"path":{"type":"string","maxLength":512}}},{"type":"object","additionalProperties":false,"required":["action","path","content"],"properties":{"action":{"type":"string","const":"files_write"},"path":{"type":"string","maxLength":512},"content":{"type":"string","maxLength":262144},"expected_content":{"type":"string","maxLength":262144}}},{"type":"object","additionalProperties":false,"required":["action","path","old_text","new_text"],"properties":{"action":{"type":"string","const":"files_edit"},"path":{"type":"string","maxLength":512},"old_text":{"type":"string","minLength":1,"maxLength":262144},"new_text":{"type":"string","maxLength":262144}}},{"type":"object","additionalProperties":false,"required":["action","command"],"properties":{"action":{"type":"string","const":"terminal_execute"},"command":{"type":"string","minLength":1,"maxLength":16000}}},{"type":"object","additionalProperties":false,"required":["action","url"],"properties":{"action":{"type":"string","const":"browser_navigate"},"url":{"type":"string","maxLength":2048}}},{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["browser_inspect","browser_back"]}}},{"type":"object","additionalProperties":false,"required":["action","ref"],"properties":{"action":{"type":"string","const":"browser_click"},"ref":{"type":"string","minLength":1,"maxLength":256}}},{"type":"object","additionalProperties":false,"required":["action","ref","text"],"properties":{"action":{"type":"string","const":"browser_type"},"text":{"type":"string","maxLength":16000},"ref":{"type":"string","minLength":1,"maxLength":256}}},{"type":"object","additionalProperties":false,"required":["action","app","operation"],"properties":{"action":{"type":"string","const":"window_control"},"app":{"type":"string","enum":["terminal","files","browser"]},"operation":{"type":"string","enum":["open","minimize","close","maximize","restore"]}}}]}
+      responses:
+        '200':
+          description: Tool output
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerToolResult' }
+  /on-device-computer/turn:
+    post:
+      operationId: runOnDeviceComputerTurn
+      summary: Run a turn in the embedded mobile Codex harness
+      description: Native-owned OAuth session and foreground Codex app-server execution. Dynamic tools act on the mini computer; no arbitrary CLI binaries or Linux kernel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["message"],"properties":{"message":{"type":"string","minLength":1,"maxLength":16000}}}
+      responses:
+        '200':
+          description: Completed assistant turn
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [text]
+                properties:
+                  text: { type: string }

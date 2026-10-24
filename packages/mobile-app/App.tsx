@@ -7,6 +7,7 @@ import {
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
   Platform,
+  Pressable,
   SafeAreaView,
   ScrollView,
   Text,
@@ -151,6 +152,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
+import { OnDeviceComputerPage } from './on-device-computer/OnDeviceComputerPage';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -3035,6 +3037,7 @@ function AppContent(): React.JSX.Element {
 }
 
 export default function App(): React.JSX.Element {
+  const [localComputerOpen, setLocalComputerOpen] = useState(false);
   const [, fontLoadError] = useFonts({
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
@@ -3049,7 +3052,15 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <AppContent />
+      {localComputerOpen ? <OnDeviceComputerPage onClose={() => setLocalComputerOpen(false)} /> : <>
+        <AppContent />
+        <Pressable accessibilityRole="button" accessibilityLabel="Set up or open this phone as a computer"
+          onPress={() => setLocalComputerOpen(true)}
+          style={{ position: 'absolute', right: 16, bottom: 36, minHeight: 44, paddingHorizontal: 16,
+            justifyContent: 'center', borderRadius: 22, backgroundColor: '#245ac5' }}>
+          <Text style={{ color: '#ffffff', fontWeight: '600' }}>This phone</Text>
+        </Pressable>
+      </>}
     </>
   );
 }

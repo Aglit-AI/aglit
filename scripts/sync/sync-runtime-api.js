@@ -656,7 +656,7 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   return lines.join('\n');
 };
 
-const buildContextRoutes = (baseOps, remoteOps) => {
+const buildContextRoutes = (baseOps, remoteOps, schemas, allSpecs) => {
   const lines = [];
 
   lines.push('');
@@ -760,7 +760,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    rejectUnknownQuery: ${op.rejectUnknownQuery === true},`);
-    const inlineBodySchema = op.requestBody?.content?.['application/json']?.schema;
+    const inlineBodySchema = resolveRefNode(op.requestBody?.content?.['application/json']?.schema, schemas, allSpecs);
     if (inlineBodySchema && !inlineBodySchema.$ref) lines.push(`    requestBodySchema: ${JSON.stringify(inlineBodySchema)},`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
     lines.push(`    localSdkAlternative: ${op.localSdkAlternative === true},`);
@@ -1276,7 +1276,9 @@ const main = () => {
   output.push(buildRemoteBrowserRoutes(remoteSpec));
 
   // Generate context-specific route lists
-  output.push(buildContextRoutes(baseOps, remoteOps));
+  output.push('/** Canonical component schemas for private native request validation. */');
+  output.push(`export const RUNTIME_API_COMPONENT_SCHEMAS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = ${JSON.stringify(schemas)};`);
+  output.push(buildContextRoutes(baseOps, remoteOps, schemas, allSpecs));
 
   // Write output
   const outputDir = path.dirname(typeOutputPath);
