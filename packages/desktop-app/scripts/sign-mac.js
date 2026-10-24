@@ -11,7 +11,7 @@ module.exports = async function signMac(options) {
   const signedInputs=require('./utils/native-signed-input-slots.cjs').prepareSignedInputSlots(options,path.join(path.dirname(require.resolve('@electron/osx-sign',{paths:[signingRoot]})),'sign.js'));
   try {
   await require('../../../scripts/deploy/release-timings.cjs').measure('app-sign',()=>signAsync({
-    ...signedInputs.options,
+    ...require('./utils/mac-signing-data-resources.cjs').withDataResourceIgnore(signedInputs.options),
     ...(options.platform === 'darwin' && !options.provisioningProfile
       ? { preEmbedProvisioningProfile: false } : {}),
   }));
