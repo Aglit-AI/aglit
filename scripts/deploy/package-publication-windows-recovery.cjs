@@ -46,6 +46,7 @@ function prepare({owner,input,terminalStage,read,children,completionSha256,githu
  need(Array.isArray(children)&&children.length===2);
  const occurrences=[{pid:profile.ownerPid,birth:profile.ownerBirth},{pid:owner.owner.pid,birth:birth(owner.owner.birth)}];
  for(const child of children){need(child.kind==='aglit-native-package-publication-child-v1'&&child.ownerPid===owner.owner.pid&&child.platform==='win32'&&child.group===null&&Number.isSafeInteger(child.writerPid)&&child.writerPid>1&&Number.isSafeInteger(child.nativeOwnerPid)&&child.nativeOwnerPid>1);occurrences.push({pid:child.writerPid,birth:birth(child.writerBirth)},{pid:child.nativeOwnerPid,birth:birth(child.nativeOwnerBirth)});}
+ need(new Set(occurrences.map(row=>row.pid)).size===occurrences.length);
  const request={hardwareUuid:profile.hardwareUuid,sid:profile.ownerSid,node:profile.ownerImage,nodeSha256:profile.ownerImageSha256,sourceRoot:input.sourceRoot,sourceIdentity:profile.sourceIdentity,sourceSecurity:profile.sourceSecurity,requesterPid:process.pid,occurrences};
  need(contract.fields(request,schema));
  const ps=path.join(__dirname,'package-publication-windows-recovery.ps1'),heldPs=custody.heldProtectedWindowsFileBytes(ps,131072);
