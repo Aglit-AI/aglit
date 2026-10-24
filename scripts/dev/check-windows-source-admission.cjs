@@ -44,6 +44,37 @@ async function main(){
  assert.equal(legacy.sourcePolicy,'latest-relevant');
  assert.equal(config.macPublicationPolicy(root,target.package,source).policy,'finish-admitted');
  custody.createPrivateWindowsChild(path.dirname(fixture),fixture);
+ const {consumeRecovery,createRecoveryJournal}=require('../../packages/pipeline-app/scripts/package-cd-recovery.cjs');
+ const {DatabaseSync}=require('node:sqlite');
+ let retryChecks=0;
+ for(const [name,original,signature,changedInput] of [
+  ['desktop',target,canonicalSignature,false],['host',hostTarget,hostSignature,false],
+  ['changed-input',target,canonicalSignature,true],
+ ]){
+  const directory=path.join(fixture,'retry-'+name);custody.createPrivateWindowsChild(fixture,directory);
+  const {pipelinePlan,...raw}=original;
+  if(changedInput)raw.nativeBuildInput=path.join(directory,'different-native-input.json');
+  const retryConfig={...signatureConfig,targets:[raw]};
+  const failedAt=new Date().toISOString(),request={action:'retry',requestId:crypto.randomUUID(),targetId:raw.id,sourceCommit:source,stage:'canary',failedAt,requestedAt:failedAt};
+  const retained={phase:'attention',sha:source,stage:'canary',failedAt,signature,completedStages:['build']};
+  const selected=cd.targetForRecovery(retryConfig,raw,retained);
+  assert.equal(Object.hasOwn(raw,'pipelinePlan'),false);
+  const queue=new DatabaseSync(path.join(directory,'runner-lock.sqlite'));queue.exec('BEGIN EXCLUSIVE');
+  const journal=createRecoveryJournal(directory);let admissionCalls=0,lastReport;
+  try{
+   const result=await consumeRecovery({request,target:selected,state:retained,signature:cd.releaseSignature(retryConfig,selected),sourceCommit:source,journal,readState:()=>retained,
+    report:async value=>{lastReport=value;},
+    admit:async()=>{admissionCalls++;return{allowed:false,reason:'native-work-active'};},
+    execute:async()=>{throw Error('Fixture must not execute a package command');},
+   });
+   assert.equal(result.retried,false);assert.equal(result.hold,!changedInput);
+   assert.equal(admissionCalls,changedInput?0:1);
+   assert.equal(lastReport.reason,changedInput?'configuration-changed':'native-work-active');
+   if(!changedInput)assert.equal(journal.get(request.requestId),undefined);
+   retryChecks++;
+  }finally{journal.close();queue.close();}
+ }
+ assert.throws(()=>cd.targetForRecovery({...signatureConfig,targets:[target]},target,{phase:'attention',sha:'unknown'}));
  const stateFile=path.join(fixture,'fixture-state.json');
  const runId=crypto.randomUUID(),buildAttemptId=crypto.randomUUID();
  const state={fixtureOnly:true,id:target.id,package:target.package,sha:source,
@@ -107,7 +138,7 @@ async function main(){
  state.sourceAdmission=genuine;save();
  assert.equal(policy.controllerAdmission(state,target),true);
  console.log(JSON.stringify({kind:'aglit-windows-source-admission-fixture-v1',source,
-  nativeChildExit:child.status,canonicalWindowsSignature:true,canonicalWindowsEmployeeCommands:true,signatureNegativeChecks:deniedSignatures,originalWindowsBuildRecordCaptured:true,abortedBuildNotQualified:true,legacyWindowsUnqualified:true,macPolicyPreserved:true,
+  nativeChildExit:child.status,canonicalWindowsSignature:true,canonicalWindowsEmployeeCommands:true,signatureNegativeChecks:deniedSignatures,retryChecks,originalPolicyRetryReachesNativeAdmission:true,changedRetryInputRejected:true,originalWindowsBuildRecordCaptured:true,abortedBuildNotQualified:true,legacyWindowsUnqualified:true,macPolicyPreserved:true,
   queuedSuccessorPreservesAdmission:true,missingAdmissionUnqualified:true,
   retrospectiveAdmissionRejected:true,wrongPlatformRejected:true,
   unknownReferenceRejected:true,changedStateReferenceRejected:true,
