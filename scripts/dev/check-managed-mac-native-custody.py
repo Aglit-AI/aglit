@@ -38,6 +38,16 @@ with tempfile.TemporaryDirectory(prefix='aglit-native-custody-') as temporary:
     assert m.original_vm_processes(value,{},result)==result
     arguments[:]=['run','--net-softnet','test-vm']
     assert m.original_vm_processes(value,{},result)==result
+    arguments[:]=['run','--no-graphics','--suspendable','test-vm']
+    assert m.original_vm_processes(value,{},result)==result
+    for rejected in [['run','--no-graphics','--suspendable','different-vm'],
+                     ['run','--suspendable','--no-graphics','test-vm'],
+                     ['run','--suspendable','test-vm'],
+                     ['run','--no-graphics','--suspendable','--unreviewed-flag','test-vm']]:
+        arguments[:]=rejected
+        try:m.original_vm_processes(value,{})
+        except RuntimeError:pass
+        else:raise AssertionError('Unadmitted suspendable tuple must refuse')
     arguments[:]=['run','--no-graphics','different-vm']
     try:m.original_vm_processes(value,{})
     except RuntimeError:pass
@@ -50,4 +60,4 @@ with tempfile.TemporaryDirectory(prefix='aglit-native-custody-') as temporary:
     try:m.original_vm_processes(value,{})
     except RuntimeError:pass
     else:raise AssertionError('Invocation alias swap must refuse')
-print({'passed':8,'actualNativeKernelOccurrence':True,'actualOwnedProcessRows':actual_owned_rows,'TartBoundary':'local adapters; physical cohort admission checked separately'})
+print({'passed':13,'actualNativeKernelOccurrence':True,'actualOwnedProcessRows':actual_owned_rows,'TartBoundary':'local adapters; physical cohort admission checked separately'})

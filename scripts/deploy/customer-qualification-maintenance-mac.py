@@ -408,7 +408,8 @@ def original_vm_processes(value, vm, expected=None):
     arguments = command[len(prefix):].split()
     vm_id = value['original']['vmId']
     need(arguments in [['run', vm_id], ['run', '--no-graphics', vm_id],
-                       ['run', vm_id, '--no-graphics'], ['run', '--net-softnet', vm_id]])
+                       ['run', vm_id, '--no-graphics'], ['run', '--net-softnet', vm_id],
+                       ['run', '--no-graphics', '--suspendable', vm_id]])
     if expected is None:
         services = [item for item in rows if item['executable'] == str(VZ_EXECUTABLE)]
     else:
