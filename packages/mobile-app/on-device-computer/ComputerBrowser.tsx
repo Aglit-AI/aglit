@@ -4,9 +4,11 @@ import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
 import { InputPressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
+import { workspaceWebsitePreview } from './websitePreview';
 
 export function computerBrowserUrl(raw: string): string {
   const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+  if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
   if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 2048) throw new Error('Enter an HTTPS website address');
   return url.href;
 }
@@ -15,6 +17,7 @@ type BrowserChange = { url: string; title: string; error: string };
 const native = NativeModules.MobileVitreModule as undefined | {
   available: boolean; exchange(id: string, message: string): Promise<string>; cancel(id: string): void;
   approve(id: number, allow: boolean): void; back(): Promise<void>;
+  preview(message: string): Promise<void>;
 };
 const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & {
   onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
@@ -51,6 +54,17 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   };
   const execute = async (action: BrowserAction, signal?: AbortSignal) => {
     onActivate();
+    if (signal?.aborted) throw new Error('Stopped');
+    if (action.action === 'browser_navigate') {
+      const preview = workspaceWebsitePreview(computer.workspace, action.url);
+      if (preview) {
+        if (!native?.preview) throw new Error('This build needs native workspace website previews');
+        await native.preview(JSON.stringify({ root: preview.root, entry: preview.entry, files: preview.files }));
+        if (signal?.aborted) throw new Error('Stopped');
+        setAddress(preview.url);
+        return { text: `Opened the saved on-device website at ${preview.url}. Inspect it after the page loads. Reopen this URL after saving updates.`, path: `${preview.root}/${preview.entry}` };
+      }
+    }
     await ready();
     if (signal?.aborted) throw new Error('Stopped');
     if (action.action === 'browser_back') { await native!.back(); return { text: 'Requested back navigation. Inspect the page after it loads.' }; }
@@ -85,7 +99,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Back" onPress={() => { void native?.back(); }}><Text style={s.linkText}>‹</Text></InputPressable>
       <InputTextField inputVisible={active} maxLength={2048} style={[s.input, { flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 13 }]} value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus clearButtonMode="while-editing" returnKeyType="go" onSubmit={navigate} accessibilityLabel="Website address" />
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></InputPressable>
-      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { void Linking.openURL(computerBrowserUrl(address)); } catch (failure) { setError((failure as Error).message); } }}><Text style={s.linkText}>↗</Text></InputPressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { const url = computerBrowserUrl(address); if (!url.startsWith('https:')) throw new Error('Workspace previews stay in the on-device browser'); void Linking.openURL(url); } catch (failure) { setError((failure as Error).message); } }}><Text style={s.linkText}>↗</Text></InputPressable>
     </View>
     {error ? <Text style={s.error}>{error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}

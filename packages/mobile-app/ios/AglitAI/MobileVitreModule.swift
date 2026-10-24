@@ -10,11 +10,74 @@ private func mobileWebsite(_ url: URL?) -> Bool {
   return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil && url.absoluteString.count <= 2048
 }
 
+/** An immutable, bounded project snapshot. No native paths, HTTP port or JS bridge. */
+private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
+  private var host = ""
+  private var root = ""
+  private var files: [String: Data] = [:]
+  private let csp = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  private func validPath(_ path: String) -> Bool {
+    !path.isEmpty && path.utf16.count <= 512 && !path.hasPrefix("/") && !path.contains("\\") &&
+      !path.unicodeScalars.contains(where: { $0.value < 32 }) &&
+      path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+  }
+  func install(_ message: String) throws -> URL {
+    func invalid() -> NSError { NSError(domain: "WorkspacePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid or oversized website project snapshot"]) }
+    guard message.utf16.count <= 12 * 1024 * 1024, let data = message.data(using: .utf8),
+      let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], Set(object.keys) == Set(["root", "entry", "files"]),
+      let newRoot = object["root"] as? String, newRoot.utf16.count <= 512,
+      (newRoot.hasPrefix("/home/mobile/") || newRoot.hasPrefix("/tmp/")), validPath(String(newRoot.dropFirst())),
+      let entry = object["entry"] as? String, validPath(entry), ["html", "htm"].contains((entry as NSString).pathExtension.lowercased()),
+      let source = object["files"] as? [String: String], source.count <= 500, source[entry] != nil else { throw invalid() }
+    var staged: [String: Data] = [:], total = 0
+    for (path, text) in source {
+      total += text.utf16.count
+      guard validPath(path), text.utf16.count <= 262144, total <= 2 * 1024 * 1024, let bytes = text.data(using: .utf8) else { throw invalid() }
+      staged[path] = bytes
+    }
+    var components = URLComponents()
+    components.scheme = "aglit-workspace"; components.host = UUID().uuidString.lowercased(); components.path = "/" + entry
+    guard let url = components.url else { throw invalid() }
+    host = components.host!; root = newRoot; files = staged
+    return url
+  }
+  func admits(_ url: URL?) -> Bool {
+    guard let url else { return false }
+    let path = url.path.hasSuffix("/") ? url.path + "index.html" : url.path
+    return url.scheme == "aglit-workspace" && url.host == host && !host.isEmpty && url.user == nil && url.password == nil && url.port == nil && validPath(String(path.dropFirst()))
+  }
+  func publicURL(_ url: URL?) -> String? {
+    guard let url, admits(url) else { return nil }
+    var components = URLComponents(); components.scheme = "aglit-workspace"; components.host = "preview"; components.path = root + url.path
+    return components.url?.absoluteString
+  }
+  func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+    guard let url = urlSchemeTask.request.url, admits(url), urlSchemeTask.request.httpMethod == "GET" || urlSchemeTask.request.httpMethod == "HEAD" else {
+      urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorNoPermissionsToReadFile)); return
+    }
+    let path = String((url.path.hasSuffix("/") ? url.path + "index.html" : url.path).dropFirst())
+    let types = ["html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8", "mjs": "text/javascript; charset=utf-8", "json": "application/json; charset=utf-8", "svg": "image/svg+xml", "txt": "text/plain; charset=utf-8"]
+    let bytes = files[path]
+    let response = HTTPURLResponse(url: url, statusCode: bytes == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: [
+      "Content-Type": types[(path as NSString).pathExtension.lowercased()] ?? "application/octet-stream",
+      "Content-Security-Policy": csp, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+    ])!
+    urlSchemeTask.didReceive(response)
+    if urlSchemeTask.request.httpMethod != "HEAD" { urlSchemeTask.didReceive(bytes ?? Data()) }
+    urlSchemeTask.didFinish()
+  }
+  func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
 @objc(MobileVitreView)
 final class MobileVitreView: UIView, WKNavigationDelegate {
   static weak var current: MobileVitreView?
   let web: WKWebView
   private var vitreDelegate: WKNavigationDelegate?
+  private let website: WorkspaceWebsite
+  private var localWebsite = false
+  private var previewCompletion: (id: UUID, complete: (Error?) -> Void)?
+  private var previewNavigation: WKNavigation?
   @objc var onChange: RCTBubblingEventBlock?
   #if AGLIT_VITRE_EMBEDDED
   private var host: AglitVitreHost?
@@ -22,9 +85,12 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   #endif
 
   override init(frame: CGRect) {
+    let website = WorkspaceWebsite()
+    self.website = website
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.setURLSchemeHandler(website, forURLScheme: "aglit-workspace")
     web = WKWebView(frame: .zero, configuration: configuration)
     super.init(frame: frame)
     addSubview(web)
@@ -44,11 +110,16 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
   override func layoutSubviews() { super.layoutSubviews(); web.frame = bounds }
   deinit {
+    finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     #if AGLIT_VITRE_EMBEDDED
     host?.close()
     #endif
   }
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    if localWebsite {
+      guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
+      decisionHandler(.allow); return
+    }
     guard mobileWebsite(action.request.url) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
@@ -60,20 +131,40 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     vitreDelegate?.webView?(webView, didFinish: navigation)
+    if let previewNavigation, navigation === previewNavigation, localWebsite && website.admits(webView.url) { finishPreview(nil) }
     changed()
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
     vitreDelegate?.webView?(webView, didFail: navigation, withError: error)
+    if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
   }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
     vitreDelegate?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+    if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
   }
-  private func changed(_ error: String = "") { onChange?(["url": web.url?.absoluteString ?? "", "title": web.title ?? "", "error": error]) }
+  private func changed(_ error: String = "") { onChange?(["url": website.publicURL(web.url) ?? web.url?.absoluteString ?? "", "title": web.title ?? "", "error": error]) }
+  private func finishPreview(_ error: Error?) {
+    let pending = previewCompletion; previewCompletion = nil; previewNavigation = nil; pending?.complete(error)
+  }
+  func preview(_ message: String, completion: @escaping (Error?) -> Void) throws {
+    let url = try website.install(message)
+    finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+    let id = UUID(); previewCompletion = (id, completion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+      if self?.previewCompletion?.id == id { self?.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)) }
+    }
+    localWebsite = true; previewNavigation = web.load(URLRequest(url: url))
+  }
+  func back() { localWebsite = website.admits(web.backForwardList.backItem?.url); web.goBack() }
   func exchange(_ id: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     #if AGLIT_VITRE_EMBEDDED
     guard let host else { reject("unavailable", "Vitre is unavailable", nil); return }
+    // Only the trusted native MCP caller can leave a project for a remote website.
+    if let data = message.data(using: .utf8), let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+      request["method"] as? String == "tools/call", let params = request["params"] as? [String: Any], params["name"] as? String == "navigate",
+      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, mobileWebsite(URL(string: url)) { localWebsite = false }
     var finished = false
     let call = host.exchange(message: message, completion: { [weak self] result, error in
       finished = true
@@ -130,6 +221,16 @@ final class MobileVitreModule: RCTEventEmitter {
   @objc(cancel:) func cancel(_ id: String) { DispatchQueue.main.async { MobileVitreView.current?.cancel(id) } }
   @objc(approve:allow:) func approve(_ id: NSNumber, allow: Bool) { DispatchQueue.main.async { MobileVitreView.current?.approve(id.int64Value, allow: allow) } }
   @objc(back:rejecter:) func back(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
-    DispatchQueue.main.async { MobileVitreView.current?.web.goBack(); resolve(nil) }
+    DispatchQueue.main.async { MobileVitreView.current?.back(); resolve(nil) }
+  }
+  @objc(preview:resolver:rejecter:) func preview(_ message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.current else { reject("unavailable", "Open the browser first", nil); return }
+      do {
+        try view.preview(message) { error in
+          if let error { reject("preview", error.localizedDescription, error) } else { resolve(nil) }
+        }
+      } catch { reject("preview", error.localizedDescription, error) }
+    }
   }
 }
