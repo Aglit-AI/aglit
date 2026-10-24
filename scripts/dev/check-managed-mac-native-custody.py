@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix='aglit-native-custody-') as temporary:
     result=m.original_vm_processes(value,{'vmDirectory':str(root),'vmDisk':{}})
     assert result=={'tart':tart,'virtualization':{'process':vz,'responsiblePid':101,'diskHandle':disk}}
     assert m.original_vm_processes(value,{},result)==result
+    arguments[:]=['run','--net-softnet','test-vm']
+    assert m.original_vm_processes(value,{},result)==result
     arguments[:]=['run','--no-graphics','different-vm']
     try:m.original_vm_processes(value,{})
     except RuntimeError:pass
@@ -48,4 +50,4 @@ with tempfile.TemporaryDirectory(prefix='aglit-native-custody-') as temporary:
     try:m.original_vm_processes(value,{})
     except RuntimeError:pass
     else:raise AssertionError('Invocation alias swap must refuse')
-print({'passed':7,'actualNativeKernelOccurrence':True,'actualOwnedProcessRows':actual_owned_rows,'TartBoundary':'local adapters; physical cohort admission checked separately'})
+print({'passed':8,'actualNativeKernelOccurrence':True,'actualOwnedProcessRows':actual_owned_rows,'TartBoundary':'local adapters; physical cohort admission checked separately'})
