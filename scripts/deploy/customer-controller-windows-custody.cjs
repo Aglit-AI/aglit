@@ -306,7 +306,7 @@ function admitWindowsArtifactFiles(files,privacy=false){
   return Object.freeze(result.files.map(proof=>Object.freeze(proof)));
  }finally{for(const row of held)fs.closeSync(row.fd);}
 }
-function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===19&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1');
+function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===os.constants.priority.PRIORITY_NORMAL&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1');
  const before=native('queues',absolute(process.execPath),134217728,false);closed(before,['kind','sid','processes','finiteRoot','interpreter']);need(before.kind==='aglit-windows-build-queue-proof-v1'&&typeof before.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(before.sid)&&Array.isArray(before.processes)&&before.processes.length===2);
  const interpreter=fileProof(before.interpreter,false);need(interpreter.sid===before.sid&&interpreter.bytes>0&&interpreter.sha256!==null);
  const rows=new Map();for(const row of before.processes){closed(row,schema.$defs.processProof.required);need(['heavy','finite'].includes(row.kind)&&!rows.has(row.kind)&&Number.isSafeInteger(row.pid)&&row.pid>1&&Number.isSafeInteger(row.parent)&&row.parent>0&&Number.isSafeInteger(row.birth)&&row.birth>0);absolute(row.script);rows.set(row.kind,row);}
