@@ -311,7 +311,9 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
     for (const param of op.parameters) {
       if (seenInputPropNames.has(param.name)) continue;
       seenInputPropNames.add(param.name);
-      const required = param.required ? '' : '?';
+      const bodySchema = op.requestBody?.content?.['application/json']?.schema;
+      const requiredInBody = !bodySchema?.$ref && (bodySchema?.required || []).includes(param.name);
+      const required = param.required || requiredInBody ? '' : '?';
       const type = buildType(param.schema, schemas, allSpecs);
       const propertyName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(param.name)
         ? param.name
@@ -850,7 +852,10 @@ const buildContextRoutes = (baseOps, remoteOps, schemas, allSpecs) => {
   lines.push('  }');
   lines.push('  const bodyEntries = Object.entries(inputRecord).filter(([key, value]) => {');
   lines.push(
-    '    return !def.params.includes(key) && !def.queryParams.includes(key) && value !== undefined;'
+    '    const declaredInBody = Object.prototype.hasOwnProperty.call(def.requestBodySchema?.properties ?? {}, key);'
+  );
+  lines.push(
+    '    return value !== undefined && (declaredInBody || (!def.params.includes(key) && !def.queryParams.includes(key)));'
   );
   lines.push('  });');
   lines.push('  if (bodyEntries.length === 0) {');
