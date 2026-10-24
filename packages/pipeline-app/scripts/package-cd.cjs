@@ -584,15 +584,21 @@ async function release(config, target, retry, stopped, recovery = {}) {
     // Preserve the exact archived state if its journal/report settlement fails;
     // existing reconciliation binds it before another command is admitted.
     if(superseded)throw error;
-    state.phase = error.nativeClosureUnconfirmed ? 'attention'
-      : error.packageCommandStarted === true ? state.stage === 'build' ? 'build-failed' : 'attention'
-      : error.capacityReason ? 'waiting' : state.phase === 'deploying' ? 'attention' : 'build-failed';
+    state.phase = commandFailurePhase(error,state.stage,state.phase);
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
     await save();
     if (recoveredStage) error.recoveryCompleted = true;
     throw error;
   } finally {await recorder?.close();}
+}
+function commandFailurePhase(error, stage, phase) {
+  if (error.nativeClosureUnconfirmed) return 'attention';
+  // A nested capacity gate may defer after the package wrapper started. Only
+  // its positively closed command may wait; started work is never relabelled.
+  if (error.capacityReason && (error.packageCommandStarted === false || error.packageCommandClosed === true)) return 'waiting';
+  if (error.packageCommandStarted === true) return stage === 'build' ? 'build-failed' : 'attention';
+  return phase === 'deploying' ? 'attention' : 'build-failed';
 }
 function canRequeueBuild(current) {
   return current.record?.status === 'blocked' && current.record.reason === 'native-work-active';
@@ -976,4 +982,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline };
+module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline };
