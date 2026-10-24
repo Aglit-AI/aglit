@@ -104,17 +104,29 @@ function validate(input) {
     if (!current.isFile() || current.isSymbolicLink() || current.dev !== configStat.dev || current.ino !== configStat.ino || current.uid !== configStat.uid || current.mode !== configStat.mode || current.size !== configStat.size || current.mtimeMs !== configStat.mtimeMs || current.ctimeMs !== configStat.ctimeMs || !fs.readFileSync(configPath).equals(configBytes)) throw Error('Original device registration changed');
   };
   assertRegistration();
-  const target = config.devices?.[input.deviceId];
-  const bindingMatches = target && target.physicalHost === input.physicalHost && target.vmName === input.vmSlug &&
-    (target.transport === 'local' && target.guestDns === input.guestDns ||
-      target.transport === 'tart' && input.guestDns === null && target.guestDns == null);
-  if (!bindingMatches) throw Error('Registered original guest binding mismatch');
   const directory = fs.realpathSync(input.artifactDirectory);
   const receiptBytes = fs.readFileSync(path.join(directory, 'receipt.json'));
   if (hash(receiptBytes) !== input.receiptSha256) throw Error('Sealed receipt mismatch');
   const receipt = JSON.parse(receiptBytes);
   const app = path.join(directory, 'Aglit AI.app');
-  if (receipt.version !== 2 || receipt.kind !== 'controller-service' || receipt.sourceApp !== app || receipt.baselineRevision !== input.baselineRevision || receipt.controllerRevision !== input.controllerRevision || receipt.baselineFingerprint !== input.loadedFingerprint || receipt.service?.path !== service || !Array.isArray(receipt.retainedArtifacts)) throw Error('Controller receipt identity mismatch');
+  const installed = receipt.version === 3;
+  if (installed) {
+    const baseline = require('./pipeline-installed-controller-baseline.cjs');
+    baseline.parseInstalledService(receipt);
+    const reference = receipt.installedBaseline;
+    if (!reference || Object.keys(reference).sort().join(',') !== 'admission,file,sha256' || !/^[a-f0-9]{64}$/.test(reference.sha256)) throw Error('Original installed admission reference required');
+    const admission = require('./pipeline-installed-controller-baseline.cjs').parse(reference.admission);
+    if (admission.deviceId !== input.deviceId || admission.identityFingerprint !== input.identityFingerprint || admission.owner.pid !== input.ownerPid || admission.activeGenerationId !== input.activeGenerationId || admission.source !== input.baselineRevision || admission.fingerprint !== input.loadedFingerprint || admission.registration.file !== configPath || admission.registration.sha256 !== hash(configBytes) || receipt.controllerAdmission?.version !== 2 || receipt.controllerAdmission.source !== input.controllerRevision || receipt.controllerAdmission.parentReceiptDigest !== receipt.controllerReceiptDigest) throw Error('Installed baseline provenance differs from original registration/owner');
+    const registry = baseline.canonicalRegistration(configPath,admission.registry.source), target = baseline.registeredDevice(registry,input.deviceId,input.identityFingerprint);
+    if (target.rolloutHostDns !== input.physicalHost || target.vmName !== input.vmSlug || target.dns !== input.guestDns || JSON.stringify(registry.registry) !== JSON.stringify(admission.registry)) throw Error('Original canonical physical/VM assignment changed');
+  } else {
+    const target = config.devices?.[input.deviceId];
+    const bindingMatches = target && target.physicalHost === input.physicalHost && target.vmName === input.vmSlug &&
+      (target.transport === 'local' && target.guestDns === input.guestDns ||
+        target.transport === 'tart' && input.guestDns === null && target.guestDns == null);
+    if (!bindingMatches) throw Error('Registered original guest binding mismatch');
+  }
+  if ((!installed && receipt.version !== 2) || receipt.kind !== 'controller-service' || receipt.sourceApp !== app || receipt.baselineRevision !== input.baselineRevision || receipt.controllerRevision !== input.controllerRevision || receipt.baselineFingerprint !== input.loadedFingerprint || receipt.service?.path !== service || !Array.isArray(receipt.retainedArtifacts)) throw Error('Controller receipt identity mismatch');
   if (digestPath(app) !== receipt.digest) throw Error('Sealed app digest mismatch');
   execFileSync('/usr/bin/codesign', ['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app], {stdio:'pipe',timeout:30000});
   const candidate = manifest(app);
@@ -123,7 +135,7 @@ function validate(input) {
   if (JSON.stringify(retained) !== JSON.stringify(receipt.retainedArtifacts)) throw Error('Retained manifest changed');
   verifyRuntimeArtifacts(app,[...retained, receipt.service]);
   assertRegistration();
-  return {receipt,app,assertRegistration};
+  return {receipt,app,assertRegistration,installed};
 }
 function runtimeIdentity(inventory) {
   return JSON.stringify(inventory.generations.map(g => ({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
@@ -164,6 +176,14 @@ function preservedRuntime(before, after, startedAt) {
 }
 async function maintain(input) {
   const artifact = validate(input); // All inputs and signatures checked before any side effect.
+  const installedBaseline = artifact.installed ? require('./pipeline-installed-controller-baseline.cjs') : null;
+  let installedReference;
+  if (installedBaseline) {
+    const reference = artifact.receipt.installedBaseline;
+    const original = installedReference = input.mode === 'resume' ? installedBaseline.readInstalledBaselineReference({file:reference.file,sha256:reference.sha256}) : await installedBaseline.readInstalledBaseline({file:reference.file,sha256:reference.sha256});
+    if (JSON.stringify(original.admission) !== JSON.stringify(reference.admission)) throw Error('Original installed admission differs from sealed artifact');
+  }
+  let installed = false, adoptionStarted = false, attemptFile, previous;
   const userData = path.join(os.homedir(), 'Library/Application Support/Aglit AI');
   const key = crypto.createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem'))).export({type:'spki',format:'der'});
   if (hash(key) !== input.identityFingerprint) throw Error('Managed key binding changed');
@@ -183,6 +203,7 @@ async function maintain(input) {
   };
   const check = async () => {
     artifact.assertRegistration();
+    if (installedReference?.assertReferenceUnchanged) installedReference.assertReferenceUnchanged();
     const inventory = await call('inventory'), status = (await call('status')).supervisor;
     const retainedDraining = inventory.generations.some(g => g.status === 'draining' && g.live === true);
     // Generic inventory calls retained draining work "active". Native handoff
@@ -193,14 +214,29 @@ async function maintain(input) {
       status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
     publisherIdentity(status);
     tunnelIdentity(status);
-    if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
-    const loaded = manifest(status.process.appPath);
+    if (installedBaseline) {
+      const admission = artifact.receipt.installedBaseline.admission;
+      installedBaseline.assertInstalledRegistration(admission);
+      if (status.process.appPath !== canonical || status.process.buildInfo.supervisorFingerprint !== admission.supervisorFingerprint) throw Error('Original canonical controller owner required');
+      const ownerApp = installed || input.mode === 'resume' ? previous : canonical;
+      if (!ownerApp || JSON.stringify(installedBaseline.nativeOwner(input.ownerPid,path.join(ownerApp,'Contents/MacOS/Aglit AI'))) !== JSON.stringify(admission.owner)) throw Error('Original installed native occurrence changed');
+    } else if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
+    const loadedApp = installedBaseline && (installed || input.mode === 'resume') ? previous : status.process.appPath;
+    const loaded = manifest(loadedApp);
     const retained = loaded.info.files.filter(record=>record.path!==service);
     if (loaded.info.fingerprint !== input.loadedFingerprint || JSON.stringify(retained) !== JSON.stringify(artifact.receipt.retainedArtifacts)) throw Error('Loaded artifacts differ from sealed baseline');
+    if (installedBaseline && hash(fs.readFileSync(path.join(loaded.root,'build-info.json'))) !== artifact.receipt.installedBaseline.admission.manifestSha256) throw Error('Original installed manifest changed');
+    if (installedBaseline && (installed || input.mode === 'resume')) {
+      if (digestPath(loadedApp) !== artifact.receipt.installedBaseline.admission.appDigest) throw Error('Retained original installed bundle changed');
+      execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',loadedApp],{stdio:'pipe',timeout:120000});
+      verifyRuntimeArtifacts(loadedApp,loaded.info.files);
+    }
     const health = await call('canary/'+encodeURIComponent(input.activeGenerationId)+'/health');
     if (health.success !== true || health.activeGenerationId !== input.activeGenerationId) throw Error('Serving health unavailable');
     return {inventory,status};
   };
+  // Resume is bound to its exact retained original operation, never current canonical bytes.
+  if (input.mode === 'resume') previous = path.join(maintenanceRoot,input.operationId,'previous.app');
   let before = await check();
   if (input.mode === 'inspect') return {success:true,mode:'inspect',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,operationState:before.inventory.operationState};
   const deployRoot = path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai');
@@ -217,8 +253,7 @@ async function maintain(input) {
   fs.writeFileSync(path.join(lock,'deploy_id'),id,{flag:'wx'});
   fs.writeFileSync(path.join(lock,'created_at'),String(Math.floor(Date.now()/1000)),{flag:'wx'});
   const operation = path.join(maintenanceRoot, id);
-  const staged = path.join(operation,'Aglit AI.app'), previous = path.join(operation,'previous.app');
-  let installed = false, adoptionStarted = false, attemptFile;
+  const staged = path.join(operation,'Aglit AI.app'); previous = path.join(operation,'previous.app');
   try {
     const fresh = await check();
     if (runtimeIdentity(fresh.inventory) !== runtimeIdentity(before.inventory)) throw Error('Runtime changed before installation');
@@ -230,7 +265,7 @@ async function maintain(input) {
       if (!leaves.includes('previous.app') || leaves.some(name=>name!=='previous.app'&&!/^adoption-attempt-[a-f0-9-]{36}\.json$/.test(name))) throw Error('Unknown original maintenance evidence preserved');
       const priorStat = fs.lstatSync(previous);
       if (!priorStat.isDirectory() || priorStat.isSymbolicLink() || priorStat.uid !== process.getuid() || fs.realpathSync(previous) !== previous) throw Error('Original retained bundle custody changed');
-      const prior = manifest(previous), loaded = manifest(before.status.process.appPath);
+      const prior = manifest(previous), loaded = manifest(installedBaseline ? previous : before.status.process.appPath);
       if (prior.info.fingerprint !== input.loadedFingerprint || prior.info.gitCommit !== input.baselineRevision || JSON.stringify(prior.info.files) !== JSON.stringify(loaded.info.files)) throw Error('Retained original baseline differs from loaded owner');
       execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',previous],{stdio:'pipe',timeout:30000});
       verifyRuntimeArtifacts(previous,prior.info.files);
@@ -268,7 +303,7 @@ async function maintain(input) {
     const after = await check();
     const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
     if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || publisherIdentity(after.status) !== publisherIdentity(before.status) || tunnelIdentity(after.status) !== tunnelIdentity(before.status)) throw Error('Adoption continuity not verified; quarantine preserved');
-    // The immutable Electron owner/buildInfo remains the baseline. The successful
+    // The retained Electron owner/buildInfo remains the baseline. The successful
     // native handoff loaded the separately sealed canonical service artifact.
     const result = {success:true,mode:input.mode,operationId:id,deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
     fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
