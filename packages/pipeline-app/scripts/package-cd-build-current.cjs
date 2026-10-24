@@ -8,7 +8,6 @@ const exec = promisify(execFile);
 const { DatabaseSync } = require('node:sqlite');
 const { parsePackageCdBuildRequest, parsePackageCdBuildStatus, parseRetainedFailure, parsePackageCdRecoveryStatus, parsePackageCdRecoveryRequest } = require('../src/package-cd-report.cjs');
 const storage = require('./package-cd-storage.cjs');
-const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const {preserveClosedCommandFailure,targetForSignature}=require('./package-cd-failed-build.cjs');
 const git = (directory, args) => execFileSync('git', args, {cwd:directory,encoding:'utf8',timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,GIT_TERMINAL_PROMPT:'0'}}).trim();
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -677,8 +676,7 @@ function reconcileBuild(config,target,journal,signature) {
 const completedPlanKeys=['version','targetId','requestId','recordSha256','requestSha256','fromSignature','toSignature','sourceCommit','completedAt','stateFile','archiveFile','stateSha256','nativeClosure'];
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
 function planSignature(config,target) {
-  const buildScript=target.buildScript??'build',scope=target.rootScriptScope??'all';
-  return JSON.stringify([target.package,path.resolve(target.directory),config.branch,target.stages,target.inputs||[],...(buildScript==='build'?[]:[buildScript]),...(scope==='all'?[]:[{rootScriptScope:scope}]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[{macPublicationSourcePolicy:sourcePolicy.MODE}]:[])]);
+  return require('./package-cd.cjs').releaseSignature(config,target);
 }
 function completedPlanTarget(config,target) {
   return supported(config,target) && ['packages/public-api','packages/web-app'].includes(target.package) && JSON.stringify(target.stages)===JSON.stringify(['default','verify-production']);
