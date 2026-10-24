@@ -1,0 +1,15 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,
+  "required":["hardwareUuid","sid","node","nodeSha256","sourceRoot","sourceIdentity","sourceSecurity","requesterPid","occurrences"],
+  "properties":{
+    "hardwareUuid":{"type":"string","pattern":"^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"},
+    "sid":{"type":"string","pattern":"^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"},
+    "node":{"type":"string","minLength":4,"maxLength":4096},
+    "nodeSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "sourceRoot":{"type":"string","minLength":4,"maxLength":4096},
+    "sourceIdentity":{"type":"string","minLength":16,"maxLength":128},
+    "sourceSecurity":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "requesterPid":{"type":"integer","minimum":2,"maximum":2147483647},
+    "occurrences":{"type":"array","minItems":5,"maxItems":6,"items":{"type":"object","additionalProperties":false,"required":["pid","birth"],"properties":{"pid":{"type":"integer","minimum":2,"maximum":2147483647},"birth":{"type":"string","pattern":"^[0-9]{1,19}$"}}}}
+  }
+}

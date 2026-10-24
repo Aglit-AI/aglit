@@ -129,3 +129,38 @@ publication remain unverified. Every later Windows census rechecks the exact
 registered paths natively, and reappearance blocks allocation. Partial metadata
 writes retain the charge and are not replayed automatically. This releases a
 stale managed reservation, not physical disk space or an original-build claim.
+
+## Original unpublished coordinator owner
+
+Staging-copy retirement does not settle a central publication owner. A Windows
+Desktop Canary owner that was authorized before interruption can retain the
+shared package/channel slot after its copies have been retired. Expiry alone
+never permits a successor.
+
+Use the reviewed, frozen native tooling on the original Windows device:
+
+```
+node scripts/deploy/package-publication-owner.cjs --inspect-unpublished ORIGINAL_AUTHORITY
+```
+
+This inspect-only entry requires the original authority, nonce, runner role,
+configuration and private evidence. Its native parent holds all source,
+credential, evidence, executable and ancestor handles through natural closure.
+The child verifies that parent before any coordinator or GitHub request. It
+admits only the reviewed non-inheritable, non-breakaway kill-on-close Job Object
+wrapper and checks the recorded process occurrences with native handles. The
+old copy-retirement receipt remains honest about its lack of historical
+process-tree accounting; PID absence is not a replacement for the source fence.
+
+Two unchanged snapshots using the existing configured GitHub context must prove
+push authority to the exact public repository, no release at the exact tag
+(including the draft-aware GraphQL lookup), and no Git tag. Existing drafts or
+public releases, unavailable native evidence, changed files, or uncertain API
+results deny this path.
+
+After the backend contract and exact native result have been reviewed, the
+separately authorized `--settle-unpublished ORIGINAL_AUTHORITY` entry can submit
+`abandoned-unpublished` for that same held, authorized Windows Desktop Canary
+binding and nonce. It creates no release, claim, credential or successor and
+preserves the original evidence. Unknown settlement outcomes require inspection
+of the original authority; do not replay or rotate the nonce.
