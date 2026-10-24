@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { isCustomerHostGuestView, customerHostChatReadAvailable } from '../../../api/customer-host-transport';
 import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
@@ -269,7 +270,7 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope() || isCustomerHostGuestView()) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope() || isCustomerHostGuestView() || isMobileNativeRuntimeView()) {
         const runtime = getRuntimeAPI();
         const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
           (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());

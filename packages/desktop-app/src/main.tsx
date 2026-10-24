@@ -1,4 +1,4 @@
-import {customerHostBridge} from './api/customer-host-transport';
+import { privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -38,7 +38,7 @@ import { useThemeStore } from './stores/themeStore';
 // before it answers a viewer offer on constrained managed VMs.
 const App = lazy(() => import('./App'));
 const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
-  default: module.CustomerHostConsolePage,
+  default: module.NativeRuntimeConsolePage,
 })));
 const RemoteDesktopWebRtcHostProvider = lazy(() =>
   import('./components/chat/RemoteDesktopWebRtcHost').then(module => ({
@@ -265,7 +265,7 @@ root.render(
           </RemoteDesktopWebRtcHostProvider>
         </Suspense>
       ) : (window.location.pathname === '/setup/local-employee'||
-        (['https://console.aglit.ai','https://console.aglit.app'].includes(window.location.origin)&&customerHostBridge()&&
+        (['https://console.aglit.ai','https://console.aglit.app'].includes(window.location.origin)&&privateNativeRuntimeBridge()&&
           !startupSearchParams.has('cloud')&&startupSearchParams.get('login')!=='1'&&
           !window.location.pathname.startsWith('/remote-access/'))) ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>

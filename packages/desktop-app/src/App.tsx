@@ -1,5 +1,4 @@
-import { isCustomerHostGuestView } from './api/customer-host-transport';
-import {customerHostBridge} from './api/customer-host-transport';
+import { isPrivateNativeRuntimeView, privateNativeRuntimeBridge } from './api/private-native-runtime';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { nativeComputerUi } from './utils/native-control-ui';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
@@ -284,7 +283,7 @@ const isRemoteScopedRouteLocation = (): boolean => {
 };
 
 export default function App(props: AppProps = {}) {
-  if (isCustomerHostGuestView()) return <AppShell {...props} remoteScoped={false} />;
+  if (isPrivateNativeRuntimeView()) return <AppShell {...props} remoteScoped={false} />;
   // Hosted entry pages share employee authentication and never bootstrap a local desktop.
   const isHostedBrowser =
     !isElectronDesktopContext() &&
@@ -685,7 +684,7 @@ function AppShell({
   const [showTrialUpgradeDialog, setShowTrialUpgradeDialog] = useState(false);
   const [showWorkspacePlanUpgradeDialog, setShowWorkspacePlanUpgradeDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped);
-  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(customerHostBridge()));
+  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
   const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
     remoteScoped ? true : resolveSkipSetupFlag()
   );
@@ -771,8 +770,8 @@ function AppShell({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = isElectronDesktopContext();
-  const isNativeHostWindow = Boolean(customerHostBridge());
-  const isBrowserHostedAppShell = !isDesktop && isBrowserHostedAppContext();
+  const isNativeHostWindow = Boolean(privateNativeRuntimeBridge());
+  const isBrowserHostedAppShell = !isDesktop && !isNativeHostWindow && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
     isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
