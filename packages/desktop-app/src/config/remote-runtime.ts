@@ -1,4 +1,4 @@
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import { isVanityWorkspaceHostname } from '@aglit-ai/types';
 
 import { isRemoteAccessPagePath, REMOTE_API_PREFIX, resolveRemoteRuntimeApiBaseUrl } from './api';
@@ -149,7 +149,7 @@ const isRemoteRuntimeRoute = (): boolean => {
 export const isRemoteRuntimeScoped = (
   runtime: RemoteRuntimeState = getRemoteRuntime()
 ): boolean => {
-  if (isCustomerHostGuestView()) return false;
+  if (isPrivateNativeRuntimeView()) return false;
   if (!runtime.enabled) {
     return false;
   }
@@ -162,7 +162,7 @@ export const isRemoteRuntimeScoped = (
 };
 
 export const getRemoteRuntime = (): RemoteRuntimeState => {
-  if (isCustomerHostGuestView()) return {enabled:false,pageBasePath:null,apiBasePath:null,authReady:false};
+  if (isPrivateNativeRuntimeView()) return {enabled:false,pageBasePath:null,apiBasePath:null,authReady:false};
   const remoteScopeState = useRemoteScopeStore.getState();
   const apiBasePath =
     normalizeText(remoteScopeState.apiBasePath) ?? inferRemoteApiBasePathFromLocation();

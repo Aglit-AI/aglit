@@ -1,6 +1,6 @@
 import type { ChatUIMode, LiveStream } from '@aglit-ai/types';
 
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 import type { View } from '../stores/pageStore';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
@@ -22,7 +22,7 @@ const REMOTE_SCOPED_VIEWS = new Set<View>([
 ]);
 
 export function isRemoteScopedLocation(): boolean {
-  if (isCustomerHostGuestView()) return false;
+  if (isPrivateNativeRuntimeView()) return false;
   const routeState = useRemoteRouteStore.getState();
   const remoteScope = useRemoteScopeStore.getState();
   if (routeState.deviceId) {
@@ -349,7 +349,7 @@ export function navigateToRemoteScopedChatSession(
   }
 ): void {
   const state = useRemoteRouteStore.getState();
-  if (isCustomerHostGuestView()) {
+  if (isPrivateNativeRuntimeView()) {
     const trimmedSessionId = sessionId.trim();
     if (!trimmedSessionId) return;
     const trimmedAgentId = typeof options?.agentId === 'string' ? options.agentId.trim() : '';
