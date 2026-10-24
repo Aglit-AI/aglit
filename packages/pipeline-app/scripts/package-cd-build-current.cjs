@@ -781,7 +781,7 @@ function supersedeBuild(config,target,journal,signature) {
   if(archive.sha !== current.executionSource || archive.phase !== 'superseded' || archive.commandClosed !== true ||
     !/^[a-f0-9]{40}$/.test(archive.supersededBy || '') || archive.supersededBy === archive.sha || !target.stages.includes(archive.pendingStage))throw Error('Original fresh-build supersession differs');
   const expected={...archive,phase:'idle',checkedAt:archive.supersededAt,supersededRelease:archiveName};
-  for(const key of ['pendingStage','supersededBy','supersededAt','commandClosed','observedSha','stage','error'])delete expected[key];
+  for(const key of ['pendingStage','supersededBy','supersededAt','commandClosed','publishedCanaryClosure','observedSha','stage','error'])delete expected[key];
   // Recovery reporting may settle independently after a journal interruption;
   // it does not alter the closed release or grant another command admission.
   const actual={...state};delete actual.recovery;delete expected.recovery;
