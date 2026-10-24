@@ -9,7 +9,7 @@ const files=require('../deploy/package-receipt-files.cjs');
 const custody=require('../deploy/customer-controller-windows-custody.cjs');
 const policy=require('../deploy/package-source-policy.cjs');
 const config=require('../../packages/pipeline-app/scripts/package-pipeline-config.cjs');
-function main(){
+async function main(){
  assert.equal(process.platform,'win32');
  const fixture=process.argv[2];
  assert.equal(process.argv.length,3);
@@ -39,6 +39,23 @@ function main(){
  custody.writePrivateWindowsFile(stateFile,Buffer.from(JSON.stringify(state)+'\n'));
  const reference=policy.admit({state,target,stateFile});
  state.sourceAdmission=reference;save();
+ const beforeEnvironment={admission:process.env[policy.ENV],source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT};
+ try{
+  process.env[policy.ENV]=JSON.stringify(reference);process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT=source;
+  const reservation=await require('../deploy/package-build-receipt.cjs').begin({packageName:'desktop-app',platform:'win',sourceRoot:root,source,version:require('../deploy/package-release-version.cjs').packageVersion(root,'desktop-app',source,true),stateFile:path.join(root,'.deploy-state/desktop-app-package.json'),home:fixture,selectReceipt:false});
+  const originalFile=path.join(path.dirname(reservation.evidence),'original-operation.json'),original=files.read(originalFile);
+  assert.ok(original);const originalValue=JSON.parse(original.bytes);
+  assert.equal(originalValue.state,'building');assert.equal(originalValue.source,source);
+  assert.deepEqual(originalValue.sourceAdmission.reference,reference);
+  assert.equal(originalValue.sourceAdmission.admission.platform,'win');
+  assert.ok(Date.parse(originalValue.sourceAdmission.admission.admittedAt)<=Date.parse(originalValue.createdAt));
+  await reservation.finish(false);files.unchanged(originalFile,original);
+  assert.equal(JSON.parse(files.read(reservation.evidence).bytes).state,'build-attention');
+  assert.equal(fs.existsSync(path.join(path.dirname(reservation.evidence),'built-package-receipt.json')),false);
+ }finally{
+  if(beforeEnvironment.admission===undefined)delete process.env[policy.ENV];else process.env[policy.ENV]=beforeEnvironment.admission;
+  if(beforeEnvironment.source===undefined)delete process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;else process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT=beforeEnvironment.source;
+ }
  const env={...process.env,AGLIT_PACKAGE_CD_SOURCE_COMMIT:source,[policy.ENV]:JSON.stringify(reference)};
  const child=spawnSync(process.execPath,['-e',
   "const p=require(process.argv[1]);const a=p.buildAdmission(process.argv[2],'desktop-app','win');process.stdout.write(JSON.stringify({source:a.admission.source,platform:a.admission.platform}));",
@@ -74,10 +91,10 @@ function main(){
  state.sourceAdmission=genuine;save();
  assert.equal(policy.controllerAdmission(state,target),true);
  console.log(JSON.stringify({kind:'aglit-windows-source-admission-fixture-v1',source,
-  nativeChildExit:child.status,legacyWindowsUnqualified:true,macPolicyPreserved:true,
+  nativeChildExit:child.status,originalWindowsBuildRecordCaptured:true,abortedBuildNotQualified:true,legacyWindowsUnqualified:true,macPolicyPreserved:true,
   queuedSuccessorPreservesAdmission:true,missingAdmissionUnqualified:true,
   retrospectiveAdmissionRejected:true,wrongPlatformRejected:true,
   unknownReferenceRejected:true,changedStateReferenceRejected:true,
   appBuilt:false,published:false}));
 }
-try{main();}catch(error){console.error(error.stack);process.exitCode=1;}
+main().catch(error=>{console.error(error.stack);process.exitCode=1;});
