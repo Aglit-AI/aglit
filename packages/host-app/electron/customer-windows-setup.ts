@@ -264,7 +264,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       await runtime.resumeInstalledSharedApplication(signal);return {state:'resumed' as const};
     }),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
-      if(!await runtime.needsDevelopmentApplicationRefresh(signal)){await detach();await runtime.resumeInstalledSharedApplication(signal);return true;}
+      if(!await runtime.needsDevelopmentApplicationRefresh(signal))return false;
       reportActivation('Updating development Desktop…');await runtime.recordDevelopmentVendorObservation(signal);await detach();
       await runtime.installSharedApplication(signal);return true;
     }),
