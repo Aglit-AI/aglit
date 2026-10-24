@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const sharp = require('sharp');
+const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
@@ -49,10 +50,8 @@ async function main() {
   for (const size of sizes) await png(`assets/icons/icon-${size}x${size}.png`, size);
   await png('assets/icons/icon.ico.png', 256);
   await png('assets/icons/linux-icon.png', 512);
-  await ico('assets/icons/icon.ico');
+  await generateWindowsIcons(root, sharp);
   await icns();
-  await fs.copyFile(path.join(__dirname, 'icons/icon.ico'), path.join(root, 'packages/desktop-app/resources/assets/icons/icon.ico'));
-  await png('packages/desktop-app/resources/assets/icons/icon-32x32.png', 32);
   for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
     for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
     if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
@@ -60,7 +59,6 @@ async function main() {
   await ico('packages/web-app/public/favicon.ico');
   await png('packages/pipeline-app/workspaces/aglit/assets/company-logo.png', 512);
   await png('packages/pipeline-app/workspaces/defaults/assets/company-logo.png', 512);
-  await ico('packages/pipeline-app/workspaces/aglit/assets/company-logo.ico');
   for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
   for (const name of ['icon.png', 'icon-ios.png', 'icon-trimmed.png']) await png(`packages/mobile-app/assets/${name}`, 1024);
   await sharp(source).resize(684, 684).extend({
