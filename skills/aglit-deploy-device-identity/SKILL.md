@@ -37,6 +37,24 @@ an outer 60-second process kill was insufficient on Agle. For a running native
 publication, read its execution log's actual heavy-lease owner before calling it
 stuck or dispatching anything else. A queued publication is already admitted.
 
+A finite `--target` invocation can admit a newer source after its current run
+closes; it does not guarantee one source per invocation. For a release scoped to
+one admitted source, hold future Build progression through the normal authorized
+controls. Observe the actual run, native children, dispatch owner and outer
+command closure before reporting completion; a completed stage alone does not
+prove the controller has stopped.
+
+Classify preflight files by custody: use the relevant source guard’s bounded
+public reader for public source manifests and verify their exact source and hashes.
+Do not apply private receipt permissions or a small receipt-size limit to public
+source files; keep authority, configuration and credentials on their private
+readers. Exercise the exact native preflight and executable resolution without
+dispatching a release before admitting heavy work. Local syntax checks do not
+prove native custody or runtime configuration.
+Load the actual dynamic Pipeline parser and source-policy dependencies from the
+frozen checkout during preflight; hashing present files alone does not prove
+the required dependency closure exists.
+
 Freeze the reviewed revision. Record each public/device target separately: expected commit, observed commit, live version/active generation, health and pending/failed targets. Verify the authenticated model gateway, a real streamed response and an in-flight chat/tool surviving promotion with unchanged identity and persisted history. Retain the prior runtime until active work drains; defer promotion if continuity or a required guard fails.
 
 Use [visual proof](../aglit-visual-proof/SKILL.md) for actual product acceptance. Keep one existing delivery checkpoint with merge, deployment and acceptance evidence distinguished, owner and precise remaining gate. No email, account, permission or purchase authority is implied by a release task.
