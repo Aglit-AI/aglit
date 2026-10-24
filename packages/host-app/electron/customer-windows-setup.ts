@@ -129,6 +129,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if (command !== 'stop') {
           const original=await custody.ownerRecord();
           await custody.open(deps.backgroundVm?'headless':'separate');
+          await runtime.waitForEnrollment(signal);
+          await runtime.resumeNativeApplications(signal);
           // Reconnect only; do not repeat account import, app install or configuration.
           for (;;) {
             deps.assertControlActive?.();
@@ -322,6 +324,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
       await runtime.waitForEnrollment(signal);
+      if(await configured()){reportActivation('Connecting browser and computer tools…');await runtime.resumeNativeApplications(signal);}
     }),
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),

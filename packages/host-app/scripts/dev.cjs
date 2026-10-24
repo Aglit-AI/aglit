@@ -23,7 +23,7 @@ if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&
 const resumeAt=args.indexOf('--resume-mini-computer'),resume=resumeAt>=0;
 if(resume){args.splice(resumeAt,1);if(process.platform!=='win32'||!background)throw Error('Resume requires background Windows development');}
 const productAt=args.indexOf('--inspect-product'),inspectProduct=productAt>=0;
-if(inspectProduct){args.splice(productAt,1);if(!resume||duration<300000)throw Error('Product inspection requires background resume for at least 300000ms');}
+if(inspectProduct){args.splice(productAt,1);if(!resume||duration<420000)throw Error('Product inspection requires background resume for at least 420000ms');}
 let setupArgument;
 const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
 if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
