@@ -339,14 +339,15 @@ async function runController(options) {
       let observed;
       try { observed = await master(repo); }
       catch { if (!selected) throw Error('Integrated controller source unavailable'); }
-      let needsPreparation = !selected;
+      let needsPreparation = !selected || selected.configPath !== configPath || selected.configSha256 !== binding.configSha256;
       if (selected && observed && observed !== selected.sourceCommit) {
         try {
           ancestor(repo, selected.sourceCommit, observed);
-          needsPreparation = closureHash(repo, observed) !== selected.closureSha256;
+          needsPreparation = needsPreparation || closureHash(repo, observed) !== selected.closureSha256;
         } catch { needsPreparation = true; }
       }
       if (needsPreparation) {
+        if (!observed) throw Error('Integrated controller source unavailable');
         step = 'source-preparation';
         const singleton = lock(path.join(config.stateDirectory, 'runner-lock.sqlite'));
         if (!singleton) return { exitCode: 0 };
