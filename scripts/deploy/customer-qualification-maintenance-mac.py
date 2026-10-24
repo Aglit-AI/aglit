@@ -163,14 +163,28 @@ def native_host():
 
 def occurrence(pid, uid):
     need(type(pid) is int and pid > 1)
-    fields = run(['/bin/ps', '-p', str(pid), '-o', 'uid=', '-o', 'lstart=', '-o', 'comm='], maximum=8192).decode().strip()
-    match = re.fullmatch(r'(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(/[^\r\n]+)', fields)
+    fields = run(['/bin/ps', '-p', str(pid), '-o', 'uid=', '-o', 'lstart='], maximum=8192).decode().strip()
+    match = re.fullmatch(r'(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})', fields)
     need(match and int(match[1]) == uid)
-    executable = pathlib.Path(match[3])
+    executable = pathlib.Path(kernel_executable(pid))
     proof = {'pid': pid, 'birthDigest': sha(match[2].encode()), 'executableSha256': digest_file(executable)}
     birth = run(['/bin/ps', '-p', str(pid), '-o', 'lstart='], maximum=256).decode().strip()
-    need(sha(birth.encode()) == proof['birthDigest'])
+    need(sha(birth.encode()) == proof['birthDigest'] and kernel_executable(pid) == str(executable))
     return proof, str(executable)
+
+
+def kernel_executable(pid):
+    library = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    query = library.proc_pidpath
+    query.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    query.restype = ctypes.c_int
+    buffer = ctypes.create_string_buffer(4096)
+    ctypes.set_errno(0)
+    size = query(pid, buffer, len(buffer))
+    need(0 < size < len(buffer) and ctypes.get_errno() == 0)
+    executable = pathlib.Path(os.fsdecode(buffer.value))
+    need(executable.is_absolute() and executable.resolve() == executable)
+    return str(executable)
 
 
 def process_rows(uid):
@@ -179,10 +193,15 @@ def process_rows(uid):
     need(len(lines) <= 8192)
     rows = []
     for line in lines:
+        owner = re.match(r'\s*(-?\d+)\s+', line)
+        need(owner is not None)
+        # Unrelated owners may have exiting/kernel rows without a comm value.
+        # Only this exact native UID contributes custody/consumer candidates.
+        if int(owner[1]) != uid:
+            continue
         match = re.fullmatch(r'\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)', line)
         need(match is not None)
-        if int(match[1]) == uid:
-            rows.append({'pid': int(match[2]), 'parent': int(match[3]), 'executable': match[4]})
+        rows.append({'pid': int(match[2]), 'parent': int(match[3]), 'executable': match[4]})
     return rows
 
 
@@ -190,7 +209,16 @@ def assert_consumers_closed(paths, uid, original_tart=None, original_virtualizat
     # This does not read process environments or emit command lines. All Tart
     # occurrences other than the still-identical enrolled VM block restoration.
     for row in process_rows(uid):
-        executable = row['executable']
+        try:
+            executable = kernel_executable(row['pid'])
+        except RuntimeError:
+            # A completed unrelated row is no consumer. Unknown live kernel
+            # metadata still refuses; an argv/comm alias is never authority.
+            try:
+                os.kill(row['pid'], 0)
+            except ProcessLookupError:
+                continue
+            raise
         need(not any(executable == str(p) or executable.startswith(str(p) + '/') for p in paths))
         if pathlib.Path(executable).name.lower() == 'tart':
             need(original_tart is not None and occurrence(row['pid'], uid)[0] == original_tart)
@@ -369,15 +397,18 @@ def original_vm_processes(value, vm, expected=None):
     need(len(matches) == 1)
     row = matches[0]
     tart, actual_executable = occurrence(row['pid'], uid)
-    executable = pathlib.Path(row['executable'])
-    need(actual_executable == str(executable) and str(executable).endswith('/tart.app/Contents/MacOS/tart'))
+    invocation = pathlib.Path(row['executable'])
+    executable = pathlib.Path(actual_executable)
+    need(invocation.is_absolute() and invocation.resolve() == executable
+         and str(executable).endswith('/tart.app/Contents/MacOS/tart'))
     run(['/usr/bin/codesign', '--verify', '--strict', '--deep', '-R', TART_PUBLISHER, str(executable.parents[2])])
     command = run(['/bin/ps', '-p', str(row['pid']), '-o', 'command='], maximum=8192).decode().strip()
-    need(command.startswith(str(executable)))
-    arguments = command[len(str(executable)):].split()
+    prefix = next((str(p) for p in [invocation, executable] if command.startswith(str(p) + ' ')), None)
+    need(prefix is not None)
+    arguments = command[len(prefix):].split()
     vm_id = value['original']['vmId']
     need(arguments in [['run', vm_id], ['run', '--no-graphics', vm_id],
-                       ['run', vm_id, '--no-graphics']])
+                       ['run', vm_id, '--no-graphics'], ['run', '--net-softnet', vm_id]])
     if expected is None:
         services = [item for item in rows if item['executable'] == str(VZ_EXECUTABLE)]
     else:
@@ -390,6 +421,7 @@ def original_vm_processes(value, vm, expected=None):
     need(responsible_pid(tart['pid']) == tart['pid'] and responsible_pid(service['pid']) == tart['pid'])
     disk_handle = virtualization_disk_handle(service['pid'], uid, vm)
     need(occurrence(tart['pid'], uid)[0] == tart and occurrence(service['pid'], uid)[0] == virtualization)
+    need(invocation.resolve() == executable)
     need(responsible_pid(tart['pid']) == tart['pid'] and responsible_pid(service['pid']) == tart['pid'])
     need(virtualization_disk_handle(service['pid'], uid, vm) == disk_handle)
     need(occurrence(tart['pid'], uid)[0] == tart and occurrence(service['pid'], uid)[0] == virtualization)
