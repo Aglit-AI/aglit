@@ -93,9 +93,19 @@ function controllerAdmission(state,target){
  const admission=read(state.sourceAdmission,{building:false});
  need(admission.source===state.sha&&admission.runId===state.execution?.run?.id&&admission.signature===state.signature&&admission.targetId===target.id&&admission.sourceRoot===target.directory,'Frozen run source admission differs');originalState(admission);committed(admission);return true;
 }
+// This is eligibility only; the controller still requires fresh disabled gate,
+// exact signature/admission and native historical closure while holding its lane.
+function pausedCanary(state,target){
+ if(process.platform!=='darwin'||target.package!=='packages/desktop-app'||(target.platform||process.platform)!=='darwin'||state.phase!=='paused'||state.stage!=='verify-canary'||state.recovery!==undefined||state.nativeClosureUnconfirmed===true||!same(state.completedStages,['canary']))return null;
+ try{require('../../packages/pipeline-app/src/package-cd-report.cjs').parsePipelineExecution(state.execution);}catch{return null;}
+ const execution=state.execution,attempts=execution.attempts;
+ if(execution.attemptsTruncated||execution.run.status!=='paused'||execution.run.sourceCommit!==state.sha||!attempts.length||attempts.some(row=>row.runId!==execution.run.id||!['build','canary'].includes(row.stepId)||!['succeeded','blocked'].includes(row.status)||!Number.isInteger(row.exitCode)||row.signal!==null||!instant(row.startedAt)||!instant(row.completedAt)||Date.parse(row.completedAt)<Date.parse(row.startedAt)))return null;
+ const last=attempts.at(-1);
+ return last.stepId==='canary'&&last.status==='succeeded'&&last.exitCode===0?last:null;
+}
 function observeSuccessor(state,target,newest,relevant){
  const qualified=controllerAdmission(state,target);
  if(qualified){if(relevant)state.queuedSource=newest;else delete state.queuedSource;}
  return qualified;
 }
-module.exports={buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};
+module.exports={pausedCanary,buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};

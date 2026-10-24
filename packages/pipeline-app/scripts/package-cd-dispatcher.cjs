@@ -131,6 +131,69 @@ function createDispatchJournal(stateDirectory) {
   const unadmittedBusy = prior => prior.status==='busy' && prior.source_commit===null && prior.exit_code===busyExitCode && prior.exit_signal===null &&
     database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='worker-busy' LIMIT 1").get(prior.owner,prior.id)?.at===prior.finished_at &&
     !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind IN ('worker-admitted','source-admitted') OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(prior.owner,prior.id);
+  function closedCommandPredecessor(owner,id,failedSource,targetId,failedAt,successfulPaused=false) {
+      validatePackageOwner(owner);
+      if(successfulPaused&&(process.platform!=='darwin'||owner!=='desktop-app'))throw Error('Paused Mac Desktop publication required');
+      if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
+      const current=currentWorker(owner,id);
+      // A sibling target may already have finished its frozen source in this
+      // worker. Target events, rather than the first sibling's package SHA,
+      // identify whether this target has admitted the newly requested source.
+      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
+      const kind='target-source-admitted:'+targetId;
+      const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
+      const admitted=sourceFor(id);
+      if(admitted&&(!successfulPaused||admitted.source_commit!==failedSource))throw Error('Current package target already admitted source work');
+      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
+      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
+      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
+      const closedHash=require('node:crypto').createHash('sha256'),closedNative=new Set();
+      let closedCount=0;
+      const deadline=Date.now()+5000;
+      const retain=prior=>{closedHash.update(JSON.stringify(prior)+'\n');closedCount+=1;if(!Number.isSafeInteger(closedCount))throw Error('Package history count unavailable');};
+      let before=Date.parse(current.created_at);
+      if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
+      for(;;){
+        if(Date.now()>deadline)throw Error('Package history observation exceeded its time budget; preserve the failed command');
+        const predecessors=page.all(owner,cursor);
+        if(!predecessors.length)break;
+        for(const {history_sequence,...prior} of predecessors){
+        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor)throw Error('Original package history order required');
+        cursor=history_sequence;
+        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
+        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed package command predecessor unavailable');retain(prior);before=created;continue;}
+        if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
+        if(successfulPaused){
+          if(!Number.isInteger(prior.exit_code)||!Number.isSafeInteger(prior.worker_pid)||prior.worker_pid<2||!prior.worker_birth)throw Error('Closed native package worker required');
+          const nativeKey=prior.worker_pid+':'+prior.worker_birth;
+          if(!closedNative.has(nativeKey)){
+          if(Date.now()>deadline)throw Error('Native package history observation exceeded its time budget');
+          const native=nativeProcessIdentity(prior.worker_pid);
+          if(Date.now()>deadline)throw Error('Native package history observation exceeded its time budget');
+          if(native.birth===prior.worker_birth)throw Error('Original native package worker remains live');
+          if(native.birth===null){try{process.kill(prior.worker_pid,0);throw Error('Native package worker closure unavailable');}catch(error){if(error.code!=='ESRCH')throw error;}}
+          closedNative.add(nativeKey);
+          }
+        }
+        const source=sourceFor(prior.id);
+        const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
+        const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
+        if(matched&&created<=failed&&failed<=finished){
+          if(successfulPaused&&(!source||prior.exit_code!==0||database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-closed' LIMIT 1").get(owner,prior.id)?.at!==prior.finished_at))throw Error('Successful native package workflow closure required');
+          const reconciled=database.prepare("SELECT kind,source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind LIKE 'worker-native-reconciled:%'").all(owner,prior.id);
+          if(reconciled.length>1||reconciled.some(row=>!/^worker-native-reconciled:[a-f0-9]{64}$/.test(row.kind)||row.source_commit!==failedSource||!Number.isFinite(Date.parse(row.at))||Date.parse(row.at)<finished))throw Error('Original native reconciliation event changed');
+          return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
+            target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,
+            ...(reconciled.length?{native_command_closure_sha256:reconciled[0].kind.slice('worker-native-reconciled:'.length)}:{}),
+            closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
+        }
+        // Older naturally ordered attempts cannot contain this failure.
+        if(created<failed)throw Error('Closed failed package command predecessor unavailable');
+        retain(prior);before=created;
+        }
+      }
+      throw Error('Closed failed package command predecessor unavailable');
+      }
   return {
     observe(owner, { sourceCommit, observedAt = new Date().toISOString() }) {
       validatePackageOwner(owner); timestamp(observedAt);
@@ -329,52 +392,13 @@ function createDispatchJournal(stateDirectory) {
       throw Error('Exact closed preparation worker unavailable');
     },
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
-      validatePackageOwner(owner);
-      if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
-      const current=currentWorker(owner,id);
-      // A sibling target may already have finished its frozen source in this
-      // worker. Target events, rather than the first sibling's package SHA,
-      // identify whether this target has admitted the newly requested source.
-      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
-      const kind='target-source-admitted:'+targetId;
-      const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
-      if(sourceFor(id))throw Error('Current package target already admitted source work');
-      const page=database.prepare('SELECT rowid AS history_sequence,* FROM attempts WHERE owner=? AND rowid<? ORDER BY rowid DESC LIMIT 64');
-      let cursor=database.prepare('SELECT rowid AS history_sequence FROM attempts WHERE id=?').get(id)?.history_sequence;
-      if(!Number.isSafeInteger(cursor)||cursor<1)throw Error('Original package history cursor required');
-      const closedHash=require('node:crypto').createHash('sha256');
-      let closedCount=0;
-      const deadline=Date.now()+5000;
-      const retain=prior=>{closedHash.update(JSON.stringify(prior)+'\n');closedCount+=1;if(!Number.isSafeInteger(closedCount))throw Error('Package history count unavailable');};
-      let before=Date.parse(current.created_at);
-      if(!Number.isFinite(before))throw Error('Original package dispatch timestamp required');
-      for(;;){
-        if(Date.now()>deadline)throw Error('Package history observation exceeded its time budget; preserve the failed command');
-        const predecessors=page.all(owner,cursor);
-        if(!predecessors.length)break;
-        for(const {history_sequence,...prior} of predecessors){
-        if(!Number.isSafeInteger(history_sequence)||history_sequence<1||history_sequence>=cursor)throw Error('Original package history order required');
-        cursor=history_sequence;
-        const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
-        if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed package command predecessor unavailable');retain(prior);before=created;continue;}
-        if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
-        const source=sourceFor(prior.id);
-        const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
-        const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
-        if(matched&&created<=failed&&failed<=finished){
-          const reconciled=database.prepare("SELECT kind,source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind LIKE 'worker-native-reconciled:%'").all(owner,prior.id);
-          if(reconciled.length>1||reconciled.some(row=>!/^worker-native-reconciled:[a-f0-9]{64}$/.test(row.kind)||row.source_commit!==failedSource||!Number.isFinite(Date.parse(row.at))||Date.parse(row.at)<finished))throw Error('Original native reconciliation event changed');
-          return {...prior,target_id:targetId,target_source_commit:failedSource,target_source_observed_at:source?.at,
-            target_source_evidence:source?'target-event':'legacy-source-and-failure-time',successor_source:current.requested_source,
-            ...(reconciled.length?{native_command_closure_sha256:reconciled[0].kind.slice('worker-native-reconciled:'.length)}:{}),
-            closed_predecessors:{count:closedCount,sha256:closedHash.digest('hex')}};
-        }
-        // Older naturally ordered attempts cannot contain this failure.
-        if(created<failed)throw Error('Closed failed package command predecessor unavailable');
-        retain(prior);before=created;
-        }
-      }
-      throw Error('Closed failed package command predecessor unavailable');
+      return closedCommandPredecessor(owner,id,failedSource,targetId,failedAt);
+    },
+    // Successful publication may yield only after its package worker and every
+    // intervening native workflow closed. Closed ticks retain their real source
+    // events; they are never reclassified as metadata-only.
+    assertSuccessfulPausedTarget(owner,id,source,targetId,completedAt) {
+      return closedCommandPredecessor(owner,id,source,targetId,completedAt,true);
     },
     // Retained entry points can finish while the generic command runner rolls out.
     assertClosedPublicationPredecessor(owner,id,failedSource,targetId,failedAt) {
