@@ -430,8 +430,9 @@
       "entitlementsInherit": "entitlements.mac.inherit.plist",
       "notarize": false,
       "extendInfo": {
-        "CFBundleName": "Aglit",
-        "CFBundleDisplayName": "Aglit",
+        "CFBundleName": "Aglit AI",
+        "CFBundleDisplayName": "Aglit AI",
+        "CFBundleDevelopmentRegion": "en",
         "LSUIElement": true,
         "NSCameraUsageDescription": "Aglit needs camera access to capture desktop video streams.",
         "NSAudioCaptureUsageDescription": "Aglit needs system audio access to share remote desktop speaker output.",
