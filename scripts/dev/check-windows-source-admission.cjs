@@ -22,6 +22,22 @@ async function main(){
  target.pipelinePlan=config.targetPipeline(root,target,source,[root]);
  assert.equal(target.pipelinePlan.sourcePolicy,'finish-admitted');
  assert.match(target.pipelinePlan.sourcePolicyFile,/windows-publication-source-policy\.json$/);
+ target.stages=target.pipelinePlan.steps.slice(1).map(step=>step.id);
+ const cd=require('../../packages/pipeline-app/scripts/package-cd.cjs'),failed=require('../../packages/pipeline-app/scripts/package-cd-failed-build.cjs'),signatureConfig={branch:'master',stateDirectory:fixture};
+ const canonicalSignature=cd.releaseSignature(signatureConfig,target);
+ assert.equal(cd.releaseSignature(signatureConfig,failed.targetForSignature(signatureConfig,target,canonicalSignature)),canonicalSignature);
+ const hostTarget={...target,id:'windows-host-source-policy-fixture',package:'packages/host-app'};hostTarget.pipelinePlan=config.targetPipeline(root,hostTarget,source,[root]);hostTarget.stages=hostTarget.pipelinePlan.steps.slice(1).map(step=>step.id);
+ const hostSignature=cd.releaseSignature(signatureConfig,hostTarget);
+ assert.equal(cd.releaseSignature(signatureConfig,failed.targetForSignature(signatureConfig,hostTarget,hostSignature)),hostSignature);
+ let deniedSignatures=0;const rejectSignature=mutate=>{const value=JSON.parse(hostSignature);mutate(value);assert.throws(()=>failed.targetForSignature(signatureConfig,hostTarget,JSON.stringify(value)));deniedSignatures++;};
+ rejectSignature(value=>{const p=value.find(v=>v&&typeof v==='object'&&Object.hasOwn(v,'windowsPublicationSourcePolicy'));delete p.windowsPublicationSourcePolicy;p.macPublicationSourcePolicy='finish-admitted';});
+ rejectSignature(value=>value.find(v=>v&&typeof v==='object'&&Object.hasOwn(v,'windowsPublicationSourcePolicy')).unknown=true);
+ rejectSignature(value=>value.find(v=>v&&typeof v==='object'&&Object.hasOwn(v,'windowsPublicationSourcePolicy')).windowsPublicationSourcePolicy='other');
+ const commandSteps=value=>value.find(v=>v&&typeof v==='object'&&Object.hasOwn(v,'pipelineCommands')).pipelineCommands;
+ rejectSignature(value=>commandSteps(value).find(step=>step.employeeId).platform='darwin');
+ rejectSignature(value=>commandSteps(value)[0].employeeId='employee-fixture');
+ rejectSignature(value=>commandSteps(value).find(step=>step.employeeId).script='deploy');
+ rejectSignature(value=>commandSteps(value)[0].unknown=true);
  assert.equal(policy.selected(target),true);
  assert.equal(policy.selected({...target,platform:'darwin'}),false);
  const legacy=config.targetPipeline(root,target,'941fa1046738421d1bb626cd81e035d4dce86ca0',[root]);
@@ -31,7 +47,7 @@ async function main(){
  const stateFile=path.join(fixture,'fixture-state.json');
  const runId=crypto.randomUUID(),buildAttemptId=crypto.randomUUID();
  const state={fixtureOnly:true,id:target.id,package:target.package,sha:source,
-  signature:'isolated-windows-native-source-policy-fixture',sourcePolicyEligible:true,
+  signature:canonicalSignature,sourcePolicyEligible:true,
   execution:{run:{id:runId,sourceCommit:source},attempts:[{
    id:buildAttemptId,runId,stepId:'build',status:'running',startedAt:new Date().toISOString()
   }]}};
@@ -91,7 +107,7 @@ async function main(){
  state.sourceAdmission=genuine;save();
  assert.equal(policy.controllerAdmission(state,target),true);
  console.log(JSON.stringify({kind:'aglit-windows-source-admission-fixture-v1',source,
-  nativeChildExit:child.status,originalWindowsBuildRecordCaptured:true,abortedBuildNotQualified:true,legacyWindowsUnqualified:true,macPolicyPreserved:true,
+  nativeChildExit:child.status,canonicalWindowsSignature:true,canonicalWindowsEmployeeCommands:true,signatureNegativeChecks:deniedSignatures,originalWindowsBuildRecordCaptured:true,abortedBuildNotQualified:true,legacyWindowsUnqualified:true,macPolicyPreserved:true,
   queuedSuccessorPreservesAdmission:true,missingAdmissionUnqualified:true,
   retrospectiveAdmissionRejected:true,wrongPlatformRejected:true,
   unknownReferenceRejected:true,changedStateReferenceRejected:true,
