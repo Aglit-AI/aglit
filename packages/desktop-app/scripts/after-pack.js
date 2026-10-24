@@ -200,6 +200,9 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName === 'darwin'
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
+  if (macAppPath) {
+    require('../../../scripts/deploy/macos-app-display-name.cjs').localizeMacAppDisplayName(macAppPath);
+  }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
