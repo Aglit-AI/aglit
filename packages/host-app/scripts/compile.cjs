@@ -100,7 +100,7 @@ async function build(output){
  compileStage='viewer-policy';
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
- const esbuild=own('esbuild');
+ const esbuild=own('esbuild');own('yaml');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
@@ -124,7 +124,7 @@ async function build(output){
  let physical;
  if(windows){
   compileStage='physical-source-bundle';
-  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
+  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,nodePaths:[path.join(controller,'node_modules')],plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
   // Original-only native code remains a PRIVATE operator extension. Only its
   // exact source-bound digests enter the public signed Host artifact.
   assertPublicHostBytes(Buffer.from(JSON.stringify(physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256})))));
