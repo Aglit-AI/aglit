@@ -11,7 +11,7 @@ function assertCustodyParent(gate,authority,toolingRoot){
  need(process.platform==='win32'&&process.arch==='x64'&&gate&&Object.keys(gate).sort().join(',')==='authority,kind,parentBirthFileTime,parentPid,toolingRoot'&&gate.kind==='aglit-windows-publication-recovery-custody-v1'&&gate.authority===authority&&gate.toolingRoot===toolingRoot&&gate.parentPid===process.ppid&&Number.isSafeInteger(gate.parentPid)&&gate.parentPid>1&&typeof gate.parentBirthFileTime==='string'&&/^[0-9]{1,19}$/.test(gate.parentBirthFileTime));
  const script=path.join(toolingRoot,'scripts/deploy/package-publication-windows-recovery-custody.ps1');
  // Native protected-file admission precedes trusting the launcher's fixed code.
- require('./customer-controller-windows-custody.cjs').heldProtectedWindowsFileBytes(script,131072);
+ require('./customer-controller-windows-custody.cjs').heldBytes(script,131072);
  const ps=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;Add-Type -TypeDefinition @'
 using System;using System.Text;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;
 public static class RecoveryParent {
@@ -35,7 +35,7 @@ function prepare({owner,input,terminalStage,read,children,completionSha256,githu
  // KILL_ON_JOB_CLOSE, no breakaway, and assigns the child before recording its
  // intent and opening its stdin gate. A different fence needs a fresh review.
  const custody=require('./customer-controller-windows-custody.cjs');
- const fence=custody.heldProtectedWindowsFileBytes(path.join(input.sourceRoot,'scripts/deploy/package-publication-windows-owner.ps1'),131072);need(files.hash(fence)===FENCE);
+ const fence=custody.heldBytes(path.join(input.sourceRoot,'scripts/deploy/package-publication-windows-owner.ps1'),131072);need(files.hash(fence)===FENCE);
  const completion=read(path.join(path.dirname(input.stageEvidence),'completion.json'));
  need(completionSha256===terminalStage.completionSha256&&completion.kind==='aglit-package-publication-stage-complete-v1'&&completion.id===input.operationId&&completion.policy==='closed-original-windows-copy-v1'&&completion.terminalCopyRetirement===true&&completion.originalFilesVerified===3&&completion.originalBuildRetained===true&&completion.nativeStageReferenceClosureVerified===true&&completion.nativeDescendantClosureVerified===false);
  const closedAt=Date.parse(completion.completedAt);need(Number.isFinite(closedAt)&&closedAt>=owner.createdAt&&closedAt<=Date.now());
@@ -49,13 +49,13 @@ function prepare({owner,input,terminalStage,read,children,completionSha256,githu
  need(new Set(occurrences.map(row=>row.pid)).size===occurrences.length);
  const request={hardwareUuid:profile.hardwareUuid,sid:profile.ownerSid,node:profile.ownerImage,nodeSha256:profile.ownerImageSha256,sourceRoot:input.sourceRoot,sourceIdentity:profile.sourceIdentity,sourceSecurity:profile.sourceSecurity,requesterPid:process.pid,occurrences};
  need(contract.fields(request,schema));
- const ps=path.join(__dirname,'package-publication-windows-recovery.ps1'),heldPs=custody.heldProtectedWindowsFileBytes(ps,131072);
+ const ps=path.join(__dirname,'package-publication-windows-recovery.ps1'),heldPs=custody.heldBytes(ps,131072);
  need(typeof githubExecutable==='string'&&path.isAbsolute(githubExecutable)&&/\.exe$/i.test(githubExecutable));
  const selector=()=>{const st=fs.lstatSync(githubExecutable,{bigint:true});need(st.isFile()||st.isSymbolicLink());return JSON.stringify({stamp:[st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs].map(String),target:fs.realpathSync(githubExecutable)});};
  const originalSelector=selector(),gh=[JSON.parse(originalSelector).target];
- const ghBytes=custody.heldProtectedWindowsFileBytes(gh[0],134217728),ghSha=files.hash(ghBytes);
+ const ghBytes=custody.heldBytes(gh[0],134217728),ghSha=files.hash(ghBytes);
  function assertClosed(){
-  need(selector()===originalSelector&&custody.heldProtectedWindowsFileBytes(ps,131072).equals(heldPs)&&files.hash(custody.heldProtectedWindowsFileBytes(gh[0],134217728))===ghSha);
+  need(selector()===originalSelector&&custody.heldBytes(ps,131072).equals(heldPs)&&files.hash(custody.heldBytes(gh[0],134217728))===ghSha);
   custody.admitWindowsDirectory(input.sourceRoot,false);
   const text=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',ps],{input:json(request),encoding:'utf8',timeout:30000,maxBuffer:4096,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',TEMP:process.env.TEMP,TMP:process.env.TMP}});
   need(same(JSON.parse(text),{kind:'aglit-windows-publication-occurrences-closed-v1',recordedOccurrencesClosed:true}));

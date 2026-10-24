@@ -304,7 +304,7 @@ async function unpublished(authorityFile,settle){
  need(process.platform==='win32'&&process.arch==='x64','package-publication-unpublished-native-required');
  canonical(authorityFile);
  const custodySchema=require('./package-publication-windows-recovery-custody.schema.json'),sourceHashes={},custody=require('./customer-controller-windows-custody.cjs');
- for(const name of custodySchema.properties.sourceHashes.required)sourceHashes[name]=files.hash(custody.heldProtectedWindowsFileBytes(path.join(__dirname,name),2097152));
+ for(const name of custodySchema.properties.sourceHashes.required)sourceHashes[name]=files.hash(custody.heldBytes(path.join(__dirname,name),2097152));
  const request={authority:authorityFile,settle,node:process.execPath,toolingRoot:ROOT,sourceHashes};need(require('./github-package-contract.cjs').fields(request,custodySchema));
  // The native parent holds the complete source, credential and evidence set
  // through the child's natural exit. No timeout signals a custody owner.
