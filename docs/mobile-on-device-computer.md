@@ -113,13 +113,14 @@ Cancellation cancels the native login. No tokens cross into React Native or the
 controlled browser. The native Codex home is app-private, protected while locked,
 and excluded from backups; it is separate from exported/virtual files. Each native Aglit account has a separate provider directory, shared only by its own mobile computers. Legacy global credentials are not copied into new account directories.
 
-Desktop's pinned helper is CLIProxyAPI 8.0.39. Its Go SDK is a plausible shared
-provider/OAuth layer, but the current desktop wrapper launches an executable and
-uses Node filesystem/process APIs; that wrapper cannot run on iOS. The proxy
-handles provider transport and OAuth, while the installed Codex CLI remains the
-harness. This implementation first reuses Codex's own OAuth and native harness.
-A future multi-provider mobile port can embed the Go SDK and retain the same
-mini-computer tools; no production or managed-account proxy route is enabled.
+Desktop's pinned helper is CLIProxyAPI 8.0.39. The mobile iOS integration embeds
+its Go SDK through a native bridge for Claude, Grok and Muse, while retaining
+Codex's embedded harness and the same mini-computer tools. The desktop executable
+wrapper uses Node filesystem/process APIs and is not run on iOS. The optional
+native archive must be linked for these additional providers to appear as
+available. Only Codex has completed native OAuth/inference/tool acceptance;
+other provider sign-ins still require device validation. No production or
+managed-account proxy route is enabled.
 
 References:
 

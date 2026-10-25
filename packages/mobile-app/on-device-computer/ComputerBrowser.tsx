@@ -153,7 +153,13 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   }, [computer]);
 
   const tab = state.tabs.find(item => item.id === state.activeId)!;
-  const uiAction = (action: BrowserAction) => { edit(tab.id, { error: '' }); void execute(action).catch(failure => edit(current.current.activeId, { error: failure.message })); };
+  const uiAction = (action: BrowserAction) => {
+    const originId = 'tab_id' in action ? action.tab_id ?? tab.id : tab.id;
+    edit(originId, { error: '' });
+    const task = execute(action);
+    const targetId = action.action === 'browser_tab_open' ? current.current.activeId : originId;
+    void task.catch(failure => edit(targetId, { error: failure.message }));
+  };
   const navigate = () => uiAction({ action: 'browser_navigate', url: tab.address, tab_id: tab.id });
   return <View style={active ? s.flex : s.hidden}>
     <View style={[s.row, { paddingHorizontal: 6, backgroundColor: '#dfe7ef' }]}>
