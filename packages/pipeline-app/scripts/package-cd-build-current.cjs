@@ -772,11 +772,10 @@ function assertActive(config,target,journal,signature) {
   // signing its configuration. Reconstruct that same plan from current config;
   // raw defaults omit its command metadata and cannot validate the claim.
   const retainedTarget=require('./package-cd.cjs').targetForRecovery(config,target,JSON.parse(original));
-  const sameCommands=(retainedTarget.buildScript??'build')===(target.buildScript??'build') && JSON.stringify(retainedTarget.stages)===JSON.stringify(target.stages) &&
-    (!target.pipelinePlan || JSON.stringify(target.pipelinePlan.steps)===JSON.stringify(retainedTarget.pipelinePlan?.steps));
+  const omittedPlan=!target.pipelinePlan && (retainedTarget.buildScript??'build')===(target.buildScript??'build') && JSON.stringify(retainedTarget.stages)===JSON.stringify(target.stages);
   // Reconstruct omitted derived metadata only. A changed command/stage plan
   // still needs its current signature and explicit completed-plan admission.
-  const retainedSignature=sameCommands?planSignature(config,retainedTarget):signature;
+  const retainedSignature=omittedPlan?planSignature(config,retainedTarget):signature;
   if (record.retained_files !== retainedFiles(target) || record.signature !== retainedSignature && !validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)) || !originalBytes(config,target).equals(original)) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
   if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.executionSource) throw Error('Admitted build source changed');
