@@ -178,14 +178,21 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
     if (input.operationId === 'readSessionAsset') {
       const asset = parseSessionAssetReference(body.reference);
       const routing = new URLSearchParams(asset.reference.split('?')[1] ?? '');
+      const stateAsset = asset.assetPath.join('/') === 'live-streams/state.json';
+      const frameAsset = asset.assetPath.length === 3 && asset.assetPath[0] === 'live-streams' && asset.assetPath[1] === 'mobile' && FRAME_ID.test(asset.assetPath[2]);
       for (const key of routing.keys()) {
+        // SecureMedia adds a timestamp on its image retry. It changes neither
+        // the asset key nor authorization and is allowed only for JPEG reads.
+        if (key === 't' && frameAsset) {
+          const value = routing.get(key)!;
+          if (routing.getAll(key).length !== 1 || !/^\d{1,16}$/.test(value) || !Number.isSafeInteger(Number(value))) failure(400, 'Invalid native frame cache timestamp');
+          continue;
+        }
         if (!['agentId', 'deviceId'].includes(key) || routing.getAll(key).length !== 1 ||
           (key === 'agentId' && routing.get(key) !== options.agentId) ||
           (key === 'deviceId' && routing.get(key) !== options.deviceId)) failure(403, 'Foreign or unknown asset routing');
       }
-      const stateAsset = asset.assetPath.join('/') === 'live-streams/state.json';
-      const frameAsset = asset.assetPath.length === 3 && asset.assetPath[0] === 'live-streams' && asset.assetPath[1] === 'mobile' && FRAME_ID.test(asset.assetPath[2]);
-      if ((!stateAsset && !frameAsset) || Object.keys(asset.query).length ||
+      if ((!stateAsset && !frameAsset) || Object.keys(asset.query).some(key => key !== 't' || !frameAsset) ||
         (asset.agentId !== undefined && asset.agentId !== options.agentId) ||
         (body.sessionId !== undefined && body.sessionId !== asset.sessionId) ||
         (frameAsset && (!asset.reference.startsWith('/session-assets/sessions/') || routing.get('agentId') !== options.agentId || routing.get('deviceId') !== options.deviceId))) failure(403, 'Only owned native live stream assets are available');
