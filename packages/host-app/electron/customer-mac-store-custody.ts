@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {dialog} from 'electron';
 import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
 import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from './customer-mac-guest-custody';
@@ -105,10 +104,10 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       if(stamp(before)!==stamp(fs.fstatSync(fd,{bigint:true}))||stamp(before)!==stamp(fs.lstatSync(file,{bigint:true})))throw denied();this.artifactStamp=stamp(before);
     }finally{fs.closeSync(fd)}
   }
-  async confirmActivation(enrollment:Readonly<NativeCustomerGuestEnrollment>){await this.assertLive(enrollment);
-    const result=await dialog.showMessageBox({type:'question',buttons:['Cancel','Finish setup'],defaultId:0,cancelId:0,
-      message:'Set up Aglit inside your mini computer?',detail:'Install the verified guest app. Selected model accounts require a separate confirmation. This grants no control of your physical Mac.'});
-    await this.assertLive(enrollment);return result.response===1;
+  async confirmActivation(enrollment:Readonly<NativeCustomerGuestEnrollment>){
+    // The first-party setup action already chose this signed guest app. Native
+    // custody still verifies the original owner, VM, transport and artifact.
+    await this.assertLive(enrollment);return true;
   }
   onRevoked(enrollment:Readonly<NativeCustomerGuestEnrollment>,revoke:()=>void){const value={enrollment,revoke};this.subscriptions.add(value);return()=>{this.subscriptions.delete(value)}}
   async ownedVm(enrollment:Readonly<NativeCustomerGuestEnrollment>){await this.assertLive(enrollment);const record=this.issued!.record;
