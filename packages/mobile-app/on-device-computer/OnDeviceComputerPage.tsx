@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, TextInput, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
 import type { OnDeviceComputerState } from '@aglit-ai/types/generated/runtime-api-types';
 import { OnDeviceComputer } from './runtime';
 import { getLocalComputer } from './localHost';
@@ -7,7 +7,7 @@ import { ComputerSetup } from './ComputerSetup';
 import { ComputerFiles } from './ComputerFiles';
 import { DesktopHome, DesktopDock, DesktopWallpaper, WindowBar, desktopStyles, type DesktopApp } from './Desktop';
 import { ComputerBrowser } from './ComputerBrowser';
-import { TerminalDisplay } from './TerminalDisplay';
+import { TerminalDisplay, type TerminalDisplayHandle } from './TerminalDisplay';
 import { useDesktopInputRegistration } from './DesktopInputSurface';
 import { computerStyles as s } from './styles';
 
@@ -31,9 +31,9 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
   </SafeAreaView>;
 }
 
-export function ComputerDesktop({ computer, onClose, onConfigured }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void }) {
+export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void }) {
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
-  const [setup, setSetup] = useState(!state.configured);
+  const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
   const [browserGeneration, setBrowserGeneration] = useState(0);
   const tab = desktop.active_app === 'desktop' ? null : desktop.active_app;
@@ -47,7 +47,8 @@ export function ComputerDesktop({ computer, onClose, onConfigured }: { computer:
     void computer.client.execute('controlOnDeviceComputerWindow', { app: 'browser', operation: 'open' }).catch(() => {});
   }, [computer]);
   const [terminalInput, setTerminalInput] = useState('');
-  const terminalInputRef = useRef<TextInput>(null);
+  const terminalInputRef = useRef<View>(null);
+  const terminalRenderer = useRef<TerminalDisplayHandle>(null);
   const terminalDraft = useRef('');
   const updateTerminalInput = (value: string) => { terminalDraft.current = value; setTerminalInput(value); };
   const [terminalOutput, setTerminalOutput] = useState(computer.terminalHistory());
@@ -82,14 +83,16 @@ export function ComputerDesktop({ computer, onClose, onConfigured }: { computer:
     finally { running.current = false; if (mounted.current) setBusy(false); }
   };
 
-  const terminalRegistration = useDesktopInputRegistration({ ref: terminalInputRef, visible: !setup && tab === 'terminal', enabled: !busy,
-    onFocus: () => terminalInputRef.current?.focus(),
+  const terminalRegistration = useDesktopInputRegistration({ ref: terminalInputRef, visible: !setup && tab === 'terminal',
+    onFocus: () => terminalRenderer.current?.focus(),
     async onInput(input, signal) {
       if (signal?.aborted) return;
-      if (input.type === 'type') { if (input.sensitive) throw new Error('Enter sensitive text on the phone'); updateTerminalInput((terminalDraft.current + input.text).slice(0, 16000)); }
+      if (input.type === 'type') { if (input.sensitive) throw new Error('Enter sensitive text on the phone'); if (!running.current) updateTerminalInput((terminalDraft.current + input.text.replace(/[\r\n]/g, '')).slice(0, 16000)); }
       else if (input.keyEvent !== 'up') {
         const key = input.key.toLowerCase();
-        if (key === 'enter' || key === 'return') await execute(terminalDraft.current);
+        if (input.modifiers?.control && key === 'c') { computer.stop(); updateTerminalInput(''); return; }
+        if (running.current || input.modifiers?.control || input.modifiers?.command || input.modifiers?.option) return;
+        if (key === 'enter' || key === 'return') void execute(terminalDraft.current);
         else if (key === 'backspace') updateTerminalInput(terminalDraft.current.slice(0, -1));
         else if (key === 'escape') updateTerminalInput('');
       }
@@ -101,23 +104,26 @@ export function ComputerDesktop({ computer, onClose, onConfigured }: { computer:
   return <KeyboardAvoidingView style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <DesktopWallpaper />
     {!tab && <DesktopHome
-      open={openApp} settings={() => setSetup(true)} exit={() => { computer.stop(); onClose(); }} />}
+      open={openApp} settings={() => { if (onSetup) onSetup(); else setSetup(true); }} exit={() => { computer.stop(); onClose(); }} />}
     <View style={tab ? [desktopStyles.window, !maximized && desktopStyles.restoredWindow] : s.hidden} pointerEvents={tab ? 'auto' : 'none'}>
       <WindowBar title={tab ? tab[0].toUpperCase() + tab.slice(1) : ''}
         close={() => { if (tab) controlWindow(tab, 'close'); }} minimize={() => { if (tab) controlWindow(tab, 'minimize'); }} maximize={() => { if (tab) controlWindow(tab, maximized ? 'restore' : 'maximize'); }}
         />
     <View style={[s.flex, tab !== 'files' && s.hidden]} pointerEvents={tab === 'files' ? 'auto' : 'none'}><ComputerFiles computer={computer} active={!setup && tab === 'files'} /></View>
-    {tab === 'terminal' && <View style={s.terminal}>
-      <TerminalDisplay text={terminalOutput} />
-      <View style={s.row}>
-        <TextInput ref={terminalInputRef} {...terminalRegistration} accessibilityLabel="Terminal command" style={[s.input, s.terminalInput, s.flex]} value={terminalInput} onChangeText={updateTerminalInput} autoCapitalize="none" autoCorrect={false} placeholder="Type a command" placeholderTextColor="#94a3b8" maxLength={16000} editable={!busy} onSubmitEditing={() => void execute(terminalInput)} />
-        <Pressable accessibilityRole="button" disabled={!busy && !terminalInput.trim()} style={s.button} onPress={() => { if (busy) computer.stop(); else void execute(terminalInput); }}><Text style={s.buttonText}>{busy ? 'Stop' : 'Run'}</Text></Pressable>
-      </View>
+    {tab === 'terminal' && <View ref={terminalInputRef} collapsable={false} style={s.terminal} onTouchStart={terminalRegistration.onFocus}>
+      <TerminalDisplay ref={terminalRenderer} text={terminalOutput + (busy ? '' : `\n${desktop.terminal_cwd} $ ${terminalInput}`)} onData={data => {
+        if (data === '\x03') { computer.stop(); updateTerminalInput(''); }
+        else if (!running.current) {
+          if (data === '\r') void execute(terminalDraft.current);
+          else if (data === '\x7f') updateTerminalInput(terminalDraft.current.slice(0, -1));
+          else if (!/[\x00-\x1f\x7f]/.test(data)) updateTerminalInput((terminalDraft.current + data).slice(0, 16000));
+        }
+      }} />
     </View>}
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {/* App windows retain their workspace and browser state when minimized. */}
     <ComputerBrowser key={browserGeneration} computer={computer} active={tab === 'browser'} onActivate={activateBrowser} />
     </View>
-    <DesktopDock active={tab} running={runningApps} select={app => controlWindow(app, tab === app ? 'minimize' : 'open')} />
+    <DesktopDock minimizeComputer={onMinimize} active={tab} running={runningApps} select={app => controlWindow(app, tab === app ? 'minimize' : 'open')} />
   </KeyboardAvoidingView>;
 }

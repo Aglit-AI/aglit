@@ -1,5 +1,7 @@
+import { createComputerDocumentBridge } from './computerDocumentBridge';
+import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { Linking, Platform, StyleSheet } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -13,6 +15,7 @@ type Stream = { close?: () => void; closed: boolean };
 type Packet = { id: string; seq: number; payload: PrivateNativeRuntimeStreamEvent; size: number };
 export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
+  computers?: MobileComputersBridge;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
@@ -33,7 +36,7 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
     function mobilePresentation(){
@@ -48,7 +51,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?300000:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;
@@ -76,6 +79,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(){return call('setupState');},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
@@ -98,7 +102,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
@@ -106,6 +110,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
     document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
     queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
   }>({ document: null, generation: 0, live: true, requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+
+  const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
+    current: () => host.current.live,
+    send: script => ref.current?.injectJavaScript(script),
+  }) : null, [computers, origin, secret]);
 
   function inject(value: Record<string, unknown>, document = host.current.document) {
     if (!host.current.live || !document) return;
@@ -148,6 +157,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
     pump();
   }
   function reset() {
+    computerDocument?.reset();
     onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
@@ -164,6 +174,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
   }, [nativeRuntime, secret]);
 
   async function onMessage(event: WebViewMessageEvent) {
+    if (computerDocument && await computerDocument.handle(event)) return;
     const state = host.current;
     try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
     catch { return; }
@@ -200,8 +211,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'connect'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['state', 'openComputer', 'connect'].includes(frame.method) && frame.payload !== undefined) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['state', 'openComputer', 'connect', 'setupState', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -218,6 +229,13 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
       let result: unknown;
       if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
+      else if (frame.method.startsWith('setup')) {
+        if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
+        if (frame.method === 'setupState') result = await nativeRuntime.setup.getState();
+        else if (frame.method === 'setupCancel') result = await nativeRuntime.setup.cancel();
+        else if (frame.method === 'setupConnect') result = await nativeRuntime.setup.connectProvider(frame.payload as never);
+        else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
+      }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
       else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }
       else {
@@ -236,12 +254,13 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
   }
 
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
-    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic))}
+    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) + (computerDocument?.script ?? '')}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onMessage={event => { event.persist(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
     onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
+    onOpenWindow={event => { if (['https://aglit.ai/download', 'https://aglit.ai/'].includes(event.nativeEvent.targetUrl)) void Linking.openURL(event.nativeEvent.targetUrl); }}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}

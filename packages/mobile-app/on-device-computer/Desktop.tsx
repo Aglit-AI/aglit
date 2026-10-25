@@ -38,8 +38,8 @@ export function DesktopHome({ open, settings, exit }: {
   </View>;
 }
 
-export function DesktopDock({ active, running, select }: {
-  active: DesktopApp | null; running: ReadonlySet<DesktopApp>; select: (app: DesktopApp) => void;
+export function DesktopDock({ active, running, select, minimizeComputer }: {
+  minimizeComputer?: () => void; active: DesktopApp | null; running: ReadonlySet<DesktopApp>; select: (app: DesktopApp) => void;
 }) {
   return <View style={d.dock}>{apps.map(app => <Pressable key={app.id} accessibilityRole="button"
     accessibilityLabel={`${active === app.id ? 'Minimize' : running.has(app.id) ? 'Restore' : 'Open'} ${app.name}`}
@@ -47,7 +47,7 @@ export function DesktopDock({ active, running, select }: {
     style={[d.dockApp, active === app.id && d.dockActive]}>
     <View style={d.dockIcon}><AppIcon app={app.id} /></View>
     {running.has(app.id) && <View style={[d.runningDot, active === app.id && { backgroundColor: '#fff' }]} />}
-  </Pressable>)}</View>;
+  </Pressable>)}{minimizeComputer && <Pressable accessibilityRole="button" accessibilityLabel="Minimize computer" onPress={minimizeComputer} style={d.dockApp}><Text style={{ color: '#fff', fontSize: 30 }}>⌄</Text></Pressable>}</View>;
 }
 
 export function WindowBar({ title, close, minimize, maximize }: {

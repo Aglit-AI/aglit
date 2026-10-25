@@ -1,3 +1,4 @@
+import { MobileComputerEmployees } from './MobileComputerEmployees';
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
@@ -736,6 +737,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 </section>
               ))}
             </div>
+            <MobileComputerEmployees onClose={() => setIsOpen(false)} />
             <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
               <NewHireAction onClose={() => setIsOpen(false)} />
             </div>

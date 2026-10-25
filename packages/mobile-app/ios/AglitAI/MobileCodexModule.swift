@@ -40,8 +40,11 @@ class MobileCodexModule: RCTEventEmitter {
         owner.sendEvent(withName: "MobileCodexMessage", body: message)
     }
 
-    @objc func start(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    @objc func start(_ namespace: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         #if AGLIT_CODEX_EMBEDDED
+        guard namespace.isEmpty || (namespace.count == 64 && namespace.allSatisfy({ "0123456789abcdef".contains($0) })) else {
+            reject("CODEX_SCOPE", "Native provider account scope required", nil); return
+        }
         Self.owner = self
         generation &+= 1
         let current = generation
@@ -50,6 +53,7 @@ class MobileCodexModule: RCTEventEmitter {
                 codexStop()
                 var root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                     appropriateFor: nil, create: true).appendingPathComponent("OnDeviceCodex", isDirectory: true)
+                if !namespace.isEmpty { root.appendPathComponent(namespace, isDirectory: true) }
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                     attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
                 var values = URLResourceValues(); values.isExcludedFromBackup = true

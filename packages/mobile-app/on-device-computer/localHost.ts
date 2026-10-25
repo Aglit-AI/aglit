@@ -37,7 +37,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
       runner: ({ threadId }, publish) => runtime.createSessionRunner({
-        threadId, instructions: mobileComputerInstructions(runtime.state().assistant_name),
+        threadId, instructions: mobileComputerInstructions(runtime.state().assistant_name, runtime.state().system_prompt),
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });

@@ -47,6 +47,8 @@ type MobileAuthenticatedWebViewPageProps = {
   reloadKey: number;
   loadingError?: string | null;
   noEmployees?: boolean;
+  onCreateMobileEmployee?: () => void;
+  onOpenMobileEmployee?: () => void;
   onRetry: () => void;
   onReturnToSignIn: () => void;
   debugLabel?: string | null;
@@ -67,6 +69,8 @@ export function MobileAuthenticatedWebViewPage({
   reloadKey,
   loadingError,
   noEmployees = false,
+  onCreateMobileEmployee,
+  onOpenMobileEmployee,
   onRetry,
   onReturnToSignIn,
   debugLabel,
@@ -198,7 +202,7 @@ export function MobileAuthenticatedWebViewPage({
           { color: '#111827', fontSize: 22, textAlign: 'center' },
         ]}
       >
-        No employees yet
+        {onOpenMobileEmployee ? 'Your mobile computer' : 'No employees yet'}
       </Text>
       <Text
         style={[
@@ -206,8 +210,16 @@ export function MobileAuthenticatedWebViewPage({
           { fontSize: 15, lineHeight: 22, textAlign: 'center' },
         ]}
       >
-        You don't have any employees registered to your account. Visit aglit.ai to set one up.
+        {onOpenMobileEmployee ? 'Open your employee, or create another computer.' : onCreateMobileEmployee ? 'Create an employee on your phone, or connect a desktop computer.' : "You don't have any employees registered to your account. Visit aglit.ai to set one up."}
       </Text>
+      {onOpenMobileEmployee && <Pressable accessibilityRole="button" onPress={onOpenMobileEmployee}
+        style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
+        <Text style={{ color: '#fff', fontWeight: '600' }}>Open employee</Text>
+      </Pressable>}
+      {onCreateMobileEmployee && <Pressable accessibilityRole="button" onPress={onCreateMobileEmployee}
+        style={{ alignItems: 'center', backgroundColor: '#111827', borderRadius: 10, paddingHorizontal: 24, paddingVertical: 14, width: '100%' }}>
+        <Text style={{ color: '#fff', fontWeight: '600' }}>New employee</Text>
+      </Pressable>}
       <Pressable
         accessibilityRole="link"
         onPress={() => void Linking.openURL('https://aglit.ai')}

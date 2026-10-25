@@ -7,12 +7,13 @@ import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
 import { MiniComputerMcp } from './mcp';
 import { MobileTerminal, tokenizeCommand } from './terminal';
 import { validateNativeInput } from './schemaValidation';
-import { MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
+import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
 import type { LoginChallenge } from './provider';
 
 export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
 export type ComputerPersistence = {
   deviceId: string;
+  providerNamespace?: string;
   platform: OnDeviceComputerState['platform'];
   loadWorkspace(): Promise<unknown>;
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void>;
@@ -73,6 +74,7 @@ export class OnDeviceComputer {
   }
 
   static async open(storage: ComputerPersistence) {
+    bindNativeCodexAccount(storage.providerNamespace);
     const configuration = await storage.loadConfiguration();
     if (configuration) validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
     const computer = new OnDeviceComputer(storage, await storage.loadWorkspace(), configuration);
@@ -83,7 +85,7 @@ export class OnDeviceComputer {
 
   state(): OnDeviceComputerState {
     return { device_id: this.storage.deviceId, name: this.configuration?.name ?? 'This phone',
-      assistant_name: this.configuration?.assistant_name ?? 'Lucas', model: this.configuration?.model ?? '',
+      assistant_name: this.configuration?.assistant_name ?? 'Lucas', system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
       configured: Boolean(this.configuration), provider_connected: this.providerConnected,
       execution_target: 'on-device-computer', platform: this.storage.platform };
   }
@@ -123,6 +125,8 @@ export class OnDeviceComputer {
     this.terminalListeners.forEach(listener => listener()); this.publishDesktop();
   }
   stop() { this.activeTurn?.abort(); this.activeTerminal?.abort(); }
+  async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
+  providerModels() { return this.adapter.models(); }
   get supportsChatGPT() { return this.adapter.available; }
   clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
 
@@ -143,7 +147,7 @@ export class OnDeviceComputer {
 
   private async configure(input: ConfigureOnDeviceComputerInput) {
     if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing configuration');
-    const normalized = { name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim() };
+    const normalized = { name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
     if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
     await this.storage.saveConfiguration(normalized); this.configuration = normalized; this.adapter.clear();
     return this.state();
@@ -207,7 +211,7 @@ export class OnDeviceComputer {
       const controller = new AbortController(); this.activeTurn = controller;
       const stop = () => controller.abort();
       signal.addEventListener('abort', stop, { once: true });
-      try { return await adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal); }
+      try { return await adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
       finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
     } };
   }
@@ -218,7 +222,7 @@ export class OnDeviceComputer {
     if (!this.configuration) throw new Error('Finish computer setup first');
     if (this.activeTurn || this.providerBusy) throw new Error('A provider operation is already running');
     const controller = new AbortController(); this.activeTurn = controller;
-    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal); }
+    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
     finally { this.activeTurn = null; }
   }
 }

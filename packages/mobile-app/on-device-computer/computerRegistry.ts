@@ -81,7 +81,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
   return {
     accountNamespace: namespace,
     get: load,
-    create(name = 'This phone') { return serial(namespace, () => createRecord(Crypto.randomUUID(), name)); },
+    create(name = 'Lucas') { return serial(namespace, () => createRecord(Crypto.randomUUID(), name)); },
     rename(ref: LocalComputerRef, name: string) {
       own(ref);
       return serial(namespace, async () => {
@@ -100,7 +100,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           const owner = await read('legacy_owner_v2');
           if ((owner !== null && owner !== namespace) || !await legacyExists()) return null;
           if (owner === null) await write('legacy_owner_v2', namespace);
-          let name = 'This phone';
+          let name = 'Lucas';
           const configuration = await read('configuration');
           if (configuration !== null) {
             const value = JSON.parse(configuration) as { name?: unknown };
@@ -109,7 +109,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
           if (await read(descriptorKey('legacy')) === null) return createRecord('legacy', name);
           return load('legacy');
         });
-        const ref = legacy ?? await createRecord(Crypto.randomUUID(), 'This phone');
+        const ref = legacy ?? await createRecord(Crypto.randomUUID(), 'Lucas');
         await write(prefix + 'default', ref.id);
         return ref;
       });

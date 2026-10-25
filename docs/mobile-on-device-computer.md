@@ -5,9 +5,12 @@ Browser. Each opens in a full-screen window with close, minimize and maximize
 traffic-light controls. A landscape background remains behind the app windows.
 The Browser has an editable URL bar; tapping it selects the current address.
 The desktop title bar has no computer-name text, assistant avatar, initial, name or connection badge. Windows contain only app titles and standard window controls; the assistant name belongs to setup and the shared Aglit product UI. Chat, history, composer and tool presentation are the shared product components; the phone does not implement a second chat timeline.
-Setup follows the desktop sequence: choose and name a computer, connect a model
-account, and name the assistant (Lucas by default). **Connect later** allows
-exploring files and browsing before signing in.
+Mobile setup starts only after native Aglit login. If the authenticated account has
+no registered remote devices, it opens automatically. The shared Host setup
+fields connect ChatGPT first, list the account's actual models, then save the
+employee name (Lucas by default) and instructions. The employee dropdown's
+**New employee** creates another independent mobile computer; it also links the
+desktop download and existing persistent-cloud inquiry form.
 
 This is a small Linux-like workspace. It does not boot a VM or install arbitrary
 executables. The iOS native integration embeds the actual upstream Codex Rust
@@ -42,11 +45,11 @@ cannot promote an arbitrary page into the native capability, and the controlled
 Browser has no product runtime bridge. `window.aglitNativeRuntime` carries closed
 canonical requests, bounded responses and SSE frames. The shared desktop/web
 transport adapter selects this native capability without changing the original
-composer or timeline. The persistent phone ID scopes conversations; neither an
+composer or timeline. Native account-scoped computer capabilities select independent files, configuration, identity and conversations; neither an
 ID nor a URL authorizes a remote viewer.
 
 The shell retains the native desktop/browser while the shared UI is open, and
-revokes streams when the host closes. Development must serve the updated shared
+revokes streams when the host closes. Expanding the existing stream preview opens the native desktop; its dock minimize button returns to the same mounted product chat. Development must serve the updated shared
 UI from an explicitly configured local origin; the deployed Console cannot gain
 this implementation until an authorized release. Native capture and remote
 host enrollment/signaling remain separate integration requirements.
@@ -86,8 +89,7 @@ the printed library path:
 
 Package the generated `licenses/Codex-LICENSE` and `licenses/Codex-NOTICE` with any
 distributed build. Without the native library and compilation flag the
-module advertises `available: false`; setup offers local exploration and
-explains that native sign-in needs the harness build. Expo Go cannot load a new
+module advertises `available: false`; the shared setup marks the provider unavailable and cannot finish agent setup. Expo Go cannot load a new
 native library. Android and web currently support local exploration only.
 Device builds use `--target aarch64-apple-ios` and require separate qualification.
 
@@ -101,7 +103,7 @@ actions through the app-server dynamic-tool bridge.
 
 **Continue with ChatGPT** invokes Codex's `account/login/start` with
 `chatgpt`. Codex starts its temporary loopback PKCE callback listener; the app
-presents the returned OpenAI authorization URL in an in-app Safari sheet, keeping
+automatically presents the returned OpenAI authorization URL in an in-app Safari sheet, keeping
 the native runtime foreground. A second-browser fallback accepts only the current
 attempt’s exact loopback redirect and state. Codex verifies PKCE/state and owns
 token exchange, refresh and the OAuth session. No device-code account setting is
@@ -109,7 +111,7 @@ required. Setup then requires a
 completed harness inference with the selected model before showing connected.
 Cancellation cancels the native login. No tokens cross into React Native or the
 controlled browser. The native Codex home is app-private, protected while locked,
-and excluded from backups; it is separate from exported/virtual files.
+and excluded from backups; it is separate from exported/virtual files. Each native Aglit account has a separate provider directory, shared only by its own mobile computers. Legacy global credentials are not copied into new account directories.
 
 Desktop's pinned helper is CLIProxyAPI 8.0.39. Its Go SDK is a plausible shared
 provider/OAuth layer, but the current desktop wrapper launches an executable and
@@ -148,7 +150,7 @@ replaces text only when it occurs exactly once, avoiding
 silent edits to a different occurrence. The offline CodeMirror editor uses the same saved
 workspace and can create, read, edit, save and export text files.
 
-The offline xterm.js WebView renders the shared terminal transcript. Native Run/Stop controls retain execution ownership. The bundled `bash` and `sh` commands execute scripts through the same virtual filesystem and shared execution budget; failed exit statuses are reported as tool errors. The terminal embeds Apache-2.0 [just-bash](https://github.com/vercel-labs/just-bash)
+The offline xterm.js WebView renders the shared transcript and command prompt. There is no separate Run button or command form: keyboard input edits the prompt, Enter executes, and Ctrl+C interrupts through the scoped native terminal. Native execution retains the same virtual filesystem and limits. The bundled `bash` and `sh` commands execute scripts through the same virtual filesystem and shared execution budget; failed exit statuses are reported as tool errors. The terminal embeds Apache-2.0 [just-bash](https://github.com/vercel-labs/just-bash)
 3.6.0 through its browser entry. A selected set of Unix commands supports pipes,
 redirection and small Bash scripts, with no network, Python, JavaScript execution
 or native process capability. Each command executes in a fresh in-memory filesystem
@@ -295,3 +297,32 @@ stream-selected field while the viewer keyboard takes native focus. Exiting
 full screen restored the original chat header and composer; the extra native
 Back/Computer footer was removed. Physical-device input, arbitrary browser
 coordinate control, scrolling and all keyboard modifiers remain unverified.
+
+### Fresh OAuth and terminal follow-up (2026-10-25)
+
+A separate fresh simulator installation opened the native Safari ChatGPT sheet
+automatically from Continue with ChatGPT. Consent was completed using the
+existing authorized allen@aglit.ai Chrome session through Use another browser;
+the callback reached the phone harness, which completed its model readiness
+turn before showing Account connected. This verifies the fresh native OAuth
+callback and inference path; completing credential entry entirely inside the
+Safari sheet remains a separate manual check. The original QA installation's
+OAuth session and workspace were preserved.
+
+The shared full-screen stream then accepted `ls` at the xterm prompt through its
+existing typing control and Enter, returned the workspace listing, and displayed
+a new prompt. The separate command form and Run/Stop button are removed. Setup
+buttons and ordinary setup fields also register as owned stream input controls.
+The follow-up removes the unauthenticated floating login shortcut entirely. Existing login gradients and shared header/footer CSS are unchanged. Setup safe areas are white; the native desktop uses its desktop background and the ordinary shared chat retains its original colors.
+
+
+### Account-scoped follow-up validation
+
+The isolated native QA application mounts the actual authenticated-native computer
+composition with an explicitly supplied QA account. It exercises the shared Host
+setup, native provider adapter and product runtime bridge. This composition does
+not establish that the production Aglit login, device-catalog bootstrap or
+subscription gate passes; those gates remain separate acceptance checks.
+Phone-only Safari credential entry and the new multi-computer flow are pending
+fresh completion. Earlier Chrome-assisted consent is not counted as phone-only
+OAuth proof.
