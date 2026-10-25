@@ -395,7 +395,7 @@ def supervise_node(control_fd,control_hash,gate_read,gate_write,files,runtime_fi
   child=subprocess.Popen([NODE,'-e',LOADER,str(control_fd),control_hash],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=environment,close_fds=True,pass_fds=inherited)
   os.close(gate_read);gate_read=None
   selector.register(child.stdout,selectors.EVENT_READ,'stdout');selector.register(child.stderr,selectors.EVENT_READ,'stderr')
-  pending=bytearray();total=0;loaded=False;ready=False;ready_host_files=None;acknowledged=False;deadline=time.monotonic()+120*60
+  pending=bytearray();total=0;loaded=False;ready=False;ready_host_files=None;restore_notified=False;acknowledged=False;deadline=time.monotonic()+120*60
   while selector.get_map():
    need(time.monotonic()<deadline)
    for selected,_ in selector.select(timeout=1):
@@ -410,6 +410,27 @@ def supervise_node(control_fd,control_hash,gate_read,gate_write,files,runtime_fi
        need(not loaded and complete is None);original=child_occurrence(child);admit_child_images(child,original,runtime_files,recheck_namespace);need(os.write(gate_write,b'\x01')==1);loaded=True
       else:
        need(frame['stage']=='complete' and loaded and complete is not None and not acknowledged);admit_child_images(child,original,runtime_files,recheck_namespace);need(os.write(gate_write,b'\x02')==1);acknowledged=True
+      continue
+     if frame.get('kind')=='aglit-native-public-qualification-restore-ready-v1':
+      closed(frame,['kind','scopeId','nativeEventJournalSha256'])
+      need(loaded and ready and h['action']=='collect' and complete is None and not acknowledged and not restore_notified and type(frame['scopeId'])==str and re.fullmatch('[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',frame['scopeId']) and type(frame['nativeEventJournalSha256'])==str and re.fullmatch('[a-f0-9]{64}',frame['nativeEventJournalSha256']))
+      admit_child_images(child,original,runtime_files,recheck_namespace)
+      candidate_fd,candidate_raw,_=held(stage+'/original-candidate.json',1048576)
+      try:need(sha(candidate_raw)==h['originalCandidateSha256']);candidate=parse(candidate_raw)
+      finally:os.close(candidate_fd)
+      need(candidate['jobId']==h['job']['id'] and candidate['sourceCommit']==h['job']['sha'] and candidate['sourceTree']==h['sourceTree'] and candidate['inputSha256']==h['inputSha256'])
+      core={'sourceCommit':h['job']['sha'],'sourceTree':h['sourceTree'],'platform':'mac','versionString':candidate['versionString'],'inputSha256':h['inputSha256'],'installerSha256':candidate['installerSha256'],'installerBytes':candidate['installerBytes'],'inspectionReceiptSha256':candidate['inspectionReceiptSha256'],'assets':candidate['assets']}
+      canonical=lambda value:json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode('utf8')
+      record=h['qualificationDirectory']+'/customer-download-native-acceptance/'+h['inputSha256']+'/'+candidate['installerSha256'];observed=[]
+      try:
+       for name in ['native-observation.json','events.json']:observed.append((record+'/'+name,*held(record+'/'+name,1048576)))
+       observation=parse(observed[0][2]);events=parse(observed[1][2])
+       need(type(observation)==dict and type(events)==list and 0<len(events)<=65536 and canonical(observation.get('core'))==canonical(core) and observation.get('coreSha256')==sha(canonical(core)) and observation.get('scopeId')==frame['scopeId'] and observation.get('nativeJournalSha256')==frame['nativeEventJournalSha256'] and sha(b''.join(canonical(event)+b'\n' for event in events))==frame['nativeEventJournalSha256'])
+       for name,fd,raw,before in observed:need(stamp(before)==stamp(os.fstat(fd))==stamp(os.lstat(name)))
+       child_occurrence(child,original);recheck_namespace()
+       write(stage+'/restore-ready.json',(json.dumps({'version':1,'kind':'aglit-physical-customer-restore-notice-v1','scopeId':frame['scopeId'],'jobId':h['job']['id'],'sourceCommit':h['job']['sha'],'inputSha256':h['inputSha256'],'installerSha256':candidate['installerSha256'],'coreSha256':sha(canonical(core)),'native':original,'nativeEventJournalSha256':frame['nativeEventJournalSha256'],'observationSha256':sha(observed[0][2]),'eventsSha256':sha(observed[1][2])},separators=(',',':'))+'\n').encode());restore_notified=True
+      finally:
+       for _,fd,_,_ in observed:os.close(fd)
       continue
      original_family=h['kind']=='aglit-original-package-physical-handoff-v1'
      closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof']+(['hostFiles'] if original_family else []))
