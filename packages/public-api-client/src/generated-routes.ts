@@ -339,6 +339,12 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: unknown;
   };
+  '/subscriptions/mac/verify': {
+    input: {
+  "purchaseId": string;
+};
+    output: components['schemas']['SubscriptionAccessStatus'];
+  };
   '/subscriptions/mobile': {
     input: {};
     output: components['schemas']['MobileSubscriptionStatus'];
@@ -1179,6 +1185,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'void',
     requestBodyKeys: null,
+  },
+  '/subscriptions/mac/verify': {
+    pathTemplate: '/subscriptions/mac/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["purchaseId"],
   },
   '/subscriptions/mobile': {
     pathTemplate: '/subscriptions/mobile',

@@ -6,6 +6,7 @@ import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
 import { requestTeamPolicy } from './team-access-state';
 
 export const MOBILE_SUBSCRIPTION_PRODUCT = 'ai.aglit.anywhere.monthly';
+export const MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
 export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
@@ -18,6 +19,8 @@ export type MobileBillingEnv = {
   APP_STORE_SERVER_KEY_ID?: string;
   APP_STORE_SERVER_PRIVATE_KEY?: string;
   APP_STORE_SERVER_ENVIRONMENT?: string;
+  /** Numeric identity from the actual Mac App Store Connect app record. No default. */
+  APP_STORE_MAC_APP_ID?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
   MICROSOFT_STORE_TENANT_ID?: string;
   MICROSOFT_STORE_CLIENT_ID?: string;
@@ -45,8 +48,9 @@ export function billingState(env: MobileBillingEnv, userId: string) {
     },
     writeStoreSubscription: async (record: StoreSubscription) => {
       const { user } = await users.getUser(userId);
-      const subscriptions = { ...user.mobileSubscriptions, [record.store]: record };
-      const current = user.mobileSubscriptions?.[record.store];
+      const slot = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT ? 'appleMac' : record.store;
+      const subscriptions = { ...user.mobileSubscriptions, [slot]: record };
+      const current = user.mobileSubscriptions?.[slot];
       if ((current?.verifiedAt ?? 0) >= record.verifiedAt ||
           current && current.purchaseId !== record.purchaseId && current.expiresAt >= record.expiresAt) return;
       await users.updateUser(userId, { mobileSubscriptions: subscriptions,
@@ -87,11 +91,14 @@ function appleServerPayload(jws: string) {
   if (parts.length !== 3) throw new Error('Invalid Apple server response');
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
 }
-async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string): Promise<StoreSubscription> {
+async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string, mac = false): Promise<StoreSubscription> {
+  const bundleId = mac ? 'ai.aglit.desktop.store' : PACKAGE_ID;
+  const productId = mac ? MAC_SUBSCRIPTION_PRODUCT : MOBILE_SUBSCRIPTION_PRODUCT;
+  if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
   if (!env.APP_STORE_SERVER_ISSUER_ID || !env.APP_STORE_SERVER_KEY_ID || !env.APP_STORE_SERVER_PRIVATE_KEY) throw new Error('Apple server credentials unavailable');
   const now = Math.floor(Date.now() / 1000);
   const token = await signJwt(env.APP_STORE_SERVER_PRIVATE_KEY, 'ES256', { alg: 'ES256', kid: env.APP_STORE_SERVER_KEY_ID, typ: 'JWT' },
-    { iss: env.APP_STORE_SERVER_ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1', bid: PACKAGE_ID });
+    { iss: env.APP_STORE_SERVER_ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1', bid: bundleId });
   let environment = env.APP_STORE_SERVER_ENVIRONMENT === 'Sandbox' ? 'Sandbox' : 'Production';
   const request = () => storeJson(`${environment === 'Sandbox' ? 'https://api.storekit-sandbox.apple.com' : 'https://api.storekit.apple.com'}/inApps/v1/subscriptions/${encodeURIComponent(purchaseId)}`, token);
   let result;
@@ -103,14 +110,16 @@ async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: st
     result = await request();
   }
   const account = await billingAccountIds(userId);
+  if (mac && (String(result.appAppleId) !== env.APP_STORE_MAC_APP_ID || result.bundleId !== bundleId || result.environment !== environment))
+    throw new StorePurchaseError('Purchase does not belong to the configured Mac app');
   const candidates: StoreSubscription[] = [];
   for (const group of result.data ?? []) for (const entry of group.lastTransactions ?? []) {
     const transaction = appleServerPayload(entry.signedTransactionInfo);
-    if (transaction.bundleId !== PACKAGE_ID || transaction.productId !== MOBILE_SUBSCRIPTION_PRODUCT ||
+    if (transaction.bundleId !== bundleId || transaction.productId !== productId ||
         transaction.appAccountToken?.toLowerCase() !== account.appleAccountToken || transaction.environment !== environment) continue;
     const expiresAt = Number(transaction.expiresDate);
     if (!Number.isFinite(expiresAt)) throw new Error('Apple expiry unavailable');
-    candidates.push({ store: 'apple', purchaseId: transaction.originalTransactionId, productId: MOBILE_SUBSCRIPTION_PRODUCT,
+    candidates.push({ store: 'apple', purchaseId: transaction.originalTransactionId, productId,
       expiresAt, active: entry.status === 1 && !transaction.revocationDate && expiresAt > Date.now(), verifiedAt: Date.now() });
   }
   if (!candidates.length) throw new StorePurchaseError('Purchase does not belong to this account and product');
@@ -145,6 +154,10 @@ export async function verifyStoreSubscription(env: MobileBillingEnv, userId: str
   if (store === 'google') return verifyGoogle(env, userId, purchaseId);
   throw new StorePurchaseError('Unsupported subscription store');
 }
+export async function verifyMacStoreSubscription(env: MobileBillingEnv, userId: string, purchaseId: string) {
+  if (!/^[1-9][0-9]{0,19}$/.test(purchaseId)) throw new StorePurchaseError('Invalid Apple purchase identifier');
+  return verifyApple(env, userId, purchaseId, true);
+}
 export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id: string; email: string }, schedule = true) {
   const state = billingState(env, user.id);
   const [teamExempt, stored, ids] = await Promise.all([hasMobileTeamExemption(env, user.email), state.readStoreSubscriptions(), billingAccountIds(user.id)]);
@@ -153,7 +166,12 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
   for (const record of stored) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
-    try { current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey); }
+    try {
+      const mac = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT;
+      if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
+      current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : mac
+        ? await verifyMacStoreSubscription(env, user.id, record.purchaseId) : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey);
+    }
     catch (error) {
       if (error instanceof StorePurchaseError) current = { ...record, active: false, verifiedAt: Date.now() };
       else { verificationUnavailable = error; continue; }

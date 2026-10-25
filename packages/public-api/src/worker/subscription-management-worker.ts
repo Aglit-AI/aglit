@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { windowsSubscriptionSession, verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { getTeamManagementActor } from './team-management-access';
-import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
+import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, verifyMacStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
 
 const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
@@ -17,6 +17,19 @@ app.onError((error, c) => c.json({ error: error instanceof StorePurchaseError ? 
 app.on('GET', ['/access', '/mobile'], async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
+  return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
+});
+app.post('/mac/verify', bodyLimit({ maxSize: 1024, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_purchase' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join(',') !== 'purchaseId')
+    return c.json({ error: 'invalid_purchase' }, 400);
+  const { purchaseId } = body as { purchaseId?: unknown };
+  if (typeof purchaseId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(purchaseId)) return c.json({ error: 'invalid_purchase' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const auth = c.get('authContext') as { subject: { id: string } };
+  const record = await verifyMacStoreSubscription(c.env, auth.subject.id, purchaseId);
+  await billingState(c.env, auth.subject.id).writeStoreSubscription(record);
   return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
 });
 app.get('/windows/session', async c => {
