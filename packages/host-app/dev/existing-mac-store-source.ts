@@ -15,6 +15,7 @@ import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-gu
 import { customerDevelopmentNodePreparation } from './guest-prerequisites';
 import { captureDevelopmentSource } from './source-packet.cjs';
 import { startDevelopmentSourceRuntime } from './source-runtime';
+import {customerSourceLeaseLauncher} from './source-lease-launcher';
 
 type Request = { kind: string; developmentProfileId: string; nativeVmId: string; configurationSha256: string;
   physicalHostUuid: string; guestUuid: string; guestIp: string; enginePid: number; enrollmentRevision: string;
@@ -71,7 +72,7 @@ const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_p
  const observed=cp.spawnSync('/bin/launchctl',['print',target],{encoding:'utf8',maxBuffer:65536});if(d.stop&&observed.status!==0&&!observed.error&&!observed.signal&&/Could not find service/.test(observed.stderr)){process.stdout.write('closed');return;}
  const specFile=path.join(base,'source-runtime',d.vmId,'runtime.plist'),st=fs.lstatSync(specFile);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63)||st.nlink!==1)throw Error();
  const spec=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',specFile],{encoding:'utf8',maxBuffer:65536}));
- if(spec.Label!==label||spec.EnvironmentVariables?.AGLIT_DEV_SOURCE_LEASE!==d.sourceLeaseId||spec.EnvironmentVariables?.AGLIT_DEV_PREBUILT_ENTRY!==path.join(workspace,d.compiledRuntime,'desktop-app/electron/main.js')||JSON.stringify(spec.ProgramArguments)!==JSON.stringify([path.join(base,'runtime/node-v25.6.0-darwin-arm64/bin/node'),path.join(workspace,'packages/desktop-app/scripts/run-dev-electron.js')]))throw Error();
+ if(spec.Label!==label||spec.EnvironmentVariables?.AGLIT_DEV_SOURCE_LEASE!==d.sourceLeaseId||spec.EnvironmentVariables?.AGLIT_DEV_PREBUILT_ENTRY!==path.join(workspace,d.compiledRuntime,'desktop-app/electron/main.js')||JSON.stringify(spec.ProgramArguments)!==JSON.stringify([path.join(base,'runtime/node-v25.6.0-darwin-arm64/bin/node'),'-e',${JSON.stringify(customerSourceLeaseLauncher)},String(d.sourceLeaseDeadline),path.join(workspace,'packages/desktop-app/scripts/run-dev-electron.js')]))throw Error();
  const state=cp.execFileSync('/bin/launchctl',['print',target],{encoding:'utf8',maxBuffer:65536}),pid=state.match(/^\s*pid\s*=\s*([0-9]+)\s*$/m)?.[1];if(!pid)throw Error();
  const occurrence=cp.execFileSync('/bin/ps',['-p',pid,'-o','lstart=,ppid=,uid=,comm='],{encoding:'utf8',maxBuffer:4096}).trim();
  if(d.stop){if(d.pid!==undefined&&(d.pid!==pid||d.occurrence!==occurrence))throw Error();cp.execFileSync('/bin/launchctl',['bootout',target],{stdio:'ignore'});
@@ -86,6 +87,7 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.getuid?.() !== 501 || process.env.NODE_ENV !== 'development' || !['inspect','run'].includes(mode)) throw unavailable();
   const requestBytes=read(requestFile,8192);let request:Request;try{request=parseFactoryJson(requestBytes.toString('utf8')) as Request}finally{requestBytes.fill(0)}validateCustomerMacFactorySourceValue(request,requestSchema);
   if (isIP(request.guestIp) !== 4) throw unavailable();
+  const sourceLeaseDeadline=Date.now()+request.leaseMinutes*60000;
   const signal=AbortSignal.any([caller,AbortSignal.timeout(request.leaseMinutes*60000)]);
   const base = path.join(os.homedir(),'Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host');
   const profile = path.join(base,'Development Profiles',request.developmentProfileId), vm = path.join(base,'store-native-vms',request.nativeVmId);
@@ -129,8 +131,8 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   const sourceLeaseId=randomUUID();
   let runtime:Awaited<ReturnType<typeof startDevelopmentSourceRuntime>>|undefined,held:{pid:string;occurrence:string}|undefined;
   try{
-    runtime=await startDevelopmentSourceRuntime({packet,rpc,node,ssh,destination,signal,assertLive,owner:record.owner,vmId:record.vmId,revision:request.enrollmentRevision,sourceLeaseId,provider:'codex',accountId:request.accountId,browserAccountId:request.accountId,model:request.model});
-    held=JSON.parse(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId}))));
+    runtime=await startDevelopmentSourceRuntime({packet,rpc,node,ssh,destination,signal,assertLive,owner:record.owner,vmId:record.vmId,revision:request.enrollmentRevision,sourceLeaseId,sourceLeaseDeadline,provider:'codex',accountId:request.accountId,browserAccountId:request.accountId,model:request.model});
+    held=JSON.parse(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,sourceLeaseDeadline}))));
     console.info(JSON.stringify({kind:'aglit-existing-mas-source-running-v1',vmId:record.vmId,source:packet.sourceManifest.baseCommit,sourceUiOrigin:runtime.sourceUiOrigin()?.origin,leaseMinutes:request.leaseMinutes}));
     await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);process.stdin.removeListener('end',done);resolve()};const timer=setTimeout(done,request.leaseMinutes*60000);signal.addEventListener('abort',done,{once:true});process.stdin.once('end',done);process.stdin.resume();if(signal.aborted)done()});
   }finally{
@@ -138,7 +140,7 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
     // positively observed. No generic process-name kill or public app mutation.
     let serviceFailure=false;try{await runtime?.close()}catch{serviceFailure=true}
     // The private source lease binds cleanup even if startup failed after launch.
-    if(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,...held,stop:true})),true)!=='closed'||serviceFailure)throw unavailable();
+    if(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,sourceLeaseDeadline,...held,stop:true})),true)!=='closed'||serviceFailure)throw unavailable();
   }
   return {kind:'aglit-existing-mas-source-closed-v1',vmId:record.vmId};
 }

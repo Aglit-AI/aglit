@@ -1,5 +1,6 @@
 import type { CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { startHostSourceServices } from './host-source-services';
+import {customerSourceLeaseLauncher} from './source-lease-launcher';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { shellQuote } from '../electron/customer-mac-guest-provisioning';
@@ -179,9 +180,9 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(fs.existsSync(selected)){if(JSON.stringify(privateJson(selected))!==JSON.stringify(selection))throw Error('Original selection preserved')}
  else fs.writeFileSync(selected,JSON.stringify(selection),{flag:'wx',mode:384});
  if(!loaded){
-  const spec={Label:job,ProgramArguments:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
+  const spec={Label:job,ProgramArguments:data.sourceLeaseId?[node,'-e',${JSON.stringify(customerSourceLeaseLauncher)},String(data.sourceLeaseDeadline),path.join(packageDir,'scripts/run-dev-electron.js')]:[node,path.join(packageDir,'scripts/run-dev-electron.js')],WorkingDirectory:packageDir,EnvironmentVariables:env,
    RunAtLoad:true,KeepAlive:false,ProcessType:'Background',Nice:19,StandardOutPath:path.join(stage,'runtime.stdout'),StandardErrorPath:path.join(stage,'runtime.stderr')};
-  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const corrected={...old,EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',...(data.sourceLeaseId?{AGLIT_DEV_SOURCE_LEASE:data.sourceLeaseId}:{}),...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
+  if(fs.existsSync(plist)){const old=JSON.parse(cp.execFileSync('/usr/bin/plutil',['-convert','json','-o','-',plist],{encoding:'utf8'}));if(canonical(old)!==canonical(spec)){const previousLease=typeof old.EnvironmentVariables?.AGLIT_DEV_SOURCE_LEASE==='string'&&/^[a-f0-9-]{36}$/.test(old.EnvironmentVariables.AGLIT_DEV_SOURCE_LEASE)&&Array.isArray(old.ProgramArguments)&&old.ProgramArguments.length===5&&old.ProgramArguments[0]===node&&old.ProgramArguments[1]==='-e'&&old.ProgramArguments[2]===${JSON.stringify(customerSourceLeaseLauncher)}&&/^[0-9]{13}$/.test(old.ProgramArguments[3])&&old.ProgramArguments[4]===path.join(packageDir,'scripts/run-dev-electron.js');const corrected={...old,...(data.sourceLeaseId&&previousLease?{ProgramArguments:spec.ProgramArguments}:{}),EnvironmentVariables:{...old.EnvironmentVariables,MCP_MODE:'false',AGLIT_DEV_PREBUILT_ENTRY:env.AGLIT_DEV_PREBUILT_ENTRY,AGLIT_DEV_AUTO_RESTART:'0',AGLIT_NATIVE_CONTROL_DIAGNOSTICS:'1',...(data.sourceLeaseId?{AGLIT_DEV_SOURCE_LEASE:data.sourceLeaseId}:{}),...(data.phoneBridgeOrigin?{AGLIT_HOST_IOS_DEVICE_BRIDGE_URL:data.phoneBridgeOrigin}:{})}};if(loaded||canonical(corrected)!==canonical(spec))throw Error('Original source launcher preserved');const update=plist+'.'+crypto.randomUUID()+'.json';fs.writeFileSync(update,JSON.stringify(spec),{flag:'wx',mode:384});const next=update+'.plist';cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',next,update]);fs.chmodSync(next,384);fs.renameSync(next,plist);fs.unlinkSync(update)}}
   else{const json=plist+'.json';fs.writeFileSync(json,JSON.stringify(spec),{flag:'wx',mode:384});cp.execFileSync('/usr/bin/plutil',['-convert','xml1','-o',plist,json]);fs.chmodSync(plist,384);fs.unlinkSync(json)}
   cp.execFileSync('/bin/launchctl',['bootstrap','gui/'+uid,plist]);
  }
@@ -290,7 +291,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   packet:Awaited<ReturnType<typeof captureDevelopmentSource>>;
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
-  sourceLeaseId?:string; owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
+  sourceLeaseId?:string; sourceLeaseDeadline?:number; owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
   if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
   const packet=deps.packet;
@@ -305,7 +306,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
   const preparation=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,model:deps.model,compiledRuntime:packet.compiledRuntime,prepareOnly:true,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId}:{}),
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,model:deps.model,compiledRuntime:packet.compiledRuntime,prepareOnly:true,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId,sourceLeaseDeadline:deps.sourceLeaseDeadline}:{}),
   }))));
   if(preparation.state!=='prepared'||preparation.vmId!==deps.vmId)throw Error('Original guest Electron preparation unavailable');
   await deps.assertLive();deps.signal.throwIfAborted();
@@ -316,7 +317,7 @@ export async function startDevelopmentSourceRuntime(deps: {
   try {
   consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
   const result=resumed.state==='ready'?resumed:JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
-    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId}:{}),
+    ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId,sourceLeaseDeadline:deps.sourceLeaseDeadline}:{}),
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
