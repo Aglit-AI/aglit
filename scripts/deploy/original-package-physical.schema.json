@@ -1,0 +1,18 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Public original PackageCD projection for the fixed original physical collector",
+  "type":"object","additionalProperties":false,
+  "required":["version","kind","jobId","sourceCommit","sourceTree","platform","versionString","inputSha256","assets","installerSha256","installerBytes","inspectionReceiptSha256","channel","buildOperationId","publicationOperationId","employee"],
+  "properties":{
+    "version":{"const":1},"kind":{"const":"aglit-original-package-physical-candidate-v1"},
+    "jobId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"sourceTree":{"type":"string","pattern":"^[a-f0-9]{40}$"},"platform":{"const":"mac"},
+    "versionString":{"type":"string","pattern":"^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "inputSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"installerSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"inspectionReceiptSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "installerBytes":{"type":"integer","minimum":1,"maximum":2147483648},
+    "assets":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["name","size","sha256"],"properties":{"name":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,160}$"},"size":{"type":"integer","minimum":1,"maximum":2147483648},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}},
+    "channel":{"enum":["canary","stable"]},
+    "buildOperationId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},"publicationOperationId":{"type":"string","pattern":"^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "employee":{"type":"object","additionalProperties":false,"required":["deviceId","originalHostDns","hostBinding","owner"],"properties":{"deviceId":{"const":"6274c588cc041450"},"originalHostDns":{"const":"allens-macbook-pro.tailnet.ts.net"},"hostBinding":{"const":"5945f500-1e21-577a-b356-ac3c6654a236"},"owner":{"const":"501"}}}
+  }
+}

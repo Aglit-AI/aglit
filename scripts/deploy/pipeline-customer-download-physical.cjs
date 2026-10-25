@@ -34,16 +34,22 @@ function runtimePins(value){
 function transport(config){
  need(shouldUse(config)&&process.arch==='arm64'&&path.isAbsolute(config.stateDirectory));const d=config.devices[DEVICE];
  need(d.physicalHost===HOST&&d.physicalHostSshUser==='allen'&&d.vmName==='dev-base'&&d.guestDns==='agle.tailnet.ts.net');
- const pin=path.join(config.stateDirectory,'physical-host-capacity-known-hosts'),bytes=privateBytes(pin,4096);
- need(/^allens-macbook-pro\.tailnet\.ts\.net ssh-ed25519 [A-Za-z0-9+/=]+\n$/.test(bytes.toString('utf8')));
+ return fixedTransport(path.join(config.stateDirectory,'physical-host-capacity-known-hosts'));
+}
+function fixedTransport(pin,agent){
+ const bytes=privateBytes(pin,4096);
+ const hostRows=bytes.toString('utf8').split('\n').filter(line=>line.startsWith(HOST+' '));
+ if(agent){need(pin===agent.knownHostsFile&&hostRows.length===1);const key=/^allens-macbook-pro\.tailnet\.ts\.net ssh-ed25519 ([A-Za-z0-9+/=]+)$/.exec(hostRows[0]);need(key&&'SHA256:'+crypto.createHash('sha256').update(Buffer.from(key[1],'base64')).digest('base64').replace(/=+$/,'')==='SHA256:I7bbnyyhWvSrbge5M+vTQW8j0z+Y8AWthE3v60c1CDU');}
+ else need(/^allens-macbook-pro\.tailnet\.ts\.net ssh-ed25519 [A-Za-z0-9+/=]+\n$/.test(bytes.toString('utf8')));
  const runtimeFile=path.join(__dirname,'pipeline-customer-download-physical-runtime-pins.json'),runtimeBytes=publicSourceBytes(runtimeFile),runtime=runtimePins(JSON.parse(runtimeBytes));
  const raw=execFileSync('/sbin/route',['-n','get','default'],{encoding:'utf8',timeout:3000,maxBuffer:4096,stdio:['ignore','pipe','ignore']});
  const gateways=[...raw.matchAll(/^\s*gateway:\s+(\S+)\s*$/gm)].map(m=>m[1]);need(gateways.length===1&&require('node:net').isIP(gateways[0])===4);
- return{pin,pinSha256:sha(bytes),runtimeFile,runtimeBytes,runtime,runtimeSha256:sha(runtimeBytes),gateway:gateways[0]};
+ return{pin,pinSha256:sha(bytes),runtimeFile,runtimeBytes,runtime,runtimeSha256:sha(runtimeBytes),gateway:gateways[0],...(agent?{agent}:{})};
 }
-function sshArgs(p){return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+p.gateway,'exec /usr/bin/python3 -I -u -c '+quote(BOOTSTRAP)];}
+function sshArgs(p){return[...(p.agent?['-o','IdentityAgent='+p.agent.socket,'-o','IdentityFile='+p.agent.identityFile,'-o','IdentitiesOnly=yes','-o','PreferredAuthentications=publickey']:[]),'-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+p.gateway,'exec /usr/bin/python3 -I -u -c '+quote(BOOTSTRAP)];}
 function outputs(config,job){need(path.isAbsolute(config.artifactDirectory)&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id));const dir=path.join(config.artifactDirectory,'jobs',job.id,'outputs'),s=fs.lstatSync(dir);need(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&!(s.mode&0o077)&&fs.realpathSync(dir)===dir);return dir;}
 function publicArgs(args){
+ if(args?.family==='original-package-cd')return originalArgs(args);
  closed(args,['config','job','qualificationDirectory','producer','inputSha256','releaseDirectory','inspectionReceipt']);
  const root=path.resolve(__dirname,'../..'),{job}=args;need(job.resourceId==='customer-download-mac'&&/^[a-f0-9]{40}$/.test(job.sha)&&/^[a-f0-9]{64}$/.test(args.inputSha256));
  const dir=outputs(args.config,job),candidateBytes=privateBytes(path.join(dir,'customer-download-candidate.json')),candidate=JSON.parse(candidateBytes),inspectionBytes=privateBytes(path.join(dir,'customer-download-byte-inspection.json'));
@@ -52,8 +58,31 @@ function publicArgs(args){
  const built=source.prepareSource(root,job.sha,candidate.sourceTree),capsuleBytes=json(built.capsule),runtime=transport(args.config);
  return{root,dir,candidate,candidateBytes,inspectionBytes,built,capsuleBytes,runtime};
 }
+function originalAgent(){
+ const file=path.join(os.homedir(),'.ssh/aglit-mac-release-verification-20261023/config'),bytes=privateBytes(file,16384),blocks=new Map();let current;
+ for(const line of bytes.toString('utf8').split('\n')){
+  const text=line.trim();if(!text||text.startsWith('#'))continue;const match=/^([A-Za-z]+)\s+(\S+)$/.exec(text);need(match);
+  const [,key,value]=match;if(key==='Host'){need(['miki.tailnet.ts.net','milly.tailnet.ts.net','brian.tailnet.ts.net',HOST].includes(value)&&!blocks.has(value));current={};blocks.set(value,current);}
+  else{need(current&&['User','IdentityAgent','IdentityFile','IdentitiesOnly','UserKnownHostsFile','StrictHostKeyChecking','ForwardAgent'].includes(key)&&!Object.hasOwn(current,key));current[key]=value;}
+ }
+ need(blocks.size===4);const selected=blocks.get(HOST);closed(selected,['User','IdentityAgent','IdentityFile','IdentitiesOnly','UserKnownHostsFile','StrictHostKeyChecking','ForwardAgent']);
+ need(selected.User==='allen'&&selected.IdentityFile===path.join(os.homedir(),'.ssh/aglit-mac-release-verification-20261023/identity.pub')&&selected.IdentitiesOnly==='yes'&&selected.StrictHostKeyChecking==='yes'&&selected.ForwardAgent==='no'&&selected.UserKnownHostsFile===path.join(os.homedir(),'.ssh/aglit-mac-release-verification-20261023/known_hosts'));
+ const socket=selected.IdentityAgent;need(typeof socket==='string'&&socket.startsWith(path.join(os.homedir(),'.ssh/agent/'))&&path.resolve(socket)===socket&&fs.realpathSync(socket)===socket);const identity=fs.lstatSync(socket);need(identity.isSocket()&&identity.uid===process.getuid());
+ const identityFile=selected.IdentityFile,identityBytes=publicSourceBytes(identityFile),key=/^ssh-ed25519 ([A-Za-z0-9+/=]+)(?: [^\r\n]+)?\n?$/.exec(identityBytes.toString('utf8'));need(key&&'SHA256:'+crypto.createHash('sha256').update(Buffer.from(key[1],'base64')).digest('base64').replace(/=+$/,'')==='SHA256:WPi8DNxImPr4HviRjuujAyUP1mJmyGYm5GZH8l8fg3A');
+ return{file,bytes,socket,stamp:stamp(identity),identityFile,identityBytes,knownHostsFile:selected.UserKnownHostsFile};
+}
+function originalArgs(args){
+ closed(args,['family','reference']);closed(args.reference,['operationPath','operationSha256']);
+ const original=require('./original-package-qualification.cjs').read(args.reference);need(original.platform==='mac'&&process.platform==='darwin'&&process.arch==='arm64'&&process.getuid()===501);
+ const ids=execFileSync('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice'],{encoding:'utf8',timeout:5000,maxBuffer:65536}).match(/"IOPlatformUUID"\s*=\s*"A3563E4D-769F-501D-AE02-EB1E49615E00"/g);need(ids?.length===1);
+ const stateDirectory=path.join(os.homedir(),'.aglit-ai/package-cd/state');need(process.env.AGLIT_PACKAGE_CD_STATE_DIRECTORY===stateDirectory);
+ const {candidate,evidence}=require('./original-package-physical.cjs').project(original),root=path.resolve(__dirname,'../..'),built=source.prepareSource(root,original.job.sha,original.sourceTree),job=original.job;
+ const normalized={job,inputSha256:original.inputSha256,qualificationDirectory:path.join(source.stageRoot(job.id,job.sha),'qualification'),releaseDirectory:original.releaseDirectory,inspectionReceipt:original.receipt};
+ const agent=originalAgent();
+ return{original,args:normalized,root,dir:path.dirname(args.reference.operationPath),candidate,candidateBytes:json(candidate),inspectionBytes:json(evidence),built,capsuleBytes:json(built.capsule),runtime:fixedTransport(agent.knownHostsFile,agent)};
+}
 function assetPayload(ctx,args){
- const names=new Map();need(Array.isArray(ctx.candidate.assets)&&ctx.candidate.assets.length===6);
+ const names=new Map();need(Array.isArray(ctx.candidate.assets)&&ctx.candidate.assets.length===(ctx.original?3:6));
  for(const row of [...ctx.candidate.assets,...args.inspectionReceipt.assets]){
   need(row&&/^[A-Za-z0-9._-]{1,160}$/.test(row.name)&&Number.isSafeInteger(row.size)&&row.size>0&&row.size<=2147483648&&/^[a-f0-9]{64}$/.test(row.sha256));
   const old=names.get(row.name);if(old)need(old.size===row.size&&old.sha256===row.sha256);names.set(row.name,{path:'source/release/candidate/'+row.name,file:path.join(args.releaseDirectory,row.name),size:row.size,sha256:row.sha256});
@@ -68,29 +97,32 @@ async function transferFile(stream,item){
   need(hash.digest('hex')===item.sha256&&stamp(s)===stamp(fs.fstatSync(fd))&&stamp(s)===stamp(fs.lstatSync(item.file)));
  }finally{fs.closeSync(fd);}
 }
-function proof(value,ctx,args){closed(value,['receiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);need(/^[a-f0-9]{64}$/.test(value.receiptSha256)&&value.producerSource===args.job.sha&&Number.isSafeInteger(value.producerPid)&&value.producerPid>1&&/^[a-f0-9]{64}$/.test(value.producerBirthDigest)&&value.inputSha256===args.inputSha256&&value.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(value.checkedAt)&&value.checkedAt>0&&value.checkedAt<=Date.now());return value;}
+function proof(value,ctx,args){closed(value,['receiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt',...(ctx.original?['coreSha256']:[])]);if(ctx.original)need(value.coreSha256===ctx.original.coreSha256);need(/^[a-f0-9]{64}$/.test(value.receiptSha256)&&value.producerSource===args.job.sha&&Number.isSafeInteger(value.producerPid)&&value.producerPid>1&&/^[a-f0-9]{64}$/.test(value.producerBirthDigest)&&value.inputSha256===args.inputSha256&&value.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(value.checkedAt)&&value.checkedAt>0&&value.checkedAt<=Date.now());return value;}
 async function invoke(action,args){
- const ctx=publicArgs(args),{runtime:p}=ctx,job={id:args.job.id,sha:args.job.sha,resourceId:args.job.resourceId},stage=source.stageRoot(job.id,job.sha),nonce=crypto.randomUUID();
+ const ctx=publicArgs(args);args=ctx.args||args;const {runtime:p}=ctx,job={id:args.job.id,sha:args.job.sha,resourceId:args.job.resourceId},stage=source.stageRoot(job.id,job.sha),nonce=crypto.randomUUID();
  const payload=action==='collect'?[...ctx.built.payload,{path:'source/.aglit-physical-source.json',bytes:ctx.capsuleBytes},{path:'original-candidate.json',bytes:ctx.candidateBytes},{path:'original-byte-inspection.json',bytes:ctx.inspectionBytes},{path:'runtime.json',bytes:p.runtimeBytes},...assetPayload(ctx,args)]:[];
  const files=payload.map(item=>({...item,size:item.bytes?.length??item.size,sha256:item.bytes?sha(item.bytes):item.sha256}));need(files.length<=64&&files.reduce((sum,x)=>sum+x.size,0)<=13*1024**3);
- const header={version:1,kind:'aglit-original-physical-customer-handoff-v1',action,nonce,job,sourceTree:ctx.candidate.sourceTree,inputSha256:args.inputSha256,qualificationDirectory:args.qualificationDirectory,originalCandidateSha256:sha(ctx.candidateBytes),inspectionSha256:sha(ctx.inspectionBytes),sourceCapsuleSha256:sha(ctx.capsuleBytes),runtimeSha256:p.runtimeSha256,files:files.map(({path,size,sha256})=>({path,size,sha256})),sourceFiles:source.SOURCE_FILES};
+ const header={version:1,kind:ctx.original?'aglit-original-package-physical-handoff-v1':'aglit-original-physical-customer-handoff-v1',action,nonce,job,sourceTree:ctx.candidate.sourceTree,inputSha256:args.inputSha256,qualificationDirectory:args.qualificationDirectory,originalCandidateSha256:sha(ctx.candidateBytes),inspectionSha256:sha(ctx.inspectionBytes),sourceCapsuleSha256:sha(ctx.capsuleBytes),runtimeSha256:p.runtimeSha256,files:files.map(({path,size,sha256})=>({path,size,sha256})),sourceFiles:source.SOURCE_FILES};
  const bytes=json(header);need(bytes.length<=2097152);const length=Buffer.alloc(8);length.writeBigUInt64BE(BigInt(bytes.length));
  const readyFile=path.join(ctx.dir,'physical-customer-qualification-ready.json');let ready=action==='admit'?JSON.parse(privateBytes(readyFile,65536)):null,answer,failure,buffer='',total=0;
- if(ready){closed(ready,['version','jobId','sourceCommit','sourceTree','inputSha256','originalCandidateSha256','runtimeSha256','pinSha256','stage','native']);closed(ready.native,['pid','birthDigest','executableSha256']);need(ready.version===1&&ready.jobId===job.id&&ready.sourceCommit===job.sha&&ready.sourceTree===header.sourceTree&&ready.inputSha256===header.inputSha256&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===p.runtimeSha256&&ready.pinSha256===p.pinSha256&&ready.stage===stage&&Number.isSafeInteger(ready.native.pid)&&ready.native.pid>1&&/^[a-f0-9]{64}$/.test(ready.native.birthDigest)&&ready.native.executableSha256===NODE_SHA);}
+ if(ready){closed(ready,['version','jobId','sourceCommit','sourceTree','inputSha256','originalCandidateSha256','runtimeSha256','pinSha256','stage','native',...(ctx.original?['hostFiles']:[])]);if(ctx.original)require('./original-package-physical.cjs').parseHostFiles(ready.hostFiles);closed(ready.native,['pid','birthDigest','executableSha256']);need(ready.version===1&&ready.jobId===job.id&&ready.sourceCommit===job.sha&&ready.sourceTree===header.sourceTree&&ready.inputSha256===header.inputSha256&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===p.runtimeSha256&&ready.pinSha256===p.pinSha256&&ready.stage===stage&&Number.isSafeInteger(ready.native.pid)&&ready.native.pid>1&&/^[a-f0-9]{64}$/.test(ready.native.birthDigest)&&ready.native.executableSha256===NODE_SHA);}
  const sshEnvironment={PATH:'/usr/bin:/bin:/usr/sbin:/sbin',HOME:os.homedir(),USER:os.userInfo().username,LOGNAME:os.userInfo().username,LANG:'C',LC_ALL:'C'};
  if(process.env.SSH_AUTH_SOCK){const socket=fs.realpathSync(process.env.SSH_AUTH_SOCK),s=fs.statSync(socket);need(s.isSocket()&&s.uid===process.getuid());sshEnvironment.SSH_AUTH_SOCK=socket;}
+ if(p.agent)need(privateBytes(p.agent.file,16384).equals(p.agent.bytes)&&publicSourceBytes(p.agent.identityFile).equals(p.agent.identityBytes)&&stamp(fs.lstatSync(p.agent.socket))===p.agent.stamp);
  const child=spawn('/usr/bin/ssh',sshArgs(p),{stdio:['pipe','pipe','pipe'],env:sshEnvironment});
  child.stderr.on('data',()=>{failure=Error('Original physical handoff reported an error; retain the original scope');});child.once('error',()=>{failure=Error('Original physical handoff unavailable');});child.stdin.on('error',()=>{failure??=Error('Original physical handoff input closed');});
  child.stdout.on('data',part=>{total+=part.length;if(total>65536){failure=Error('Original physical handoff exceeded its closed response bound');buffer='';return;}buffer+=part.toString('utf8');let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);try{
-  const frame=JSON.parse(line);closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof']);need(frame.version===1&&frame.nonce===nonce&&frame.action===action&&frame.jobId===job.id&&frame.sourceCommit===job.sha&&frame.stage===stage);closed(frame.native,['pid','birthDigest','executableSha256']);need(Number.isSafeInteger(frame.native.pid)&&frame.native.pid>1&&/^[a-f0-9]{64}$/.test(frame.native.birthDigest)&&frame.native.executableSha256===NODE_SHA);
-  if(frame.kind==='aglit-physical-customer-ready-v1'){need(action==='collect'&&!ready&&frame.proof===null);ready={version:1,jobId:job.id,sourceCommit:job.sha,sourceTree:ctx.candidate.sourceTree,inputSha256:args.inputSha256,originalCandidateSha256:header.originalCandidateSha256,runtimeSha256:p.runtimeSha256,pinSha256:p.pinSha256,stage,native:frame.native};persist(readyFile,ready);}
-  else{need(frame.kind==='aglit-physical-customer-complete-v1'&&!answer&&ready&&ready.jobId===job.id&&ready.sourceCommit===job.sha&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===p.runtimeSha256&&ready.pinSha256===p.pinSha256);answer=proof(frame.proof,ctx,args);need(answer.producerPid===ready.native.pid&&answer.producerBirthDigest===ready.native.birthDigest);}
+  const frame=JSON.parse(line);closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof',...(ctx.original?['hostFiles']:[])]);if(ctx.original)require('./original-package-physical.cjs').parseHostFiles(frame.hostFiles);need(frame.version===1&&frame.nonce===nonce&&frame.action===action&&frame.jobId===job.id&&frame.sourceCommit===job.sha&&frame.stage===stage);closed(frame.native,['pid','birthDigest','executableSha256']);need(Number.isSafeInteger(frame.native.pid)&&frame.native.pid>1&&/^[a-f0-9]{64}$/.test(frame.native.birthDigest)&&frame.native.executableSha256===NODE_SHA);
+  if(frame.kind==='aglit-physical-customer-ready-v1'){need(action==='collect'&&!ready&&frame.proof===null);ready={version:1,jobId:job.id,sourceCommit:job.sha,sourceTree:ctx.candidate.sourceTree,inputSha256:args.inputSha256,originalCandidateSha256:header.originalCandidateSha256,runtimeSha256:p.runtimeSha256,pinSha256:p.pinSha256,stage,native:frame.native,...(ctx.original?{hostFiles:frame.hostFiles}:{})};persist(readyFile,ready);}
+  else{need(frame.kind==='aglit-physical-customer-complete-v1'&&!answer&&ready&&ready.jobId===job.id&&ready.sourceCommit===job.sha&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===p.runtimeSha256&&ready.pinSha256===p.pinSha256);if(ctx.original)need(canonical(ready.hostFiles)===canonical(frame.hostFiles));answer=proof(frame.proof,ctx,args);need(answer.producerPid===ready.native.pid&&answer.producerBirthDigest===ready.native.birthDigest);}
  }catch{failure=Error('Original physical handoff response rejected');}}});
  const closure=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
  try{await chunk(child.stdin,length);await chunk(child.stdin,bytes);for(const file of files)await transferFile(child.stdin,file);child.stdin.end();}catch{failure=Error('Original physical transfer incomplete; original files retained');child.stdin.end();}
  // Do not signal a remote collector or retry a retained scope. The source-owned
  // collector has bounded product windows; missing closure remains uncertain.
  const exit=await closure;need(!failure&&exit.code===0&&!exit.signal&&!buffer&&answer,'Original physical collector closure or qualification unconfirmed');
+ if(p.agent)need(privateBytes(p.agent.file,16384).equals(p.agent.bytes)&&publicSourceBytes(p.agent.identityFile).equals(p.agent.identityBytes)&&stamp(fs.lstatSync(p.agent.socket))===p.agent.stamp);
+ if(ctx.original)need(require('./original-package-qualification.cjs').read(ctx.original.operationReference).coreSha256===ctx.original.coreSha256);
  need(sha(privateBytes(p.pin,4096))===p.pinSha256&&sha(publicSourceBytes(p.runtimeFile))===p.runtimeSha256,'Original physical trust inputs changed');return answer;
 }
 async function collect(args){await invoke('collect',args);}
@@ -113,33 +145,36 @@ function admitRuntime(pins,nativeFiles){
   const digest=crypto.createHash('sha256');let at=0;while(at<item.size){const bytes=Buffer.alloc(Math.min(1048576,item.size-at)),n=fs.readSync(original.fd,bytes,0,bytes.length,at);need(n>0);at+=n;digest.update(bytes.subarray(0,n));}need(digest.digest('hex')===item.sha256);held.push({original,item});
  }
  const current=()=>{
-  const objects=process.report.getReport().sharedObjects;need(Array.isArray(objects)&&objects.length<=256&&objects.every(x=>typeof x==='string'&&path.resolve(x)===x));const nonSystem=objects.filter(x=>!x.startsWith('/System/Library/')&&!x.startsWith('/usr/lib/')).map(x=>fs.realpathSync(x)).filter(x=>x!==NODE);
+  const objects=process.report.getReport().sharedObjects;need(Array.isArray(objects)&&objects.length<=1024&&objects.every(x=>typeof x==='string'&&path.resolve(x)===x));const nonSystem=objects.filter(x=>!x.startsWith('/System/Library/')&&!x.startsWith('/usr/lib/')).map(x=>fs.realpathSync(x)).filter(x=>x!==NODE);
   need(nonSystem.length===pins.libraries.length&&new Set(nonSystem).size===nonSystem.length&&nonSystem.every(x=>pins.libraries.some(lib=>lib.path===x)));
   for(const {original,item} of held){runtimeParents(item.path);noExtendedAcl(item.path);need(canonical(identityOf(fs.fstatSync(original.fd,{bigint:true})))===canonical(original.identity)&&canonical(identityOf(fs.lstatSync(item.path,{bigint:true})))===canonical(original.identity));}
  };current();return{current,executableSha256:pins.node.sha256};
 }
 async function remoteMain(header,nativeFiles){
- need(process.argv.length===3&&['collect','admit'].includes(header.action));const stage=source.stageRoot(header.job.id,header.job.sha),root=path.join(stage,'source');
+ closed(header,['version','kind','action','nonce','job','sourceTree','inputSha256','qualificationDirectory','originalCandidateSha256','inspectionSha256','sourceCapsuleSha256','runtimeSha256','files','sourceFiles']);need(process.argv.length===3&&['collect','admit'].includes(header.action)&&['aglit-original-physical-customer-handoff-v1','aglit-original-package-physical-handoff-v1'].includes(header.kind));const original=header.kind==='aglit-original-package-physical-handoff-v1';const stage=source.stageRoot(header.job.id,header.job.sha),root=path.join(stage,'source');
  source.verifyPhysicalSource(root,header.job.sha,header.sourceTree);const pinsBytes=privateBytes(path.join(stage,'runtime.json'));need(sha(pinsBytes)===header.runtimeSha256);need(pinsBytes.equals(privateBytes(path.join(root,'scripts/deploy/pipeline-customer-download-physical-runtime-pins.json'))));const nativeRuntime=admitRuntime(JSON.parse(pinsBytes),nativeFiles);
  const candidateBytes=privateBytes(path.join(stage,'original-candidate.json')),inspectionBytes=privateBytes(path.join(stage,'original-byte-inspection.json'));need(sha(candidateBytes)===header.originalCandidateSha256&&sha(inspectionBytes)===header.inspectionSha256);
  const candidate=JSON.parse(candidateBytes),inspection=JSON.parse(inspectionBytes);need(candidate.jobId===header.job.id&&candidate.sourceCommit===header.job.sha&&candidate.sourceTree===header.sourceTree&&candidate.inputSha256===header.inputSha256);
  const dir=path.join(stage,'artifacts','jobs',header.job.id,'outputs'),releaseDirectory=path.join(root,'release','candidate'),local={...candidate,releaseDirectory};
- const args={config:{stateDirectory:path.join(stage,'state'),artifactDirectory:path.join(stage,'artifacts'),releasePipelineDirectory:path.join(stage,'pipeline'),repo:root,allowUnsignedWindows:false},job:header.job,qualificationDirectory:header.qualificationDirectory,producer:{kind:'aglit-physical-customer-download-producer-v1',platform:'mac',sourceCommit:header.job.sha},inputSha256:header.inputSha256,releaseDirectory,inspectionReceipt:inspection.receipt};
+ const legacyArgs={config:{stateDirectory:path.join(stage,'state'),artifactDirectory:path.join(stage,'artifacts'),releasePipelineDirectory:path.join(stage,'pipeline'),repo:root,allowUnsignedWindows:false},job:header.job,qualificationDirectory:header.qualificationDirectory,producer:{kind:'aglit-physical-customer-download-producer-v1',platform:'mac',sourceCommit:header.job.sha},inputSha256:header.inputSha256,releaseDirectory,inspectionReceipt:inspection.receipt};
+ const args=original?{family:'original-package-physical',stage,job:header.job,inputSha256:header.inputSha256}:legacyArgs;
+ const originalContext=original?require('./original-package-physical.cjs').context(args):null;need(!original||header.qualificationDirectory===originalContext.qualificationDirectory);
+ const hostFiles=original?require('./original-package-physical.cjs').hostFiles(originalContext):null;
  const self=nativeOccurrence(nativeRuntime.executableSha256),frame=(kind,value)=>{
-  const bytes=Buffer.from(JSON.stringify({version:1,kind,nonce:header.nonce,action:header.action,jobId:header.job.id,sourceCommit:header.job.sha,stage,native:self,proof:value})+'\n');
+  const bytes=Buffer.from(JSON.stringify({version:1,kind,nonce:header.nonce,action:header.action,jobId:header.job.id,sourceCommit:header.job.sha,stage,native:self,proof:value,...(original?{hostFiles}:{})})+'\n');
   need(bytes.length<=4096&&fs.writeSync(1,bytes)===bytes.length);
  };
  const readyFile=path.join(stage,'coordinator.json');
  if(header.action==='collect'){
-  persist(path.join(dir,'customer-download-candidate.json'),local);persist(path.join(dir,'customer-download-byte-inspection.json'),inspection);persist(readyFile,{jobId:header.job.id,sourceCommit:header.job.sha,sourceTree:header.sourceTree,inputSha256:header.inputSha256,originalCandidateSha256:header.originalCandidateSha256,runtimeSha256:header.runtimeSha256,native:self});frame('aglit-physical-customer-ready-v1',null);
+  if(!original){persist(path.join(dir,'customer-download-candidate.json'),local);persist(path.join(dir,'customer-download-byte-inspection.json'),inspection);}persist(readyFile,{jobId:header.job.id,sourceCommit:header.job.sha,sourceTree:header.sourceTree,inputSha256:header.inputSha256,originalCandidateSha256:header.originalCandidateSha256,runtimeSha256:header.runtimeSha256,native:self,...(original?{hostFiles}:{})});frame('aglit-physical-customer-ready-v1',null);
   const {readMaintenance}=require('../../packages/host-setup-shared/src/native/customer-download-maintenance.cjs');let active;const deadline=Date.now()+45*60000;
   while(Date.now()<deadline){try{active=readMaintenance();break;}catch(error){if(error.code!=='ENOENT')throw error;}await new Promise(resolve=>setTimeout(resolve,2000));}
   need(active?.receipt.phase==='active'&&active.receipt.coordinator.pid===self.pid&&active.receipt.coordinator.birthDigest===self.birthDigest&&active.receipt.coordinator.executableSha256===self.executableSha256&&active.receipt.candidate.jobId===header.job.id&&active.receipt.candidate.sourceCommit===header.job.sha&&active.receipt.candidate.sourceTree===header.sourceTree&&active.receipt.candidate.inputSha256===header.inputSha256&&active.receipt.candidate.installerSha256===candidate.installerSha256);
-  await require('./pipeline-customer-download-acceptance.cjs').collectPhysical(args);
+  if(original)await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical(args,candidate.channel);else await require('./pipeline-customer-download-acceptance.cjs').collectPhysical(args);
  }else{
-  const ready=JSON.parse(privateBytes(readyFile,65536));closed(ready,['jobId','sourceCommit','sourceTree','inputSha256','originalCandidateSha256','runtimeSha256','native']);need(ready.jobId===header.job.id&&ready.sourceCommit===header.job.sha&&ready.sourceTree===header.sourceTree&&ready.inputSha256===header.inputSha256&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===header.runtimeSha256&&processClosed(ready.native));
+  const ready=JSON.parse(privateBytes(readyFile,65536));closed(ready,['jobId','sourceCommit','sourceTree','inputSha256','originalCandidateSha256','runtimeSha256','native',...(original?['hostFiles']:[])]);if(original)need(canonical(require('./original-package-physical.cjs').parseHostFiles(ready.hostFiles))===canonical(hostFiles));need(ready.jobId===header.job.id&&ready.sourceCommit===header.job.sha&&ready.sourceTree===header.sourceTree&&ready.inputSha256===header.inputSha256&&ready.originalCandidateSha256===header.originalCandidateSha256&&ready.runtimeSha256===header.runtimeSha256&&processClosed(ready.native));
  }
- const result=await require('./pipeline-customer-download-acceptance.cjs').admitPhysical(args);nativeRuntime.current();source.verifyPhysicalSource(root,header.job.sha,header.sourceTree);frame('aglit-physical-customer-complete-v1',result);
+ const result=original?{...await require('./pipeline-customer-download-acceptance.cjs').admitPublicPhysical(args,candidate.channel),coreSha256:originalContext.coreSha256}:await require('./pipeline-customer-download-acceptance.cjs').admitPhysical(args);nativeRuntime.current();source.verifyPhysicalSource(root,header.job.sha,header.sourceTree);frame('aglit-physical-customer-complete-v1',result);
 }
 
 // Set below as fixed reviewed bootstrap/loader source, never a config command.
@@ -360,7 +395,7 @@ def supervise_node(control_fd,control_hash,gate_read,gate_write,files,runtime_fi
   child=subprocess.Popen([NODE,'-e',LOADER,str(control_fd),control_hash],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=environment,close_fds=True,pass_fds=inherited)
   os.close(gate_read);gate_read=None
   selector.register(child.stdout,selectors.EVENT_READ,'stdout');selector.register(child.stderr,selectors.EVENT_READ,'stderr')
-  pending=bytearray();total=0;loaded=False;ready=False;acknowledged=False;deadline=time.monotonic()+120*60
+  pending=bytearray();total=0;loaded=False;ready=False;ready_host_files=None;acknowledged=False;deadline=time.monotonic()+120*60
   while selector.get_map():
    need(time.monotonic()<deadline)
    for selected,_ in selector.select(timeout=1):
@@ -376,13 +411,18 @@ def supervise_node(control_fd,control_hash,gate_read,gate_write,files,runtime_fi
       else:
        need(frame['stage']=='complete' and loaded and complete is not None and not acknowledged);admit_child_images(child,original,runtime_files,recheck_namespace);need(os.write(gate_write,b'\x02')==1);acknowledged=True
       continue
-     closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof'])
+     original_family=h['kind']=='aglit-original-package-physical-handoff-v1'
+     closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof']+(['hostFiles'] if original_family else []))
+     if original_family:
+      closed(frame['hostFiles'],['entrySha256','asarSha256','executableSha256']);need(all(type(v)==str and re.fullmatch('[a-f0-9]{64}',v) for v in frame['hostFiles'].values()) and (ready_host_files is None or frame['hostFiles']==ready_host_files))
      need(loaded and not acknowledged and frame['version']==1 and frame['nonce']==h['nonce'] and frame['action']==h['action'] and frame['jobId']==h['job']['id'] and frame['sourceCommit']==h['job']['sha'] and frame['stage']==stage and frame['native']==original)
      if frame['kind']=='aglit-physical-customer-ready-v1':
-      need(h['action']=='collect' and not ready and complete is None and frame['proof'] is None);admit_child_images(child,original,runtime_files,recheck_namespace);sys.stdout.buffer.write(raw+b'\n');sys.stdout.buffer.flush();ready=True
+      need(h['action']=='collect' and not ready and complete is None and frame['proof'] is None);admit_child_images(child,original,runtime_files,recheck_namespace);sys.stdout.buffer.write(raw+b'\n');sys.stdout.buffer.flush();ready=True;ready_host_files=frame.get('hostFiles')
      else:
       need(frame['kind']=='aglit-physical-customer-complete-v1' and complete is None and (ready or h['action']=='admit'))
-      closed(frame['proof'],['receiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);complete=raw
+      closed(frame['proof'],['receiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']+(['coreSha256'] if original_family else []))
+      if original_family: need(type(frame['proof']['coreSha256'])==str and re.fullmatch('[a-f0-9]{64}',frame['proof']['coreSha256']))
+      complete=raw
   need(not pending and acknowledged and complete is not None and child.wait(timeout=5)==0)
   # Completion is released only after the same admitted child actually closes.
   sys.stdout.buffer.write(complete+b'\n');sys.stdout.buffer.flush()
@@ -399,10 +439,11 @@ try:
  need(sys.platform=='darwin' and os.getuid()==501 and os.uname().machine=='arm64' and os.path.expanduser('~')=='/Users/allen')
  observed=subprocess.run(['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=True);ids=re.findall(rb'"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"',observed.stdout);need(not observed.stderr and len(ids)==1 and ids[0].decode().lower()=='5945f500-1e21-577a-b356-ac3c6654a236')
  length=struct.unpack('>Q',exact(8))[0];need(0<length<=2097152);h=parse(exact(length));closed(h,['version','kind','action','nonce','job','sourceTree','inputSha256','qualificationDirectory','originalCandidateSha256','inspectionSha256','sourceCapsuleSha256','runtimeSha256','files','sourceFiles'])
- need(h['version']==1 and h['kind']=='aglit-original-physical-customer-handoff-v1' and h['action'] in ['collect','admit'] and re.fullmatch('[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',h['nonce']) and h['sourceFiles']==ALLOWED);closed(h['job'],['id','sha','resourceId']);j=h['job'];need(re.fullmatch('[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',j['id']) and re.fullmatch('[a-f0-9]{40}',j['sha']) and j['resourceId']=='customer-download-mac' and re.fullmatch('[a-f0-9]{40}',h['sourceTree']))
+ need(h['version']==1 and h['kind'] in ['aglit-original-physical-customer-handoff-v1','aglit-original-package-physical-handoff-v1'] and h['action'] in ['collect','admit'] and re.fullmatch('[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',h['nonce']) and h['sourceFiles']==ALLOWED);closed(h['job'],['id','sha','resourceId']);j=h['job'];need(re.fullmatch('[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}',j['id']) and re.fullmatch('[a-f0-9]{40}',j['sha']) and j['resourceId']=='customer-download-mac' and re.fullmatch('[a-f0-9]{40}',h['sourceTree']))
  for k in ['inputSha256','originalCandidateSha256','inspectionSha256','sourceCapsuleSha256','runtimeSha256']: need(type(h[k])==str and re.fullmatch('[a-f0-9]{64}',h[k]))
- need(type(h['qualificationDirectory'])==str and h['qualificationDirectory'].startswith('/Users/allen/.aglit-ai/purgeable-artifacts/') and os.path.normpath(h['qualificationDirectory'])==h['qualificationDirectory'] and not re.search(r'[\x00-\x1f\x7f]',h['qualificationDirectory']) and len(h['qualificationDirectory'])<=4096)
+ need(type(h['qualificationDirectory'])==str and (h['qualificationDirectory']==BASE+'/'+j['id']+'/'+j['sha']+'/qualification' if h['kind']=='aglit-original-package-physical-handoff-v1' else h['qualificationDirectory'].startswith('/Users/allen/.aglit-ai/purgeable-artifacts/')) and os.path.normpath(h['qualificationDirectory'])==h['qualificationDirectory'] and not re.search(r'[\x00-\x1f\x7f]',h['qualificationDirectory']) and len(h['qualificationDirectory'])<=4096)
  stage=BASE+'/'+j['id']+'/'+j['sha'];root=stage+'/source';seal={k:h[k] for k in ['job','sourceTree','inputSha256','qualificationDirectory','originalCandidateSha256','inspectionSha256','sourceCapsuleSha256','runtimeSha256']}
+ if h['kind']=='aglit-original-package-physical-handoff-v1': seal['kind']=h['kind']
  need(type(h['files'])==list and len(h['files'])<=64)
  if h['action']=='collect':
   chain(os.path.dirname(stage),True);need(not os.path.lexists(stage));os.mkdir(stage,0o700);seen=set();total=0
@@ -416,14 +457,14 @@ try:
     os.fsync(out);need(hash.hexdigest()==item['sha256'])
    finally: os.close(out)
   required={'source/'+x for x in ALLOWED}|{'source/.aglit-physical-source.json','original-candidate.json','original-byte-inspection.json','runtime.json'};need(required<=seen)
-  _,raw,_=held(stage+'/original-candidate.json',1048576);need(sha(raw)==h['originalCandidateSha256']);candidate=parse(raw);need(candidate['jobId']==j['id'] and candidate['sourceCommit']==j['sha'] and candidate['sourceTree']==h['sourceTree'] and candidate['platform']=='mac' and candidate['inputSha256']==h['inputSha256'] and type(candidate['assets'])==list and len(candidate['assets'])==6)
+  _,raw,_=held(stage+'/original-candidate.json',1048576);need(sha(raw)==h['originalCandidateSha256']);candidate=parse(raw);need(candidate['jobId']==j['id'] and candidate['sourceCommit']==j['sha'] and candidate['sourceTree']==h['sourceTree'] and candidate['platform']=='mac' and candidate['inputSha256']==h['inputSha256'] and type(candidate['assets'])==list and len(candidate['assets'])==(3 if h['kind']=='aglit-original-package-physical-handoff-v1' else 6))
   _,raw,_=held(stage+'/original-byte-inspection.json',1048576);need(sha(raw)==h['inspectionSha256']);inspection=parse(raw);assets={}
   for asset in candidate['assets']+inspection['receipt']['assets']:
    need(re.fullmatch('[A-Za-z0-9._-]{1,160}',asset['name']) and type(asset['size'])==int and 0<asset['size']<=2147483648 and re.fullmatch('[a-f0-9]{64}',asset['sha256']));old=assets.get(asset['name']);need(old is None or old==(asset['size'],asset['sha256']));assets[asset['name']]=(asset['size'],asset['sha256'])
   need(len(assets)<=9 and seen==required|{'source/release/candidate/'+n for n in assets})
   for name,(size,digest) in assets.items():
    item=next(x for x in h['files'] if x['path']=='source/release/candidate/'+name);need(item['size']==size and item['sha256']==digest)
-  for name in ['state','pipeline','artifacts/jobs/'+j['id']+'/outputs']: chain(stage+'/'+name,True)
+  for name in ['state','pipeline','artifacts/jobs/'+j['id']+'/outputs']+(['qualification'] if h['kind']=='aglit-original-package-physical-handoff-v1' else []): chain(stage+'/'+name,True)
  else:
   need(not h['files']);chain(stage);_,raw,_=held(stage+'/handoff.json',65536);need(parse(raw)==seal)
  need(sys.stdin.buffer.read(1)==b'')
@@ -436,4 +477,4 @@ try:
 except:
  sys.stderr.write('Physical customer handoff stopped; retained source and original scope require inspection.\n');sys.exit(1)
 `;
-module.exports={collect,admit,shouldUse,verifyPhysicalSource:source.verifyPhysicalSource,remoteMain};
+module.exports={collect,admit,collectOriginal:collect,admitOriginal:admit,shouldUse,verifyPhysicalSource:source.verifyPhysicalSource,remoteMain};
