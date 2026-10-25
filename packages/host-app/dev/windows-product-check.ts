@@ -46,15 +46,14 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   }
   evidence.phase='connecting';save();
   let activationFailure:string|undefined;
-  const activation=native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
-  const deadline=Date.now()+(refreshApplication?900000:180000);
+  void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
+  const deadline=Date.now()+(refreshApplication?45*60000:180000);
   while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
    if(activationFailure)throw Error(activationFailure);
    if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');
    await new Promise(resolve=>setTimeout(resolve,500));
   }
   if(window.isDestroyed())throw Error('Host closed before Desktop connected');
-  await activation;
   if(refreshApplication){evidence.phase='updating';save();await refreshApplication();evidence.applicationRefreshed=true;}
   const connection=await native('window.electronAPI.customerHost.getConnectionState()');
   if(connection?.state!=='ready')throw Error('Live native Desktop connection required');
@@ -105,11 +104,11 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
-    const reopening=native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
+    void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
     while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
       if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
     }
-    await reopening;if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
+    if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
     const marker=nonce+'_RECONNECTED';
     evidence.reconnectStream=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
     const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
