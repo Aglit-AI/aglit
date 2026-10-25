@@ -1,14 +1,30 @@
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import type { LiveStream, FileFrame, TerminalFrame } from '@aglit-ai/types';
 import type { PrivateNativeRuntimeRequest } from '../../host-setup-shared/src/contracts/private-native-runtime';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { NativeSessionEvent } from './sessionStore';
+import { resolveWorkspacePath } from './workspace';
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fileActions = new Set(['files_read', 'files_write', 'files_edit', 'files_delete']);
 export function nativeActivityIdentity(action: string, path?: string) {
-  return action === 'terminal_execute' ? { streamId: 'mini-terminal', appId: 'terminal', appName: 'Terminal', windowId: 'terminal', windowName: 'Terminal' }
-    : fileActions.has(action) ? { streamId: 'mini-files', appId: 'file', appName: 'Files', windowId: path ?? 'files', windowName: path?.split('/').pop() || 'Files' } : null;
+  if (action === 'terminal_execute') return { streamId: 'mini-terminal', appId: 'terminal', appName: 'Terminal', windowId: 'terminal', windowName: 'Terminal' };
+  if (!fileActions.has(action) || typeof path !== 'string') return null;
+  let filePath: string;
+  try { filePath = resolveWorkspacePath(path); }
+  catch { return null; } // Invalid tool inputs must still reach the ordinary tool error receipt.
+  // Both harness receipt metadata and activity streams use this identity. Keep
+  // different files separate, and aliases for one virtual path together. Encode
+  // UTF-16 code units directly, without Node Buffer or a TextEncoder polyfill.
+  const pathBytes = new Uint8Array(filePath.length * 2);
+  for (let index = 0; index < filePath.length; index++) {
+    const code = filePath.charCodeAt(index);
+    pathBytes[index * 2] = code >>> 8; pathBytes[index * 2 + 1] = code & 255;
+  }
+  const streamId = `mini-files:${bytesToHex(sha256(pathBytes))}`;
+  return { streamId, appId: 'file', appName: 'Files', windowId: filePath, windowName: filePath.split('/').pop() || 'Files' };
 }
 
 /** Canonical activity from real tool receipts, isolated by owned chat. No shell or filesystem action is executed here. */
