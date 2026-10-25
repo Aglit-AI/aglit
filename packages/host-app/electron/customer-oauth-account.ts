@@ -84,7 +84,8 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
       view.status === 'connected' ? view.models.map(model => model.id) : []);
     return { ...view, provider: deps.provider, ...(account ? { accountId: account.id } : {}) };
   } catch (error) {
-    if (deviceLogin) throw new Error(deps.signal.aborted ? 'Provider sign-in cancelled' : 'Provider sign-in did not complete');
+    if (deviceLogin) throw new Error(deps.signal.aborted || error instanceof Error && error.message === 'Provider sign-in cancelled'
+      ? 'Provider sign-in cancelled' : 'Provider sign-in did not complete');
     throw error;
   } finally {
     credential?.fill(0);
