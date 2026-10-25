@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build Vitre's in-process MCP server and iOS controller, without Android/Compose tooling."""
 import argparse
+import json
 import pathlib
 import shutil
 import subprocess
@@ -42,15 +43,52 @@ if core.exists():
 shutil.copytree(upstream / "vitre-core/src/commonMain/kotlin", core)
 generated_input = core / input_path
 source = generated_input.read_text()
+# WebKit can commit activeElement without emitting focus/blur for an unfocused
+# WebView. Observe native events and supply only missing events for real DOM
+# focus transitions; never invent focus on a nonfocusable target.
+focus_helper = """function vfocus(el,on){
+var d=el.ownerDocument,old=d.activeElement,types=['focus','focusin','blur','focusout'];
+var nodes=old&&old!==el?[old,el]:[el],seen=[];
+function mark(e){if(e.target===el||e.target===old)seen.push([e.target,e.type]);}
+function fire(node,type,related){
+if(!node||node===d.body||node===d.documentElement)return;
+if(seen.some(function(event){return event[0]===node&&event[1]===type;}))return;
+node.dispatchEvent(new FocusEvent(type,{bubbles:type==='focusin'||type==='focusout',composed:true,relatedTarget:related===node?null:related}));
+}
+nodes.forEach(function(node){types.forEach(function(type){node.addEventListener(type,mark,true);});});
+try{
+if(on){
+if(el.focus)el.focus();
+if(d.activeElement===el&&old!==el){fire(old,'blur',el);fire(old,'focusout',el);if(d.activeElement===el){fire(el,'focus',old);if(d.activeElement===el)fire(el,'focusin',old);}}
+}else{
+if(el.blur)el.blur();
+if(old===el&&d.activeElement!==el){fire(el,'blur',d.activeElement);fire(el,'focusout',d.activeElement);}
+}
+}finally{nodes.forEach(function(node){types.forEach(function(type){node.removeEventListener(type,mark,true);});});}
+}"""
+focus_helper = " ".join(focus_helper.splitlines())
+helper_anchor = '    private const val PICK_OPTION =\n'
+if source.count(helper_anchor) != 1:
+    raise SystemExit("Pinned Vitre focus helper anchor changed")
+source = source.replace(helper_anchor, helper_anchor + "        " + json.dumps(focus_helper) + " +\n")
+fill_before = '''            "if(el.focus)el.focus();" +
+            "nset(el,T);"'''
+fill_after = '''            "vfocus(el,true);" +
+            "if(!el.isConnected)return 'missing';if(el.disabled)return 'disabled';" +
+            "nset(el,T);"'''
+if source.count(fill_before) != 1:
+    raise SystemExit("Pinned Vitre text focus adapter anchor changed")
+source = source.replace(fill_before, fill_after)
 select_before = '''            "el.selectedIndex=i;" +
             "el.dispatchEvent(new Event('input',{bubbles:true}));" +
             "el.dispatchEvent(new Event('change',{bubbles:true}));" +
             "return 'ok';}"'''
-select_after = '''            "if(el.focus)el.focus();" +
+select_after = '''            "vfocus(el,true);" +
+            "if(!el.isConnected)return 'missing';if(el.disabled)return 'disabled';" +
             "el.selectedIndex=i;" +
             "el.dispatchEvent(new Event('input',{bubbles:true}));" +
             "el.dispatchEvent(new Event('change',{bubbles:true}));" +
-            "if(el.blur)el.blur();" +
+            "vfocus(el,false);" +
             "return 'ok';}"'''
 if source.count(select_before) != 1:
     raise SystemExit("Pinned Vitre select adapter anchor changed")
@@ -64,8 +102,9 @@ generated_click = core / click_path
 source = generated_click.read_text()
 click_before = '''          el.click();
           return true;'''
-click_after = '''          // DOM click alone does not transfer focus/commit the previous field.
-          if (typeof el.focus === 'function') el.focus();
+click_after = focus_helper + '''
+          // DOM click alone does not transfer focus/commit the previous field.
+          vfocus(el,true);
           if (!el.isConnected) return 'The target was removed during focus. Take a new snapshot.';
           if (el.matches(':disabled')) return 'The target became disabled during focus. Wait for it to become enabled.';
           el.click();
