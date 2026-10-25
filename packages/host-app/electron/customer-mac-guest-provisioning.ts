@@ -9,7 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
-import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -161,7 +162,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
-  const baseline = nativeBaseline && parseCustomerGuestBaseline(nativeBaseline);
+  const baseline = nativeBaseline && admittedCustomerGuestBaseline(nativeBaseline);
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;

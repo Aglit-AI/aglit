@@ -27,6 +27,10 @@ const sourcePaths=[
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs',
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.d.cts',
   'packages/host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs','scripts/deploy/customer-mac-store-guest-archive.cjs',
+  'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.ts',
+  'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.schema.json',
+  'packages/host-app/electron/customer-development-guest-baseline.ts',
+  'scripts/deploy/customer-mac-store-development-guest.cjs',
 ];
 const imageCatalogPaths=['json','cjs','d.cts'].map(ext=>'packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.'+ext);
 sourcePaths.push(...imageCatalogPaths);
