@@ -1,0 +1,103 @@
+'use strict';
+// Development build only. No VM, accounts, publication, release receipts or
+// production builder admission. Compile the real packaged production entry.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
+const schema=require('./local-packaged-customer-guest-input.schema.json');
+const root=path.resolve(__dirname,'../../..'),desktop=path.join(root,'packages/desktop-app');
+const native=require('../../../scripts/deploy/customer-mac-native-guest.cjs');
+const {nativeGuestTree}=require('../../../scripts/deploy/package-customer-mac-native-guest.cjs');
+const need=value=>{if(!value)throw Error('Closed local customer guest development build required');};
+const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+const pinned={bytes:655013584,sha256:'dc286bf5c88f464b5a310289bd2c10a67d15522eaf8cc84213bc0f9f1440fd78',sourceCommit:'65084525896783567f48eecf59a890164c393d81',baselineFingerprint:'d28d5b0940eb92f3def85ff88be397c365414403ec0e68d13cacb57554d8d6d1'};
+function parse(value){
+ need(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===schema.required.slice().sort().join(','));
+ for(const [key,rule]of Object.entries(schema.properties)){const x=value[key];need(typeof x==='string'&&!/[\x00-\x1f\x7f]/.test(x)&&(!rule.const||x===rule.const)&&(!rule.pattern||new RegExp(rule.pattern).test(x))&&(!rule.minLength||x.length>=rule.minLength)&&(!rule.maxLength||x.length<=rule.maxLength));}
+ for(const key of ['publicBaselineArchive','publicBaselineDescriptor'])need(path.isAbsolute(value[key])&&path.resolve(value[key])===value[key]);
+ return value;
+}
+function physical(){
+ need(process.platform==='darwin'&&process.arch==='arm64'&&process.getuid()===501&&process.geteuid()===501);
+ const observed=native.command('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice']).match(/"IOPlatformUUID"\s*=\s*"([A-F0-9-]{36})"/)?.[1];
+ need(observed==='5945F500-1E21-577A-B356-AC3C6654A236');
+}
+function frozen(source){native.frozen(source);need(root.startsWith('/Users/allen/Projects/aglit-task-worktrees/')&&native.command('/usr/bin/git',['-C',root,'branch','--show-current']).startsWith('codex/'));}
+function paths(value){const stage=path.join(root,'packages/host-app/.dev/local-packaged-customer-guest',value.outputId);return{stage,output:path.join(stage,'output'),fleet:path.join(stage,'customer-fleet-public-keys.json'),state:path.join(stage,'build-state.json'),artifact:path.join(stage,'artifact')};}
+function write(file,value){const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(value,null,2)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+function publicInputs(value){
+ const descriptor=native.held(value.publicBaselineDescriptor,16384),archive=native.hashed(value.publicBaselineArchive,2147483648);
+ try{const d=JSON.parse(descriptor.bytes);for(const [key,x]of Object.entries(pinned))need(d[key]===x);need(d.kind==='aglit-customer-native-guest-archive-v2'&&d.publisherTeamId==='8DVJD3J343'&&d.bundleId==='ai.aglit.desktop'&&d.version==='5.0.15150'&&archive.bytes===pinned.bytes&&archive.sha256===pinned.sha256);descriptor.assertCurrent();archive.assertCurrent();return{descriptor,archive,close(){descriptor.close();archive.close()}};}catch(error){descriptor.close();archive.close();throw error;}
+}
+function extractGit(value,target){
+ // Read only these five immutable public members. Never extract the app/profile.
+ const names=['COPYING','bin/git','libexec/git-core/git-remote-http','libexec/git-core/git-remote-https','portable-git.json'];
+ const script=String.raw`import os,stat,sys,zipfile
+names=['COPYING','bin/git','libexec/git-core/git-remote-http','libexec/git-core/git-remote-https','portable-git.json']
+prefix='Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/'
+with zipfile.ZipFile(sys.argv[1]) as z:
+ for name in names:
+  rows=[i for i in z.infolist() if i.filename==prefix+name]
+  assert len(rows)==1
+  i=rows[0];assert 0<i.file_size<=134217728 and not stat.S_ISLNK(i.external_attr>>16)
+  file=os.path.join(sys.argv[2],name);os.makedirs(os.path.dirname(file),mode=0o700,exist_ok=True)
+  with open(file,'xb') as f:f.write(z.read(i));f.flush();os.fsync(f.fileno())
+  os.chmod(file,0o500 if name in names[1:4] else 0o400)
+`;
+ native.command('/usr/bin/python3',['-I','-S','-c',script,value.publicBaselineArchive,target],1048576,120000);
+ const manifest=native.held(path.join(target,'portable-git.json'),524288);try{const sha=digest(manifest.bytes),git=native.portable(target,sha);try{git.assertCurrent();return sha;}finally{git.close();}}finally{manifest.close();}
+}
+function readState(file){
+ physical();need(path.isAbsolute(file)&&path.resolve(file)===file);const held=native.held(file,32768);try{
+ const state=JSON.parse(held.bytes);need(Object.keys(state).sort().join(',')==='gitManifestSha256,input,kind,sourceCommit'&&state.kind==='aglit-local-customer-guest-build-state-v1');
+ parse(state.input);need(state.sourceCommit===state.input.sourceCommit&&file===paths(state.input).state&&/^[a-f0-9]{64}$/.test(state.gitManifestSha256));frozen(state.sourceCommit);held.assertCurrent();return state;
+ }finally{held.close();}
+}
+async function build(input){
+ physical();const value=parse(input);frozen(value.sourceCommit);const location=paths(value);need(!fs.existsSync(location.stage));fs.mkdirSync(location.stage,{recursive:true,mode:0o700});native.directory(location.stage);
+ const original=publicInputs(value);let phase='public-git';
+ try{
+ const gitRoot=path.join(desktop,'dist-electron/runtime/git');need(!fs.existsSync(gitRoot));fs.mkdirSync(gitRoot,{recursive:true,mode:0o700});const gitManifestSha256=extractGit(value,gitRoot);
+ const fleet=native.publicFleet();try{fs.writeFileSync(location.fleet,fleet.bytes,{flag:'wx',mode:0o400});fleet.assertCurrent();}finally{fleet.close();}
+ write(location.state,{kind:'aglit-local-customer-guest-build-state-v1',sourceCommit:value.sourceCommit,input:value,gitManifestSha256});
+ const pnpm=path.join(root,'packages/host-app/.dev/pnpm');need(digest(fs.readFileSync(pnpm))==='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4');
+ const version=require(path.join(desktop,'package.json')).version;
+ const env={...process.env,NODE_ENV:'production',AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:'desktop-app',AGLIT_PACKAGE_RELEASE_VERSION:version,
+  AGLIT_BUILD_RUNTIME_RELEASE:'1',AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1',AGLIT_SKIP_API_DECLARATIONS:'1',AGLIT_ELECTRON_SOURCEMAP:'0',AGLIT_VITE_MINIFY:'1',
+  VITE_PUBLIC_API_BASE_URL:'https://console.aglit.ai/api',AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:path.join(location.stage,'oauth-proxy'),
+  AGLIT_LOCAL_PACKAGED_GUEST_BUILD_STATE:location.state,AGLIT_RELEASE_DIR:location.output,PATH:path.dirname(pnpm)+path.delimiter+process.env.PATH,npm_config_manage_package_manager_versions:'false'};
+ // The ordinary writer observes the actual clean checkout. No caller-supplied
+ // committed-source override may turn dirty input into clean build provenance.
+ for(const key of Object.keys(env))if(/^AGLIT_DEPLOY_SOURCE_|^AGLIT_CUSTOMER_RUNTIME_PUBLIC_ENROLLMENT$|^AGLIT_RUNTIME_RELEASE_/.test(key))delete env[key];
+ const log=fs.openSync(path.join(location.stage,'build.log'),'wx',0o600);
+ const run=(next,program,args,cwd=desktop,extra={})=>{phase=next;console.info(JSON.stringify({kind:'aglit-local-customer-guest-build-progress-v1',phase}));const result=cp.spawnSync(program,args,{cwd,env:{...env,...extra},stdio:['ignore',log,log]});need(!result.error&&!result.signal&&result.status===0);};
+ try{
+ run('dependencies',pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],root);
+ run('interfaces',pnpm,['--filter','@aglit-ai/types','run','generate:interfaces'],root);
+ for(const [name,project]of [['types','tsconfig.json'],['crypto','tsconfig.json'],['crypto','tsconfig.esm.json'],['public-api-client','tsconfig.json']]){
+  const cwd=path.join(root,'packages',name);run('shared',process.execPath,[require.resolve('typescript/bin/tsc',{paths:[cwd]}),'-p',project],cwd);
+ }
+ run('shared',process.execPath,[path.join(root,'packages/crypto/scripts/write-esm-package.cjs')],path.join(root,'packages/crypto'));
+ run('sdk',process.execPath,[path.join(root,'packages/sdk/scripts/build-production.js')],path.join(root,'packages/sdk'));
+ run('electron',process.execPath,['-e','require(require.resolve("electron/install"))']);
+ for(const script of ['build-screen-capture-helper.js','build-camera-capture-helper.js','build-sdk-ipc-client.js','build-sdk-xpc-broker.js'])run('native',process.execPath,['scripts/'+script],desktop,{SKIP_CODE_SIGNING:'1'});
+ run('native-modules',process.execPath,['scripts/smart-rebuild.js']);
+ run('oauth',process.execPath,[path.join(root,'scripts/dev/stage-oauth-proxy.mjs'),env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],root);
+ run('ui',pnpm,['run','build:ui']);run('api',process.execPath,['scripts/build-api.js']);run('electron',process.execPath,['scripts/build-electron-main.js']);
+ run('runtime',pnpm,['run','prepare:runtime']);frozen(value.sourceCommit);
+ run('build-info',process.execPath,['scripts/write-build-info.js']);frozen(value.sourceCommit);
+ run('package',process.execPath,[require.resolve('electron-builder/cli.js',{paths:[desktop]}),'--projectDir',desktop,'--config',path.join(__dirname,'local-packaged-customer-guest-builder.config.cjs'),'--mac','--arm64','--dir','--publish','never']);
+ }finally{fs.closeSync(log);}
+ phase='archive';frozen(value.sourceCommit);original.archive.assertCurrent();original.descriptor.assertCurrent();
+ const app=path.join(location.output,'mac-arm64/Aglit AI.app');native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
+ const admitted=native.buildArchiveInfo(app,value.sourceCommit),tree=nativeGuestTree(app,value.sourceCommit);fs.mkdirSync(location.artifact,{mode:0o700});const archive=path.join(location.artifact,'customer-development-guest-runtime.zip');
+ native.command('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',app,archive],1048576,900000);need(nativeGuestTree(app,value.sourceCommit)===tree);const held=native.hashed(archive,2147483648);
+ try{
+  phase='privacy';const privacy=JSON.parse(native.command('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],65536,1800000));
+  need(privacy&&Object.keys(privacy).sort().join(',')==='archiveBytes,archiveSha256,kind,platform,sourceCommit'&&privacy.kind==='aglit-public-native-guest-privacy-v1'&&privacy.platform==='mac'&&privacy.sourceCommit===value.sourceCommit&&privacy.archiveBytes===held.bytes&&privacy.archiveSha256===held.sha256);
+  held.assertCurrent();need(nativeGuestTree(app,value.sourceCommit)===tree);native.buildArchiveInfo(app,value.sourceCommit);frozen(value.sourceCommit);
+  write(path.join(location.artifact,'privacy-receipt.json'),privacy);
+  write(path.join(location.artifact,'development-artifact.json'),{kind:'aglit-local-packaged-customer-guest-artifact-v1',sourceCommit:value.sourceCommit,version,bytes:held.bytes,sha256:held.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:admitted.info.fingerprint,appPath:app,archive});held.assertCurrent();return{kind:'aglit-local-customer-guest-build-completed-v1',artifact:location.artifact,sourceCommit:value.sourceCommit,bytes:held.bytes,sha256:held.sha256,installationVerified:false};
+ }finally{held.close();}
+ }catch{throw Object.assign(Error('Local customer guest development build stopped'),{phase});}finally{original.close();}
+}
+module.exports={parse,paths,readState,build,frozen};
+if(require.main===module){void(async()=>{need(process.argv.length===3);const held=native.held(process.argv[2],16384);let input;try{input=parse(JSON.parse(held.bytes));held.assertCurrent();}finally{held.close();}console.info(JSON.stringify(await build(input)));})().catch(error=>{console.error(JSON.stringify({kind:'aglit-local-customer-guest-build-failed-v1',phase:['public-git','dependencies','interfaces','shared','sdk','electron','native','native-modules','oauth','ui','api','runtime','build-info','package','archive','privacy'].includes(error.phase)?error.phase:'admission'}));process.exitCode=1;});}
