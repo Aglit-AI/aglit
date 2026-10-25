@@ -8,7 +8,7 @@ import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
 
-export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> }; 
+export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
 let computer: Promise<OnDeviceComputer> | null = null;
 let sessions: Promise<NativeSessionStore> | null = null;

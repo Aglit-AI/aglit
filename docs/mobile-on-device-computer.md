@@ -286,3 +286,12 @@ in Files/CodeMirror. A cancelled request was followed by a successful file write
 and readback in the same original chat; returning to New Chat retained the local
 stream route. Private input uses the existing WebRTC data channel, and the shared
 stream store retains native display bounds across updates.
+
+The original shared viewer also passed direct pointer and keyboard checks in
+full-screen mode: opening Terminal, typing `echo stream-input-ok` and pressing
+Enter returned `stream-input-ok`. Typing `pwdx`, pressing Backspace, then Enter
+ran `pwd` and returned `/home/mobile`. The native input surface retains the
+stream-selected field while the viewer keyboard takes native focus. Exiting
+full screen restored the original chat header and composer; the extra native
+Back/Computer footer was removed. Physical-device input, arbitrary browser
+coordinate control, scrolling and all keyboard modifiers remain unverified.
