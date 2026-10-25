@@ -68,6 +68,8 @@ export function createCustomerControllerStorage(profile: string, assertRuntime: 
         fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); live();
         if (previous.prior ? stamp(fs.lstatSync(target)) !== previous.prior : fs.existsSync(target)) throw new Error('Setup record changed');
         fs.renameSync(temporary, target);
+        const parent=fs.openSync(root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+        try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
       } finally {
         bytes.fill(0); fs.closeSync(fd);
         try { const st = fs.lstatSync(temporary); if (st.dev === owned.dev && st.ino === owned.ino) fs.unlinkSync(temporary); }

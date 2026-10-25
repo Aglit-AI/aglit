@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
 import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from './customer-mac-guest-custody';
@@ -14,6 +14,7 @@ import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-m
 import {parseCustomerGuestBaseline,type CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
 import {installCustomerGuestApp,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
  * transport. It does not adapt Developer ID host/launchd or update capabilities. */
@@ -79,8 +80,13 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(this.issuing)return this.issuing;
     const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
       const artifact=await this.artifact(record);await this.consumer.assertLive(record,owner);
+      const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
+      const stable=await stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
+        observe:async()=>readCustomerMacStoreEnrollment({options:this.consumer.options(record),
+          guestIp:await this.consumer.privateAddress(record,this.cancellation.signal),guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
+          installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})});
       const enrollment=Object.freeze({owner,hostEnrollmentId:owner.hostBinding,restoreId:record.nativeVmId,
-        vendorProvenance:this.consumer.provenance(record),revision:randomUUID(),options:Object.freeze(this.consumer.options(record)),
+        vendorProvenance:this.consumer.provenance(record),revision:stable.enrollmentRevision,options:Object.freeze(this.consumer.options(record)),
         artifact:Object.freeze(artifact),publisherTeamId:'8DVJD3J343',expiresAt:Date.now()+24*60*60*1000});
       this.issued={record,enrollment};await this.assertLive(enrollment);return enrollment;
     })();this.issuing=pending;try{return await pending}finally{if(this.issuing===pending)this.issuing=undefined}
@@ -137,5 +143,6 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async readVendorDownloadBootstrap(enrollment:Readonly<NativeCustomerGuestEnrollment>){await this.assertLive(enrollment);const raw=JSON.stringify(this.issued!.record.bootstrapReceipt);if(createHash('sha256').update(raw).digest('hex')!==enrollment.vendorProvenance?.bootstrapReceiptSha256)throw denied();return raw}
   async readResources(){this.live();return this.consumer.readResources()}
   async dispose(){if(this.closed)return;this.closed=true;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
+    await this.issuing?.catch(()=>undefined);
     for(const transport of this.transports.values())await transport.close();this.transports.clear();await this.consumer.dispose()}
 }
