@@ -4515,6 +4515,57 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   useEffect(() => {
+    const container = interactiveContainerRef.current;
+    if (!container || !isInteractive || isPreview || (!nativeMobileInput && !detectMobileEmbed())) {
+      return;
+    }
+    let width = container.clientWidth;
+    let height = container.clientHeight;
+    const updateGeometry = () => {
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      if (width === nextWidth && height === nextHeight) return;
+      width = nextWidth;
+      height = nextHeight;
+
+      // A fold, rotation or keyboard resize invalidates gesture start coordinates.
+      // Retire the old press at its last remote point, then wait for fingers to lift.
+      const touchPointers = new Set(activeTouchPointerIdsRef.current);
+      const hadTouch = touchPointers.size > 0 || activeTouchGestureRef.current !== null;
+      const hadPress = hadTouch || pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current;
+      handleTouchCancel();
+      activeTouchPointerIdsRef.current = touchPointers;
+      suppressRemoteTouchPointerUntilReleaseRef.current = hadTouch;
+      pendingClickDragRef.current = null;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      pointerDragMovedRef.current = false;
+      if (hadPress) suppressNextSyntheticClick();
+      if (trackpadRafRef.current !== null) {
+        window.cancelAnimationFrame(trackpadRafRef.current);
+        trackpadRafRef.current = null;
+      }
+      pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+      if (pendingMoveTimeoutRef.current !== null) {
+        window.clearTimeout(pendingMoveTimeoutRef.current);
+        pendingMoveTimeoutRef.current = null;
+      }
+      pendingMoveEventRef.current = null;
+      setClampedPanOffset(panOffsetRef.current);
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateGeometry);
+    observer?.observe(container);
+    window.addEventListener('resize', updateGeometry);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateGeometry);
+    };
+  }, [handleTouchCancel, isInteractive, isPreview, nativeMobileInput, setClampedPanOffset, suppressNextSyntheticClick]);
+
+  useEffect(() => {
     if (!isInteractive) {
       return undefined;
     }
