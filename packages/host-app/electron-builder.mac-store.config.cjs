@@ -32,7 +32,7 @@ const icon=require('../../scripts/deploy/customer-macos-app-icon.cjs').admitMacA
 const profile=input('AGLIT_MAC_STORE_PROFILE'),profileBytes=read(profile,1048576);
 const decoded=execFileSync('/usr/bin/security',['cms','-D','-i',profile],{stdio:['ignore','pipe','pipe'],maxBuffer:2097152});
 const profileInfo=JSON.parse(execFileSync('/usr/bin/python3',['-c',
-  'import sys,plistlib,json,hashlib,datetime;p=plistlib.load(sys.stdin.buffer);print(json.dumps({"team":p.get("TeamIdentifier"),"app":p.get("Entitlements",{}).get("com.apple.application-identifier"),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp(),"devices":bool(p.get("ProvisionedDevices")),"certificates":[hashlib.sha1(x).hexdigest().upper() for x in p.get("DeveloperCertificates",[])]}))'],{input:decoded,stdio:['pipe','pipe','pipe'],maxBuffer:16384}));
+  'import sys,plistlib,json,hashlib,datetime;p=plistlib.loads(sys.stdin.buffer.read());print(json.dumps({"team":p.get("TeamIdentifier"),"app":p.get("Entitlements",{}).get("com.apple.application-identifier"),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp(),"devices":bool(p.get("ProvisionedDevices")),"certificates":[hashlib.sha1(x).hexdigest().upper() for x in p.get("DeveloperCertificates",[])]}))'],{input:decoded,stdio:['pipe','pipe','pipe'],maxBuffer:16384}));
 if(JSON.stringify(profileInfo.team)!==JSON.stringify([team])||profileInfo.app!==team+'.'+bundle||profileInfo.expires*1000<=Date.now()||
   profileInfo.devices!==(mode==='development')||profileInfo.certificates.length!==1||! /^[A-F0-9]{40}$/.test(profileInfo.certificates[0]))throw Error('Exact current-team MAS provisioning profile required');
 const identity=profileInfo.certificates[0];
