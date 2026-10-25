@@ -27,6 +27,34 @@ if head != REVISION:
     subprocess.run(["git", "checkout", "--detach", REVISION], cwd=upstream, check=True)
 project = build / "aglit-vitre-embed"
 project.mkdir(exist_ok=True)
+# A native select has a focus baseline and commits on blur on some form frameworks.
+# Adapt only the pinned generated core copy; never alter the upstream checkout.
+input_path = pathlib.Path("dev/ggoggam/vitre/core/workflow/InputJs.kt")
+input_source = upstream / "vitre-core/src/commonMain/kotlin" / input_path
+input_blob = subprocess.check_output(["git", "hash-object", str(input_source)], text=True).strip()
+if input_blob != "340ae3f7d41967e32d92825735158b56cfad27c7":
+    raise SystemExit("Pinned Vitre InputJs changed; review the select focus adapter before rebuilding")
+core = project / "core-common"
+if core.is_symlink():
+    raise SystemExit("Generated Vitre core directory must not be a symlink")
+if core.exists():
+    shutil.rmtree(core)
+shutil.copytree(upstream / "vitre-core/src/commonMain/kotlin", core)
+generated_input = core / input_path
+source = generated_input.read_text()
+select_before = '''            "el.selectedIndex=i;" +
+            "el.dispatchEvent(new Event('input',{bubbles:true}));" +
+            "el.dispatchEvent(new Event('change',{bubbles:true}));" +
+            "return 'ok';}"'''
+select_after = '''            "if(el.focus)el.focus();" +
+            "el.selectedIndex=i;" +
+            "el.dispatchEvent(new Event('input',{bubbles:true}));" +
+            "el.dispatchEvent(new Event('change',{bubbles:true}));" +
+            "if(el.blur)el.blur();" +
+            "return 'ok';}"'''
+if source.count(select_before) != 1:
+    raise SystemExit("Pinned Vitre select adapter anchor changed")
+generated_input.write_text(source.replace(select_before, select_after))
 for name in ["gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"]:
     destination = project / name
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -38,7 +66,7 @@ wrapper.write_text(wrapper.read_text().replace("-all.zip", "-bin.zip").replace("
 dependencyResolutionManagement { repositories { mavenCentral() } }
 rootProject.name = "aglit-vitre-embed"
 ''')
-common = [str(upstream / module / "src/commonMain/kotlin") for module in ["vitre-core", "vitre-agent", "vitre-mcp"]]
+common = [str(core)] + [str(upstream / module / "src/commonMain/kotlin") for module in ["vitre-agent", "vitre-mcp"]]
 ios = [str(upstream / "vitre-core/src/iosMain/kotlin"), str(ROOT / "packages/mobile-app/native/vitre/src/iosMain/kotlin")]
 quoted = lambda paths: ", ".join('"' + path.replace('\\', '\\\\').replace('"', '\\"') + '"' for path in paths)
 (project / "build.gradle.kts").write_text('''plugins {
