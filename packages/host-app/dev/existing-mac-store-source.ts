@@ -11,11 +11,12 @@ import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-sto
 import vendorSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from '../electron/customer-mac-factory-contract';
 import { customerPhysicalHostBinding } from '../../host-setup-shared/src/native/local-host-hardware';
-import { customerGuestSshOptions, shellQuote } from '../electron/customer-mac-guest-provisioning';
+import { customerGuestSshOptions,customerGuestStopCommand, shellQuote } from '../electron/customer-mac-guest-provisioning';
 import { customerDevelopmentNodePreparation } from './guest-prerequisites';
 import { captureDevelopmentSource } from './source-packet.cjs';
 import { startDevelopmentSourceRuntime } from './source-runtime';
 import {customerSourceLeaseLauncher} from './source-lease-launcher';
+import {openExistingMacStoreSourceHost} from './existing-mac-store-source-host';
 
 type Request = { kind: string; developmentProfileId: string; nativeVmId: string; configurationSha256: string;
   physicalHostUuid: string; guestUuid: string; guestIp: string; enginePid: number; enrollmentRevision: string;
@@ -83,8 +84,8 @@ const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_p
 /** CLI arguments identify a local development request, never a remote authority.
  * Native host, signed engine, held disk, original records and guest SSH identity
  * are independently verified before any source build or guest mutation. */
-export async function existingMacStoreSourceDevelopment(requestFile: string, mode: 'inspect' | 'run', caller: AbortSignal) {
-  if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.getuid?.() !== 501 || process.env.NODE_ENV !== 'development' || !['inspect','run'].includes(mode)) throw unavailable();
+export async function existingMacStoreSourceDevelopment(requestFile: string, mode: 'inspect' | 'run'|'run-host', caller: AbortSignal,requestClose:()=>void=()=>{}) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.getuid?.() !== 501 || process.env.NODE_ENV !== 'development' || !['inspect','run','run-host'].includes(mode)) throw unavailable();
   const requestBytes=read(requestFile,8192);let request:Request;try{request=parseFactoryJson(requestBytes.toString('utf8')) as Request}finally{requestBytes.fill(0)}validateCustomerMacFactorySourceValue(request,requestSchema);
   if (isIP(request.guestIp) !== 4) throw unavailable();
   const sourceLeaseDeadline=Date.now()+request.leaseMinutes*60000;
@@ -124,21 +125,34 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   const inspection=JSON.parse(await rpc(publicNode+' -e '+shellQuote(inspectGuest),Buffer.from(JSON.stringify({...binding,requireIdle:mode==='run'}))));
   if(inspection.kind!=='aglit-existing-mas-source-inspection-v1')throw unavailable();
   if(mode==='inspect')return {kind:'aglit-existing-mas-source-ready-v1',publicRuntimeIdle:inspection.publicRuntimeIdle,vmId:record.vmId,requiresSourceDependencyClosure:true};
+  if(mode==='run-host'&&!inspection.publicRuntimeIdle){
+    // Normal runtime-only cleanup, after the original native VM/guest/owner and
+    // completed selection/receipt admission. Never use Host Stop or terminate
+    // the VZ engine: those actions save the whole mini computer.
+    await rpc('/bin/sh -c '+shellQuote(customerGuestStopCommand(record.vmId)));
+    const deadline=Date.now()+30000;let idle=false;
+    do{try{const result=JSON.parse(await rpc(publicNode+' -e '+shellQuote(inspectGuest),Buffer.from(JSON.stringify({...binding,requireIdle:true}))));idle=result.kind==='aglit-existing-mas-source-inspection-v1'&&result.publicRuntimeIdle===true;}catch{await assertLive();}if(!idle)await new Promise(resolve=>setTimeout(resolve,250));}while(!idle&&Date.now()<deadline);
+    if(!idle)throw unavailable();
+  }
   // Only official development tooling is prepared. Existing native enrollment,
   // vendor apps, public baseline, provider credentials and receipts stay intact.
   if(await rpc('/bin/sh -c '+shellQuote(customerDevelopmentNodePreparation))!=='ready')throw unavailable();
   const packet=await captureDevelopmentSource(signal),node='"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
   const sourceLeaseId=randomUUID();
   let runtime:Awaited<ReturnType<typeof startDevelopmentSourceRuntime>>|undefined,held:{pid:string;occurrence:string}|undefined;
+  let host:Awaited<ReturnType<typeof openExistingMacStoreSourceHost>>|undefined;
   try{
     runtime=await startDevelopmentSourceRuntime({packet,rpc,node,ssh,destination,signal,assertLive,owner:record.owner,vmId:record.vmId,revision:request.enrollmentRevision,sourceLeaseId,sourceLeaseDeadline,provider:'codex',accountId:request.accountId,browserAccountId:request.accountId,model:request.model});
     held=JSON.parse(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,sourceLeaseDeadline}))));
+    if(mode==='run-host')host=await openExistingMacStoreSourceHost({root:path.resolve(__dirname,'../../..'),leaseId:sourceLeaseId,
+      options:{vmId:record.vmId,sshUser:'admin',sshIdentityFile:identity,sshKnownHostsFile:knownHosts,guestApiPort:49117},
+      guestIp:request.guestIp,signal,assertLive,sourceUiOrigin:runtime.sourceUiOrigin,requestClose});
     console.info(JSON.stringify({kind:'aglit-existing-mas-source-running-v1',vmId:record.vmId,source:packet.sourceManifest.baseCommit,sourceUiOrigin:runtime.sourceUiOrigin()?.origin,leaseMinutes:request.leaseMinutes}));
     await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);process.stdin.removeListener('end',done);resolve()};const timer=setTimeout(done,request.leaseMinutes*60000);signal.addEventListener('abort',done,{once:true});process.stdin.once('end',done);process.stdin.resume();if(signal.aborted)done()});
   }finally{
     // Close exactly the source services and the launcher occurrence this call
     // positively observed. No generic process-name kill or public app mutation.
-    let serviceFailure=false;try{await runtime?.close()}catch{serviceFailure=true}
+    let serviceFailure=false;try{await host?.close()}catch{serviceFailure=true}try{await runtime?.close()}catch{serviceFailure=true}
     // The private source lease binds cleanup even if startup failed after launch.
     if(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,sourceLeaseDeadline,...held,stop:true})),true)!=='closed'||serviceFailure)throw unavailable();
   }
