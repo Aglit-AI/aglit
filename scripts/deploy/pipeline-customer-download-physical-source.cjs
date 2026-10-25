@@ -99,6 +99,8 @@ function prepareSource(root,commit,tree){
   const file=path.join(root,name),before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&fs.realpathSync(file)===file&&before.size===bytes.length&&sha(fs.readFileSync(file))===sha(bytes));
   files.push({path:name,gitBlob:blob,sha256:sha(bytes),size:bytes.length});payload.push({path:'source/'+name,bytes});
  }
+ const maintenance=JSON.parse(payload.find(entry=>entry.path==='source/packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json').bytes);
+ if(sha(payload.find(entry=>entry.path==='source/scripts/deploy/customer-qualification-maintenance-mac.py').bytes)!==maintenance['x-aglit-maintenance-helper-sources']?.mac)throw Error('Reviewed maintenance helper source pin differs');
  const capsule={version:1,kind:'aglit-physical-customer-source-v1',sourceCommit:commit,sourceTree:tree,objects:[...objects.values()],files};parseCapsule(capsule,commit,tree);
  return{capsule,payload};
 }
