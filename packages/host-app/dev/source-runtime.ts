@@ -8,6 +8,7 @@ import { captureDevelopmentSource, captureDevelopmentNativeResources } from './s
 import { customerGuestBrowserBootstrapSource, customerGuestBrowserPhases, customerGuestBrowserPolicyPhases, customerGuestBrowserPolicyReasons } from '../electron/customer-guest-browser-bootstrap';
 import { probeDevelopmentSourceRuntime, developmentSourceIdleSource } from './source-resume';
 import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
+import type {SourceDevelopmentDiagnostics} from './source-diagnostics';
 
 const stageSource = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
@@ -291,36 +292,46 @@ export async function startDevelopmentSourceRuntime(deps: {
   packet:Awaited<ReturnType<typeof captureDevelopmentSource>>;
   rpc(command: string, input?: Buffer): Promise<string>; node: string;
   ssh: readonly string[]; destination:string; signal:AbortSignal; assertLive():Promise<void>;
+  diagnostics?:SourceDevelopmentDiagnostics;
   sourceLeaseId?:string; sourceLeaseDeadline?:number; owner: { installationId: string; hostBinding: string }; vmId: string; revision: string; provider: CustomerLocalProvider; accountId: string; browserAccountId?: string; model: string;
 }) {
   if(deps.provider!=='codex')throw Error('Physically signed customer development currently requires Codex');
   const packet=deps.packet;
+  deps.diagnostics?.at('source-resume');
   const resumed=await probeDevelopmentSourceRuntime({...deps,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},packet,
     account:{accountId:deps.accountId,browserAccountId:deps.browserAccountId,model:deps.model}});
   if(resumed.state==='loaded'||deps.sourceLeaseId&&resumed.state!=='absent')throw Error('Original development resume proof unavailable');
   if(resumed.state!=='ready'){
+  deps.diagnostics?.at('native-resources');
   const nativeResources=await captureDevelopmentNativeResources();
+  deps.diagnostics?.at('source-transfer-size');
   const stagedInput=Buffer.from(JSON.stringify({
     ...packet,nativeResources,owner:{...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision},
   }));
   if(stagedInput.length>64*1024**2)throw Error('Development source and native resources exceed the guest input bound');
+  deps.diagnostics?.at('source-transfer');
   if(await deps.rpc(deps.node+' -e '+shellQuote(stageSource),stagedInput)!=='staged')throw Error('Development guest source preparation failed');
+  deps.diagnostics?.at('guest-preparation');
   const preparation=JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,model:deps.model,compiledRuntime:packet.compiledRuntime,prepareOnly:true,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId,sourceLeaseDeadline:deps.sourceLeaseDeadline}:{}),
   }))));
   if(preparation.state!=='prepared'||preparation.vmId!==deps.vmId)throw Error('Original guest Electron preparation unavailable');
   await deps.assertLive();deps.signal.throwIfAborted();
   }
+  deps.diagnostics?.at('container-signing');
   const signedContainer=resumed.state==='ready'?undefined:captureSignedContainer({root:path.resolve(__dirname,'../../..'),workspace:'/Users/admin/Library/Application Support/Aglit Host Development/sources/'+deps.vmId+'/workspace',compiledRuntime:packet.compiledRuntime,fleet:packet.fleet});
+  deps.diagnostics?.at('host-services');
   const services=await startHostSourceServices({root:path.resolve(__dirname,'../../..'),ssh:deps.ssh,destination:deps.destination,signal:deps.signal,assertLive:deps.assertLive});
   let consent:Awaited<ReturnType<typeof startSourceCaptureConsent>>|undefined;
   try {
+  deps.diagnostics?.at('capture-consent');
   consent=await startSourceCaptureConsent(deps,()=>{void services.close();});
+  deps.diagnostics?.at('guest-runtime-start');
   const result=resumed.state==='ready'?resumed:JSON.parse(await deps.rpc(deps.node+' -e '+shellQuote(startSource),Buffer.from(JSON.stringify({
     ...deps.owner,vmId:deps.vmId,enrollmentRevision:deps.revision,accountId:deps.accountId,provider:deps.provider,...(deps.browserAccountId?{browserAccountId:deps.browserAccountId}:{}),model:deps.model,compiledRuntime:packet.compiledRuntime,signedContainer,...(deps.sourceLeaseId?{sourceLeaseId:deps.sourceLeaseId,sourceLeaseDeadline:deps.sourceLeaseDeadline}:{}),
     ...(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ? {phoneBridgeOrigin:process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL}:{}),
   }))));
   if(result.state!=='ready'||result.vmId!==deps.vmId||!/^[a-f0-9]{40}$/.test(result.source))throw Error('Actual development guest runtime unavailable');
   return{sourceUiOrigin:services.sourceUiOrigin,close:async()=>{try{await consent?.close();}finally{await services.close();}}};
-  }catch(error){try{await consent?.close();}finally{await services.close();}throw error;}
+  }catch(error){deps.diagnostics?.failed();try{await consent?.close();}finally{await services.close();}throw error;}
 }

@@ -17,6 +17,7 @@ import { captureDevelopmentSource } from './source-packet.cjs';
 import { startDevelopmentSourceRuntime } from './source-runtime';
 import {customerSourceLeaseLauncher} from './source-lease-launcher';
 import {openExistingMacStoreSourceHost} from './existing-mac-store-source-host';
+import {SourceDevelopmentDiagnostics} from './source-diagnostics';
 
 type Request = { kind: string; developmentProfileId: string; nativeVmId: string; configurationSha256: string;
   physicalHostUuid: string; guestUuid: string; guestIp: string; enginePid: number; enrollmentRevision: string;
@@ -84,10 +85,12 @@ const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_p
 /** CLI arguments identify a local development request, never a remote authority.
  * Native host, signed engine, held disk, original records and guest SSH identity
  * are independently verified before any source build or guest mutation. */
-export async function existingMacStoreSourceDevelopment(requestFile: string, mode: 'inspect' | 'run'|'run-host', caller: AbortSignal,requestClose:()=>void=()=>{}) {
+export async function existingMacStoreSourceDevelopment(requestFile: string, mode: 'inspect' | 'run'|'run-host', caller: AbortSignal,requestClose:()=>void=()=>{},diagnostics=new SourceDevelopmentDiagnostics()) {
+  diagnostics.at('request');
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.getuid?.() !== 501 || process.env.NODE_ENV !== 'development' || !['inspect','run','run-host'].includes(mode)) throw unavailable();
   const requestBytes=read(requestFile,8192);let request:Request;try{request=parseFactoryJson(requestBytes.toString('utf8')) as Request}finally{requestBytes.fill(0)}validateCustomerMacFactorySourceValue(request,requestSchema);
   if (isIP(request.guestIp) !== 4) throw unavailable();
+  diagnostics.at('native-admission');
   const sourceLeaseDeadline=Date.now()+request.leaseMinutes*60000;
   const signal=AbortSignal.any([caller,AbortSignal.timeout(request.leaseMinutes*60000)]);
   const base = path.join(os.homedir(),'Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host');
@@ -113,7 +116,12 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   const destination='admin@'+request.guestIp;
   const rpc=(command:string,input?:Buffer,cleanup=false)=>new Promise<string>(async(resolve,reject)=>{
     try{if(!cleanup)await assertLive()}catch{reject(unavailable());return}
-    const child=spawn('/usr/bin/ssh',[...ssh,destination,command],{stdio:['pipe','pipe','ignore']});let output='',failed=false,kill:NodeJS.Timeout|undefined;
+    const child=spawn('/usr/bin/ssh',[...ssh,destination,command],{stdio:['pipe','pipe','pipe']});let output='',failed=false,kill:NodeJS.Timeout|undefined;
+    let diagnosticLine='',discardLine=false,diagnosticRecords=0;
+    child.stderr.on('data',bytes=>{for(const character of bytes.toString()){
+      if(character==='\n'){if(!discardLine&&diagnosticRecords++<64)diagnostics.guest(diagnosticLine);diagnosticLine='';discardLine=false;}
+      else if(!discardLine){diagnosticLine+=character;if(diagnosticLine.length>512){diagnosticLine='';discardLine=true;}}
+    }});
     const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000)};
     if(!cleanup){signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort()}
     const timeout=setTimeout(abort,cleanup?45000:Math.max(30000,request.leaseMinutes*60000));
@@ -122,10 +130,12 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   });
   const publicNode='"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   const binding={installationId:record.owner.installationId,hostBinding:record.owner.hostBinding,vmId:record.vmId,enrollmentRevision:request.enrollmentRevision,guestUuid:request.guestUuid,accountId:request.accountId,model:request.model};
+  diagnostics.at('guest-inspection');
   const inspection=JSON.parse(await rpc(publicNode+' -e '+shellQuote(inspectGuest),Buffer.from(JSON.stringify({...binding,requireIdle:mode==='run'}))));
   if(inspection.kind!=='aglit-existing-mas-source-inspection-v1')throw unavailable();
   if(mode==='inspect')return {kind:'aglit-existing-mas-source-ready-v1',publicRuntimeIdle:inspection.publicRuntimeIdle,vmId:record.vmId,requiresSourceDependencyClosure:true};
   if(mode==='run-host'&&!inspection.publicRuntimeIdle){
+    diagnostics.at('public-runtime-stop');
     // Normal runtime-only cleanup, after the original native VM/guest/owner and
     // completed selection/receipt admission. Never use Host Stop or terminate
     // the VZ engine: those actions save the whole mini computer.
@@ -136,20 +146,25 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   }
   // Only official development tooling is prepared. Existing native enrollment,
   // vendor apps, public baseline, provider credentials and receipts stay intact.
+  diagnostics.at('node-preparation');
   if(await rpc('/bin/sh -c '+shellQuote(customerDevelopmentNodePreparation))!=='ready')throw unavailable();
+  diagnostics.at('source-packet');
   const packet=await captureDevelopmentSource(signal),node='"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
   const sourceLeaseId=randomUUID();
   let runtime:Awaited<ReturnType<typeof startDevelopmentSourceRuntime>>|undefined,held:{pid:string;occurrence:string}|undefined;
   let host:Awaited<ReturnType<typeof openExistingMacStoreSourceHost>>|undefined;
   try{
-    runtime=await startDevelopmentSourceRuntime({packet,rpc,node,ssh,destination,signal,assertLive,owner:record.owner,vmId:record.vmId,revision:request.enrollmentRevision,sourceLeaseId,sourceLeaseDeadline,provider:'codex',accountId:request.accountId,browserAccountId:request.accountId,model:request.model});
+    runtime=await startDevelopmentSourceRuntime({packet,rpc,node,ssh,destination,signal,assertLive,diagnostics,owner:record.owner,vmId:record.vmId,revision:request.enrollmentRevision,sourceLeaseId,sourceLeaseDeadline,provider:'codex',accountId:request.accountId,browserAccountId:request.accountId,model:request.model});
+    diagnostics.at('source-launcher');
     held=JSON.parse(await rpc(node+' -e '+shellQuote(launcher),Buffer.from(JSON.stringify({vmId:record.vmId,compiledRuntime:packet.compiledRuntime,sourceLeaseId,sourceLeaseDeadline}))));
-    if(mode==='run-host')host=await openExistingMacStoreSourceHost({root:path.resolve(__dirname,'../../..'),leaseId:sourceLeaseId,
+    if(mode==='run-host'){diagnostics.at('host-window');host=await openExistingMacStoreSourceHost({root:path.resolve(__dirname,'../../..'),leaseId:sourceLeaseId,
       options:{vmId:record.vmId,sshUser:'admin',sshIdentityFile:identity,sshKnownHostsFile:knownHosts,guestApiPort:49117},
-      guestIp:request.guestIp,signal,assertLive,sourceUiOrigin:runtime.sourceUiOrigin,requestClose});
+      guestIp:request.guestIp,signal,assertLive,sourceUiOrigin:runtime.sourceUiOrigin,requestClose});}
+    diagnostics.at('lease');
     console.info(JSON.stringify({kind:'aglit-existing-mas-source-running-v1',vmId:record.vmId,source:packet.sourceManifest.baseCommit,sourceUiOrigin:runtime.sourceUiOrigin()?.origin,leaseMinutes:request.leaseMinutes}));
     await new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);process.stdin.removeListener('end',done);resolve()};const timer=setTimeout(done,request.leaseMinutes*60000);signal.addEventListener('abort',done,{once:true});process.stdin.once('end',done);process.stdin.resume();if(signal.aborted)done()});
-  }finally{
+  }catch(error){diagnostics.failed();throw error;}finally{
+    diagnostics.at('cleanup');
     // Close exactly the source services and the launcher occurrence this call
     // positively observed. No generic process-name kill or public app mutation.
     let serviceFailure=false;try{await host?.close()}catch{serviceFailure=true}try{await runtime?.close()}catch{serviceFailure=true}
