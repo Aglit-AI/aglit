@@ -6,6 +6,7 @@ import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-na
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import { parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 
 const MAX_MESSAGE = 8 * 1024 * 1024;
 const MAX_CHUNK = 60 * 1024;
@@ -86,7 +87,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
-      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(){return call('setupState');},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
+      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
@@ -234,7 +235,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
     if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['state', 'openComputer', 'connect', 'setupState', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
+    if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -253,7 +254,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
       else if (frame.method.startsWith('setup')) {
         if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
-        if (frame.method === 'setupState') result = await nativeRuntime.setup.getState();
+        if (frame.method === 'setupState') result = await nativeRuntime.setup.getState(parseMobileAgentSetupStateInput(frame.payload));
         else if (frame.method === 'setupCancel') result = await nativeRuntime.setup.cancel();
         else if (frame.method === 'setupConnect') result = await nativeRuntime.setup.connectProvider(frame.payload as never);
         else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
