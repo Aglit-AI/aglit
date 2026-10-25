@@ -47,7 +47,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.phase='connecting';save();
   let activationFailure:string|undefined;
   const activation=native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
-  const deadline=Date.now()+180000;
+  const deadline=Date.now()+(refreshApplication?900000:180000);
   while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
    if(activationFailure)throw Error(activationFailure);
    if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');
