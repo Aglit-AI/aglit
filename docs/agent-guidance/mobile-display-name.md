@@ -1,6 +1,6 @@
 # Mobile app display name
 
-The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. Store listing titles are managed separately in App Store Connect and Google Play; changing the installed label must not rename those listings. The longer product title remains **Aglit: Your Assistant's Mini Computers**.
+The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. The requested full Apple listing name is **Aglit Mini Computer**. App Store Connect app-information localizations supply that title separately from the installed label; changing `CFBundleDisplayName` alone does not update Apple's app record or TestFlight listing.
 
 Keep these installed-name inputs aligned:
 
@@ -8,4 +8,11 @@ Keep these installed-name inputs aligned:
 - `packages/mobile-app/ios/AglitAI/Info.plist`: `CFBundleDisplayName`, used by the committed iOS project.
 - `packages/mobile-app/android/app/src/main/res/values/strings.xml`: `app_name`, referenced by the application label in AndroidManifest.xml.
 
-Changing these fields requires a new native build and installation before the phone label updates. Preserve bundle identifiers, Android package names, executable names, URL schemes, subscription products, and store listing titles.
+Changing these fields requires a new native build and installation before the phone label updates. Preserve bundle identifiers, Android package names, executable names, URL schemes and subscription products.
+
+The admitted Aglit iOS package production step updates and reads back the name on
+the one editable app-information record after attaching its processed build and
+before submitting review. This happens after canceling an older pending review;
+approved/live app information is preserved. Apple's currently published record
+may retain its old name until Apple accepts the updated metadata. Google Play
+listing metadata is managed separately.
