@@ -498,7 +498,8 @@ export class LocalMacGuestController {
                 } catch {}
                 if (response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)) resolve(true);
                 else if (!managed && [200, 503].includes(response.statusCode ?? 0) &&
-                  health.server === 'deploy-supervisor' && health.status === 'starting' && health.runtimeReady === false) {
+                  health.server === 'deploy-supervisor' && health.runtimeReady === false &&
+                  (health.status === 'starting' || response.statusCode === 503 && health.status === 'unavailable')) {
                   // A starting supervisor has not established isolation yet. Keep
                   // checking original native custody; do not expose the viewer.
                   resolve(false);
