@@ -99,7 +99,7 @@ class GuestChannels {
 }
 
 export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease,observe?:(value:object)=>void):Promise<{
-  url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
+  url:string;token:string;detach():Promise<void>;renew():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
   requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>;
 }> {
   await lease.assertLive();
@@ -122,27 +122,29 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));
     // Join an actual native reauthorization before closing its original lease.
     // A late token must be erased, never published into a detached proxy.
-    await renewing;lease.sdkToken.fill(0);
+    await renewing?.catch(()=>undefined);lease.sdkToken.fill(0);
     await lease.close();
   })();
   const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});},observe);
   const armExpiry=()=>{clearTimeout(expiry);expiry=setTimeout(()=>{void detach().catch(()=>{});},Math.max(0,expiresAt-Date.now()));expiry.unref();};
   armExpiry();
+  const renew=():Promise<void>=>{
+    if(detachPromise||revoked||Date.now()>=expiresAt||!lease.renewSdkToken)return Promise.reject(Error('Original native viewer renewal unavailable'));
+    return renewing??=(async()=>{
+      let next:Buffer|undefined;
+      try{
+        await lease.assertLive();next=await lease.renewSdkToken!();
+        if(!Buffer.isBuffer(next)||!/^[A-Za-z0-9._~-]{16,8190}$/.test(next.toString('utf8')))throw Error('Fresh native guest viewer authorization required');
+        await lease.assertLive();
+        if(detachPromise||revoked||Date.now()>=expiresAt)throw Error('Original native viewer expired during renewal');
+        const previous=lease.sdkToken;lease.sdkToken=next;next=undefined;previous.fill(0);
+        expiresAt=Date.now()+15*60*1000;renewAt=Date.now()+10*60*1000;armExpiry();
+      }finally{next?.fill(0);}
+    })().finally(()=>{renewing=undefined;});
+  };
+  const renewOrDetach=async()=>{try{await renew();}catch(error){void detach().catch(()=>{});throw error;}};
   if(lease.renewSdkToken){
-    renewal=setInterval(()=>{
-      if(detachPromise||renewing||Date.now()<renewAt)return;
-      renewing=(async()=>{
-        let next:Buffer|undefined;
-        try{
-          await lease.assertLive();next=await lease.renewSdkToken!();
-          if(!Buffer.isBuffer(next)||!/^[A-Za-z0-9._~-]{16,8190}$/.test(next.toString('utf8')))throw Error('Fresh native guest viewer authorization required');
-          await lease.assertLive();
-          if(detachPromise||Date.now()>=expiresAt)return;
-          const previous=lease.sdkToken;lease.sdkToken=next;next=undefined;previous.fill(0);
-          expiresAt=Date.now()+15*60*1000;renewAt=Date.now()+10*60*1000;armExpiry();
-        }finally{next?.fill(0);}
-      })().catch(()=>{void detach().catch(()=>{});}).finally(()=>{renewing=undefined;});
-    },1000);renewal.unref();
+    renewal=setInterval(()=>{if(!detachPromise&&!renewing&&Date.now()>=renewAt)void renewOrDetach().catch(()=>{});},1000);renewal.unref();
   }
   // Main-only capability: renderer proxy traffic never receives SDK injection
   // for this route. The original enrolled relay and protected SDK token remain
@@ -236,6 +238,6 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   try {
     await new Promise<void>((resolve,reject)=>{server!.once('error',reject);server!.listen(0,'127.0.0.1',resolve);});
     const address=server.address();if(!address||typeof address==='string')throw Error();
-    await lease.assertLive();return {requestNativePipelineExchange,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
+    await lease.assertLive();return {requestNativePipelineExchange,renew:renewOrDetach,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
   }catch(error){await detach();throw error;}
 }
