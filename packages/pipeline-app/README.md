@@ -171,3 +171,9 @@ occurrences are not attached to the current failure just to satisfy ingress.
 Any reported running, deferred or interrupted recovery remains a hold; absent
 or mismatched native history remains unknown. The native queue independently
 checks recovery ownership before source preparation.
+
+Active new-build admission re-derives the retained failure’s committed pipeline
+plan from the current native configuration before comparing its saved signature.
+The same canonical plan loader is used during admission. Raw target defaults
+can omit command metadata; they are not a substitute for that plan. Original
+state bytes, retained files, Git bindings and admitted source checks still hold.
