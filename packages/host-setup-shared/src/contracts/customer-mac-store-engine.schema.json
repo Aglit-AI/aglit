@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private App Store native VM engine request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "nonce",
+    "vmId",
+    "vmDirectory",
+    "configurationSha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-mac-store-engine-launch-v1"
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "vmId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "vmDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "configurationSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "$defs": {
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "nonce",
+        "action"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-engine-control-v1"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "action": {
+          "enum": [
+            "suspend",
+            "show"
+          ]
+        }
+      }
+    },
+    "configuration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "vmId",
+        "hardwareModel",
+        "machineIdentifier",
+        "macAddress",
+        "cpuCount",
+        "memoryBytes",
+        "displayWidth",
+        "displayHeight",
+        "bootstrapArchiveSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-vm-configuration-v1"
+        },
+        "vmId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "hardwareModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "machineIdentifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "macAddress": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{2}(:[a-f0-9]{2}){5}$"
+        },
+        "cpuCount": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 64
+        },
+        "memoryBytes": {
+          "type": "integer",
+          "minimum": 4294967296,
+          "maximum": 274877906944
+        },
+        "displayWidth": {
+          "type": "integer",
+          "minimum": 640,
+          "maximum": 4096
+        },
+        "displayHeight": {
+          "type": "integer",
+          "minimum": 480,
+          "maximum": 4096
+        },
+        "bootstrapArchiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "nonce",
+        "vmId",
+        "vmDirectory",
+        "configurationSha256",
+        "enginePid"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-engine-connect-v1"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "vmDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "enginePid": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        }
+      }
+    },
+    "guestAgentPort": {
+      "const": 8080
+    },
+    "guestAgentSource": {
+      "const": "26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a"
+    },
+    "relayHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "nonce",
+        "vmId",
+        "configurationSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-agent-relay-v1"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "version",
+        "bundleIdentifier",
+        "teamIdentifier",
+        "codePrefixBytes",
+        "codePrefixSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-engine-package-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "bundleIdentifier": {
+          "const": "ai.aglit.desktop.store"
+        },
+        "teamIdentifier": {
+          "const": "JXF6MR68Q8"
+        },
+        "codePrefixBytes": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 4194304
+        },
+        "codePrefixSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "phase",
+        "pid"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-engine-event-v1"
+        },
+        "phase": {
+          "enum": [
+            "context-ready",
+            "starting",
+            "restoring",
+            "running",
+            "suspended",
+            "stopped",
+            "failed",
+            "refused"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647
+        },
+        "code": {
+          "enum": [
+            "MAS_VM_INPUT_INVALID",
+            "MAS_VM_CONTEXT_REQUIRED",
+            "MAS_VM_CUSTODY_REQUIRED",
+            "MAS_VM_CONFIGURATION_INVALID",
+            "MAS_VM_START_FAILED",
+            "MAS_VM_SUSPEND_FAILED"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "phase": {
+                "enum": [
+                  "failed",
+                  "refused"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "code"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "peerReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "helperPid",
+        "parentPid",
+        "peerPid",
+        "guardianPid",
+        "uid",
+        "socketDev",
+        "socketIno"
+      ],
+      "properties": {
+        "guardianPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "const": "aglit-mac-store-peer-connected-v1"
+        },
+        "helperPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "parentPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "peerPid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "socketDev": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}$"
+        },
+        "socketIno": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}$"
+        }
+      }
+    },
+    "guestArchive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "archiveBytes",
+        "archiveSha256",
+        "nativeManifest"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-guest-bootstrap-archive-v1"
+        },
+        "archiveBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048832
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nativeManifest": {
+          "$ref": "../../../../scripts/vm/mac/customer-vendor-bootstrap.schema.json#/$defs/nativeManifest"
+        }
+      }
+    },
+    "guestBootstrapCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "archiveBytes",
+        "archiveSha256",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "archiveBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048832
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

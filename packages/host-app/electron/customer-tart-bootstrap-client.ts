@@ -1,8 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http2, { type ClientHttp2Session, type ClientHttp2Stream } from 'node:http2';
 import { Duplex, Writable, type Readable } from 'node:stream';
-import protobuf from 'protobufjs';
+import {frame,closedResponse} from './customer-guest-agent-wire';
+import vendorRequestSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
+import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
 import transport from './customer-tart-bootstrap-transport.schema.json';
 import diagnosticSchema from './customer-tart-bootstrap-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactoryRequest, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
@@ -10,43 +14,11 @@ import { parseFactoryJson, validateCustomerMacFactoryRequest, validateCustomerMa
 // Interoperability field facts from the pinned public protocol, not a general Exec adapter.
 // Existing desktop dependency protobufjs7.5.6 is reused; no new runtime dependency.
 const wire = transport.$defs.wire;
-const root = protobuf.Root.fromJSON({ nested: {
-  IOChunk: { fields: { data: { type: 'bytes', id: 1 } } },
-  Command: { fields: { name: { type: 'string', id: 1 }, args: { rule: 'repeated', type: 'string', id: 2 },
-    interactive: { type: 'bool', id: 3 }, tty: { type: 'bool', id: 4 } } },
-  Exit: { fields: { code: { type: 'int32', id: 1 } } },
-  Started: { fields: { execId: { type: 'string', id: 1 } } },
-  ExecRequest: { fields: { command: { type: 'Command', id: 1 }, standardInput: { type: 'IOChunk', id: 2 } } },
-  ExecResponse: { oneofs: { type: { oneof: ['exit', 'standardOutput', 'standardError', 'started'] } },
-    fields: { exit: { type: 'Exit', id: 1 }, standardOutput: { type: 'IOChunk', id: 2 },
-      standardError: { type: 'IOChunk', id: 3 }, started: { type: 'Started', id: 4 } } },
-} });
-const requests = root.lookupType('ExecRequest'); const responses = root.lookupType('ExecResponse');
 const failed = (diagnostic?: Readonly<CustomerTartBootstrapDiagnostic>) => {
   const error = new Error('Private native mini computer bootstrap did not complete');
   if (diagnostic) Object.defineProperty(error, 'nativeBootstrapDiagnostic', { value: diagnostic });
   return error;
 };
-function frame(value: object): Buffer {
-  const encoded = requests.encode(value).finish();
-  if (encoded.length > wire.maximumFrameBytes) throw failed();
-  const result = Buffer.alloc(5 + encoded.length); result.writeUInt32BE(encoded.length, 1); result.set(encoded, 5); encoded.fill(0);
-  return result;
-}
-/** Reject unknown/duplicate response variants before protobufjs can skip or replace them. */
-function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit?: { code?: number };
-  standardOutput?: { data?: Uint8Array }; standardError?: { data?: Uint8Array }; started?: { execId?: string } } {
-  const reader = protobuf.Reader.create(bytes); const tag = reader.uint32(); const field = tag >>> 3;
-  if ((tag & 7) !== 2 || field < 1 || field > 4) throw failed();
-  const payload = reader.bytes(); if (reader.pos !== reader.len) throw failed();
-  const child = protobuf.Reader.create(payload);
-  if (child.pos < child.len) {
-    const inner = child.uint32(); if (inner !== (field === 1 ? 8 : 10)) throw failed();
-    if (field === 1) child.int32(); else child.bytes();
-    if (child.pos !== child.len) throw failed();
-  }
-  return responses.decode(bytes) as ReturnType<typeof closedResponse>;
-}
 export type CustomerTartBootstrapPhase = 'native-preflight' | 'helper-launch' | 'helper-error' | 'native-admission' | 'native-exit' | 'native-close' |
   'startup-reconnect' | 'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
   'relay-error' | 'relay-eof' | 'relay-close' | 'request-error' | 'request-aborted' | 'request-close' |
@@ -66,6 +38,9 @@ export interface CustomerTartBootstrapOptions {
   onOwnedChild?(child: ChildProcess): void;
   /** Main-only validated stages; no raw transport data, command, nonce or reconnect capability. */
   onPhase?(phase: CustomerTartBootstrapPhase, code?: number): void;
+  /** Private main-owned native connection, never renderer/request data. The
+   * helper still checks its actual Apple publisher, parent and original peer. */
+  macStoreRelay?:Readonly<{nonce:string;vmId:string;configurationSha256:string}>;
 }
 // Internal-only result: the admitted native relay closed before an RPC existed.
 class StartupRelayClosed extends Error {}
@@ -74,6 +49,15 @@ class StartupRelayClosed extends Error {}
  * No RPC/payload replay, arbitrary command/env, PTY or request file. */
 export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOptions): Promise<string> {
   validateCustomerMacFactoryRequest(options.input.toString('utf8'));
+  return runBootstrap(options,{name:wire.workerCommand,args:wire.workerArgs});
+}
+/** Separate closed vendor command. No caller-supplied command, argv or shell. */
+export async function runCustomerMacStoreVendorBootstrap(options:CustomerTartBootstrapOptions,archive:Readonly<{archiveBytes:number;archiveSha256:string;bytes:number;sha256:string}>):Promise<string> {
+  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay)throw failed();
+  validateCustomerMacFactorySourceValue(parseFactoryJson(options.input.toString('utf8')),vendorRequestSchema);
+  return runBootstrap(options,guestArchive.guestBootstrapCommand(archive));
+}
+async function runBootstrap(options:CustomerTartBootstrapOptions,command:Readonly<{name:string;args:readonly string[]}>):Promise<string> {
   // Capture the existing fixed observations even when an ordinary caller has
   // no logger. Preserve its callback, deadline, native admission and replay
   // boundary exactly; this failure metadata never selects an operation.
@@ -103,7 +87,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     return failed(Object.freeze(diagnostic));
   };
   for (;;) {
-    try { return await runConnection(original); }
+    try { return await runConnection(original,command); }
     catch (error) {
       if (!(error instanceof StartupRelayClosed) || original.signal.aborted || performance.now() >= original.deadline) throw failure();
       // runConnection's finally has destroyed the old relay and joined its real
@@ -124,21 +108,28 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     }
   }
 }
-async function runConnection(options: CustomerTartBootstrapOptions): Promise<string> {
+async function runConnection(options: CustomerTartBootstrapOptions,command:Readonly<{name:string;args:readonly string[]}>): Promise<string> {
   options.onPhase?.('native-preflight');
   await options.assertLive();
   const peerPid = options.tartPid; const guardianPid = options.vmChild.pid; const uid = process.getuid?.();
   let budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
   if (!Number.isSafeInteger(peerPid) || peerPid < 1 || !guardianPid || !uid || budget < 1 || options.signal.aborted ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
-  const socket = await fs.promises.lstat(options.cloneDirectory + '/control.sock', { bigint: true });
+  const store=options.macStoreRelay;
+  if(store&&(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||
+    Object.keys(store).sort().join(',')!=='configurationSha256,nonce,vmId'||
+    !/^[a-f0-9]{64}$/.test(store.nonce)||!/^[a-f0-9]{64}$/.test(store.configurationSha256)||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(store.vmId)||
+    options.cloneDirectory!==path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',store.vmId)||
+    path.basename(options.helper)!=='store-vm-engine'||peerPid!==guardianPid))throw failed();
+  const socket = await fs.promises.lstat(options.cloneDirectory + (store?'/agent.sock':'/control.sock'), { bigint: true });
   if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw failed();
   await options.assertLive();
   budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
   if (budget < 1 || options.signal.aborted || options.vmChild.pid !== guardianPid ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   options.onPhase?.('helper-launch');
-  const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget), String(guardianPid)], {
+  const child = spawn(options.helper, store?['--connect']:['--stdio', String(peerPid), String(process.pid), String(budget), String(guardianPid)], {
     cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
   });
@@ -214,6 +205,8 @@ async function runConnection(options: CustomerTartBootstrapOptions): Promise<str
   };
   try {
     options.onOwnedChild?.(child);
+    if(store)child.stdin!.write(JSON.stringify({kind:'aglit-mac-store-engine-connect-v1',nonce:store.nonce,vmId:store.vmId,
+      vmDirectory:options.cloneDirectory,configurationSha256:store.configurationSha256,enginePid:String(peerPid)})+'\n',error=>{if(error)terminate()});
     const admission = await bounded(new Promise<Record<string, unknown>>((resolve, reject) => {
       const stream = child.stdio[3] as Readable; const parts: Buffer[] = []; let size = 0;
       stream.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 512) { terminate(); reject(failed()); } else parts.push(chunk); });
@@ -221,7 +214,7 @@ async function runConnection(options: CustomerTartBootstrapOptions): Promise<str
       stream.once('end', () => {
         try { const value = parseFactoryJson(Buffer.concat(parts).toString('utf8')) as Record<string, unknown>;
           if (!value || Object.keys(value).sort().join(',') !== [...transport.required].sort().join(',') ||
-              value.kind !== transport.properties.kind.const || value.helperPid !== child.pid || value.parentPid !== process.pid ||
+              value.kind !== (store?'aglit-mac-store-peer-connected-v1':transport.properties.kind.const) || value.helperPid !== child.pid || value.parentPid !== process.pid ||
               value.peerPid !== peerPid || value.guardianPid !== guardianPid || value.uid !== uid || value.socketDev !== String(socket.dev) || value.socketIno !== String(socket.ino)) throw failed();
           resolve(value);
         } catch { reject(failed()); }
@@ -298,7 +291,7 @@ async function runConnection(options: CustomerTartBootstrapOptions): Promise<str
     });
     void result.catch(() => {}); // Preserve controlled rejection while request writes are pending.
     options.onPhase?.('grpc-request');
-    frames.push(frame({ command: { name: wire.workerCommand, args: wire.workerArgs, interactive: true, tty: false } }));
+    frames.push(frame({ command: { name: command.name, args: command.args, interactive: true, tty: false } }));
     frames.push(frame({ standardInput: { data: options.input } })); frames.push(frame({ standardInput: {} }));
     for (const body of frames) {
       await bounded(assertLive()); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
