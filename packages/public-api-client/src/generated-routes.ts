@@ -362,6 +362,20 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: unknown;
   };
+  '/subscriptions/windows/session': {
+    input: {};
+    output: {
+  "serviceTicket": string;
+  "publisherUserId": string;
+  "storeId": string;
+};
+  };
+  '/subscriptions/windows/verify': {
+    input: {
+  "storeKey": string;
+};
+    output: components['schemas']['SubscriptionAccessStatus'];
+  };
   '/team/access': {
     input: {} | {
   "action": "invite" | "resend_invitation" | "retry_invitation";
@@ -1205,6 +1219,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'void',
     requestBodyKeys: null,
+  },
+  '/subscriptions/windows/session': {
+    pathTemplate: '/subscriptions/windows/session',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/subscriptions/windows/verify': {
+    pathTemplate: '/subscriptions/windows/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["storeKey"],
   },
   '/team/access': {
     pathTemplate: '/team/access',

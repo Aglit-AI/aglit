@@ -79,7 +79,20 @@ if(!managed){
  try{fs.writeFileSync(descriptorPath,descriptorBytes,{flag:'wx',mode:0o600});}catch(error){if(error.code!=='EEXIST'||!read(descriptorPath,16384).equals(descriptorBytes))throw error;}
  managedResources.push(['managed-windows-assets.json',descriptorPath,descriptorBytes],[descriptor.signer.path,signerPath,signerBytes]);
 }
-const publicResources=[...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const billingResources=[];
+if(storeMode){
+ const storeResources=process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES;
+ if(typeof storeResources!=='string'||!/^release\/windows-store-[a-f0-9-]{36}\/resources$/.test(path.relative(repo,storeResources).split(path.sep).join('/')))throw Error('Original Store billing build required');
+ const directory=path.join(path.dirname(storeResources),'native-billing'),file=path.join(directory,'AglitStoreBilling.exe');
+ const proof=JSON.parse(read(path.join(directory,'billing-build.json'),16384)),bytes=read(file,2*1024**2);
+ if(proof.kind!=='aglit-windows-store-billing-build-v1'||proof.sourceCommit!==entry.sourceCommit||proof.executable!==file||proof.sha256!==hash(bytes)||proof.bytes!==bytes.length||proof.storeSigned!==false)throw Error('Original native billing bytes required');
+ for(const name of ['packages/host-app/native/windows-store-billing.cpp','packages/host-app/native/windows-store-billing.manifest']){
+  const source=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
+  if(!source.equals(frozen)||!proof.inputs.some(input=>input.path===name&&input.sha256===hash(source)))throw Error('Original native billing source required');
+ }
+ billingResources.push(['store-billing/AglitStoreBilling.exe',file,bytes]);
+}
+const publicResources=[...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,4*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
 const verifyElevateHelper=(root,expected)=>{const file=path.join(root,'elevate.exe'),bytes=read(file,4*1024**2);
@@ -100,6 +113,7 @@ const prepareElevateHelper=async context=>{
  }
 };
 const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),4*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
+ if(storeMode&&fs.readdirSync(path.join(root,'store-billing')).join(',')!=='AglitStoreBilling.exe')throw Error('Closed native Store billing resources required');
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
  if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');
  const elevation=preparedElevateHelpers.get(root);if(elevation){if(elevation.helper.copied.get(elevation.appOutDir)!==elevation.preparation)throw Error('Original elevation helper preparation changed');verifyElevateHelper(root,elevation.bytes);}

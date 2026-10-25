@@ -1,12 +1,13 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { MobileStoreSubscription } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
+import { verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
 import { requestTeamPolicy } from './team-access-state';
 
 export const MOBILE_SUBSCRIPTION_PRODUCT = 'ai.aglit.anywhere.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
-export type MobileStore = 'apple' | 'google';
+export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
 export type MobileBillingEnv = {
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
@@ -18,6 +19,9 @@ export type MobileBillingEnv = {
   APP_STORE_SERVER_PRIVATE_KEY?: string;
   APP_STORE_SERVER_ENVIRONMENT?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
+  MICROSOFT_STORE_TENANT_ID?: string;
+  MICROSOFT_STORE_CLIENT_ID?: string;
+  MICROSOFT_STORE_CLIENT_SECRET?: string;
 };
 export class StorePurchaseError extends Error {
   constructor(message: string, readonly storeCode?: number) { super(message); }
@@ -132,27 +136,34 @@ async function verifyGoogle(env: MobileBillingEnv, userId: string, purchaseId: s
   const active = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_CANCELED', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'].includes(result.subscriptionState) && expiresAt > Date.now();
   return { store: 'google', purchaseId, productId: MOBILE_SUBSCRIPTION_PRODUCT, expiresAt, active, verifiedAt: Date.now() };
 }
-export async function verifyStoreSubscription(env: MobileBillingEnv, userId: string, store: MobileStore, purchaseId: string) {
-  return store === 'apple' ? verifyApple(env, userId, purchaseId) : verifyGoogle(env, userId, purchaseId);
+export async function verifyStoreSubscription(env: MobileBillingEnv, userId: string, store: MobileStore, purchaseId: string, microsoftStoreKey?: string) {
+  if (store === 'microsoft') {
+    if (!microsoftStoreKey) throw new StorePurchaseError('Restore the Microsoft Store subscription on Windows');
+    return verifyMicrosoftSubscription(env, userId, microsoftStoreKey, purchaseId);
+  }
+  if (store === 'apple') return verifyApple(env, userId, purchaseId);
+  if (store === 'google') return verifyGoogle(env, userId, purchaseId);
+  throw new StorePurchaseError('Unsupported subscription store');
 }
 export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id: string; email: string }, schedule = true) {
   const state = billingState(env, user.id);
   const [teamExempt, stored, ids] = await Promise.all([hasMobileTeamExemption(env, user.email), state.readStoreSubscriptions(), billingAccountIds(user.id)]);
   const verified: StoreSubscription[] = [];
+  let verificationUnavailable: unknown;
   for (const record of stored) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
-    try { current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId); }
+    try { current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey); }
     catch (error) {
       if (error instanceof StorePurchaseError) current = { ...record, active: false, verifiedAt: Date.now() };
-      else if (teamExempt) { verified.push(record); continue; }
-      else throw error;
+      else { verificationUnavailable = error; continue; }
     }
     await state.writeStoreSubscription(current);
     verified.push(current);
   }
   const subscription = verified.find(record => record.active && record.expiresAt > Date.now()) ?? verified[0];
   const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
+  if (!teamExempt && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
   if (schedule) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
@@ -161,5 +172,5 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     await scheduler.schedule(user.id, teamExempt ? Date.now() + 60 * 60 * 1000 : hasSubscription ? Math.min(subscription!.expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
   return { userId: user.id, hasSubscription, teamExempt, entitled: hasSubscription || teamExempt, store: subscription?.store ?? null,
-    expiresAt: subscription?.expiresAt ?? null, productId: MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+    expiresAt: subscription?.expiresAt ?? null, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }
