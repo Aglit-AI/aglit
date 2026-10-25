@@ -485,7 +485,9 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         let windowValue = NSWindow(contentRect:NSRect(x:0,y:0,width:1024,height:768),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
         windowValue.isReleasedWhenClosed = false; windowValue.title = "Aglit Mini Computer"; windowValue.contentView = view; window = windowValue
         let running = {
-            windowValue.makeKeyAndOrderFront(nil); emit("running")
+            // Setup and ordinary resume run in the background. The existing
+            // explicit show control is the only request to present this display.
+            emit("running")
             self.parentTimer = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { _ in
                 do { try config.unchanged(); try bootstrap.unchanged(); if getppid() != self.parent { self.suspend() } }
                 catch { emit("failed",.custody); self.suspend() }
