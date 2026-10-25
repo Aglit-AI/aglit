@@ -7,9 +7,10 @@ import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-sh
 
 /** Explicit bounded operator workflow. Every call uses the real renderer preload,
  * native sender checks, enrolled VM and guest SDK; no credential or grant override. */
-export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,profile:string,entry:string){
+export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,profile:string,entry:string,refreshApplication?:()=>Promise<void>){
  if(app.isPackaged||process.platform!=='win32'||!process.argv.includes('--background')||window.isVisible()||window.webContents.getURL()!==entry)throw Error('Hidden native product inspection required');
  const replyOnly=process.argv.includes('--inspect-chat-reply'),toolReply=process.argv.includes('--inspect-tool-reply');
+ const stability=process.argv.includes('--inspect-connection-stability');
  if(replyOnly&&toolReply)throw Error('Choose one native product inspection');
  const id=randomUUID(),file=path.join(profile,'development-product-'+id+'.json');
  const evidence:Record<string,unknown>={kind:replyOnly?'aglit-windows-development-chat-reply-v1':toolReply?'aglit-windows-development-tool-reply-v1':'aglit-windows-development-product-v1',phase:'accounts',startedAt:new Date().toISOString()};
@@ -27,6 +28,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   const initial=await native('window.electronAPI.customerSetup.getState()');
   if(initial?.vm?.state!=='enrolled'||!initial.draft)throw Error('Existing configured development computer required');
   agentId=initial.vm.configuration?.agentId;
+  evidence.resources=(await native('window.electronAPI.customerSetup.getVmResources()')).values;
   if(initial.vm.selectionLocked&&agentId){
    // Match the real renderer: a configured computer keeps its enrolled account.
    // Account detection requires live guest proof and is for editable setup.
@@ -44,7 +46,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   }
   evidence.phase='connecting';save();
   let activationFailure:string|undefined;
-  void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
+  const activation=native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
   const deadline=Date.now()+180000;
   while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
    if(activationFailure)throw Error(activationFailure);
@@ -52,6 +54,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
    await new Promise(resolve=>setTimeout(resolve,500));
   }
   if(window.isDestroyed())throw Error('Host closed before Desktop connected');
+  await activation;
+  if(refreshApplication){evidence.phase='updating';save();await refreshApplication();evidence.applicationRefreshed=true;}
   const connection=await native('window.electronAPI.customerHost.getConnectionState()');
   if(connection?.state!=='ready')throw Error('Live native Desktop connection required');
   evidence.connectionState=connection.state;evidence.phase='chat';save();
@@ -63,7 +67,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   const nonce='AGLIT_LOCAL_'+id.replace(/-/g,'');
   const query=replyOnly?'Reply with exactly '+nonce+'. This is a chat-only check; no tools or task list are needed.':toolReply?'Use the browser tool to open https://example.com and read its page title, then use the terminal tool to print '+nonce+'. Then send your final reply containing '+nonce+' and the observed title. For Chrome, omit the optional visible setting. Keep all actions inside this mini computer, do not speak or play audio, and do not read credentials or interact with the physical host.':'This is an authorized local mini-computer check. First use your browser tool to open https://example.com and read its page title. For Chrome, omit the optional visible setting because that browser has no visibility capability; its window stays inside the headless VM. Keep browser interaction in the browser tool. Next use your computer tool to open a new Windows Notepad window, type '+nonce+' into its new unsaved document, and capture that Notepad window. Select the observed Notepad target from the native inventory. Close only your new unsaved Notepad window without saving after capture. Next use your terminal tool to print '+nonce+'. Keep all operations inside this mini computer. Do not speak or play audio, read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
   const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{agentId,sessionId,query}};
-  evidence.stream=await native('(async()=>{const result={status:null,ended:false,error:false,timedOut:false,bytes:0};let close;await new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>{result.timedOut=true;close?.();resolve(undefined)},'+(replyOnly?90000:360000)+');try{close=await window.electronAPI.customerHost.openStream('+JSON.stringify(packet)+',event=>{if(event.type==="open")result.status=event.status;if(event.type==="data")result.bytes+=event.bytesBase64.length;if(event.type==="end"||event.type==="error"){result.ended=event.type==="end";result.error=event.type==="error";clearTimeout(timer);resolve(undefined)}})}catch(error){clearTimeout(timer);reject(error)}});close?.();return result})()');save();
+  const runStream=(packet:CustomerHostRequest,timeout:number)=>native('(async()=>{const result={status:null,ended:false,error:false,timedOut:false,bytes:0};let close;await new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>{result.timedOut=true;close?.();resolve(undefined)},'+timeout+');try{close=await window.electronAPI.customerHost.openStream('+JSON.stringify(packet)+',event=>{if(event.type==="open")result.status=event.status;if(event.type==="data")result.bytes+=event.bytesBase64.length;if(event.type==="end"||event.type==="error"){result.ended=event.type==="end";result.error=event.type==="error";clearTimeout(timer);resolve(undefined)}})}catch(error){clearTimeout(timer);reject(error)}});close?.();return result})()');
+  evidence.stream=await runStream(packet,replyOnly?90000:stability?480000:360000);save();
   const chat=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'50',toolExecutionLimit:'50',includeMessages:'true',includeToolExecutions:'true',includeFullToolData:'true'});
   const conversation=chat.conversation??{};
   const messages=Array.isArray(chat.messages)?chat.messages:Array.isArray(conversation.messages)?conversation.messages:[];
@@ -87,6 +92,33 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(toolReply){const {computer,...required}=evidence.acceptance as Record<string,boolean>;evidence.acceptance=required;}
   if(replyOnly)evidence.acceptance={chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true};
   evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),retryFree:evidence.retryNotices===0};
+  if(stability&&Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)){
+    evidence.phase='stream-stability';const samples:Array<{frames:number;time:number}>=[];evidence.stabilitySamples=samples;save();
+    for(let i=0;i<20;i++){
+      await new Promise(resolve=>setTimeout(resolve,15000));
+      if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Native connection dropped during stream observation');
+      const videos=await native(video) as Array<{width:number;height:number;frames:number|null;time:number}>;
+      const current=videos.find(item=>item.width>0&&item.height>0&&item.frames!==null);
+      if(!current||samples.length&&current.frames!<=samples[samples.length-1].frames)throw Error('Desktop frames stopped advancing');
+      samples.push({frames:current.frames!,time:current.time});save();
+    }
+    evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
+    const preserved=await native('window.electronAPI.customerSetup.getState()');
+    if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
+    const reopening=native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
+    while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
+      if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
+    }
+    await reopening;if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
+    const marker=nonce+'_RECONNECTED';
+    evidence.reconnectStream=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
+    const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
+    const history=restored.messages??restored.conversation?.messages??[];
+    const returned=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(marker));
+    const retry=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes('Retrying your request; your task is still open.'));
+    const resumed=evidence.reconnectStream as {status:number;ended:boolean;error:boolean;timedOut:boolean};
+    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),streamStability:samples.length===20,reconnect:returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
+  }
   evidence.phase=Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();
  }catch(error){evidence.phase='failed';evidence.reason=error instanceof Error?error.message.replace(/(?:https?|wss?):\/\/\S+/g,'[endpoint]').slice(0,512):'Native product inspection unavailable';save();}
  finally{if(agentId&&sessionId&&!window.isDestroyed()&&window.webContents.getURL()===CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){await request('stopChat',{sessionId},{},{source:'stop_button'}).catch(()=>{});}}
