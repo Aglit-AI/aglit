@@ -19,6 +19,7 @@ private func receiveCodex(_ text: UnsafePointer<CChar>?, _ generation: UInt64) {
 class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
     private static weak var owner: MobileCodexModule?
     private var generation: UInt64 = 0
+    private var namespace = ""
     private let worker = DispatchQueue(label: "app.aglit.mobile-codex", qos: .userInitiated)
     private var observing = false
     private weak var signInBrowser: SFSafariViewController?
@@ -47,6 +48,7 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
             reject("CODEX_SCOPE", "Native provider account scope required", nil); return
         }
         Self.owner = self
+        self.namespace = namespace
         generation &+= 1
         let current = generation
         worker.async {
@@ -73,9 +75,14 @@ class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
     @objc func send(_ message: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         #if AGLIT_CODEX_EMBEDDED
         guard message.utf8.count <= 512 * 1024 else { reject("CODEX_INPUT", "Codex request is too large", nil); return }
+        let namespace = self.namespace
         worker.async {
-            if message.withCString({ codexSend($0) }) == 0 { resolve(nil) }
-            else { reject("CODEX_SEND", "Codex is unavailable or busy", nil) }
+            do {
+                let scoped = try MobileProviderProxyModule.prepareCodexMessage(message, namespace: namespace)
+                guard scoped.utf8.count <= 512 * 1024 else { throw NSError(domain: "AglitMobileCodex", code: 1) }
+                if scoped.withCString({ codexSend($0) }) == 0 { resolve(nil) }
+                else { reject("CODEX_SEND", "Codex is unavailable or busy", nil) }
+            } catch { reject("CODEX_PROVIDER", "The selected native provider is unavailable", nil) }
         }
         #else
         reject("CODEX_UNAVAILABLE", "This build does not include the on-device Codex harness", nil)

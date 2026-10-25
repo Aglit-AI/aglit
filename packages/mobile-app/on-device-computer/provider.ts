@@ -1,3 +1,6 @@
+import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
+import { authorizeMobileProxy, mobileProxyAvailable, mobileProxyModels, prepareMobileProviderProxy, stopMobileProviderProxy } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput } from '@aglit-ai/types/generated/runtime-api-types';
 
@@ -49,18 +52,26 @@ const native: NativeCodex | undefined = Platform.OS === 'ios' ? NativeModules.Mo
 class MobileCodexConnection {
   private ready: Promise<void> | null = null;
   private namespace = '';
+  private bindingEpoch = 0;
+  provider: MobileOAuthProvider = 'codex';
+  verifiedProxy = false;
+  private proxyBinding: Promise<void> = Promise.resolve();
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectStartup: ((error: Error) => void) | undefined;
-  bind(namespace = '') {
+  bind(namespace = '', provider?: MobileOAuthProvider) {
+    provider ??= this.namespace === namespace ? this.provider : 'codex';
     if (namespace && !/^[a-f0-9]{64}$/.test(namespace)) throw new Error('Native provider account scope required');
-    if (this.namespace === namespace) return;
+    if (this.namespace === namespace && this.provider === provider) return;
+    this.bindingEpoch++;
     const error = new Error('Provider account changed');
     clearTimeout(this.startupTimer); this.rejectStartup?.(error); this.rejectStartup = undefined;
     this.fail(error);
     for (const listener of this.listeners) { try { listener({ method: 'bridge/failed', params: { message: error.message } }); } catch { /* Complete native account revocation. */ } }
     this.listeners.clear();
     this.subscription?.remove(); this.subscription = null; this.ready = null; this.generation++;
-    native?.closeSignIn(); native?.stop(); pendingAuthURL = null; this.namespace = namespace;
+    native?.closeSignIn(); native?.stop(); pendingAuthURL = null; this.namespace = namespace; this.provider = provider; this.verifiedProxy = false;
+    this.proxyBinding = prepareMobileProviderProxy(namespace, provider);
+    void this.proxyBinding.catch(() => {});
   }
   private sequence = 0;
   generation = 0;
@@ -78,6 +89,10 @@ class MobileCodexConnection {
     this.late.clear();
   }
   async open() {
+    const bindingEpoch = this.bindingEpoch;
+    this.proxyBinding = prepareMobileProviderProxy(this.namespace, this.provider);
+    await this.proxyBinding;
+    if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
     if (this.ready) return this.ready;
     if (!native?.available) throw new Error('This installation does not include the on-device Codex harness. Use the native development build.');
     this.generation += 1;
@@ -91,7 +106,7 @@ class MobileCodexConnection {
         if (message.method === 'bridge/failed') {
           const error = new Error(message.params?.message || 'Codex disconnected');
           clearTimeout(timer); reject(error); this.fail(error);
-          this.ready = null; this.subscription?.remove(); this.subscription = null; native.stop();
+          this.ready = null; this.verifiedProxy = false; this.subscription?.remove(); this.subscription = null; native.stop();
         }
         if (typeof message.id === 'number' && !message.method) {
           const request = this.pending.get(message.id);
@@ -115,7 +130,9 @@ class MobileCodexConnection {
     }
   }
   async request(method: string, params: Record<string, unknown> = {}, onLateResult?: (value: any) => void): Promise<any> {
+    const bindingEpoch = this.bindingEpoch;
     await this.open();
+    if (bindingEpoch !== this.bindingEpoch) throw new Error('Provider account changed');
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -136,7 +153,7 @@ class MobileCodexConnection {
   }
 }
 const connection = new MobileCodexConnection();
-export const bindNativeCodexAccount = (namespace?: string) => connection.bind(namespace);
+export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAuthProvider) => connection.bind(namespace, provider);
 
 export class MobileCodexAdapter {
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
@@ -144,24 +161,50 @@ export class MobileCodexAdapter {
     private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
+    private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider },
   ) {}
+  private bindSelection() { if (this.selection) { const selected = this.selection(); connection.bind(selected.namespace, selected.provider); } }
   get available() { return connection.available; }
+  supports(provider: MobileOAuthProvider) { return this.available && (provider === 'codex' || mobileProxyAvailable); }
   clear() { this.thread = null; }
   async models(): Promise<Array<{ id: string; name: string }>> {
+    this.bindSelection(); await connection.open();
+    if (connection.provider !== 'codex') return mobileProxyModels();
     const result = await connection.request('model/list', { limit: 100 });
     return (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
       .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
   }
   async connected() {
+    this.bindSelection();
     if (!this.available) return false;
+    await connection.open();
+    if (connection.provider !== 'codex') return connection.verifiedProxy && (await mobileProxyModels()).length > 0;
     const result = await connection.request('account/read', { refreshToken: false });
     return result.account?.type === 'chatgpt';
   }
-  async disconnect() { await connection.request('account/logout'); this.clear(); }
+  async disconnect() {
+    this.bindSelection();
+    if (connection.provider === 'codex') await connection.request('account/logout');
+    else { connection.verifiedProxy = false; await stopMobileProviderProxy(); }
+    this.clear();
+  }
 
   async authorize(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void) {
+    this.bindSelection();
     await connection.open();
     if (signal.aborted) throw new Error('Sign-in cancelled');
+    if (connection.provider !== 'codex') {
+      connection.verifiedProxy = false;
+      try {
+        await authorizeMobileProxy(signal);
+        const models = await mobileProxyModels();
+        const selected = model || accountModelDefault(connection.provider, models);
+        if (!selected || !models.some(entry => entry.id === selected)) throw new Error('Choose an available model for this account');
+        await this.verifyModel(selected, signal);
+        connection.verifiedProxy = true;
+      } finally { onChallenge(null); this.clear(); }
+      return;
+    }
     if (await this.connected()) {
       try { await this.verifyModel(model, signal); } finally { this.clear(); }
       return;
@@ -224,6 +267,11 @@ export class MobileCodexAdapter {
   }
 
   private async verifyModel(model: string, signal: AbortSignal) {
+    if (connection.provider !== 'codex') {
+      if (!(await mobileProxyModels()).some(entry => entry.id === model)) throw new Error('Choose an available model for this account');
+      await this.turn('Reply with ready.', model, 'Lucas', signal, false);
+      return;
+    }
     const result = await connection.request('model/list', { limit: 100 });
     const available = Array.isArray(result.data) ? result.data.filter((entry: any) => typeof entry.model === 'string' && !entry.hidden) : [];
     if (!available.some((entry: any) => entry.model === model)) {
@@ -233,7 +281,7 @@ export class MobileCodexAdapter {
   }
 
   async run(message: string, model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {
-    if (!await this.connected()) throw new Error('Connect your ChatGPT account in computer settings first.');
+    if (!await this.connected()) throw new Error('Connect your provider account in computer settings first.');
     return this.turn(message, model, assistant, signal, true, systemPrompt);
   }
 

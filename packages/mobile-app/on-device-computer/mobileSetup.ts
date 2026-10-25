@@ -1,50 +1,64 @@
-import type { MobileAgentSetupAdapter } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
-import { parseMobileAgentSetupConfiguration, parseMobileAgentSetupProviderConnection } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import type { MobileAgentSetupAdapter, MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { mobileOAuthProviders, parseMobileAgentSetupConfiguration, parseMobileAgentSetupProviderConnection, parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { OnDeviceComputer } from './runtime';
 import { validateNativeInput } from './schemaValidation';
 
-/** Every method closes over the native-selected computer. No renderer selectors. */
+/** Every method closes over the native-selected computer. No renderer account/computer selectors. */
 export function createMobileAgentSetup(computer: OnDeviceComputer, options: {
   editing(): boolean; saved(name: string): Promise<void>; cancelled(): void;
 }) {
-  let alive = true, operation: AbortController | null = null;
+  let alive = true, abandoned = false, operation: AbortController | null = null;
+  let selected: MobileOAuthProvider = computer.configuredProvider;
   const current = () => { if (!alive) throw new Error('Computer setup closed'); };
+  const choose = (provider: MobileOAuthProvider) => { computer.selectProvider(provider); selected = provider; };
+  const finish = (controller: AbortController) => {
+    if (operation !== controller) return;
+    operation = null;
+    if (!alive || abandoned) choose(computer.configuredProvider);
+  };
   const adapter: MobileAgentSetupAdapter = {
     version: 1, kind: 'mobile',
-    async getState() {
-      current();
-      const connected = computer.supportsChatGPT && await computer.providerStatus();
-      const models = connected ? await computer.providerModels() : [];
+    async getState(input) {
+      const request = parseMobileAgentSetupStateInput(input); current();
+      if (request && request.provider !== selected) choose(request.provider);
+      const supported = computer.providerSupported(selected);
+      const connected = supported && await computer.providerStatus();
+      const models = (connected ? await computer.providerModels() : []).slice(0, 100);
       current();
       const state = computer.state();
-      const model = models.some(item => item.id === state.model) ? state.model : models.find(item => item.id === 'gpt-6-luna')?.id ?? models[0]?.id ?? null;
-      return { phase: connected ? state.configured && !options.editing() ? 'ready' : 'name' : 'provider',
-        account: { provider: 'codex', status: !computer.supportsChatGPT ? 'unavailable' : connected ? 'connected' : 'sign-in-required', models, defaultModel: model },
-        draft: { employeeName: state.assistant_name, model, systemPrompt: state.system_prompt ?? '' } };
+      const model = models.some(item => item.id === state.model) ? state.model
+        : selected === 'codex' && models.some(item => item.id === 'gpt-6-luna') ? 'gpt-6-luna' : accountModelDefault(selected, models);
+      return { phase: connected ? state.configured && selected === computer.configuredProvider && models.some(item => item.id === state.model) && !options.editing() ? 'ready' : 'name' : 'provider',
+        capabilities: mobileOAuthProviders.map(provider => ({ provider, supported: computer.providerSupported(provider) })),
+        account: { provider: selected, status: !supported ? 'unavailable' : connected ? 'connected' : 'sign-in-required', models: models.slice(0, 100), defaultModel: model },
+        draft: { employeeName: state.assistant_name, provider: selected, model, systemPrompt: state.system_prompt ?? '' } };
     },
     async connectProvider(input) {
-      parseMobileAgentSetupProviderConnection(input); current();
+      const value = parseMobileAgentSetupProviderConnection(input); current();
       if (operation) throw new Error('A provider operation is already running');
+      abandoned = false; choose(value.provider);
       const controller = operation = new AbortController();
-      try { await computer.connectChatGPT('gpt-6-luna', controller.signal, () => {}); current(); }
-      finally { if (operation === controller) operation = null; }
+      try { await computer.connectChatGPT(value.provider === 'codex' ? 'gpt-6-luna' : '', controller.signal, () => {}); current(); }
+      finally { finish(controller); }
     },
     async saveConfiguration(input) {
       const value = parseMobileAgentSetupConfiguration(input); current();
-      const configuration = { name: value.employeeName, assistant_name: value.employeeName, model: value.model, system_prompt: value.systemPrompt };
-      validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
       if (operation) throw new Error('A provider operation is already running');
-      if (!await computer.providerStatus() || !(await computer.providerModels()).some(model => model.id === value.model)) throw new Error('Connect ChatGPT and choose an available model');
+      abandoned = false; choose(value.provider);
+      const configuration = { provider: value.provider, name: value.employeeName, assistant_name: value.employeeName, model: value.model, system_prompt: value.systemPrompt };
+      validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
+      if (!await computer.providerStatus() || !(await computer.providerModels()).some(model => model.id === value.model)) throw new Error('Connect your provider and choose an available model');
       current();
       const controller = operation = new AbortController();
       try {
         await computer.connectChatGPT(value.model, controller.signal, () => {}); current();
         await computer.client.execute('configureOnDeviceComputer', configuration); current();
         await options.saved(value.employeeName);
-      } finally { if (operation === controller) operation = null; }
+      } finally { finish(controller); }
     },
-    async cancel() { current(); operation?.abort(); options.cancelled(); },
+    async cancel() { current(); abandoned = true; operation?.abort(); if (!operation) choose(computer.configuredProvider); options.cancelled(); },
   };
-  return { adapter, dispose() { alive = false; operation?.abort(); operation = null; } };
+  return { adapter, dispose() { alive = false; operation?.abort(); operation = null; if (selected !== computer.configuredProvider) { try { choose(computer.configuredProvider); } catch { /* The active operation retains its own cancellation lease. */ } } } };
 }

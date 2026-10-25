@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        A61800012E5500010044C1D9 /* MobileProviderProxyModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */; };
+        A61800032E5500010044C1D9 /* MobileProviderProxyModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */; };
         A61700092E5500010044C1D9 /* MobileComputerCaptureModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */; };
         A61700012E5500010044C1D9 /* MobileCodexModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61700022E5500010044C1D9 /* MobileCodexModule.swift */; };
         A61700052E5500010044C1D9 /* MobileVitreModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61700062E5500010044C1D9 /* MobileVitreModule.swift */; };
@@ -72,6 +74,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+        A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileProviderProxyModule.swift; path = AglitAI/MobileProviderProxyModule.swift; sourceTree = "<group>"; };
+        A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileProviderProxyModule.m; path = AglitAI/MobileProviderProxyModule.m; sourceTree = "<group>"; };
         A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileComputerCaptureModule.m; path = AglitAI/MobileComputerCaptureModule.m; sourceTree = "<group>"; };
         A61700022E5500010044C1D9 /* MobileCodexModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileCodexModule.swift; path = AglitAI/MobileCodexModule.swift; sourceTree = "<group>"; };
         A61700062E5500010044C1D9 /* MobileVitreModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileVitreModule.swift; path = AglitAI/MobileVitreModule.swift; sourceTree = "<group>"; };
@@ -151,6 +155,8 @@
 				F11748542D0B56780044C1D9 /* OrientationLockModule.swift */,
 				F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */,
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
+                A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */,
+                A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */,
                 A61700022E5500010044C1D9 /* MobileCodexModule.swift */,
                 A61700062E5500010044C1D9 /* MobileVitreModule.swift */,
                 A61700042E5500010044C1D9 /* MobileCodexModule.m */,
@@ -589,6 +595,8 @@
 				F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */,
 				F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */,
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,
+                A61800012E5500010044C1D9 /* MobileProviderProxyModule.swift in Sources */,
+                A61800032E5500010044C1D9 /* MobileProviderProxyModule.m in Sources */,
                 A61700012E5500010044C1D9 /* MobileCodexModule.swift in Sources */,
                 A61700052E5500010044C1D9 /* MobileVitreModule.swift in Sources */,
                 A61700032E5500010044C1D9 /* MobileCodexModule.m in Sources */,
