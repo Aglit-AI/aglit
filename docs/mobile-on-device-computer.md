@@ -175,6 +175,13 @@ type and wait actions are enabled; arbitrary evaluation, cookies and messaging
 tools are excluded. Click/type require native confirmation. Sensitive fields
 require manual input. The WebKit data store is ephemeral and separate from Aglit
 and provider sign-in. Native navigation enforces HTTPS, including redirects.
+The Browser supports up to four native WebView tabs, each with its own document,
+Vitre references, URL and navigation history. The tab bar opens, selects and
+closes tabs; closing the last tab leaves one clean tab. MCP provides
+`browser_tabs_list`, `browser_tab_open`, `browser_tab_select` and
+`browser_tab_close`. Existing browser actions default to the active tab and
+accept an optional `tab_id`; closed or foreign selectors are rejected before
+activation. The shared Browser stream and thumbnail follow the active tab.
 The build adapter verifies pinned upstream source and patches only a generated
 core copy: selecting an option focuses before changing its value and blurs after
 input/change; clicking focuses the target before activation. This preserves form
