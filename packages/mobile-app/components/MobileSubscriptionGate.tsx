@@ -16,26 +16,28 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [introEligible, setIntroEligible] = useState(false);
-  const inFlight = useRef<Promise<void> | null>(null);
+  const inFlight = useRef<Promise<Status> | null>(null);
   const refresh = useCallback(() => {
     if (inFlight.current) return inFlight.current;
     const request = (async () => {
       try {
         const next = await client.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
         if (mounted.current) { setStatus(next); setError(''); }
+        return next;
       } catch {
         if (mounted.current) { setStatus(null); setError('Unable to check Anywhere Access. Check your connection and try again.'); }
+        throw new Error('Unable to check account subscription');
       } finally { if (mounted.current) setChecking(false); }
     })();
     inFlight.current = request;
-    void request.finally(() => { if (inFlight.current === request) inFlight.current = null; });
+    void request.then(() => { if (inFlight.current === request) inFlight.current = null; }, () => { if (inFlight.current === request) inFlight.current = null; });
     return request;
   }, [client]);
   useEffect(() => {
     mounted.current = true;
-    void refresh();
-    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
-    const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 60000);
+    void refresh().catch(() => {});
+    const foreground = AppState.addEventListener('change', state => { if (state === 'active') void refresh().catch(() => {}); });
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh().catch(() => {}); }, 60000);
     return () => { mounted.current = false; foreground.remove(); clearInterval(timer); };
   }, [refresh]);
   useEffect(() => {
@@ -44,7 +46,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     if (remaining <= 0) return;
     const timer = setTimeout(() => {
       setStatus(current => current && current.expiresAt && current.expiresAt <= Date.now() ? { ...current, entitled: false, hasSubscription: false } : current);
-      void refresh();
+      void refresh().catch(() => {});
     }, Math.min(remaining, 2147483647));
     return () => clearTimeout(timer);
   }, [status, refresh]);
@@ -111,9 +113,12 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     if (Platform.OS === 'android' && !androidOffer?.offerTokenAndroid) { setError('This subscription is unavailable in Google Play.'); return; }
     setBusy(true); setError('');
     try {
+      const current = await refresh();
+      if (!mounted.current) return;
+      if (current.entitled) { setBusy(false); return; }
       await iap.requestPurchase({ type: 'subs', request: {
-        apple: { sku: PRODUCT_ID, appAccountToken: status.appleAccountToken, andDangerouslyFinishTransactionAutomatically: false },
-        google: { skus: [PRODUCT_ID], obfuscatedAccountId: status.googleAccountId,
+        apple: { sku: PRODUCT_ID, appAccountToken: current.appleAccountToken, andDangerouslyFinishTransactionAutomatically: false },
+        google: { skus: [PRODUCT_ID], obfuscatedAccountId: current.googleAccountId,
           subscriptionOffers: [{ sku: PRODUCT_ID, offerToken: androidOffer?.offerTokenAndroid ?? '' }] },
       } });
     } catch { if (mounted.current) { setBusy(false); setError('Unable to start purchase. Please try again.'); } }
@@ -143,7 +148,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
       </TouchableOpacity>
       {error ? <Text accessibilityRole="alert" style={s.error}>{error}</Text> : null}
       <TouchableOpacity accessibilityRole="button" disabled={busy || !iap.connected} onPress={() => void restore()}><Text style={s.link}>Restore purchases</Text></TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" onPress={() => void refresh()}><Text style={s.link}>Check access again</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" onPress={() => void refresh().catch(() => {})}><Text style={s.link}>Check access again</Text></TouchableOpacity>
       <TouchableOpacity accessibilityRole="button" onPress={() => void deepLinkToSubscriptions({ skuAndroid: PRODUCT_ID, packageNameAndroid: 'ai.aglit.mobile' })}><Text style={s.link}>Manage subscription</Text></TouchableOpacity>
       <Text style={s.terms}>Accepted team members can use Anywhere Access without a subscription.</Text>
       <View style={s.links}><Text onPress={() => void Linking.openURL('https://aglit.ai/terms/')} style={s.link}>Terms</Text><Text onPress={() => void Linking.openURL('https://aglit.ai/privacy/')} style={s.link}>Privacy</Text></View>

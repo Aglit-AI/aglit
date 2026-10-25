@@ -1,3 +1,4 @@
+import { SharedSubscriptionSettings } from './SharedSubscriptionSettings';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -183,19 +184,6 @@ type SpoofStatusResponse = {
   targetEmail?: string | null;
   actorEmail?: string | null;
   activatedAt?: string | null;
-};
-
-type SubscriptionReceiptRow = {
-  id?: string;
-  amount?: number;
-  amountPaid?: number;
-  currency?: string;
-  date?: string;
-  created?: string | number;
-  hostedInvoiceUrl?: string;
-  invoicePdf?: string;
-  receiptUrl?: string;
-  status?: string;
 };
 
 type PersistedCompanySelection = {
@@ -677,9 +665,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
-  const [billingReceipts, setBillingReceipts] = useState<SubscriptionReceiptRow[]>([]);
-  const [billingLoading, setBillingLoading] = useState(false);
-  const [billingError, setBillingError] = useState<string | null>(null);
   const resolveSettingsTab = useCallback((tab: string | null | undefined): SettingsSidebarTab => {
     if (tab === 'account') {
       return 'account-management';
@@ -739,7 +724,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       {
         id: 'billing',
         label: 'Billing',
-        description: 'Sales contact and Stripe receipts.',
+        description: 'Shared subscription and store purchases.',
         Icon: CreditCard,
       },
       {
@@ -1355,9 +1340,9 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Sales contact and Stripe receipts.',
+            description: 'Shared subscription and store purchases.',
             Icon: CreditCard,
-            status: billingReceipts.length > 0 ? `${billingReceipts.length}` : undefined,
+            status: undefined,
           },
         ];
       case 'emergency':
@@ -1393,9 +1378,9 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Sales contact and Stripe receipts.',
+            description: 'Shared subscription and store purchases.',
             Icon: CreditCard,
-            status: billingReceipts.length > 0 ? `${billingReceipts.length}` : undefined,
+            status: undefined,
           },
         ];
       case 'account':
@@ -1650,39 +1635,6 @@ export const SettingsDialog = memo(function SettingsDialog({
         : settingsSectionItems[0]?.id || '';
     });
   }, [defaultSection, isOpen, settingsSectionItems, settingsTab]);
-
-  useEffect(() => {
-    if (!isOpen || settingsTab !== 'billing' || billingLoading || billingReceipts.length > 0) {
-      return;
-    }
-
-    let cancelled = false;
-    setBillingLoading(true);
-    setBillingError(null);
-    typedApi
-      .call({
-        method: 'GET',
-        path: '/subscriptions/receipts',
-      })
-      .then(response => {
-        if (cancelled) return;
-        const payload = response as { receipts?: SubscriptionReceiptRow[] };
-        setBillingReceipts(Array.isArray(payload.receipts) ? payload.receipts : []);
-      })
-      .catch(error => {
-        if (cancelled) return;
-        setBillingError(error instanceof Error ? error.message : 'Failed to load receipts');
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setBillingLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [billingLoading, billingReceipts.length, isOpen, settingsTab]);
 
   const selectedTeamUsers = useMemo(() => {
     if (!selectedTeamId) {
@@ -2240,6 +2192,10 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [t]);
 
+  const readNativeSubscription = useCallback(async () => {
+    const result = await typedApi.call<{ subscription: import('@aglit-ai/types').PublicApiSchema.components['schemas']['SubscriptionAccessStatus'] }>({ method: 'GET', path: '/subscriptions/status', skipCache: true });
+    return result.subscription;
+  }, []);
   const handleOpenExternalUrl = useCallback(async (url: string) => {
     try {
       await typedApi.post('/system/open-external', { url });
@@ -2495,78 +2451,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'billing-overview':
-        return (
-          <div className="space-y-4">
-            <div className={settingsCardClassName}>
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
-                  <CreditCard size={18} className="text-amber-300" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-slate-100">Billing</p>
-                  <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                    Contact your team administrator for purchasing.
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div className={settingsCardClassName}>
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-slate-100">Stripe receipts</p>
-                <span className="text-[11px] text-slate-500">
-                  {billingLoading ? 'Loading...' : `${billingReceipts.length} receipt(s)`}
-                </span>
-              </div>
-              {billingError ? (
-                <p className="text-xs text-amber-300">{billingError}</p>
-              ) : billingReceipts.length > 0 ? (
-                <div className="space-y-2">
-                  {billingReceipts.slice(0, 5).map((receipt, index) => {
-                    const rawAmount = receipt.amountPaid ?? receipt.amount;
-                    const amount =
-                      typeof rawAmount === 'number'
-                        ? `${(rawAmount / 100).toFixed(2)} ${(receipt.currency || 'USD').toUpperCase()}`
-                        : 'Amount unavailable';
-                    const dateValue = receipt.date ?? receipt.created;
-                    const date =
-                      typeof dateValue === 'number'
-                        ? new Date(dateValue * 1000).toLocaleDateString()
-                        : typeof dateValue === 'string'
-                          ? new Date(dateValue).toLocaleDateString()
-                          : 'Date unavailable';
-                    const href =
-                      receipt.hostedInvoiceUrl ?? receipt.invoicePdf ?? receipt.receiptUrl ?? null;
-                    return (
-                      <div
-                        key={receipt.id ?? `${date}-${index}`}
-                        className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2 text-xs text-slate-300"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <span>{amount}</span>
-                          <span className="text-slate-500">{date}</span>
-                        </div>
-                        {href ? (
-                          <a
-                            href={href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1 block text-[11px] text-sky-300 hover:text-sky-200"
-                          >
-                            Open receipt
-                          </a>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-500">
-                  No Stripe receipts are associated with this account yet.
-                </p>
-              )}
-            </div>
-          </div>
-        );
+        return <SharedSubscriptionSettings userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>

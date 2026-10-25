@@ -51,13 +51,42 @@ def main():
         raw = package.read("AppxManifest.xml")
         need(len(raw) < 65536 and b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw, "Plain Store manifest required")
         document = ET.fromstring(raw)
-        ns = {"p": "http://schemas.microsoft.com/appx/manifest/foundation/windows10", "uap": "http://schemas.microsoft.com/appx/manifest/uap/windows10", "rescap": "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"}
+        ns = {"p": "http://schemas.microsoft.com/appx/manifest/foundation/windows10", "uap": "http://schemas.microsoft.com/appx/manifest/uap/windows10", "rescap": "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities", "uap10": "http://schemas.microsoft.com/appx/manifest/uap/windows10/10"}
         identity = document.find("p:Identity", ns)
         need(identity is not None and identity.attrib == {"Name": expected["identityName"], "ProcessorArchitecture": "x64", "Publisher": expected["publisher"], "Version": expected["version"] + ".0"}, "Exact Store package identity required")
         properties = document.find("p:Properties", ns)
         need(properties.find("p:DisplayName", ns).text == expected["displayName"] and properties.find("p:PublisherDisplayName", ns).text == expected["publisherDisplayName"], "Aglit Store branding required")
         applications = document.findall("p:Applications/p:Application", ns)
-        need(len(applications) == 1 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry required")
+        need(len(applications) == 2 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry required")
+        billing = applications[1]
+        need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "{"+ns["uap10"]+"}RuntimeBehavior": "packagedClassicApp", "{"+ns["uap10"]+"}TrustLevel": "mediumIL"}, "Exact normal-user Store billing application required")
+        visual = billing.find("uap:VisualElements", ns)
+        need(visual is not None and visual.get("AppListEntry") == "none" and visual.get("BackgroundColor") == "transparent", "Hidden native billing application required")
+        need("resources/store-billing/AglitStoreBilling.exe" in original, "Actual native Store billing executable required")
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.LoadLibraryExW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint32]
+        kernel.LoadLibraryExW.restype = ctypes.c_void_p
+        kernel.FindResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        kernel.FindResourceW.restype = ctypes.c_void_p
+        kernel.SizeofResource.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel.LoadResource.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel.LoadResource.restype = ctypes.c_void_p
+        kernel.LockResource.argtypes = [ctypes.c_void_p]
+        kernel.LockResource.restype = ctypes.c_void_p
+        kernel.FreeLibrary.argtypes = [ctypes.c_void_p]
+        module = kernel.LoadLibraryExW(str(native / "resources/store-billing/AglitStoreBilling.exe"), None, 2)
+        need(module, "Native billing PE resource required")
+        try:
+            resource = kernel.FindResourceW(module, 1, 24)
+            need(resource, "Native billing execution manifest required")
+            size = kernel.SizeofResource(module, resource)
+            need(0 < size < 65536, "Bounded native billing manifest required")
+            pe_manifest = ET.fromstring(ctypes.string_at(kernel.LockResource(kernel.LoadResource(module, resource)), size))
+            level = pe_manifest.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
+            need(level is not None and level.get("level") == "asInvoker" and level.get("uiAccess") == "false", "Native billing must not request elevation")
+        finally:
+            kernel.FreeLibrary(module)
         capabilities = document.find("p:Capabilities", ns)
         need(capabilities is not None and len(capabilities) == 2 and sorted((node.tag, node.get("Name")) for node in capabilities) == sorted(("{"+ns["rescap"]+"}Capability", value) for value in ("runFullTrust", "allowElevation")), "Closed native Host capabilities required")
         family = document.find("p:Dependencies/p:TargetDeviceFamily", ns)

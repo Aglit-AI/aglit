@@ -1,3 +1,4 @@
+import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
 import {runCustomerPublicQualification} from './customer-public-qualification-driver';
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
@@ -309,6 +310,7 @@ async function startController() {
     }:undefined,
     currentConnection:()=>selectedProduct()??null,connection:async()=>{const selected=selectedProduct();return selected&&selected.isLive?.()!==false&&(computers||process.platform!=='darwin'||controller.getStatus().state==='ready')?selected:null;},
     state:()=>computers?(selectedProduct()?.isLive?.()?'ready':selectedProduct()?'unavailable':'setup'):managedRecovery&&!managedRecovery.wanted()||managedWindowsRecovery&&!managedWindowsRecovery.wanted()?'disconnected':product?(product.isLive?.()===false||process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
+  const storeBilling = mountCustomerWindowsStoreBilling({ window: () => window.isDestroyed() ? null : window, assertOwner: assertHostOwner });
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(selectedProduct()&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
@@ -455,6 +457,7 @@ async function startController() {
     if (failure) throw failure;
   };
   const cleanup = () => closing ??= (async () => {
+    storeBilling.dispose();
     await physicalPipelines?.dispose();
     await vmControl.dispose();
     releaseUpdates?.dispose();

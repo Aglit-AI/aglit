@@ -10,8 +10,17 @@ type Env = MobileBillingEnv & {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
 };
-/** Scheduling metadata only; the user object remains the subscription source of truth. */
+/** Scheduling metadata and immutable Store purchase ownership; the user object owns access state. */
 export class MobileSubscriptionExpiryState extends DurableObject<Env> {
+  async claimMicrosoftPurchase(userId: string) {
+    if (!userId || userId.length > 256) throw new Error('Invalid subscription owner');
+    return this.ctx.storage.transaction(async storage => {
+      const owner = await storage.get<string>('microsoftPurchaseOwner');
+      if (owner) return owner === userId;
+      await storage.put('microsoftPurchaseOwner', userId);
+      return true;
+    });
+  }
   async schedule(userId: string, at: number) {
     if (!userId || userId.length > 256 || !Number.isFinite(at)) throw new Error('Invalid subscription expiry schedule');
     await this.ctx.storage.put('userId', userId);

@@ -1,6 +1,7 @@
 /** Native stores own billing. All routes inherit the parent consolidated human authentication. */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { windowsSubscriptionSession, verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { getTeamManagementActor } from './team-management-access';
 import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
 
@@ -16,6 +17,24 @@ app.onError((error, c) => c.json({ error: error instanceof StorePurchaseError ? 
 app.on('GET', ['/access', '/mobile'], async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
+  return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
+});
+app.get('/windows/session', async c => {
+  const auth = c.get('authContext') as { subject: { id: string } };
+  return c.json(await windowsSubscriptionSession(c.env, auth.subject.id));
+});
+app.post('/windows/verify', bodyLimit({ maxSize: 18000, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_purchase' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => key !== 'storeKey')) return c.json({ error: 'invalid_purchase' }, 400);
+  const { storeKey } = body as { storeKey?: unknown };
+  if (typeof storeKey !== 'string' || !storeKey.trim() || storeKey.length > 16384)
+    return c.json({ error: 'invalid_purchase' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const auth = c.get('authContext') as { subject: { id: string } };
+  const record = await verifyMicrosoftSubscription(c.env, auth.subject.id, storeKey);
+  await billingState(c.env, auth.subject.id).writeStoreSubscription(record);
   return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
 });
 app.post('/mobile/verify', bodyLimit({ maxSize: 10000, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {

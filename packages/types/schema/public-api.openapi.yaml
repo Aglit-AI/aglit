@@ -2184,6 +2184,52 @@ paths:
                 $ref: '#/components/schemas/SubscriptionAccessStatus'
         '401': { description: Authentication required }
         '503': { description: Team or store verification unavailable; access is denied }
+  /api/subscriptions/windows/session:
+    get:
+      operationId: getWindowsSubscriptionSession
+      summary: Create a short-lived Microsoft Store identity ticket for the signed-in account
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      responses:
+        '200':
+          description: Purchase-key ticket only; publisher verification credentials stay on the server
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [serviceTicket, publisherUserId, storeId]
+                properties:
+                  serviceTicket: { type: string }
+                  publisherUserId: { type: string }
+                  storeId: { type: string, const: 9PK11WMNKCJX }
+        '401': { description: Authentication required }
+        '503': { description: Microsoft Store service unavailable }
+  /api/subscriptions/windows/verify:
+    post:
+      operationId: verifyWindowsSubscription
+      summary: Verify Microsoft Store ownership and bind its subscription to the signed-in account
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [storeKey]
+              properties:
+                storeKey: { type: string, minLength: 1, maxLength: 16384 }
+      responses:
+        '200':
+          description: Verified shared account entitlement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionAccessStatus'
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Purchase belongs to another account or product }
+        '503': { description: Microsoft Store verification unavailable }
   /api/subscriptions/mobile:
     get:
       operationId: getMobileSubscription
@@ -3546,7 +3592,7 @@ components:
         hasSubscription: { type: boolean }
         teamExempt: { type: boolean }
         entitled: { type: boolean }
-        store: { type: [string, 'null'], enum: [apple, google, null] }
+        store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
         expiresAt: { type: [number, 'null'] }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
