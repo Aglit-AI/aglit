@@ -502,7 +502,8 @@ def inspect_icon_entry(name, stream, length):
     # Only the exact copied, selected-source public icon has one compressed-data
     # coincidence. This is not an image-wide or IDAT-wide privacy exemption.
     if TARGET_PLATFORM != 'mac' or name not in (
-            'Aglit AI.app/Contents/Resources/icon.icns', 'Contents/Resources/icon.icns'):
+            'Aglit AI.app/Contents/Resources/icon.icns', 'Contents/Resources/icon.icns',
+            '.VolumeIcon.icns'):
         return None
     need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and
          total + length <= MAX_TOTAL, 'inspection-budget')
