@@ -19,7 +19,7 @@ function materializeMacAppIcon(repo,source){
   for(const parent of [path.join(repo,'assets'),path.join(repo,'assets/icons')]){try{const st=fs.lstatSync(parent);if(!st.isDirectory()||st.isSymbolicLink()||![0,process.getuid()].includes(st.uid)||st.mode&0o022||fs.realpathSync(parent)!==parent)throw Error('Original Host icon parents required');}catch(error){if(error.code!=='ENOENT')throw error;}}
   if(git(repo,['status','--porcelain']).length||git(repo,['config','--bool','core.sparseCheckout']).toString().trim()!=='true'||git(repo,['config','--bool','core.sparseCheckoutCone']).toString().trim()!=='false')throw Error('Clean original sparse Host icon source required');
   const expected=git(repo,['show',source+':'+relative]);if(expected.length<8||expected.length>maximum||expected.toString('ascii',0,4)!=='icns'||expected.readUInt32BE(4)!==expected.length)throw Error('Committed Host ICNS required');
-  git(repo,['sparse-checkout','add','--no-cone','/'+relative]);original(repo,source);
+  git(repo,['sparse-checkout','add','/'+relative]);original(repo,source);
  }
  return admitMacAppIcon(repo,source);
 }
