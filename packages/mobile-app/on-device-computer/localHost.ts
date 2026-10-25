@@ -1,3 +1,5 @@
+import { createNativeActivityStreams } from './nativeActivityStreams';
+import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import * as Crypto from 'expo-crypto';
 import { OnDeviceComputer } from './runtime';
 import { openComputerPersistence, openNativeSessionPersistence } from './persistence';
@@ -10,6 +12,7 @@ import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
 import { snapshotMobileDesktopView } from './mobileCapture';
 
+export type WindowSurface = { app: 'browser' | 'terminal' | 'files'; tag: number; width: number; height: number };
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
 const computers = new Map<string, Promise<OnDeviceComputer>>();
@@ -47,6 +50,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   sessionStores.set(key, sessions); }
   const store = await sessions;
   let surface: DesktopSurface | null = null;
+  let windowSurface: WindowSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);
   const streams = createMobileNativeStreamRuntime({
     agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, validate: validateNativeInput,
@@ -62,16 +66,31 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
   });
+  const activity = createNativeActivityStreams({
+    agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
+    assertSession: id => { store.conversation(id); }, getFile: path => runtime.workspace.read(path),
+    validate: validateNativeInput, publish: (id, stream) => store.publishLiveStream(id, stream),
+  });
+  const unsubscribeActivity = store.subscribe(event => {
+    try { activity.receive(event); }
+    catch (error) { report?.({ operationId: 'nativeActivity', status: 503, error: error instanceof Error ? error.message : 'Native activity unavailable' }); }
+  });
   let alive = true, previewRevision = 0, previewInFlight = false;
   let queuedPreview: { sessionId: string; surface: DesktopSurface; revision: number } | null = null;
   async function capturePreview() {
     if (!alive || previewInFlight || !queuedPreview) return;
-    const request = queuedPreview; queuedPreview = null; previewInFlight = true;
+    const request = queuedPreview, browserWindow = windowSurface; queuedPreview = null; previewInFlight = true;
     try {
       const image = await snapshotMobileDesktopView(request.surface.tag);
       if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
       store.conversation(request.sessionId);
       streams.publishDesktopFrame(request.sessionId, image);
+      if (browserWindow?.app === 'browser' && windowSurface === browserWindow) {
+        const browserImage = await snapshotMobileDesktopView(browserWindow.tag);
+        if (!alive || previewRevision !== request.revision || surface !== request.surface || windowSurface !== browserWindow) return;
+        store.conversation(request.sessionId);
+        streams.publishBrowserFrame(request.sessionId, browserImage, { width: browserWindow.width, height: browserWindow.height });
+      }
     } catch (error) {
       if (alive && previewRevision === request.revision && surface === request.surface) {
         report?.({ operationId: 'desktopPreviewFrame', status: 503, error: error instanceof Error ? error.message : 'Unable to capture the mini desktop' });
@@ -113,7 +132,21 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     async request(input: Parameters<typeof base.request>[0]) {
       if (alive && runtime.state().configured && streams.handles(input.operationId)) {
-        const reply = await streams.request(input);
+        const reply = activity.readAsset(input) ?? await streams.request(input);
+        if (reply.status === 200) {
+          if (input.operationId === 'getSessionLiveStreams') {
+            const body = reply.body as { snapshots?: Record<string, unknown> };
+            reply.body = { ...body, snapshots: { ...body.snapshots, ...activity.snapshots(input.pathParams.sessionId) } };
+          } else if (input.operationId === 'getLiveStreamState') {
+            reply.body = { ...(reply.body as Record<string, unknown>), ...activity.snapshots(input.pathParams.sessionId) };
+          } else if (input.operationId === 'readSessionAsset' && input.body && typeof input.body === 'object' &&
+              'reference' in input.body && typeof input.body.reference === 'string') {
+            const asset = parseSessionAssetReference(input.body.reference);
+            if (asset.assetPath.join('/') === 'live-streams/state.json') {
+              reply.body = { ...(reply.body as Record<string, unknown>), ...activity.snapshots(asset.sessionId) };
+            }
+          }
+        }
         report?.({ operationId: input.operationId, status: reply.status, ...(reply.status >= 400 ? { error: (reply.body as { error?: string }).error } : {}) });
         if (reply.status >= 400) console.warn('[mobile-stream]', input.operationId, (reply.body as {error?:string}).error);
         return { status: reply.status, headers: reply.headers ?? { 'content-type': 'application/json' }, bodyBase64: reply.bodyBase64 ?? nativeRuntimeBase64(JSON.stringify(reply.body)) };
@@ -126,7 +159,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; unsubscribeBrowserStreams(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; },
+    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
-  return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(), setDesktopSurface(value: DesktopSurface) { if (alive) { if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) surface.input = value.input; else surface = value; } } };
+  return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(), setWindowSurface(value: WindowSurface | null) { if (alive) { if (value && windowSurface?.tag === value.tag && windowSurface.app === value.app && windowSurface.width === value.width && windowSurface.height === value.height) return; windowSurface = value; } }, setDesktopSurface(value: DesktopSurface) { if (alive) { if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) surface.input = value.input; else surface = value; } } };
 }

@@ -1,0 +1,103 @@
+import type { LiveStream, FileFrame, TerminalFrame } from '@aglit-ai/types';
+import type { PrivateNativeRuntimeRequest } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
+import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
+import type { NativeSessionEvent } from './sessionStore';
+
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const fileActions = new Set(['files_read', 'files_write', 'files_edit', 'files_delete']);
+export function nativeActivityIdentity(action: string) {
+  return action === 'terminal_execute' ? { streamId: 'mini-terminal', appId: 'terminal', appName: 'Terminal', windowId: 'terminal', windowName: 'Terminal' }
+    : fileActions.has(action) ? { streamId: 'mini-files', appId: 'file', appName: 'Files', windowId: 'files', windowName: 'Files' } : null;
+}
+
+/** Canonical activity from real tool receipts, isolated by owned chat. No shell or filesystem action is executed here. */
+export function createNativeActivityStreams(options: {
+  agentId: string; deviceId: string; uuid(): string; encode(text: string): string;
+  assertSession(id: string): void; getFile(path: string): string;
+  validate(schema: Record<string, unknown>, value: unknown): void;
+  publish(sessionId: string, stream: LiveStream): void;
+}) {
+  const streams = new Map<string, Map<string, LiveStream>>();
+  const transcripts = new Map<string, string>();
+  const before = new Map<string, string>();
+  const assets = new Map<string, { sessionId: string; text: string }>();
+  let clock = 0, alive = true;
+  const timestamp = () => clock = Math.max(Date.now(), clock + 1);
+  const bounded = (text: string) => text.slice(0, 32768);
+  function file(path: string) { try { return options.getFile(path); } catch { return undefined; } }
+  function snapshots(sessionId: string) { return Object.fromEntries(streams.get(sessionId) ?? []); }
+  function receive(event: NativeSessionEvent) {
+    if (!alive || !['tool_start', 'tool_complete', 'tool_error'].includes(event.type) || !object(event.data)) return;
+    const tool = event.data, args = tool.arguments;
+    if (tool.toolName !== 'mini_computer.local_tool' || !object(args) || typeof args.action !== 'string') return;
+    const identity = nativeActivityIdentity(args.action);
+    if (!identity || typeof tool.id !== 'string') return;
+    options.assertSession(event.sessionId);
+    if (!streams.has(event.sessionId) && streams.size >= 64) return;
+    const session = streams.get(event.sessionId) ?? new Map<string, LiveStream>(); streams.set(event.sessionId, session);
+    const previous = session.get(identity.streamId), now = timestamp(), pending = `${event.sessionId}:${tool.id}`;
+    const last = previous?.frames?.at(-1);
+    const frames = identity.appId === 'file' && last?.type === 'file' && last.metadata?.filePath !== args.path ? [] : [...previous?.frames ?? []];
+    const completed = event.type === 'tool_complete', failed = event.type === 'tool_error';
+    let media = previous?.media;
+    if (args.action === 'terminal_execute') {
+      const result = object(tool.result) ? tool.result : {};
+      let text = transcripts.get(event.sessionId) ?? '';
+      if (event.type === 'tool_start' && typeof args.command === 'string') text += `\n$ ${args.command}\n`;
+      if (completed && typeof result.text === 'string') text += `${result.text}\n`;
+      if (failed && typeof result.error === 'string') text += `${result.error}\n`;
+      text = text.slice(-48000); transcripts.set(event.sessionId, text);
+      const id = `${options.uuid()}.txt`;
+      assets.set(id, { sessionId: event.sessionId, text });
+      while (assets.size > 32) assets.delete(assets.keys().next().value!);
+      const path = `/session-assets/sessions/${event.sessionId}/live-streams/mobile-activity/${id}?agentId=${encodeURIComponent(options.agentId)}&deviceId=${encodeURIComponent(options.deviceId)}`;
+      const frame: TerminalFrame = { type: 'terminal', path, format: 'plain', timestamp: now }; frames.push(frame);
+      media = { kind: 'text', text, format: 'plain', metadata: { terminalSnapshot: text, terminalSequence: now } };
+    } else if (typeof args.path === 'string') {
+      if (event.type === 'tool_start') {
+        const value = file(args.path);
+        if (value !== undefined && value.length <= 32768 && before.size < 128) before.set(pending, value);
+      } else {
+        const prior = before.get(pending); before.delete(pending);
+        if (completed) {
+          const result = object(tool.result) ? tool.result : {};
+          const value = args.action === 'files_delete' ? '' : args.action === 'files_read' && typeof result.text === 'string' ? result.text : file(args.path);
+          if (value !== undefined) {
+            const frame: FileFrame = { type: 'file', operation: args.action === 'files_read' ? 'read' : args.action === 'files_delete' ? 'delete' : 'update',
+              summary: `${args.action.replace(/_/g, ' ')} ${args.path}${value.length > 32768 ? ' (preview truncated)' : ''}`,
+              ...(prior !== undefined ? { before: prior } : {}), after: bounded(value), timestamp: now,
+              metadata: { filePath: args.path, truncated: value.length > 32768 } }; frames.push(frame);
+          }
+        }
+      }
+    }
+    const stream: LiveStream = { ...identity, sessionId: event.sessionId, agentId: options.agentId,
+      timestamp: now, createdAt: previous?.createdAt ?? now, updatedAt: now, type: identity.appId,
+      status: failed ? 'error' : completed ? 'ended' : 'running', frames: frames.slice(-8), ...(media ? { media } : {}) };
+    if (identity.appId === 'file' && typeof args.path === 'string') stream.windowName = args.path.split('/').pop() || args.path;
+    session.set(identity.streamId, stream); options.publish(event.sessionId, stream);
+  }
+  function readAsset(input: PrivateNativeRuntimeRequest) {
+    if (input.operationId !== 'readSessionAsset' || !object(input.body) || typeof input.body.reference !== 'string' ||
+        !input.body.reference.includes('/live-streams/mobile-activity/')) return null;
+    try {
+      if (!alive || input.version !== 1 || Object.keys(input).some(key => !['version', 'operationId', 'pathParams', 'query', 'body'].includes(key)) ||
+          !object(input.pathParams) || Object.keys(input.pathParams).length || !object(input.query) ||
+          Object.keys(input.query).some(key => key !== 'deviceId') || (input.query.deviceId !== undefined && input.query.deviceId !== options.deviceId)) throw new Error('Invalid native activity request');
+      options.validate(RUNTIME_API_ROUTE_DEFS.readSessionAsset.requestBodySchema!, input.body);
+      const asset = parseSessionAssetReference(input.body.reference), routing = new URLSearchParams(input.body.reference.split('?')[1] ?? '');
+      if (!asset.reference.startsWith('/session-assets/sessions/') || input.body.reference.includes('#') || asset.assetPath.length !== 3 ||
+          asset.assetPath[0] !== 'live-streams' || asset.assetPath[1] !== 'mobile-activity' || !/^[0-9a-f-]{36}\.txt$/i.test(asset.assetPath[2]) ||
+          [...routing.keys()].some(key => !['agentId', 'deviceId'].includes(key) || routing.getAll(key).length !== 1) ||
+          routing.get('agentId') !== options.agentId || routing.get('deviceId') !== options.deviceId ||
+          (input.body.agentId !== undefined && input.body.agentId !== options.agentId) ||
+          (input.body.sessionId !== undefined && input.body.sessionId !== asset.sessionId)) throw new Error('Foreign native activity asset');
+      options.assertSession(asset.sessionId);
+      const assetValue = assets.get(asset.assetPath[2]);
+      if (!assetValue || assetValue.sessionId !== asset.sessionId) return { status: 404, body: { error: 'Native activity frame expired or unavailable' } };
+      return { status: 200, body: null, bodyBase64: options.encode(assetValue.text), headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' } };
+    } catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : 'Invalid activity asset' } }; }
+  }
+  return { receive, snapshots, readAsset, invalidate() { alive = false; streams.clear(); transcripts.clear(); before.clear(); assets.clear(); } };
+}

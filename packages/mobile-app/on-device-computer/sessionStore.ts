@@ -1,3 +1,4 @@
+import { nativeActivityIdentity } from './nativeActivityStreams';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
 export type NativeSessionSnapshot = {
@@ -42,6 +43,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     const previous = tools.get(event.id), input = event.input ?? previous?.arguments ?? {};
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
     const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back'].includes(action);
+    const activity = nativeActivityIdentity(action);
     const displayName = action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
@@ -49,12 +51,11 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: 'mini_computer.local_tool', displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop ? { previewKind: 'live_stream' as const } : {}) },
+      presentation: { resolvedToolId: 'mini_computer.local_tool', displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: 'mini_computer.local_tool', status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
-      // Browser actions operate inside the real mini desktop. This identifies
-      // that capture without claiming a separate browser stream or image frame.
-      metadata: { isExecuting: !completed, action, ...(previewsDesktop ? {
-        streamId: 'display-1', appId: 'desktop', appName: 'Desktop', windowId: 'display:1', windowName: 'Desktop', displayId: 1,
+      // Browser frames are captured from the actual owned browser window after completion.
+      metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
+        streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
       } : {}) }, provider: 'codex', source: 'automation',
     };
     tools.set(event.id, record);
