@@ -24,7 +24,7 @@ export type NativeStreamRuntimeOptions = {
 type SignalEvent = { timestamp: number; type: 'answer' | 'ice' | 'error'; payload: Record<string, unknown> };
 type Peer = {
   id: string; chatSessionId: string; createdAt: number; target: MobileStreamTarget;
-  publisher?: Publisher; starting?: Promise<Publisher>; closed: boolean;
+  publisher?: Publisher; starting?: Promise<Publisher>; closing?: Promise<void>; closed: boolean;
   events: SignalEvent[]; wake: Set<() => void>; pendingIce: MobileIceCandidate[];
   offer?: string; answering?: Promise<void>; answer?: string;
   expiry?: ReturnType<typeof setTimeout>;
@@ -111,6 +111,8 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   const assets = new Map<string, { sessionId: string; base64: string }>();
   let assetCharacters = 0;
   let invalidated = false;
+  let viewerGeneration = 0;
+  let creating: Promise<void> = Promise.resolve();
   let clock = 0;
   const timestamp = () => (clock = Math.max(Date.now(), clock + 1));
 
@@ -132,16 +134,22 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
   function notify(peer: Peer) { for (const listener of [...peer.wake]) listener(); }
   function event(peer: Peer, type: SignalEvent['type'], payload: SignalEvent['payload']) {
     if (peer.closed || invalidated) return;
-    if (peer.events.length >= 256) { void close(peer, 'Signaling event limit exceeded'); return; }
+    if (peer.events.length >= 256) { void close(peer, 'Signaling event limit exceeded').catch(() => {}); return; }
     peer.events.push({ timestamp: timestamp(), type, payload }); notify(peer);
   }
-  async function close(peer: Peer, reason: string) {
-    if (peer.closed) return;
+  function close(peer: Peer, reason: string): Promise<void> {
+    if (peer.closing) return peer.closing;
     peer.closed = true;
     if (peer.expiry) clearTimeout(peer.expiry);
-    peers.delete(peer.id); notify(peer); peer.pendingIce.length = 0;
-    if (peer.publisher) await peer.publisher.stop(reason);
-    else void peer.starting?.then(publisher => publisher.stop(reason)).catch(() => {});
+    notify(peer); peer.pendingIce.length = 0;
+    // Retain ownership until even a pending native startup has fully stopped.
+    // A failed stop remains an ownership barrier rather than admitting overlap.
+    peer.closing = Promise.resolve().then(async () => {
+      const publisher = peer.publisher ?? await peer.starting?.catch(() => undefined);
+      if (publisher) await publisher.stop(reason);
+      if (peers.get(peer.id) === peer) peers.delete(peer.id);
+    });
+    return peer.closing;
   }
   function renew(peer: Peer) {
     if (peer.expiry) clearTimeout(peer.expiry);
@@ -203,7 +211,6 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
     return id;
   }
   async function create(sessionId: string, body: Record<string, unknown>) {
-    if (peers.size >= 2) failure(409, 'Close an existing mobile viewer first');
     if (body.registeredDeviceId !== undefined) failure(403, 'This private phone is not an enrolled peripheral');
     if (body.captureSpeakerAudio === true || body.sendViewerMicrophoneAudio === true) failure(400, 'Audio publishing is unavailable on the mini computer');
     if ((body.streamType !== undefined && body.streamType !== 'desktop') ||
@@ -211,30 +218,50 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       (body.appId !== undefined && body.appId !== 'desktop') ||
       (body.windowId !== undefined && !['display:1', '1'].includes(String(body.windowId))) ||
       (body.displayId !== undefined && body.displayId !== 1)) failure(400, 'The native mini desktop is the only available capture target');
+    // Admission and target validation must precede any existing viewer teardown.
+    options.assertSession(sessionId);
+    const state = options.state();
+    if (!Number.isFinite(state.width) || !Number.isFinite(state.height) || state.width <= 0 || state.height <= 0 || state.width > 8192 || state.height > 8192) failure(503, 'Native display geometry unavailable');
+    const generation = viewerGeneration;
     const id = options.uuid();
     if (!identifier(id) || peers.has(id)) failure(500, 'Invalid native signaling identifier');
-    const target: MobileStreamTarget = { streamType: 'desktop', chatSessionId: sessionId, streamId: 'display-1', webrtcSessionId: id, appId: 'desktop', windowId: 'display:1', displayId: 1 };
-    const peer: Peer = { id, chatSessionId: sessionId, createdAt: timestamp(), target, closed: false, events: [], wake: new Set(), pendingIce: [] };
-    peers.set(id, peer); renew(peer);
-    try {
-      peer.starting = options.createPublisher({ target,
-        onIceCandidate(candidate: MobileIceCandidate) { event(peer, 'ice', { candidate: ice(candidate) }); },
-        onStopped(reason: string) {
-          if (!peer.closed) { event(peer, 'error', { message: reason, code: 'mobile-capture-stopped', recoverable: false }); void close(peer, reason).catch(() => {}); }
-        },
-      });
-      peer.publisher = await bounded(peer.starting, 'Native capture startup timed out');
-      if (invalidated || peer.closed) { await peer.publisher.stop('Native stream scope changed'); failure(410, 'Native stream scope changed'); }
-      snapshot(sessionId);
-      return { success: true, sessionId: id, chatSessionId: sessionId, streamId: target.streamId,
-        iceServers: [], createdAt: peer.createdAt, hostReady: true,
-        target: { streamType: 'desktop', appId: 'desktop', appName: 'Desktop', windowId: 'display:1', windowTitle: options.state().name, displayId: 1, captureSpeakerAudio: false, sendViewerMicrophoneAudio: false } };
-    } catch (error) {
-      await close(peer, 'Native capture could not start').catch(() => {});
-      if (object(error) && Number.isInteger(error.status)) throw error;
-      failure(503, error instanceof Error ? error.message : 'Native capture could not start');
-    }
+    const result = creating.then(async () => {
+      if (invalidated || generation !== viewerGeneration) failure(410, 'Native stream scope changed');
+      options.assertSession(sessionId);
+      if (peers.has(id)) failure(500, 'Duplicate native signaling identifier');
+      // There is one foreground publisher for this owned phone/agent runtime.
+      // Switching from setup's stream-only viewer to a chat replaces its lease.
+      try { await bounded(Promise.all([...peers.values()].map(peer => close(peer, 'Viewer replaced by an owned native session'))), 'Previous native capture teardown timed out'); }
+      catch { failure(503, 'Previous native capture could not stop'); }
+      if (invalidated || generation !== viewerGeneration) failure(410, 'Native stream scope changed');
+      const target: MobileStreamTarget = { streamType: 'desktop', chatSessionId: sessionId, streamId: 'display-1', webrtcSessionId: id, appId: 'desktop', windowId: 'display:1', displayId: 1 };
+      const peer: Peer = { id, chatSessionId: sessionId, createdAt: timestamp(), target, closed: false, events: [], wake: new Set(), pendingIce: [] };
+      peers.set(id, peer); renew(peer);
+      try {
+        peer.starting = options.createPublisher({ target,
+          onIceCandidate(candidate: MobileIceCandidate) { event(peer, 'ice', { candidate: ice(candidate) }); },
+          onStopped(reason: string) {
+            if (!peer.closed) { event(peer, 'error', { message: reason, code: 'mobile-capture-stopped', recoverable: false }); void close(peer, reason).catch(() => {}); }
+          },
+        });
+        peer.publisher = await bounded(peer.starting, 'Native capture startup timed out');
+        if (invalidated || generation !== viewerGeneration || peer.closed) { await close(peer, 'Native stream scope changed'); failure(410, 'Native stream scope changed'); }
+        snapshot(sessionId);
+        return { success: true, sessionId: id, chatSessionId: sessionId, streamId: target.streamId,
+          iceServers: [], createdAt: peer.createdAt, hostReady: true,
+          target: { streamType: 'desktop', appId: 'desktop', appName: 'Desktop', windowId: 'display:1', windowTitle: options.state().name, displayId: 1, captureSpeakerAudio: false, sendViewerMicrophoneAudio: false } };
+      } catch (error) {
+        await bounded(close(peer, 'Native capture could not start'), 'Native capture teardown timed out').catch(() => {});
+        if (object(error) && Number.isInteger(error.status)) throw error;
+        failure(503, error instanceof Error ? error.message : 'Native capture could not start');
+      }
+    });
+    // Failed admission/startup must not poison the queue; retained peer teardown
+    // failures still block a later publisher through close() above.
+    creating = result.then(() => {}, () => {});
+    return result;
   }
+
   async function offer(peer: Peer, body: Record<string, unknown>) {
     if (body.from !== undefined && body.from !== 'viewer') failure(403, 'Only viewer offers are admitted');
     if (typeof body.sdp !== 'string' || !body.sdp || body.sdp.length > 262144) failure(400, 'Bounded SDP offer required');
@@ -371,12 +398,13 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       }
     },
     async releaseViewers() {
-      await Promise.allSettled([...peers.values()].map(peer => close(peer, 'Product document changed')));
+      viewerGeneration++;
+      await Promise.allSettled([creating, ...[...peers.values()].map(peer => close(peer, 'Product document changed'))]);
     },
     async invalidate() {
       if (invalidated) return;
-      invalidated = true;
-      await Promise.allSettled([...peers.values()].map(peer => close(peer, 'Mobile runtime invalidated')));
+      invalidated = true; viewerGeneration++;
+      await Promise.allSettled([creating, ...[...peers.values()].map(peer => close(peer, 'Mobile runtime invalidated'))]);
       desktop.clear(); assets.clear(); assetCharacters = 0;
     },
   };
