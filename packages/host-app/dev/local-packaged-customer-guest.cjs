@@ -28,7 +28,7 @@ function publicInputs(value){
  try{const d=JSON.parse(descriptor.bytes);for(const [key,x]of Object.entries(pinned))need(d[key]===x);need(d.kind==='aglit-customer-native-guest-archive-v2'&&d.publisherTeamId==='8DVJD3J343'&&d.bundleId==='ai.aglit.desktop'&&d.version==='5.0.15150'&&archive.bytes===pinned.bytes&&archive.sha256===pinned.sha256);descriptor.assertCurrent();archive.assertCurrent();return{descriptor,archive,close(){descriptor.close();archive.close()}};}catch(error){descriptor.close();archive.close();throw error;}
 }
 function appInfo(app,source){
- const resources=native.resources(app);native.publisher(app);native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
+ const resources=native.resources(app);need(!fs.readdirSync(resources).includes('python-standalone'));native.publisher(app);native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
  const file=native.held(path.join(resources,'app.asar.unpacked/dist-electron/desktop-app/build-info.json'),16777216);
  try{
   const info=JSON.parse(file.bytes),identity=require('../../../packages/desktop-app/scripts/utils/build-info-fingerprint').computeBuildIdentity(info);
@@ -54,13 +54,14 @@ function readState(file){
 }
 async function build(input){
  physical();const value=parse(input);frozen(value.sourceCommit);const location=paths(value);need(!fs.existsSync(location.stage));fs.mkdirSync(location.stage,{recursive:true,mode:0o700});native.directory(location.stage);
- const original=publicInputs(value);let phase='public-reference';
+ const original=publicInputs(value);let phase='public-reference',privacyCategory;
  try{
  const fleet=native.publicFleet();try{fs.writeFileSync(location.fleet,fleet.bytes,{flag:'wx',mode:0o400});fleet.assertCurrent();}finally{fleet.close();}
  write(location.state,{kind:'aglit-local-customer-guest-build-state-v1',sourceCommit:value.sourceCommit,input:value});
  const pnpm=path.join(root,'packages/host-app/.dev/pnpm');need(digest(fs.readFileSync(pnpm))==='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4');
  const version=require(path.join(desktop,'package.json')).version;
  const env={...process.env,NODE_ENV:'production',AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:'desktop-app',AGLIT_PACKAGE_RELEASE_VERSION:version,
+  AGLIT_BUNDLE_RUNTIME_PYTHON:'0',
   AGLIT_BUILD_RUNTIME_RELEASE:'1',AGLIT_SKIP_ELECTRON_TYPE_CHECK:'1',AGLIT_SKIP_API_DECLARATIONS:'1',AGLIT_ELECTRON_SOURCEMAP:'0',AGLIT_VITE_MINIFY:'1',
   VITE_PUBLIC_API_BASE_URL:'https://console.aglit.ai/api',AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:path.join(location.stage,'oauth-proxy'),
   AGLIT_LOCAL_PACKAGED_GUEST_BUILD_STATE:location.state,AGLIT_RELEASE_DIR:location.output,PATH:path.dirname(pnpm)+path.delimiter+process.env.PATH,npm_config_manage_package_manager_versions:'false'};
@@ -91,13 +92,19 @@ async function build(input){
  const admitted=appInfo(app,value.sourceCommit),tree=nativeGuestTree(app,value.sourceCommit);fs.mkdirSync(location.artifact,{mode:0o700});const archive=path.join(location.artifact,'customer-development-guest-runtime.zip');
  native.command('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',app,archive],1048576,900000);need(nativeGuestTree(app,value.sourceCommit)===tree);const held=native.hashed(archive,2147483648);
  try{
-  phase='privacy';const privacy=JSON.parse(native.command('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],65536,1800000));
+  phase='privacy';const scan=cp.spawnSync('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],{env:native.environment(),encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536,timeout:1800000});
+  if(scan.error||scan.signal||scan.status!==0){
+   privacyCategory=/^Native guest privacy rejected: ([a-z][a-z0-9-]{0,63})\s*$/.exec(scan.stderr||'')?.[1]??'inspection-incomplete';
+   write(path.join(location.artifact,'privacy-rejection.json'),{kind:'aglit-local-native-guest-privacy-rejection-v1',category:privacyCategory});
+   throw Error('Native archive privacy was not admitted');
+  }
+  const privacy=JSON.parse(scan.stdout);
   need(privacy&&Object.keys(privacy).sort().join(',')==='archiveBytes,archiveSha256,kind,platform,sourceCommit'&&privacy.kind==='aglit-public-native-guest-privacy-v1'&&privacy.platform==='mac'&&privacy.sourceCommit===value.sourceCommit&&privacy.archiveBytes===held.bytes&&privacy.archiveSha256===held.sha256);
   held.assertCurrent();need(nativeGuestTree(app,value.sourceCommit)===tree);appInfo(app,value.sourceCommit);frozen(value.sourceCommit);
   write(path.join(location.artifact,'privacy-receipt.json'),privacy);
   write(path.join(location.artifact,'development-artifact.json'),{kind:'aglit-local-packaged-customer-guest-artifact-v1',sourceCommit:value.sourceCommit,version,bytes:held.bytes,sha256:held.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:admitted.fingerprint,appPath:app,archive});held.assertCurrent();return{kind:'aglit-local-customer-guest-build-completed-v1',artifact:location.artifact,sourceCommit:value.sourceCommit,bytes:held.bytes,sha256:held.sha256,installationVerified:false};
  }finally{held.close();}
- }catch{throw Object.assign(Error('Local customer guest development build stopped'),{phase});}finally{original.close();}
+ }catch{throw Object.assign(Error('Local customer guest development build stopped'),{phase,...(privacyCategory?{privacyCategory}:{})});}finally{original.close();}
 }
 module.exports={parse,paths,readState,build,frozen,appInfo};
-if(require.main===module){void(async()=>{need(process.argv.length===3);const held=native.held(process.argv[2],16384);let input;try{input=parse(JSON.parse(held.bytes));held.assertCurrent();}finally{held.close();}console.info(JSON.stringify(await build(input)));})().catch(error=>{console.error(JSON.stringify({kind:'aglit-local-customer-guest-build-failed-v1',phase:['public-reference','dependencies','interfaces','shared','sdk','electron','native','native-modules','oauth','ui','api','runtime','build-info','package','archive','privacy'].includes(error.phase)?error.phase:'admission'}));process.exitCode=1;});}
+if(require.main===module){void(async()=>{need(process.argv.length===3);const held=native.held(process.argv[2],16384);let input;try{input=parse(JSON.parse(held.bytes));held.assertCurrent();}finally{held.close();}console.info(JSON.stringify(await build(input)));})().catch(error=>{console.error(JSON.stringify({kind:'aglit-local-customer-guest-build-failed-v1',phase:['public-reference','dependencies','interfaces','shared','sdk','electron','native','native-modules','oauth','ui','api','runtime','build-info','package','archive','privacy'].includes(error.phase)?error.phase:'admission',...(error.phase==='privacy'&&typeof error.privacyCategory==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(error.privacyCategory)?{category:error.privacyCategory}:{})}));process.exitCode=1;});}
