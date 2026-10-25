@@ -1,6 +1,6 @@
 # Mobile app display name
 
-The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. The requested full Apple listing name is **Aglit Mini Computer**. App Store Connect app-information localizations supply that title separately from the installed label; changing `CFBundleDisplayName` alone does not update Apple's app record or TestFlight listing.
+The installed iOS and Android app uses **Aglit** beneath its Home Screen or launcher icon. The requested full Apple mobile listing name is **Aglit: Your AI's Mini Computer**. App Store Connect app-information localizations supply that title separately from the installed label; changing `CFBundleDisplayName` alone does not update Apple's app record or TestFlight listing. Keep the original mobile record (`6754395814`, `ai.aglit.mobile`) separate from the macOS-only **Aglit Mini Computer** listing (`6826745396`, `ai.aglit.desktop.store`).
 
 Keep these installed-name inputs aligned:
 

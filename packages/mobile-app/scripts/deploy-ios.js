@@ -3026,7 +3026,7 @@ async function ensureManualAppStoreRelease(token, versionId, buildId) {
 async function updateAglitAppStoreName(token, appId, versionId, buildId) {
   if (String(appId) !== '6754395814') throw new Error('Exact Aglit iOS application required for store naming');
   if (![versionId, buildId].every(id => /^[A-Za-z0-9-]{1,100}$/.test(id || ''))) throw new Error('Exact iOS version and build identities required for store naming');
-  const name = 'Aglit Mini Computer';
+  const name = "Aglit: Your AI's Mini Computer";
   const selected = (await ascRequest(token, appendQuery(`/appStoreVersions/${versionId}`, {
     include: 'build', 'fields[appStoreVersions]': 'platform,appStoreState,build',
   }))).data;
