@@ -13,6 +13,7 @@ export type DesktopSurface = { tag: number; width: number; height: number; input
 
 const computers = new Map<string, Promise<OnDeviceComputer>>();
 const sessionStores = new Map<string, Promise<NativeSessionStore>>();
+const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back']);
 const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
  * must pass a ref issued by the authenticated native account registry. */
@@ -60,8 +61,25 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
   });
-  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, state: () => runtime.state(), validate: validateNativeInput, report });
   let alive = true;
+  // Subscribe on this host rather than the cached runner factory: reopening a
+  // computer must announce into its current stream registry, not an invalidated one.
+  const unsubscribeBrowserStreams = store.subscribe(event => {
+    if (!alive || event.type !== 'tool_start' || !runtime.state().configured) return;
+    const record = event.data;
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    const tool = record as Record<string, unknown>, args = tool.arguments;
+    if (tool.toolName !== 'mini_computer.local_tool' || !args || typeof args !== 'object' || Array.isArray(args)) return;
+    const action = (args as Record<string, unknown>).action;
+    if (typeof action !== 'string' || !browserActions.has(action)) return;
+    try {
+      store.conversation(event.sessionId); // A real chat, never a stream-only alias or webpage selector.
+      streams.ensureDesktop(event.sessionId);
+    } catch (error) {
+      report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
+    }
+  });
+  const base = createMobileNativeRuntime({ computer: runtime, sessions: store, state: () => runtime.state(), validate: validateNativeInput, report });
   const bridge = { ...base,
     async openStream(input: Parameters<typeof base.openStream>[0], listener: Parameters<typeof base.openStream>[1]) {
       try { return await base.openStream(input, listener); }
@@ -82,7 +100,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; },
+    invalidate() { if (!alive) return; alive = false; unsubscribeBrowserStreams(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(), setDesktopSurface(value: DesktopSurface) { if (alive) { if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) surface.input = value.input; else surface = value; } } };
 }

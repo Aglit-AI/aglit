@@ -214,6 +214,20 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
     return { success: true, events };
   }
   return {
+    /** Native chat receipts can announce the real desktop before a viewer exists.
+     * This is not a bridge operation and never starts capture or a peer. */
+    ensureDesktop(sessionId: string): LiveStream {
+      if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
+      if (!identifier(sessionId)) failure(400, 'Explicit owned chat binding required');
+      options.assertSession(sessionId);
+      const state = options.state();
+      if (!Number.isFinite(state.width) || !Number.isFinite(state.height) || state.width <= 0 || state.height <= 0 || state.width > 8192 || state.height > 8192) failure(503, 'Native display geometry unavailable');
+      const existing = desktop.get(sessionId);
+      if (existing?.status === 'running' && existing.displayName === state.name && existing.desktopPlatform === state.platform &&
+          existing.displayBounds?.x === 0 && existing.displayBounds.y === 0 &&
+          existing.displayBounds.width === state.width && existing.displayBounds.height === state.height) return existing;
+      return snapshot(sessionId);
+    },
     handles(operationId: string) { return operations.has(operationId); },
     async request(input: PrivateNativeRuntimeRequest): Promise<NativeStreamReply> {
       try {
