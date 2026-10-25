@@ -154,7 +154,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     try { await action(); }
     catch (failure) {
       failed = true;
-      if (live.current && !actionCancelled.current) setError(customerSetupFailureDetails(failure));
+      if (live.current && !actionCancelled.current) {const detail=customerSetupFailureDetails(failure);setError(detail.code==='SETUP_PROVIDER_CONNECTION_CANCELLED'?null:detail);}
     } finally {
       if (live.current) {
         try { await readState(); }
@@ -231,8 +231,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (!aiChoicesEditable || accountAvailable(provider) || providerUnsupported(provider)) return;
     if (provider !== 'codex') { connectOAuth(provider, 'connect'); return; }
     if (guestCodexPreserved || !bridge?.connectProvider) return;
-    void run('Signing in to Codex…', async () => {
-      await bridge.connectProvider!({ provider: 'codex', source: 'new-login' });
+    void run(state?.platform.os==='mac'?'Using existing ChatGPT login…':'Signing in to Codex…', async () => {
+      await bridge.connectProvider!({ provider: 'codex', source: state?.platform.os==='mac'?'existing-login':'new-login' });
       const refreshed = await readState();
       const account = refreshed.modelAccounts?.find(value => value.provider === 'codex');
       if (live.current) setDraft(current => ({ ...current, providers: [...new Set([...current.providers, 'codex' as const])], primaryProvider: 'codex', model: account?.defaultModel ?? null }));
@@ -476,7 +476,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
               {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
-                <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => connectSelectedProvider('codex')}>Connect OpenAI</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
+                <><button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => connectSelectedProvider('codex')}>{state?.platform.os==='mac'?'Use existing ChatGPT login':'Connect OpenAI'}</button>
+                {state?.platform.os==='mac'&&<button type="button" className="text-xs underline underline-offset-4" disabled={busy||guestCodexPreserved} onClick={()=>void run('Signing in to Codex…',()=>bridge.connectProvider!({provider:'codex',source:'new-login'}))}>Sign in with ChatGPT</button>}</> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
                 <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider}
                   onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{`Connect ${providerLabels[draft.primaryProvider]}`}</button>)}
             </div>}

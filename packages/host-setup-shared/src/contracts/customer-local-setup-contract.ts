@@ -15,12 +15,12 @@ export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
 export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
 
-/** Login only. Native code chooses and verifies the official command. */
+/** Native code chooses the existing-file grant or explicit fresh login. */
 export const customerLocalProviderConnectionSchema = {
   type: 'object', additionalProperties: false, required: ['provider', 'source'],
-  properties: { provider: { enum: customerLocalProviders }, source: { const: 'new-login' } },
+  properties: { provider: { enum: customerLocalProviders }, source: { enum: ['existing-login','new-login'] } },
 } as const;
-export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: 'new-login' };
+export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: typeof customerLocalProviderConnectionSchema.properties.source.enum[number] };
 
 export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,

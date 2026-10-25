@@ -51,7 +51,7 @@ export function mountCustomerSetup(deps: {
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
-  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex' | 'oauthAccount'>;
+  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex' | 'reuseCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
     assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
     selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
@@ -279,7 +279,7 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
         !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
-        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
+        !customerLocalProviderConnectionSchema.properties.source.enum.some(source=>source===(fields.input as Record<string, unknown>).source)))
       throw new Error('Invalid Codex sign-in request');
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -383,13 +383,17 @@ export function mountCustomerSetup(deps: {
             throw new Error('The mini computer keeps its existing Codex login. Host sign-in is available only before the first account copy.');
         };
         await assertBeforeCopy();
-        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
+        if((fields.input as {source:string}).source==='existing-login'){
+          await deps.accounts.reuseCodex(scope,controller.signal,async owner=>{await assertScope(owner);await assertBeforeCopy()},window);
+        }else{
+          const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
           message: 'Sign in with ChatGPT for your mini computer?',
           detail: isCustomerMacStoreRuntime() ? 'Aglit opens OpenAI’s browser sign-in using its verified bundled provider connection. The login stays encrypted inside this app and is copied to your mini computer only after your separate approval. Existing logins outside this app stay unchanged.' : 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
           buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
         await assertOwner();
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
         await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+        }
         await assertOwner();
         recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); }));
         return { success: true };
