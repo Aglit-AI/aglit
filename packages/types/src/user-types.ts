@@ -44,7 +44,7 @@ export type User = {
   provider: OAuthProvider;
   // Profile picture URL from OAuth provider
   picture?: string;
-  mobileSubscriptions?: Partial<Record<'apple' | 'google' | 'microsoft', MobileStoreSubscription>>;
+  mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related fields
   plan?: Plan;
@@ -91,7 +91,7 @@ export type UpdateUserRequest = {
   email?: string;
   firstName?: string;
   lastName?: string;
-  mobileSubscriptions?: Partial<Record<'apple' | 'google' | 'microsoft', MobileStoreSubscription>>;
+  mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related updates
   plan?: Plan;

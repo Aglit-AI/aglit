@@ -44,6 +44,8 @@ run_worker_first = ["/*", "!/assets/*", "!/favicon.png"]
 
 # Environment variables for main API worker
 [vars]
+# Confirmed Mac App Store Connect app; required by account and expiry verification.
+APP_STORE_MAC_APP_ID = "6826745396"
 ENVIRONMENT = "production"
 GOOGLE_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 GOOGLE_IOS_CLIENT_ID = "457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com"

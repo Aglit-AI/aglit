@@ -2184,6 +2184,32 @@ paths:
                 $ref: '#/components/schemas/SubscriptionAccessStatus'
         '401': { description: Authentication required }
         '503': { description: Team or store verification unavailable; access is denied }
+  /api/subscriptions/mac/verify:
+    post:
+      operationId: verifyMacSubscription
+      summary: Verify a Mac App Store subscription for the authenticated Aglit account
+      security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [purchaseId]
+              properties:
+                purchaseId: { type: string, pattern: '^[1-9][0-9]{0,19}$' }
+      responses:
+        '200':
+          description: Apple-verified shared account entitlement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionAccessStatus'
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authentication required }
+        '403': { description: Purchase belongs to another account, app or product }
+        '503': { description: Mac App Store identity or verification unavailable }
   /api/subscriptions/windows/session:
     get:
       operationId: getWindowsSubscriptionSession
