@@ -175,6 +175,14 @@ virtual hardware. Diagnose the original guest, preserve its disk and identity, a
 finish a clean guest OS shutdown before changing hardware that would invalidate a
 saved VM state. Never delete saved state to force a cold boot or replay enrollment.
 
+Exercise the actual enrollment response and interruption recovery in the signed
+app. On October 25, the guest completed bootstrap but the Host rejected its
+lowercase UUID after uppercasing the independent native observation. Normalize
+to the authoritative receipt contract before comparing. If `bootstrapStarted`
+is already true, read only the original guest's completed receipt and validate
+every owner/VM/image/MAC/serial/key/UUID binding; never generate a replacement key
+or replay bootstrap. An absent receipt remains a preserved recovery hold.
+
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the
 tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
