@@ -76,7 +76,7 @@ export async function requestPackageCdBuild(c: Context) {
     // history, not attached to the current failure's recovery field.
     const retryStatus = target.recovery?.requestId === retry?.requestId ? target.recovery : target.recordedRecovery;
     const unresolvedRetry = [target.recovery, target.recordedRecovery].some(status => status && (['running', 'deferred'].includes(status.status) || status.reason === 'interrupted'));
-    if (retry && (retryStatus?.requestId !== retry.requestId || retryStatus.requestedAt !== retry.requestedAt || unresolvedRetry)) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
+    if (unresolvedRetry || retry && (retryStatus?.requestId !== retry.requestId || retryStatus.requestedAt !== retry.requestedAt)) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
     const request = parsePackageCdBuildRequest(JSON.stringify({...binding, requestedAt: new Date().toISOString()}));
     // Eventual KV writes are selectors only. The original native queue's unique
     // target claim is durable before any checkout, package or publication work.
