@@ -1,4 +1,6 @@
 const publicMessages = {
+  SETUP_MACOS_HOST_REQUIRED: 'This mini computer needs macOS 26 or later on your Mac.',
+  SETUP_MACOS_COMPATIBILITY_CHECK_FAILED: 'Aglit couldn’t check macOS compatibility. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_STORAGE_REQUIRED: 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.',
   SETUP_STORAGE_CHECK_FAILED: 'Aglit couldn’t check storage for your mini computer. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_GUEST_STARTUP_FAILED: 'Aglit couldn’t connect to your mini computer’s setup service. Retry setup to reconnect. Your mini computer is preserved.',
@@ -33,6 +35,8 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
   const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
   const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
+    ['SETUP_MACOS_HOST_REQUIRED', ['This macOS image requires macOS 26 or later on your Mac']],
+    ['SETUP_MACOS_COMPATIBILITY_CHECK_FAILED', ['Mini computer macOS compatibility check failed']],
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup']],
     ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
     ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete']],
