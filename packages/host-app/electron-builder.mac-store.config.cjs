@@ -57,13 +57,14 @@ const publicInputs=[
   ['customer-host-entry.json',entryPath,entryBytes],
   ['customer-guest-baseline.json',input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST')],
   ['customer-fleet-public-keys.json',input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS')],
-  ['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')],
+  ...(process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?[['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')]]:[]),
   ['PrivacyInfo.xcprivacy',path.join(__dirname,'resources/PrivacyInfo.xcprivacy')],
 ].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,262144)}));
 for(const resource of publicInputs)assertPublicHostBytes(resource.bytes);
 const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs'));
 baseline.parseCustomerGuestBaseline(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-baseline.json').bytes));
-baseline.parseCustomerGuestReleaseTrust(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-release-trust.json').bytes));
+const trust=publicInputs.find(row=>row.to==='customer-guest-release-trust.json');
+if(trust)baseline.parseCustomerGuestReleaseTrust(JSON.parse(trust.bytes));
 const fleet=JSON.parse(publicInputs.find(row=>row.to==='customer-fleet-public-keys.json').bytes);
 if(!fleet||Object.keys(fleet).sort().join(',')!=='kind,publicKeys'||fleet.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(fleet.publicKeys)||fleet.publicKeys.length<1||fleet.publicKeys.length>100||new Set(fleet.publicKeys).size!==fleet.publicKeys.length)throw Error('Public fleet exclusions required');
 for(const key of fleet.publicKeys)if(typeof key!=='string'||key.length>16384||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
