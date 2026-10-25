@@ -107,6 +107,7 @@ components:
         device_id: { type: string }
         name: { type: string }
         assistant_name: { type: string }
+        provider: { type: string, enum: [codex, claude, grok, muse], default: codex }
         system_prompt: { type: string, maxLength: 16000 }
         model: { type: string }
         configured: { type: boolean }
@@ -6203,7 +6204,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"assistant_name":{"type":"string","minLength":1,"maxLength":100},"model":{"type":"string","minLength":1,"maxLength":128},"system_prompt":{"type":"string","maxLength":16000}}}
+            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"assistant_name":{"type":"string","minLength":1,"maxLength":100},"provider":{"type":"string","enum":["codex","claude","grok","muse"],"default":"codex"},"model":{"type":"string","minLength":1,"maxLength":128},"system_prompt":{"type":"string","maxLength":16000}}}
       responses:
         '200':
           description: Saved local configuration

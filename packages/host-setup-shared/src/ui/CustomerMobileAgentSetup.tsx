@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { customerDefaultEmployeeName, customerMacLocalProviders } from '../contracts/customer-local-setup-contract';
 import {
-  parseMobileAgentSetupConfiguration, parseMobileAgentSetupState,
-  type MobileAgentSetupAdapter, type MobileAgentSetupState,
+  parseMobileAgentSetupConfiguration, parseMobileAgentSetupState, mobileOAuthProviders,
+  type MobileAgentSetupAdapter, type MobileAgentSetupState, type MobileOAuthProvider,
 } from '../contracts/mobile-agent-setup';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButton, customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
@@ -16,20 +16,25 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
   const [step, setStep] = useState<'provider' | 'name'>('provider');
   const [name, setName] = useState(customerDefaultEmployeeName);
   const [model, setModel] = useState<string | null>(null);
+  const providerModels = useRef<Partial<Record<MobileOAuthProvider, string | null>>>({});
   const [systemPrompt, setSystemPrompt] = useState('');
   const [pending, setPending] = useState<string | null>('Checking your AI account…');
   const [error, setError] = useState<CustomerSetupFailureDetails | null>(null);
   const [reload, setReload] = useState(0);
   const generation = useRef(0), busy = useRef(false), completed = useRef(false);
   const callbacks = useRef({ onComplete, onCancel }); callbacks.current = { onComplete, onCancel };
+  const selectedProvider = state?.account.provider ?? 'codex';
   const connected = state?.account.status === 'connected';
+  const supportsProvider = (provider: string) => mobileOAuthProviders.some(item => item === provider) && (state?.capabilities ? state.capabilities.some(item => item.provider === provider && item.supported) : provider === 'codex' && state?.account.status !== 'unavailable');
   const availableModels = connected ? state.account.models : [];
   const modelAvailable = availableModels.some(item => item.id === model);
   const apply = (value: unknown, initialize = false) => {
     const next = parseMobileAgentSetupState(value);
     setState(next);
     if (initialize) { setName(next.draft.employeeName || customerDefaultEmployeeName); setSystemPrompt(next.draft.systemPrompt); }
-    setModel(current => availableModel(next, initialize ? next.draft.model : current));
+    const preferredModel = initialize && (next.draft.provider ?? 'codex') === next.account.provider ? next.draft.model : providerModels.current[next.account.provider] ?? null;
+    const selectedModel = availableModel(next, preferredModel);
+    providerModels.current[next.account.provider] = selectedModel; setModel(selectedModel);
     if (next.phase === 'ready') {
       if (!completed.current) { completed.current = true; callbacks.current.onComplete?.(); }
     } else if (initialize) setStep(next.phase === 'name' && next.account.status === 'connected' ? 'name' : 'provider');
@@ -59,22 +64,22 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
       <header className="space-y-4 text-center">
         {busyNow && <CustomerProgressRing />}
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{step === 'provider' ? 'Choose an AI provider' : 'Name your AI'}</h1>
-        <p className="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500">{step === 'provider' ? 'Connect your ChatGPT account to run your AI on this phone.' : 'Choose a name for your AI.'}</p>
+        <p className="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500">{step === 'provider' ? 'Connect an AI account to run your AI on this phone.' : 'Choose a name for your AI.'}</p>
       </header>
       {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         <fieldset disabled={busyNow} className="space-y-7">
           <div role="radiogroup" aria-label="AI provider" className="mx-auto grid max-w-xl grid-cols-2 gap-3 pb-1 pt-3 sm:grid-cols-3">
             {customerMacLocalProviders.map(provider => {
-              const unavailable = provider !== 'codex' || state?.account.status === 'unavailable';
-              return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === 'codex'} connected={provider === 'codex' && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === 'codex' && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => {}} />;
+              const unavailable = !supportsProvider(provider);
+              return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === selectedProvider} connected={provider === selectedProvider && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === selectedProvider && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => { if (mobileOAuthProviders.some(item => item === provider)) void run('Checking account…', async () => { const value = await adapter.getState({ provider: provider as MobileOAuthProvider }); if (generation.current === currentGeneration) apply(value); }); }} />;
             })}
           </div>
-          <p className="text-xs leading-5 text-neutral-500">This phone currently supports ChatGPT / Codex.</p>
-          {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state || state.account.status === 'unavailable'} onClick={() => void run('Connecting ChatGPT…', async () => {
-            await adapter.connectProvider({ provider: 'codex', source: 'new-login' });
-            const value = await adapter.getState(); if (generation.current === currentGeneration) apply(value);
-          })}>Connect OpenAI</button>}
-          {connected && <CustomerSetupModelSelect mobile value={model ?? ''} disabled={busyNow || !availableModels.length} onChange={value => setModel(value || null)}>
+          <p className="text-xs leading-5 text-neutral-500">Only providers available in this installation can be connected.</p>
+          {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state || !supportsProvider(selectedProvider) || state.account.status === 'unavailable'} onClick={() => void run(`Connecting ${customerProviderLabels[selectedProvider]}…`, async () => {
+            await adapter.connectProvider({ provider: selectedProvider, source: 'new-login' });
+            const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
+          })}>Connect {selectedProvider === 'codex' ? 'OpenAI' : customerProviderLabels[selectedProvider]}</button>}
+          {connected && <CustomerSetupModelSelect mobile value={model ?? ''} disabled={busyNow || !availableModels.length} onChange={value => { providerModels.current[selectedProvider] = value || null; setModel(value || null); }}>
             <option value="">Choose a model</option>{availableModels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </CustomerSetupModelSelect>}
           {connected && !availableModels.length && <p role="status" className="text-sm text-neutral-500">No models are available for this account. Check its connection and try again.</p>}
@@ -85,9 +90,9 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
           <CustomerSetupNameInput value={name} onChange={setName} />
           <details className="text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><label className="mt-3 block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2 text-base" rows={4} maxLength={16000} value={systemPrompt} onChange={event => setSystemPrompt(event.target.value)} /></label></details>
           <button type="button" className={customerSetupPrimaryButton} disabled={busyNow || !name.trim() || !connected || !modelAvailable} onClick={() => void run('Saving your mini computer…', async () => {
-            const input = parseMobileAgentSetupConfiguration({ employeeName: name.trim(), provider: 'codex', model, systemPrompt });
+            const input = parseMobileAgentSetupConfiguration({ employeeName: name.trim(), provider: selectedProvider, model, systemPrompt });
             await adapter.saveConfiguration(input);
-            const value = await adapter.getState(); if (generation.current === currentGeneration) apply(value);
+            const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
           })}>Continue</button>
         </fieldset>
         <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busyNow} onClick={() => setStep('provider')}>Back</button>
