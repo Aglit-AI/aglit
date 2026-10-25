@@ -150,9 +150,13 @@ export class CustomerMacStoreConsumer {
     }catch(error){throw Error('Mini computer guest startup did not complete',{cause:error})}
     this.deps.progress({vmId:record.vmId,phase:'Preparing your mini computer…'});
     const directory=this.directory(record),key=path.join(directory,'identity');
-    if(!fs.existsSync(key)){await execute('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'});await fs.promises.chmod(key,0o600)}
+    if(!fs.existsSync(key)){await execute('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'});await fs.promises.chmod(key,0o600)}
     this.held(key,16384);
-    const publicKey=(await execute('/usr/bin/ssh-keygen',['-y','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'})).stdout.trim();
+    const derived=(await execute('/usr/bin/ssh-keygen',['-y','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'})).stdout.trim();
+    // Preserve a key created by an earlier interrupted setup. OpenSSH may
+    // include its comment; only the actual key belongs in the closed contract.
+    const material=/^ssh-ed25519 ([A-Za-z0-9+/]{68})(?: [^\r\n\0]*)?$/.exec(derived);if(!material)throw denied();
+    const publicKey='ssh-ed25519 '+material[1];
     const configured=this.configuration(record),request={kind:'aglit-customer-vendor-bootstrap-input-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:record.vmId,imageDigest:customerMacVendorImage.digest,expectedMac:configured.macAddress,expectedSerial:identity.serial,hostPublicKey:publicKey,password:randomBytes(32).toString('base64url')};
     validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
     const bytes=Buffer.from(JSON.stringify(request));let raw:string;
