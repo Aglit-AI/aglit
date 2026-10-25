@@ -7080,6 +7080,7 @@ export class ChatOrchestratorService {
         ? {
             codexNative: {
               sessionId,
+              agentId,
               input: commandSpec.codexNativeInput,
               mailbox: container.resolve(PendingUserMessageService),
               onTurnCompleted: async () => {

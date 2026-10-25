@@ -18,7 +18,7 @@ import {
   materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
 } from '../../skills/skills-service';
-import { isSuccessfulTerminalSystemToolResult } from '../../chat/provider-finalization-policy';
+import { isSuccessfulCodexReplyToolCall } from '../codex-native-reply';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
@@ -2060,32 +2060,8 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
-      if (
-        normalizedItemType === 'mcp_tool_call' &&
-        item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&
-        ((item.tool === 'p1_system' && item.arguments?.action === 'respond_to_user') ||
-          (item.tool === 'p1_system__respond_to_user' &&
-            (!item.arguments?.action || item.arguments.action === 'respond_to_user'))) &&
-        item.status === 'completed' &&
-        !item.error &&
-        item.result?.isError !== true &&
-        (isSuccessfulTerminalSystemToolResult({
-          content: Array.isArray(item.result?.content)
-            ? item.result.content
-                .filter((block: { type?: string }) => block.type === 'text')
-                .map((block: { text?: string }) => block.text)
-                .join('\n')
-            : undefined,
-          isError: item.result?.isError,
-        }) ||
-          (item.result?._meta?.toolName === 'p1_system' &&
-            item.result?._meta?.action === 'respond_to_user' &&
-            item.result?.content?.some(
-              (block: { type?: string; text?: string }) =>
-                block.type === 'text' &&
-                block.text?.split('\n')[0] === 'Response delivered to the user.'
-            )))
-      ) {
+      if (normalizedItemType === 'mcp_tool_call' &&
+          isSuccessfulCodexReplyToolCall(item, this.context.agentId)) {
         this.terminalResponseDelivered = true;
         return { handled: true };
       }
