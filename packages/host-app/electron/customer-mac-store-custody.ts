@@ -114,6 +114,10 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async renew(){await this.options()}
   async openSetup(signal?:AbortSignal){if(signal?.aborted)throw denied();this.live();return this.consumer.openSetup()}
   async cancelFactorySetup(){this.live();return this.consumer.cancelOwnedSetup()}
+  /** The public VZ path saves and joins its original child. This is suspension,
+   * not a claimed guest OS shutdown or a Tart/launchd operation. */
+  async suspendVendorGuestExplicitly(){this.live();await this.consumer.cancelOwnedSetup()}
+  async stopVendorGuestExplicitly(){return this.suspendVendorGuestExplicitly()}
   async chooseDownloadedFactory(){throw Error('The App Store app downloads its image directly from the official vendor')}
   async setupInstructions(){throw Error('App Store mini computer enrollment is automatic')}
   async enroll(_sshUser:string){throw Error('App Store mini computer enrollment is automatic')}

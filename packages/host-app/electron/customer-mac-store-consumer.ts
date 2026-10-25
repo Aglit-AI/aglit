@@ -162,7 +162,9 @@ export class CustomerMacStoreConsumer {
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
       limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
   async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);this.vm!.show();return{vmId:record.vmId}}
-  async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record);if(!this.vm)return;const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
+  async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record,undefined,true);if(!this.vm)return;
+    if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
+    const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
   async cancelOwnedSetup(){this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
   async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){await this.vm.suspend();await this.vm.closed}if(this.children.size)throw denied()}
 }
