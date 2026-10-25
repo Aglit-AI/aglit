@@ -7,8 +7,16 @@ function processIdentity(pid){
  let record;
  if(process.platform==='darwin'){
   const query=field=>cp.execFileSync('/bin/ps',['-p',String(pid),'-o',field+'='],{encoding:'utf8',timeout:5000,maxBuffer:4096,env:{...process.env,LC_ALL:'C'}}).trim();
-  const birth=query('lstart'),executable=query('comm'),uid=Number(query('uid')),ppid=Number(query('ppid'));
-  if(birth!==query('lstart')||executable!==query('comm')||!birth||!path.isAbsolute(executable)||!Number.isSafeInteger(uid)||uid!==process.getuid()||!Number.isSafeInteger(ppid))throw Error('Original native process owner required');
+  // ps comm may be a mutable short name (for example Node's process title).
+  // Query the selected PID's kernel image; never infer another PID from this process.
+  const image=()=>cp.execFileSync('/usr/bin/python3',['-I','-B','-c',String.raw`import ctypes,sys
+query=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True).proc_pidpath
+query.argtypes=[ctypes.c_int,ctypes.c_void_p,ctypes.c_uint32];query.restype=ctypes.c_int
+buffer=ctypes.create_string_buffer(4096);count=query(int(sys.argv[1]),buffer,len(buffer))
+if not 0<count<len(buffer):raise RuntimeError('Original native process image required')
+sys.stdout.write(buffer.value.decode('utf8'))`,String(pid)],{encoding:'utf8',timeout:5000,maxBuffer:4096});
+  const birth=query('lstart'),executable=image(),uid=Number(query('uid')),ppid=Number(query('ppid'));
+  if(birth!==query('lstart')||executable!==image()||uid!==Number(query('uid'))||ppid!==Number(query('ppid'))||!birth||!path.isAbsolute(executable)||!Number.isSafeInteger(uid)||uid!==process.getuid()||!Number.isSafeInteger(ppid))throw Error('Original native process owner required');
   record={platform:'darwin',pid,ppid,birth,executable:fs.realpathSync(executable),owner:String(uid)};
  }else if(process.platform==='win32'){
   if(!process.env.SystemRoot||! /^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot))throw Error('Native Windows process required');
