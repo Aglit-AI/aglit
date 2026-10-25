@@ -34,10 +34,10 @@ const identity=profileInfo.certificates[0];
 function admitInstaller(sha1){
   if(typeof sha1!=='string'||! /^[A-F0-9]{40}$/.test(sha1))throw Error('Exact approved MAS installer identity required');
   const name='3rd Party Mac Developer Installer',valid=execFileSync('/usr/bin/security',['find-identity','-v'],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
-  const candidates=valid.split('\n').filter(line=>line.includes('\"'+name+': ')&&line.endsWith('('+team+')\"'));
-  if(candidates.length!==1||!candidates[0].includes(' '+sha1+' '))throw Error('One exact valid current-team MAS installer key required');
+  const candidates=[...new Set(valid.split('\n').filter(line=>line.includes('\"'+name+': ')&&line.endsWith('('+team+')\"')).map(line=>/([A-F0-9]{40}) \"/.exec(line)?.[1]))];
+  if(candidates.length!==1||candidates[0]!==sha1)throw Error('One exact valid current-team MAS installer key required');
   const pem=execFileSync('/usr/bin/security',['find-certificate','-a','-c',name,'-p'],{stdio:['ignore','pipe','pipe'],maxBuffer:262144}).toString('utf8');
-  const certificates=(pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[]).map(text=>new crypto.X509Certificate(text)).filter(cert=>cert.fingerprint.replaceAll(':','')===sha1);
+  const certificates=[...new Map((pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[]).map(text=>new crypto.X509Certificate(text)).filter(cert=>cert.fingerprint.replaceAll(':','')===sha1).map(cert=>[cert.fingerprint256,cert])).values()];
   if(certificates.length!==1)throw Error('Exact MAS installer certificate required');
   const cert=certificates[0],subject=Object.fromEntries(cert.subject.split('\n').map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];}));
   if(subject.OU!==team||!subject.CN?.startsWith(name+': ')||!subject.CN.endsWith('('+team+')')||Date.parse(cert.validTo)<=Date.now())throw Error('Current-team MAS installer certificate required');
