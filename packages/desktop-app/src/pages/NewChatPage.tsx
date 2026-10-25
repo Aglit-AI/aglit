@@ -184,7 +184,10 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
   Boolean(streams && Object.keys(streams).length > 0);
 
 function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
-  const bridge = isMobileNativeRuntimeView() && stream?.type === 'desktop' ? mobileNativeRuntimeBridge() : null;
+  const nativeBrowser = stream?.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
+    stream.streamId === 'mobile-browser' && stream.windowId === 'mobile-browser' &&
+    stream.captureTransport === 'native-screenshot-frames';
+  const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
   void bridge.openComputer().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
   return true;

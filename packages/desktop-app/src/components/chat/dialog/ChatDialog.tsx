@@ -255,7 +255,10 @@ import { useToolTimelineEvents } from './useToolTimelineEvents';
 import { isLegacyDuplicateVoiceTranscript } from './voiceTranscriptFilter';
 
 function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
-  const bridge = isMobileNativeRuntimeView() && stream?.type === 'desktop' ? mobileNativeRuntimeBridge() : null;
+  const nativeBrowser = stream?.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
+    stream.streamId === 'mobile-browser' && stream.windowId === 'mobile-browser' &&
+    stream.captureTransport === 'native-screenshot-frames';
+  const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
   if (!bridge?.openComputer) return false;
   void bridge.openComputer().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
   return true;
@@ -7106,7 +7109,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       const clickAction = resolveCollapsedPreviewClickAction(stream);
-      if (clickAction === 'open-desktop-fullscreen' && openNativeMobileDesktop(stream)) return;
+      if ((clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') && openNativeMobileDesktop(stream)) return;
       if (clickAction === 'open-terminal-dialog') {
         const descriptor: TerminalSessionDescriptor = {
           sessionId: stream.sessionId || previewSessionId,
