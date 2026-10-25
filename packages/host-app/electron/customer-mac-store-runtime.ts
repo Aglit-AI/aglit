@@ -295,13 +295,12 @@ export class CustomerMacStoreVm {
         if(createHash('sha256').update(archive).digest('hex')!==value.bootstrapArchiveSha256)throw denied();
       },macStoreRelay:{nonce:this.nonce,vmId:this.identity.vmId,configurationSha256:this.identity.configurationSha256}};
   }
-  show():void {this.control('show')}
   async suspend():Promise<void> {
     this.control('suspend');let timer:ReturnType<typeof setTimeout>|undefined;
     try {await Promise.race([this.closed,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(denied()),120000)})])}
     finally {clearTimeout(timer)}
   }
-  private control(action:'show'|'suspend'):void {
+  private control(action:'suspend'):void {
     if(this.child.exitCode!==null||this.child.signalCode!==null||this.child.stdin.destroyed)throw denied();
     this.child.stdin.write(JSON.stringify({kind:'aglit-mac-store-engine-control-v1',nonce:this.nonce,action})+'\n');
   }

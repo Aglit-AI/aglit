@@ -427,7 +427,7 @@ func importVendorImage(_ request: [String:String]) throws {
 }
 
 final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
-    var vm: VZVirtualMachine?; var window: NSWindow?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
+    var vm: VZVirtualMachine?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
     var listener: Int32 = -1; var listenerStamp: stat?; var listenerSource: DispatchSourceRead?; var signals: [DispatchSourceSignal] = []
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
     func launch(_ request: [String:String]) throws {
@@ -481,12 +481,8 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.directorySharingDevices = [share]
         try configValue.validate(); for file in held { try file.stable() }
         let machineValue = VZVirtualMachine(configuration:configValue); machineValue.delegate = self; vm = machineValue
-        let view = VZVirtualMachineView(); view.virtualMachine = machineValue
-        let windowValue = NSWindow(contentRect:NSRect(x:0,y:0,width:1024,height:768),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-        windowValue.isReleasedWhenClosed = false; windowValue.title = "Aglit Mini Computer"; windowValue.contentView = view; window = windowValue
         let running = {
-            // Setup and ordinary resume run in the background. The existing
-            // explicit show control is the only request to present this display.
+            // The customer app owns presentation. This helper runs the VM headlessly.
             emit("running")
             self.parentTimer = Timer.scheduledTimer(withTimeInterval:1,repeats:true) { _ in
                 do { try config.unchanged(); try bootstrap.unchanged(); if getppid() != self.parent { self.suspend() } }
@@ -597,9 +593,9 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                     let packet = self.control.prefix(upTo:end); self.control.removeSubrange(...end)
                     do {
                         let value = try frame(Data(packet),keys:["kind","nonce","action"])
-                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce && ["show","suspend"].contains(value["action"]!))
+                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce && value["action"] == "suspend")
                         try parentContext(); try require(getppid() == self.parent,.context)
-                        if value["action"] == "show" { self.window?.makeKeyAndOrderFront(nil) } else { self.suspend() }
+                        self.suspend()
                     } catch { emit("refused",error as? EngineFailure ?? .input) }
                 }
             }
@@ -639,7 +635,7 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             let request = try frame(input(),keys:keys)
             try require(request["kind"] == (connecting ? "aglit-mac-store-engine-connect-v1" : "aglit-mac-store-engine-launch-v1") && matches(request["nonce"]!,"^[a-f0-9]{64}$") && matches(request["configurationSha256"]!,"^[a-f0-9]{64}$") && matches(request["vmId"]!,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"))
             if connecting { try connectAgent(request); return }
-            let engine = Engine(); let app = NSApplication.shared; app.delegate = engine
+            let engine = Engine(); let app = NSApplication.shared; app.setActivationPolicy(.prohibited); app.delegate = engine
             try engine.launch(request); withExtendedLifetime(engine) { app.run() }
         } catch { emit("refused",error as? EngineFailure ?? .configuration); exit(1) }
     }

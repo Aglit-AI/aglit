@@ -216,7 +216,7 @@ export class CustomerMacStoreConsumer {
     const limits={...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
       limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
-  async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);this.vm!.show();return{vmId:record.vmId}}
+  async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);return{vmId:record.vmId}}
   async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record,undefined,true);if(!this.vm)return;
     if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
     const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}

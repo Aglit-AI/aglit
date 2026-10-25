@@ -50,10 +50,7 @@
           "pattern": "^[a-f0-9]{64}$"
         },
         "action": {
-          "enum": [
-            "suspend",
-            "show"
-          ]
+          "const": "suspend"
         }
       }
     },
