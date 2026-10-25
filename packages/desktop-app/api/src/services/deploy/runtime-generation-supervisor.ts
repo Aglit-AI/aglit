@@ -4419,7 +4419,8 @@ export class RuntimeGenerationSupervisor {
       throw new Error('Original customer setup configuration required');
     if (initialDesktopSetups.has(this)) return true;
     const originalUnconfiguredCandidate = (g: RuntimeGeneration) => customer && !receipt &&
-      !g.promotedAt && !g.runtimeReleasePath && !g.developmentEntryPath && g.appPath === this.appPath &&
+      !g.promotedAt && !g.runtimeReleasePath && !g.developmentEntryPath &&
+      (g.appPath === this.appPath || !isPidAlive(g.pid)) &&
       ['starting', 'failed', 'stopped'].includes(g.status);
     const hasNoQualifiedOwner = () => !this.getActiveGeneration() && !this.state.lastPromotedGeneration &&
       !this.state.rollbackGenerationId && !this.promotionInFlightGenerationId &&
