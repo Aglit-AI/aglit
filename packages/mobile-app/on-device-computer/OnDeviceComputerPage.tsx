@@ -31,7 +31,7 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
   </SafeAreaView>;
 }
 
-export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void }) {
+export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface, active = true }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void; active?: boolean }) {
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
   const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
@@ -108,7 +108,7 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
 
   if (setup) return <ComputerSetup computer={computer} onDone={() => { setState(computer.state()); setSetup(false); onConfigured?.(); }} onClose={() => { if (state.configured) setSetup(false); else onClose(); }} />;
 
-  return <KeyboardAvoidingView style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <KeyboardAvoidingView enabled={active} style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <DesktopWallpaper />
     {!tab && <DesktopHome
       open={openApp} settings={() => { if (onSetup) onSetup(); else setSetup(true); }} exit={() => { computer.stop(); onClose(); }} />}
