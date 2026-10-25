@@ -173,6 +173,66 @@
         "baselineSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "nativeBaseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "platform",
+            "arch",
+            "sourceCommit",
+            "version",
+            "url",
+            "bytes",
+            "sha256",
+            "publisherTeamId",
+            "bundleId",
+            "baselineFingerprint"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-customer-native-guest-archive-v2"
+            },
+            "platform": {
+              "const": "darwin"
+            },
+            "arch": {
+              "const": "arm64"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 65536,
+              "maximum": 4294967296
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "publisherTeamId": {
+              "const": "8DVJD3J343"
+            },
+            "bundleId": {
+              "const": "ai.aglit.desktop"
+            },
+            "baselineFingerprint": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         }
       }
     }

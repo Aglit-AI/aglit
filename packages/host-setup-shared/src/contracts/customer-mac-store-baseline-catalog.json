@@ -1,0 +1,19 @@
+{
+  "kind": "aglit-mac-store-baseline-catalog-v1",
+  "protocol": 1,
+  "baselines": [
+    {
+      "kind": "aglit-customer-native-guest-archive-v2",
+      "platform": "darwin",
+      "arch": "arm64",
+      "sourceCommit": "07875a86a2117ffdfb58f41015ec296f27b844f8",
+      "version": "5.0.14929",
+      "url": "https://github.com/Aglit-AI/desktop-app-release-canary/releases/download/v5.0.14929/Aglit.AI-5.0.14929-mac-arm64.zip",
+      "bytes": 652939909,
+      "sha256": "17d15b599ebb69b8d6dafbebd5c2b7b3c96cf18e7597d8961da66c6cf97cbe93",
+      "publisherTeamId": "8DVJD3J343",
+      "bundleId": "ai.aglit.desktop",
+      "baselineFingerprint": "754fd0f35a339de7d61122e4e103baf3a6785ca5c3d0250fe36640302d5bf79c"
+    }
+  ]
+}

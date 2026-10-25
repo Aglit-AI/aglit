@@ -62,7 +62,10 @@ const publicInputs=[
 ].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,262144)}));
 for(const resource of publicInputs)assertPublicHostBytes(resource.bytes);
 const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs'));
-baseline.parseCustomerGuestBaseline(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-baseline.json').bytes));
+const currentBaseline=baseline.parseCustomerGuestBaseline(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-baseline.json').bytes));
+const catalog=require('../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs');
+const admittedCatalog=catalog.parseCatalog(require('../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json'),baseline.parseCustomerGuestBaseline);
+if(!catalog.includesBaseline(admittedCatalog,currentBaseline))throw Error('Current MAS guest baseline must be retained in its source-owned catalog');
 const trust=publicInputs.find(row=>row.to==='customer-guest-release-trust.json');
 if(trust)baseline.parseCustomerGuestReleaseTrust(JSON.parse(trust.bytes));
 const fleet=JSON.parse(publicInputs.find(row=>row.to==='customer-fleet-public-keys.json').bytes);

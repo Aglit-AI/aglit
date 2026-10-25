@@ -268,18 +268,18 @@ export class CustomerMacStoreVm {
     await runCustomerMacStoreAdminProbe(this.connectionOptions(Buffer.alloc(0),options));
   }
   async bootstrap(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
-    return runCustomerMacStoreVendorBootstrap(this.connectionOptions(input,options),{archiveBytes:this.admission.bootstrapArchiveBytes,
+    return runCustomerMacStoreVendorBootstrap(this.connectionOptions(input,options,true),{archiveBytes:this.admission.bootstrapArchiveBytes,
       archiveSha256:this.admission.bootstrapArchiveSha256,bytes:this.admission.bootstrapBytes,sha256:this.admission.bootstrapSha256});
   }
-  private connectionOptions(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):CustomerTartBootstrapOptions {
+  private connectionOptions(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>,currentBootstrap=false):CustomerTartBootstrapOptions {
     return {helper:this.admission.helper,cloneDirectory:this.directory,vmChild:this.child,tartPid:this.pid,input,
       signal:options.signal,deadline:options.deadline,onOwnedChild:options.onOwnedChild,
       assertLive:async()=>{
         if(this.phase!=='running'||this.child.exitCode!==null||this.child.signalCode!==null)throw denied();
         const config=held(path.join(this.directory,'configuration.json'),16384),value=parseFactoryJson(config.toString('utf8')) as Record<string,unknown>;
-        if(createHash('sha256').update(config).digest('hex')!==this.identity.configurationSha256||value.bootstrapArchiveSha256!==this.admission.bootstrapArchiveSha256)throw denied();
+        if(createHash('sha256').update(config).digest('hex')!==this.identity.configurationSha256||typeof value.bootstrapArchiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.bootstrapArchiveSha256)||currentBootstrap&&value.bootstrapArchiveSha256!==this.admission.bootstrapArchiveSha256)throw denied();
         const archive=held(path.join(this.directory,'bootstrap/customer-vendor-bootstrap.zip'),1048832);
-        if(createHash('sha256').update(archive).digest('hex')!==this.admission.bootstrapArchiveSha256)throw denied();
+        if(createHash('sha256').update(archive).digest('hex')!==value.bootstrapArchiveSha256)throw denied();
       },macStoreRelay:{nonce:this.nonce,vmId:this.identity.vmId,configurationSha256:this.identity.configurationSha256}};
   }
   show():void {this.control('show')}

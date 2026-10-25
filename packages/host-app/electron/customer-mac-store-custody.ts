@@ -10,6 +10,8 @@ import {validateCustomerMacFactorySourceValue} from './customer-mac-factory-cont
 import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-store-consumer';
 import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
+import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
+import {parseCustomerGuestBaseline,type CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
 import {installCustomerGuestApp,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
 const denied=()=>Error('Original sandboxed mini computer custody required');
@@ -24,7 +26,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private readonly configurations=new Map<string,{state:'installed'|'bootstrapping'|'waiting-for-login'|'ready'|'error';agentId?:string}>();
   private progress?:{vmId:string;phase:string;downloadedBytes?:number};private creating=false;
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
-  private artifactStamp?:string;
+  private artifactStamp?:string;private artifactReference?:string;
   constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{configurationReady():Promise<boolean>},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
     if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
     this.consumer=new CustomerMacStoreConsumer({storage:deps.storage,admission,signal:this.cancellation.signal,
@@ -39,19 +41,25 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     const previous=await this.deps.storage.get<unknown>('customer-mac-store-guest-v1','guest-artifact');
     if(previous!=null){
       validateCustomerMacFactorySourceValue(previous,recordSchema.$defs.artifact);
-      const saved=previous as {owner:CustomerLocalOsPrincipal;basename:string;baselineSha256:string};
-      if(!sameLocalOsIdentity(saved.owner,record.owner)||saved.baselineSha256!==baselineSha256)throw Error('Original guest artifact source changed; existing files are preserved');
-      return Object.freeze({file:path.join(root,saved.basename),sha256:baseline.sha256,nativeBaseline:baseline});
+      const saved=previous as {owner:CustomerLocalOsPrincipal;basename:string;baselineSha256:string;nativeBaseline?:CustomerGuestBaseline};
+      if(!sameLocalOsIdentity(saved.owner,record.owner))throw denied();
+      const original=approvedBaseline(saved.nativeBaseline??baseline,baseline,parseCustomerGuestBaseline);
+      if(original.kind!=='aglit-customer-native-guest-archive-v2'||createHash('sha256').update(JSON.stringify(original,Object.keys(original).sort())).digest('hex')!==saved.baselineSha256)
+        throw Error('Original guest publisher metadata is unavailable; existing files are preserved');
+      this.artifactReference=JSON.stringify(previous);
+      return Object.freeze({file:path.join(root,saved.basename),sha256:original.sha256,nativeBaseline:original});
     }
     // A completed download whose record was never committed is uncertain. Do
     // not accumulate another archive beside it during ordinary setup retries.
     const directory=await fs.promises.opendir(root);
     try{if(await directory.read())throw Error('Original guest artifact admission is incomplete; existing files are preserved')}finally{await directory.close()}
+    approvedBaseline(baseline,baseline,parseCustomerGuestBaseline);
     const artifact=await acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
-    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),baselineSha256};
+    if(baseline.kind!=='aglit-customer-native-guest-archive-v2'||JSON.stringify(artifact.nativeBaseline)!==JSON.stringify(baseline)||artifact.sha256!==baseline.sha256)throw denied();
+    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),baselineSha256,nativeBaseline:baseline};
     validateCustomerMacFactorySourceValue(reference,recordSchema.$defs.artifact);await this.consumer.assertLive(record);
     if(JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline)||await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')!=null)throw denied();
-    await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);return artifact;
+    await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);this.artifactReference=JSON.stringify(reference);return artifact;
   }
   async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}
@@ -81,6 +89,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     this.live();const held=this.issued;if(!held||enrollment!==held.enrollment&&JSON.stringify(enrollment)!==JSON.stringify(held.enrollment)||
       Date.now()>=held.enrollment.expiresAt||!sameLocalOsSession(enrollment.owner,await this.deps.localPrincipal()))throw denied();
     const record=await this.record();if(JSON.stringify(record)!==JSON.stringify(held.record))throw denied();await this.consumer.assertLive(record,enrollment.owner);
+    if(!this.artifactReference||JSON.stringify(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact'))!==this.artifactReference)throw denied();
     const file=enrollment.artifact.file,fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
     try{const before=fs.fstatSync(fd,{bigint:true}),stamp=(v:fs.BigIntStats)=>[v.dev,v.ino,v.mode,v.uid,v.nlink,v.size,v.mtimeNs,v.ctimeNs].join(':');
       if(!before.isFile()||before.nlink!==1n||before.uid!==BigInt(process.getuid!())||(before.mode&0o077n)||!enrollment.artifact.nativeBaseline||before.size!==BigInt(enrollment.artifact.nativeBaseline.bytes))throw denied();

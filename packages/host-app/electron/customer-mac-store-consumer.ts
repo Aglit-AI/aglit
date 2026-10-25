@@ -78,7 +78,7 @@ export class CustomerMacStoreConsumer {
   }
   private configuration(record:Readonly<MacStoreGuestRecord>):Record<string,unknown>{
     const bytes=this.held(path.join(this.directory(record),'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
-    if(!record.configurationSha256||digest(bytes)!==record.configurationSha256||value.vmId!==record.nativeVmId||value.bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256||typeof value.macAddress!=='string'||!/^02(:[a-f0-9]{2}){5}$/.test(value.macAddress))throw denied();return value;
+    if(!record.configurationSha256||digest(bytes)!==record.configurationSha256||value.vmId!==record.nativeVmId||typeof value.bootstrapArchiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.bootstrapArchiveSha256)||typeof value.macAddress!=='string'||!/^02(:[a-f0-9]{2}){5}$/.test(value.macAddress))throw denied();return value;
   }
   async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
     if(this.busy||this.closed||this.vm)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
@@ -127,6 +127,7 @@ export class CustomerMacStoreConsumer {
     await this.scope(record);this.configuration(record);
     if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
     if(!record.configurationSha256)throw denied();
+    if(record.state!=='enrolled'&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
     await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',signal:this.signal(),onOwnedChild:this.owned});
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
     void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
@@ -170,5 +171,5 @@ export class CustomerMacStoreConsumer {
   async cancelOwnedSetup(){this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
   assertOwnedClosed(){if(this.vm||this.children.size||this.busy||this.pending)throw Error('Original mini computer cleanup has not settled')}
   async markManuallyStopped(){this.assertOwnedClosed();const record=await this.readCurrent(true,true);if(record?.state==='enrolled')await this.save({...record,manuallyStopped:true},true)}
-  async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){await this.vm.suspend();await this.vm.closed}if(this.children.size)throw denied()}
+  async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed}if(this.children.size)throw denied()}
 }
