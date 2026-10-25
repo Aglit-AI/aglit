@@ -1,5 +1,8 @@
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
+// Build offline renderer assets before Metro resolves the terminal and editor.
+execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/mobile/build-local-ui-assets.cjs')], { stdio: 'inherit' });
 const { resolveMobileReact } = require('./scripts/mobile-react-resolution');
 const { getDefaultConfig } = require('expo/metro-config');
 

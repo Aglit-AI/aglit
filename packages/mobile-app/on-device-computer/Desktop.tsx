@@ -22,15 +22,13 @@ function AppIcon({ app }: { app: DesktopApp }) {
   return <View style={[d.icon, d.browserIcon]}><View style={d.globe}><View style={d.globeMeridian} /><View style={d.globeEquator} /></View></View>;
 }
 
-export function DesktopHome({ name, assistant, connected, open, openAssistant, settings, exit }: {
-  name: string; assistant: string; connected: boolean;
-  open: (app: DesktopApp) => void; openAssistant: () => void; settings: () => void; exit: () => void;
+export function DesktopHome({ open, settings, exit }: {
+  open: (app: DesktopApp) => void; settings: () => void; exit: () => void;
 }) {
   return <View style={d.home}>
     <View style={d.menuBar}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to Aglit" onPress={exit} style={d.menuButton}><Text style={d.computerName}>{name}</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to Aglit" onPress={exit} style={d.menuButton}><Text style={d.back}>‹</Text></Pressable>
       <View style={d.menuRight}>
-        <Pressable accessibilityRole="button" onPress={openAssistant} accessibilityLabel="Open Aglit" style={d.assistantButton}><View style={[d.statusDot, { backgroundColor: connected ? '#8bd6b0' : '#c1cbd1' }]} /><Text style={d.menuText}>{assistant}</Text></Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Computer settings" onPress={settings} style={d.menuButton}><Text style={d.settings}>⚙</Text></Pressable>
       </View>
     </View>
@@ -52,9 +50,8 @@ export function DesktopDock({ active, running, select }: {
   </Pressable>)}</View>;
 }
 
-export function WindowBar({ title, close, minimize, maximize, assistant, openAssistant, busy, stop }: {
+export function WindowBar({ title, close, minimize, maximize }: {
   title: string; close: () => void; minimize: () => void; maximize: () => void;
-  assistant: string; openAssistant: () => void; busy: boolean; stop: () => void;
 }) {
   return <View style={d.windowBar}>
     <View style={d.trafficLights}>{[
@@ -63,7 +60,7 @@ export function WindowBar({ title, close, minimize, maximize, assistant, openAss
       { name: 'Toggle full screen', color: '#29c840', action: maximize },
     ].map(light => <Pressable key={light.name} inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
     <Text numberOfLines={1} style={d.windowTitle}>{title}</Text>
-    <Pressable inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={busy ? 'Stop operation' : 'Open Aglit'} onPress={busy ? stop : openAssistant} style={d.windowAssistant}><Text style={d.windowAssistantText}>{busy ? '■' : assistant.slice(0, 1)}</Text></Pressable>
+    <View style={{ width: 88 }} />
   </View>;
 }
 
@@ -83,11 +80,8 @@ const d = StyleSheet.create({
   menuBar: { height: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(10,26,38,0.35)' },
   menuRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   menuButton: { minHeight: 44, justifyContent: 'center' },
-  computerName: { color: '#f5f6f7', fontSize: 13, fontWeight: '600' },
-  menuText: { color: '#f5f6f7', fontSize: 13 },
+  back: { color: '#f5f6f7', fontSize: 28 },
   settings: { color: '#eff5f6', fontSize: 22 },
-  assistantButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  statusDot: { height: 6, width: 6, borderRadius: 3 },
   launchers: { padding: 24, gap: 24, alignItems: 'flex-start' },
   launcher: { width: 76, alignItems: 'center', gap: 8, paddingVertical: 6 },
   appName: { color: '#fff', fontSize: 13, fontWeight: '500', textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
@@ -112,6 +106,4 @@ const d = StyleSheet.create({
   lightTarget: { width: 28, height: 44, alignItems: 'center', justifyContent: 'center' },
   light: { width: 13, height: 13, borderRadius: 7, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.15)' },
   windowTitle: { flex: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
-  windowAssistant: { width: 88, height: 44, alignItems: 'flex-end', justifyContent: 'center', paddingRight: 10 },
-  windowAssistantText: { color: '#506578', backgroundColor: '#d7dee4', overflow: 'hidden', borderRadius: 10, width: 22, height: 22, textAlign: 'center', lineHeight: 22, fontSize: 12, fontWeight: '600' },
 });

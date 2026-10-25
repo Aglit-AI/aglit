@@ -1,10 +1,10 @@
 # Mobile on-device computer
 
-**This phone** opens a Linux-like desktop with three apps: Terminal, Files and
+The local computer opens a Linux-like desktop with three apps: Terminal, Files and
 Browser. Each opens in a full-screen window with close, minimize and maximize
 traffic-light controls. A landscape background remains behind the app windows.
 The Browser has an editable URL bar; tapping it selects the current address.
-Lucas is available separately from the desktop menu and each window’s title bar.
+The desktop title bar has no computer-name text, assistant avatar, initial, name or connection badge. Windows contain only app titles and standard window controls; the assistant name belongs to setup and the shared Aglit product UI. Chat, history, composer and tool presentation are the shared product components; the phone does not implement a second chat timeline.
 Setup follows the desktop sequence: choose and name a computer, connect a model
 account, and name the assistant (Lucas by default). **Connect later** allows
 exploring files and browsing before signing in.
@@ -17,7 +17,10 @@ API-key field, direct Responses API client, or remote desktop dependency.
 
 ```mermaid
 flowchart LR
-  Setup[Mobile setup] --> Runtime[OnDeviceComputer]
+  Product[Existing Aglit App and runtime API] --> Private[Trusted native WebView bridge]
+  Private --> Sessions[Canonical sessions and SSE]
+  Sessions --> Runtime[OnDeviceComputer]
+  Setup[Mobile setup] --> Runtime
   Runtime --> Client[Generated Runtime API client]
   Inventory[Public API client: local inventory] --> Runtime
   Runtime --> Bridge[Native in-process Codex app server]
@@ -30,6 +33,23 @@ flowchart LR
   MCP --> Browser[Vitre MCP and WebKit]
   Browser -. manual handoff .-> Safari[System browser]
 ```
+
+## Shared product entry
+
+`NativeComputerHostPage` mounts the existing `/setup/local-employee` product entry
+in `NativeRuntimeWebView`. The app’s configured UI origin is pinned, navigation
+cannot promote an arbitrary page into the native capability, and the controlled
+Browser has no product runtime bridge. `window.aglitNativeRuntime` carries closed
+canonical requests, bounded responses and SSE frames. The shared desktop/web
+transport adapter selects this native capability without changing the original
+composer or timeline. The persistent phone ID scopes conversations; neither an
+ID nor a URL authorizes a remote viewer.
+
+The shell retains the native desktop/browser while the shared UI is open, and
+revokes streams when the host closes. Development must serve the updated shared
+UI from an explicitly configured local origin; the deployed Console cannot gain
+this implementation until an authorized release. Native capture and remote
+host enrollment/signaling remain separate integration requirements.
 
 ## Native harness
 
@@ -110,7 +130,7 @@ References:
 Runtime state, desktop/window controls, cancellation, configuration, tool and turn contracts live in
 `packages/types/schema/runtime-api.openapi.yaml`. The local transport uses the
 generated client, validates its request schemas (including unknown fields) before
-side effects, and rejects every other runtime operation. A device ID grants no
+side effects. The trusted product WebView also exposes the existing canonical agent, session, chat, cancellation and stream operations through `nativeRuntime.ts`. Unsupported operations and foreign selectors are rejected. A device ID grants no
 access. The public client provides local inventory in process; it does not enroll
 a remote-access device, publish a tunnel or upload credentials.
 
@@ -125,10 +145,10 @@ transports. Its closed request schema comes from the generated Runtime API. The
 `files_write` supports an optional expected-content guard used by the editor, so
 intervening agent edits cannot be overwritten silently. The `files_edit` operation
 replaces text only when it occurs exactly once, avoiding
-silent edits to a different occurrence. The simple editor uses the same saved
+silent edits to a different occurrence. The offline CodeMirror editor uses the same saved
 workspace and can create, read, edit, save and export text files.
 
-The terminal embeds Apache-2.0 [just-bash](https://github.com/vercel-labs/just-bash)
+The offline xterm.js WebView renders the shared terminal transcript. Native Run/Stop controls retain execution ownership. The bundled `bash` and `sh` commands execute scripts through the same virtual filesystem and shared execution budget; failed exit statuses are reported as tool errors. The terminal embeds Apache-2.0 [just-bash](https://github.com/vercel-labs/just-bash)
 3.6.0 through its browser entry. A selected set of Unix commands supports pipes,
 redirection and small Bash scripts, with no network, Python, JavaScript execution
 or native process capability. Each command executes in a fresh in-memory filesystem
@@ -152,8 +172,16 @@ type and wait actions are enabled; arbitrary evaluation, cookies and messaging
 tools are excluded. Click/type require native confirmation. Sensitive fields
 require manual input. The WebKit data store is ephemeral and separate from Aglit
 and provider sign-in. Native navigation enforces HTTPS, including redirects.
+For local website development, write a project under `/home/mobile/<project>` and
+open `aglit-workspace://preview/home/mobile/<project>/index.html` with
+`browser_navigate`. The native browser serves an immutable snapshot of only that
+project, including relative HTML, CSS, JavaScript and SVG assets. Reopen the URL
+after edits to refresh. The page has no product/native bridge; its network, frames
+and form submission are blocked. This supports static site development, not
+package installation or a native development server.
+
 Opening the system browser hands off the URL; the agent cannot control Safari
-through that handoff. Files and Browser remain mounted when their windows are closed or minimized. File HTML previews use a separate isolated surface without a tool bridge.
+through that handoff. Files remains mounted when minimized; Browser retains its session while minimized and resets when closed. File HTML previews use a separate isolated surface without a tool bridge.
 
 Build the native framework using JDK 21 or later:
 
@@ -170,7 +198,7 @@ Without the framework, browser MCP reports unavailable and manual Safari handoff
 remains available. Android's Vitre bridge still requires a native implementation.
 
 Turns stop on backgrounding or closing the computer and have a three-minute
-foreground limit. Conversation context is ephemeral; files remain saved. iOS
+foreground limit. Canonical chat history and each chat’s upstream Codex thread ID persist in an installation-scoped session store. Thread resume preserves separate conversation contexts; only one model turn runs at a time. iOS
 exports files through the share sheet; Android shares text; web downloads files.
 
 ## Mobile live-stream adapter
@@ -183,7 +211,11 @@ microphone and camera capture remain off. Only one pending native video sample i
 retained. Native sources and ReplayKit must be linked in the app target.
 
 `mobileCapture.ts` returns a normal RN MediaStream that a publisher can add to its
-peer connection. Debug simulator builds expose a separately selected moving-bar
+peer connection. The explicit `view-render` source renders the retained desktop
+UIView subtree and composites actual WKWebView snapshots, capped at 10 fps and a
+1024-pixel long edge. It captures the desktop independently of the overlaid product
+UI and works in the simulator. Protected browser/video layers may be absent; this
+is view rendering rather than an OS screen capture. There is no diagnostic fallback. Debug simulator builds expose a separately selected moving-bar
 source labeled diagnostic; app capture never silently falls back to it. Actual RN
 and WKWebView app capture requires a physical iPhone validation gate.
 
@@ -192,9 +224,18 @@ contracts are reusable. Electron's capture and global input injection are not.
 Phone input must route through owned mini-desktop state, terminal/editor state and
 Vitre browser actions. External viewing requires a real mobile host enrollment
 and authenticated session binding; the local inventory client does not grant it.
-Provider OAuth grants model access, not remote computer access. Same-phone UI
-should use the private generated-client transport directly rather than encoding
-and decoding its own screen. Remote publishing is not implemented by capture alone.
+Provider OAuth grants model access, not remote computer access. The same-phone product UI uses the private generated-client transport for
+signaling and the existing WebRTC desktop viewer for actual desktop video and
+input. The private native signaling adapter implements the existing viewer’s canonical
+create/offer/ICE/events/delete operations, bounded peer leases and owned-session
+selectors. Scoped desktop input dispatches only measured, registered controls and
+focused fields, with no global iOS input injection. Remote publishing still requires
+separate authenticated enrollment and signaling transport.
+
+Build offline renderer assets before Metro or native export with
+`node scripts/mobile/build-local-ui-assets.cjs`; the mobile Metro configuration
+runs this generator automatically. Both documents bundle their pinned packages
+and license notices; neither receives the product API or browser capability.
 
 ## Acceptance
 
@@ -205,3 +246,27 @@ agent-created file visible in Files, terminal-to-explorer updates, saved-file
 persistence across relaunch, HTTPS navigation and browser inspection, approved
 browser interaction, cancellation, and disconnect. Compilation, signing and a
 model list are not end-to-end proof. Record actual results in the task chat.
+
+
+### Focused simulator workflow evidence (2026-10-24)
+
+The OAuth-backed harness created a three-file static garden website (HTML, CSS,
+JavaScript), opened it from the phone workspace, and inspected its computed sum
+of 1 through 5 as 15. An existing-chat follow-up edited the JavaScript to sum
+1 through 10, refreshed the snapshot, and inspected 55. The workspace and OAuth
+session survived simulator app reinstalls. Earlier file create/exact edit/readback
+and a saved shell script run returned the actual expected output.
+
+A public Colorado Revenue Online workflow navigated to license/exemption
+verification through approved browser clicks. `browser_type` selected the CAN
+option, and the next snapshots showed `value="CAN"`; the portal kept its number
+field disabled. No tax lookup was submitted or claimed complete. The harness
+saved that limitation in a Markdown file. This is a workflow capability check,
+not a tax determination or a private customer batch.
+
+The shared WebRTC viewer was also exercised directly: launcher open, dock
+minimize/restore, yellow traffic-light minimize, and opening the generated report
+in Files/CodeMirror. A cancelled request was followed by a successful file write
+and readback in the same original chat; returning to New Chat retained the local
+stream route. Private input uses the existing WebRTC data channel, and the shared
+stream store retains native display bounds across updates.

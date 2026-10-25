@@ -68,3 +68,32 @@ export async function shareComputerFile(name: string, content: string) {
     finally { await FileSystem.deleteAsync(uri, { idempotent: true }); }
   } else await Share.share({ title: name, message: content });
 }
+
+/** Histories stay inside this installation; the Keychain pointer commits each snapshot. */
+export async function openNativeSessionPersistence() {
+  let agentId = await read('agent_id');
+  if (!agentId) { agentId = Crypto.randomUUID(); await write('agent_id', agentId); }
+  const root = `${FileSystem.documentDirectory}on-device-computer/`;
+  if (Platform.OS !== 'web') {
+    if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
+    await FileSystem.makeDirectoryAsync(root, { intermediates: true });
+  }
+  return {
+    agentId,
+    async load(): Promise<unknown> {
+      if (Platform.OS === 'web') { const saved = await read('sessions'); return saved === null ? null : JSON.parse(saved); }
+      const slot = await read('sessions_slot');
+      if (slot === null) return null;
+      if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved sessions slot');
+      const path = root + `sessions-${slot}.json`, info = await FileSystem.getInfoAsync(path);
+      if (!info.exists || info.isDirectory || info.size > 12 * 1024 * 1024) throw new Error('Saved sessions are missing or exceed the mobile limit');
+      return JSON.parse(await FileSystem.readAsStringAsync(path));
+    },
+    async save(snapshot: import('./sessionStore').NativeSessionSnapshot) {
+      if (Platform.OS === 'web') { await write('sessions', JSON.stringify(snapshot)); return; }
+      const slot = await read('sessions_slot') === 'a' ? 'b' : 'a';
+      await FileSystem.writeAsStringAsync(root + `sessions-${slot}.json`, JSON.stringify(snapshot));
+      await write('sessions_slot', slot);
+    },
+  };
+}

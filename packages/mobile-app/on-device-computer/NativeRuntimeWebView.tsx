@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -16,6 +16,8 @@ export type NativeRuntimeWebViewProps = {
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
+  onDocumentReset?: () => void;
+  onViewerDiagnostic?: (stage: string) => void;
 };
 
 function bytes(text: string) {
@@ -30,9 +32,15 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
+    function mobilePresentation(){
+      document.documentElement.classList.add('aglit-mobile-webview-embed');
+      document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
+      if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
+    }
+    mobilePresentation();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
     var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
@@ -70,12 +78,21 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
+    ${diagnostics ? `window.__AGLIT_NATIVE_INPUT_DIAGNOSTICS__=true;var lastDiagnostic='';var diagnosticTimer=setInterval(function(){
+      if(!alive){clearInterval(diagnosticTimer);return;}
+      var steps=window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps||[];
+      var step=steps.length?steps.slice(-4).map(function(item){return item.step;}).join(' ').slice(-384):'not-mounted';
+      var entry=document.querySelector('script[type=module][src]')?.getAttribute('src')||'none';
+      var stage=entry+' '+document.visibilityState+' rtc:'+typeof window.RTCPeerConnection+' '+step;
+      if(stage!==lastDiagnostic){lastDiagnostic=stage;post('viewer-diagnostic','diagnostic',{stage:stage});}
+    },1000);` : ''}
+
     addEventListener('pagehide',function(){streams.forEach(function(_,id){post(id,'close');});pending.forEach(function(_,id){post(id,'cancel');});invalidate();},{once:true});
   })();true;`;
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer, onDocumentReset, onViewerDiagnostic }: NativeRuntimeWebViewProps) {
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
@@ -154,6 +171,12 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer 
       return;
     }
     if (frame.document !== state.document) return;
+    if (frame.method === 'diagnostic') {
+      if (onViewerDiagnostic && frame.id === 'viewer-diagnostic' && record(frame.payload) &&
+          Object.keys(frame.payload).join(',') === 'stage' && typeof frame.payload.stage === 'string' &&
+          /^[A-Za-z0-9_./ :~-]{1,512}$/.test(frame.payload.stage)) onViewerDiagnostic(frame.payload.stage);
+      return;
+    }
     if (frame.method === 'ack') {
       if (!record(frame.payload) || Object.keys(frame.payload).join(',') !== 'seq' || state.inFlight?.id !== frame.id || state.inFlight.seq !== frame.payload.seq) return;
       const packet = state.inFlight;
@@ -202,12 +225,13 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer 
   }
 
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
-    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect))}
+    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic))}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { void onMessage(event); }} onLoadStart={reset}
+    onMessage={event => { void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
     onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
+    allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}

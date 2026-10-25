@@ -18,7 +18,7 @@ export type MobileStreamTarget = {
 };
 type Coordinates = { x: number; y: number; coordinateSystem: 'viewport' | 'window' | 'display' | 'screen' };
 type InputAction =
-  | ({ type: 'click'; clickType: 'left' | 'right' | 'double' } & Coordinates)
+  | ({ type: 'click' | 'mouseDown' | 'mouseUp'; clickType: 'left' | 'right' | 'double' } & Coordinates)
   | ({ type: 'move' } & Coordinates)
   | { type: 'scroll'; deltaX?: number; deltaY?: number; x?: number; y?: number; coordinateSystem?: Coordinates['coordinateSystem'] }
   | { type: 'type'; text: string; sensitive?: boolean }
@@ -73,6 +73,8 @@ function parseInput(raw: unknown, target: MobileStreamTarget): MobileStreamInput
   let keys: string[];
   switch (value.type) {
     case 'click':
+    case 'mouseDown':
+    case 'mouseUp':
       if (!coords() || !['left', 'right', 'double'].includes(value.clickType as string)) return;
       keys = [...coordinateKeys, 'clickType']; break;
     case 'move':
@@ -105,10 +107,12 @@ export type MobilePublisherOptions = {
   /** Caller must bind this to its authorized viewer/session, never untrusted input. */
   target: MobileStreamTarget;
   configuration?: PeerConfiguration;
-  source?: 'app' | 'diagnostic';
+  source?: 'app' | 'diagnostic' | 'view-render';
+  viewTag?: number;
   onIceCandidate(candidate: IceCandidate): void;
   onInput(input: MobileStreamInput, signal: AbortSignal): void | Promise<void>;
   onStopped?(reason: string): void;
+  onInputRejected?(reason: string): void;
 };
 
 /** Owns capture/peer only. Signaling transport, public API enrollment and viewer
@@ -118,7 +122,7 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
   validateTarget(options.target);
   const target = Object.freeze({ ...options.target });
   if (AppState.currentState !== 'active') throw new Error('Mobile publishing requires the foreground app.');
-  const capture = await startMobileComputerCapture(options.source ?? 'app');
+  const capture = await startMobileComputerCapture(options.source ?? 'app', options.viewTag);
   let peer: RTCPeerConnection;
   try { peer = new RTCPeerConnection(options.configuration); }
   catch (error) { await capture.stop(); throw error; }
@@ -166,7 +170,22 @@ export async function createMobileForegroundPublisher(options: MobilePublisherOp
       if (now - interval >= 1000) { interval = now; count = 0; }
       if (++count > 120 || pending >= 32) { fail('Input rate or queue limit exceeded'); return; }
       const input = parseInput(event.data, target);
-      if (!input || input.seq <= lastSeq || (channel.label === MOBILE_INPUT_VOLATILE && !['move', 'scroll'].includes(input.type))) return;
+      if (!input) {
+        if (options.onInputRejected && channel.label === MOBILE_INPUT_RELIABLE) {
+          let reason = 'invalid-envelope';
+          try {
+            const value = typeof event.data === 'string' && event.data.length <= 16384 ? JSON.parse(event.data) : null;
+            if (object(value) && object(value.target)) {
+              const unknown = Object.keys(value.target).filter(key => !targetKeys.includes(key));
+              const mismatch = targetKeys.filter(key => (value.target as Record<string, unknown>)[key] !== target[key as keyof MobileStreamTarget]);
+              reason = unknown.length ? 'unknown-target-fields' : mismatch.length ? 'target-mismatch:' + mismatch.join(',') : 'invalid-action';
+            }
+          } catch {}
+          options.onInputRejected(reason);
+        }
+        return;
+      }
+      if (input.seq <= lastSeq || (channel.label === MOBILE_INPUT_VOLATILE && !['move', 'scroll'].includes(input.type))) return;
       lastSeq = input.seq;
       pending++;
       queue = queue.then(async () => {

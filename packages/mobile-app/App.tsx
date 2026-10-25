@@ -3,6 +3,7 @@ import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Modal,
   AppState,
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
@@ -152,7 +153,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
-import { OnDeviceComputerPage } from './on-device-computer/OnDeviceComputerPage';
+import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -3052,8 +3053,11 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      {localComputerOpen ? <OnDeviceComputerPage onClose={() => setLocalComputerOpen(false)} /> : <>
-        <AppContent />
+      <AppContent />
+      <Modal visible={localComputerOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setLocalComputerOpen(false)}>
+        {localComputerOpen && <NativeComputerHostPage sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={() => setLocalComputerOpen(false)} />}
+      </Modal>
+      {!localComputerOpen && <>
         <Pressable accessibilityRole="button" accessibilityLabel="Set up or open this phone as a computer"
           onPress={() => setLocalComputerOpen(true)}
           style={{ position: 'absolute', right: 16, bottom: 36, minHeight: 44, paddingHorizontal: 16,

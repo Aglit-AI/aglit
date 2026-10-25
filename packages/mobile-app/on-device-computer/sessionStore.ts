@@ -1,4 +1,4 @@
-import type { ActiveSessionSnapshot, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
+import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
 export type NativeSessionSnapshot = {
   version: 1;
@@ -102,6 +102,9 @@ export class NativeSessionStore {
     return store;
   }
 
+  publishLiveStream(sessionId: string, stream: LiveStream) {
+    this.emit(sessionId, 'live_stream_event', { agentId: this.agentId, event: stream });
+  }
   subscribe(listener: (event: NativeSessionEvent) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private emit(sessionId: string, type: string, payload: Record<string, unknown> = {}) {
     const event = { ...payload, type, sessionId, timestamp: new Date().toISOString() };

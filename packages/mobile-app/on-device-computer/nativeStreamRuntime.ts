@@ -267,6 +267,9 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
         return { status, body: { error: error instanceof Error ? error.message : 'Native stream request failed' } };
       }
     },
+    async releaseViewers() {
+      await Promise.allSettled([...peers.values()].map(peer => close(peer, 'Product document changed')));
+    },
     async invalidate() {
       if (invalidated) return;
       invalidated = true;

@@ -59,7 +59,7 @@ export class MobileTerminal {
       }
       const bash = new Bash({ fs, cwd: nodes[this.cwd]?.kind === 'directory' ? this.cwd : '/home/mobile',
         env: { HOME: '/home/mobile', USER: 'mobile' },
-        commands: ['pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'printf', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'grep', 'find', 'sed', 'awk', 'jq', 'basename', 'dirname', 'date', 'true', 'false', 'seq', 'tee'],
+        commands: ['bash', 'sh', 'pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'echo', 'printf', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'grep', 'find', 'sed', 'awk', 'jq', 'basename', 'dirname', 'date', 'true', 'false', 'seq', 'tee'],
         defenseInDepth: { enabled: 'auto' },
         executionLimitProfile: 'hardened',
         executionLimits: { maxSourceBytes: 16000, maxCommandCount: 500, maxLoopIterations: 1000,
@@ -85,9 +85,10 @@ export class MobileTerminal {
       }
       const next: WorkspaceSnapshot = Object.fromEntries(Object.entries(nodes).filter(([path]) => !writable(path)));
       for (const [path, node] of Object.entries(after)) if (writable(path)) next[path] = node;
-      return { nodes: next, result: { cwd: bash.getCwd(), text: (result.stdout + result.stderr).slice(0, 32768) } };
+      return { nodes: next, result: { cwd: bash.getCwd(), text: (result.stdout + result.stderr).slice(0, 32768), exitCode: result.exitCode } };
     });
     this.cwd = outcome.cwd;
+    if (outcome.exitCode !== 0) throw new Error(outcome.text || `Command exited with status ${outcome.exitCode}`);
     return outcome.text;
   }
 }

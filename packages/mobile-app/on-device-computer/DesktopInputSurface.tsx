@@ -54,6 +54,7 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
 }>(function DesktopInputSurface({ surfaceRef, getInputBounds, children }, ref) {
   const entries = useRef(new Map<symbol, Registered>());
   const focused = useRef<symbol | null>(null);
+  const pressed = useRef<{ x: number; y: number; coordinateSystem: string; time: number } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -70,6 +71,16 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
   const getNativeBounds = useCallback(() => measure(surfaceRef.current), [surfaceRef]);
   const dispatch = useCallback(async (input: MobileStreamInput, suppliedBounds?: DesktopInputBounds, signal?: AbortSignal) => {
     if (!mounted.current || signal?.aborted) return false;
+    if (input.type === 'mouseDown') {
+      pressed.current = input.clickType === 'left' ? { x: input.x, y: input.y, coordinateSystem: input.coordinateSystem, time: Date.now() } : null;
+      return Boolean(pressed.current);
+    }
+    if (input.type === 'mouseUp') {
+      const start = pressed.current; pressed.current = null;
+      if (!start || input.clickType !== 'left' || input.coordinateSystem !== start.coordinateSystem ||
+          Date.now() - start.time > 10000 || Math.hypot(input.x - start.x, input.y - start.y) > 12) return false;
+      input = { ...input, type: 'click' };
+    }
     if (input.type === 'focus') {
       if (!input.focused) focused.current = null;
       return true;

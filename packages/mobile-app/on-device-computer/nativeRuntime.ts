@@ -5,10 +5,12 @@ import { NativeSessionStore } from './sessionStore';
 type Schema = Record<string, unknown>;
 type RuntimeOptions = {
   sessions: NativeSessionStore;
+  computer?: { state(): unknown; desktopState(): unknown };
+  report?(event: { operationId: string; status: number; error?: string }): void;
   state(): { configured: boolean; assistant_name: string; model: string };
   validate(schema: Schema, input: unknown): void;
 };
-const operations = new Set(['listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
+const operations = new Set(['getOnDeviceComputer', 'getOnDeviceComputerDesktop', 'listAgents', 'getAgent', 'getAgentChatConfig', 'initSession', 'getChat', 'providerStreamPublic', 'sessionEventsStream', 'listChats', 'activeChatsStream', 'stopChat']);
 const streams = new Set(['providerStreamPublic', 'sessionEventsStream', 'activeChatsStream']);
 const jsonHeaders = { 'content-type': 'application/json' };
 const streamHeaders = { 'content-type': 'text/event-stream', 'cache-control': 'no-store' };
@@ -74,7 +76,7 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
       if ((body.agentId !== undefined && body.agentId !== sessions.agentId) || (body.model !== undefined && body.model !== options.state().model) ||
           (body.provider !== undefined && body.provider !== 'codex')) throw new Error('Foreign mobile provider scope denied');
       if (typeof body.sessionId === 'string') sessions.conversation(body.sessionId);
-      if (body.forkSessionId !== undefined || body.context !== undefined || body.voiceMode === true ||
+      if (body.forkSessionId !== undefined || body.context !== undefined || body.voiceMode === true || body.autoApproveTools === true ||
           (Array.isArray(body.attachments) && body.attachments.length)) throw new Error('This mobile operation is not supported yet');
     }
   }
@@ -140,6 +142,12 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
         }
         if (streams.has(input.operationId)) return response(405, { error: 'Use openStream for this operation' });
         switch (input.operationId) {
+          case 'getOnDeviceComputer':
+            if (!options.computer) throw new Error('Native computer unavailable');
+            return response(200, options.computer.state());
+          case 'getOnDeviceComputerDesktop':
+            if (!options.computer) throw new Error('Native desktop unavailable');
+            return response(200, options.computer.desktopState());
           case 'listAgents': return response(200, { success: true, agents: [agent()] });
           case 'getAgent': return response(200, { success: true, agent: agent() });
           case 'getAgentChatConfig': return response(200, { success: true, agentId: sessions.agentId, chatConfig: { suggestedPrompts: [] } });
@@ -156,7 +164,10 @@ export function createMobileNativeRuntime(options: RuntimeOptions): PrivateNativ
           case 'stopChat': sessions.stop(input.pathParams.sessionId); return response(200, { success: true });
           default: return response(404, { error: 'Unavailable mobile operation' });
         }
-      } catch (error) { return response(400, { error: error instanceof Error ? error.message : 'Mobile request failed' }); }
+      } catch (error) {
+        options.report?.({ operationId: input.operationId, status: 400, error: error instanceof Error ? error.message : 'Mobile request failed' });
+        return response(400, { error: error instanceof Error ? error.message : 'Mobile request failed' });
+      }
     },
     async openStream(input, listener) {
       admit(input);
