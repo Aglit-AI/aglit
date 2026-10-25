@@ -1,3 +1,4 @@
+import { recordNativeInputStage } from './nativeInputDiagnostics';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 /* eslint-disable max-lines */
 import { useTypedTranslation } from '@/i18n';
@@ -682,6 +683,13 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     (!registeredDeviceId ||
       assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
     canDispatchDesktopInput;
+  useEffect(() => {
+    recordNativeInputStage('surface', {
+      interactive: isRtcInteractive, control: canDispatchDesktopInput,
+      bound: Boolean(inputSessionId), connected: webRtcConnected,
+      reliable: webRtcInputReliableChannelRef.current?.readyState === 'open',
+    });
+  }, [isRtcInteractive, canDispatchDesktopInput, inputSessionId, webRtcConnected, webRtcInputReady]);
   useEffect(() => {
     if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
       return;

@@ -1,3 +1,4 @@
+import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
 import type {
   KeyboardEvent as ReactKeyboardEvent,
@@ -824,6 +825,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         try {
           channel.send(JSON.stringify(payload));
+          if (['click', 'mouseDown', 'mouseUp'].includes(String(payload.type))) recordNativeInputStage('reliable-sent');
           logInputDebug('transport-dispatch', {
             transport: 'reliable',
             outcome: 'sent',
@@ -2568,6 +2570,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-down', { interactive: isInteractive, ready: interaction.isReady, bound: Boolean(sessionId), peer: Boolean(webrtcSessionId), reliable: webRtcInputReliableChannelRef.current?.readyState === 'open' });
       if (!isInteractive) {
         return;
       }
@@ -2782,6 +2785,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-up', { interactive: isInteractive, ready: interaction.isReady, touch: event.pointerType === 'touch' });
       if (event.pointerType === 'touch') {
         const activeGesture = activeTouchGestureRef.current;
         const wasSuppressingRemoteTouch = suppressRemoteTouchPointerUntilReleaseRef.current;
@@ -2857,6 +2861,7 @@ export const useWebRtcLiveStreamInteractions = ({
           !clientMoved &&
           !pointerDragMovedRef.current &&
           (activeGesture == null || (activeGesture.kind === 'tap' && !activeGesture.moved));
+        recordNativeInputStage('touch-tap', { accepted: Boolean(shouldSendTouchClick), target: Boolean(target), moved: Boolean(clientMoved || pointerDragMovedRef.current) });
         if (shouldSendTouchClick && target) {
           const clickType = getTouchClickType();
           suppressNextSyntheticClick();
@@ -4253,6 +4258,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
+      recordNativeInputStage('touch-end', { interactive: isInteractive, ready: interaction.isReady });
       if (!isInteractive || !interaction.isReady) {
         if (event.touches.length === 0) {
           resetTrackedTouchSequence();
