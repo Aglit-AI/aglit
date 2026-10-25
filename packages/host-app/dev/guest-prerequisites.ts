@@ -19,7 +19,7 @@ import type { CustomerLocalDraft } from '../../host-setup-shared/src/contracts/c
 import type { mountCustomerControllerAccounts } from '../electron/customer-controller-accounts';
 
 const node = '"$HOME/Library/Application Support/Aglit Host Development/runtime/node-v25.6.0-darwin-arm64/bin/node"';
-const prepareNode = customerMacGuestAwakeCommand + String.raw`set -eu
+export const customerDevelopmentNodePreparation = customerMacGuestAwakeCommand + String.raw`set -eu
 umask 077
 test "$(/usr/bin/uname -m)" = arm64
 /usr/sbin/sysctl -n hw.model | /usr/bin/grep -Eq '^VirtualMac[0-9,]+$'
@@ -142,7 +142,7 @@ export async function prepareDevelopmentGuestPrerequisites(deps: {
   }
   if(resumed.state==='loaded')throw Error('Stop the original development runtime before changing its bootstrap or source');
   deps.progress('Preparing the development runtime…');
-  if (await rpc('/bin/sh -c ' + shellQuote(prepareNode), undefined) !== 'ready') throw Error('Official development Node unavailable');
+  if (await rpc('/bin/sh -c ' + shellQuote(customerDevelopmentNodePreparation), undefined) !== 'ready') throw Error('Official development Node unavailable');
   prerequisiteStep = 'native-owner';
   if (await rpc(node + ' -e ' + shellQuote(customerGuestLocalOwnerProgram), Buffer.from(JSON.stringify(identity))) !== 'installed')
     throw Error('Development guest owner unavailable');
