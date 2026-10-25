@@ -6,6 +6,10 @@ const files=require('./package-receipt-files.cjs'),builds=require('./package-bui
 const contract=require('../../packages/host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 const {processIdentity,hashFile}=require('../../packages/host-setup-shared/src/native/customer-download-process.cjs');
 const schema=require('./original-package-qualification.schema.json');
+const releaseContract=require('./github-package-contract.cjs');
+// Resolve only this authored receipt reference through its existing closed parser.
+if(schema.properties.receipt.$ref!=='github-package-release.schema.json')throw Error('Closed original PackageCD qualification schema required');
+const requestSchema={...schema,properties:{...schema.properties,receipt:require('./github-package-release.schema.json')}};
 const root=path.resolve(__dirname,'../..'),uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const need=(v,message='Original PackageCD qualification provenance unavailable')=>{if(!v)throw Error(message);};
 const same=(a,b)=>contract.canonical(a)===contract.canonical(b);
@@ -39,7 +43,8 @@ function nativeInput(built,selected,buildOperation,selector=process.env.AGLIT_PA
  return{descriptor,seal};
 }
 function sourceEvidence(request,retained){
- need(contract.matches(schema,request)&&platform());
+ need(releaseContract.fields(request,requestSchema)&&platform(),'Closed original PackageCD qualification request required');
+ let receipt;try{receipt=releaseContract.parseReceipt(request.receipt);}catch{throw Error('Closed original PackageCD qualification receipt required');}
  const source=builds.sourceHead(root);need(retained?source===retained.sourceCommit:source===process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&request.employeeId===process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID);
  if(process.platform==='win32')require('../../packages/pipeline-app/src/original-windows-launch-context.cjs').assertOriginalWindowsLimitedHost();
  // A closed fixed qualifier supplies this channel; other inherited selectors grant nothing.
@@ -58,7 +63,7 @@ function sourceEvidence(request,retained){
  need(publication.file===path.join(pubRoot,pub.id,'operation.json')&&uuid.test(pub.id));files.directory(path.dirname(publication.file),true);
  const repo='Aglit-AI/host-app-release'+(request.channel==='canary'?'-canary':'');
  need(pub.kind==='aglit-package-publication-stage-v1'&&pub.version===1&&pub.packageName==='host-app'&&pub.platform===nativePlatform&&pub.sourceRoot===root&&pub.requestedSource===source&&pub.releaseVersion===built.version&&pub.originalDirectory===built.directory&&same(pub.originalAssets,built.assets)&&['published','cleanup-deferred','cleaned'].includes(pub.state)&&pub.publication?.published===true&&pub.publication.repository===repo&&pub.publication.sourceCommit===source&&pub.publication.version===built.version&&pub.publication.platform===nativePlatform&&/^[a-f0-9]{64}$/.test(pub.publication.publicSnapshotSha256),'Actual completed original publication required');
- const receipt=require('./github-package-contract.cjs').parseReceipt(request.receipt),receiptHash=files.hash(Buffer.from(JSON.stringify(receipt)+'\n'));
+ const receiptHash=files.hash(Buffer.from(JSON.stringify(receipt)+'\n'));
  need(receipt.package==='host-app'&&receipt.platform===nativePlatform&&receipt.sourceCommit===source&&receipt.version===built.version&&same(buildAssets(receipt),built.assets)&&pub.assets?.some(row=>row.name==='github-release-'+nativePlatform+'.json'&&row.sha256===receiptHash),'Public receipt differs from original sealed publication');
  const native=nativeInput(built,selected,operation,retained?.evidence[4].file);
  return{source,nativePlatform,employee,selected,built,operation,archived,publication,native,receipt,receiptHash};
