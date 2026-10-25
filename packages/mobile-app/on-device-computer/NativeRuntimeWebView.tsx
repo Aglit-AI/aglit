@@ -18,6 +18,7 @@ export type NativeRuntimeWebViewProps = {
   onOpenComputer?: () => void;
   onDocumentReset?: () => void;
   onViewerDiagnostic?: (stage: string) => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
 };
 
 function bytes(text: string) {
@@ -78,6 +79,11 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
+    var lastFullscreen;
+    function presentation(){var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
+      if(fullscreen!==lastFullscreen){lastFullscreen=fullscreen;post('presentation','presentation',{fullscreen:fullscreen});}}
+    var presentationObserver=new MutationObserver(presentation);
+    presentationObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class']});presentation();
     ${diagnostics ? `window.__AGLIT_NATIVE_INPUT_DIAGNOSTICS__=true;var lastDiagnostic='';var diagnosticTimer=setInterval(function(){
       if(!alive){clearInterval(diagnosticTimer);return;}
       var steps=window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps||[];
@@ -87,12 +93,12 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       if(stage!==lastDiagnostic){lastDiagnostic=stage;post('viewer-diagnostic','diagnostic',{stage:stage});}
     },1000);` : ''}
 
-    addEventListener('pagehide',function(){streams.forEach(function(_,id){post(id,'close');});pending.forEach(function(_,id){post(id,'cancel');});invalidate();},{once:true});
+    addEventListener('pagehide',function(){presentationObserver.disconnect();streams.forEach(function(_,id){post(id,'close');});pending.forEach(function(_,id){post(id,'cancel');});invalidate();},{once:true});
   })();true;`;
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer, onDocumentReset, onViewerDiagnostic }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
@@ -142,6 +148,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
     pump();
   }
   function reset() {
+    onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
     for (const stream of state.streams.values()) { stream.closed = true; stream.close?.(); }
@@ -171,6 +178,10 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
       return;
     }
     if (frame.document !== state.document) return;
+    if (frame.method === 'presentation') {
+      if (frame.id === 'presentation' && record(frame.payload) && Object.keys(frame.payload).join(',') === 'fullscreen' && typeof frame.payload.fullscreen === 'boolean') onFullscreenChange?.(frame.payload.fullscreen);
+      return;
+    }
     if (frame.method === 'diagnostic') {
       if (onViewerDiagnostic && frame.id === 'viewer-diagnostic' && record(frame.payload) &&
           Object.keys(frame.payload).join(',') === 'stage' && typeof frame.payload.stage === 'string' &&

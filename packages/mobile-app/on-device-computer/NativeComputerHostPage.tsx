@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppState, findNodeHandle, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { AppState, findNodeHandle, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
@@ -15,6 +15,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic }: { s
   const [configured, setConfigured] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
   const desktopView = useRef<View>(null);
   const inputSurface = useRef<DesktopInputSurfaceHandle>(null);
   const surfaceSize = useRef({ width: 0, height: 0 });
@@ -30,7 +31,9 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic }: { s
     return () => { cancelled = true; lifecycle.remove(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt]);
   const showDesktop = desktop || !configured;
-  return <SafeAreaView style={s.root}><View style={s.flex}>
+  return <SafeAreaView style={[s.root, fullscreen && !showDesktop && { backgroundColor: '#000' }]}>
+    <StatusBar hidden={fullscreen && !showDesktop} barStyle="dark-content" />
+    <View style={s.flex}>
     {host ? <>
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
@@ -48,11 +51,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic }: { s
         </DesktopInputSurface>
       </View>
       {configured && <View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} sourceUrl={sourceUrl} onOpenComputer={() => setDesktop(true)} />
-        <View style={[s.row, { paddingHorizontal: 12, justifyContent: 'space-between' }]}>
-          <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Back</Text></Pressable>
-          <Pressable accessibilityRole="button" style={s.link} onPress={() => setDesktop(true)}><Text style={s.linkText}>Computer</Text></Pressable>
-        </View>
+        <NativeRuntimeWebView onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} sourceUrl={sourceUrl} onOpenComputer={() => setDesktop(true)} />
       </View>}
     </> : <View style={s.content}>
       <Text style={s.title}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>
