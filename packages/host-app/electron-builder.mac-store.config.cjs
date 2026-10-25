@@ -1,0 +1,100 @@
+'use strict';
+// A separate MAS package. Do not load the Developer ID/DMG configuration: its
+// updater, Tart resources, notarization and provisioning rules do not apply.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const repo=path.resolve(__dirname,'../..'),taskRequire=createRequire(path.join(__dirname,'package.json'));
+const resolveOwn=name=>{const file=fs.realpathSync(taskRequire.resolve(name)),relative=path.relative(repo,file);if(relative.startsWith('..')||path.isAbsolute(relative)||!relative.split(path.sep).includes('node_modules'))throw Error('Own task MAS dependency installation required');return file;};
+const own=name=>{resolveOwn(name);return taskRequire(name);};own.resolve=resolveOwn;
+const {admit,read,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
+const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
+const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../scripts/deploy/macos-app-display-name.cjs');
+const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
+const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
+const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
+if(process.env.NODE_PATH||process.platform!=='darwin'||process.arch!=='arm64'||process.env.NODE_ENV!=='production'||!['development','distribution'].includes(mode)||
+  ['CSC_LINK','CSC_KEY_PASSWORD','SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE'].some(key=>process.env[key])||process.env.CSC_IDENTITY_AUTO_DISCOVERY==='false')throw Error('Keychain-signed native MAS packaging required');
+if(own('electron-builder/package.json').version!=='26.15.3')throw Error('Pinned MAS builder required');
+const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value)!==value)throw Error('Absolute reviewed MAS input required: '+name);return value;};
+const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384);
+const entry=validate(require('../../scripts/deploy/customer-controller-mac-store-entry.schema.json'),JSON.parse(entryBytes));
+const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
+if(controller.manifest.version!==entry.version)throw Error('Frozen MAS controller version differs');
+const runtime=require('../../scripts/deploy/build-mac-store-runtime.cjs').admit(input('AGLIT_MAC_STORE_RUNTIME_MANIFEST'),entry.sourceCommit);
+if(runtime.manifest.version!==entry.version)throw Error('Frozen MAS engine version differs');
+process.once('exit',()=>runtime.close());
+const icon=require('../../scripts/deploy/customer-macos-app-icon.cjs').admitMacAppIcon(repo,entry.sourceCommit);
+const profile=input('AGLIT_MAC_STORE_PROFILE'),profileBytes=read(profile,1048576);
+const decoded=execFileSync('/usr/bin/security',['cms','-D','-i',profile],{stdio:['ignore','pipe','pipe'],maxBuffer:2097152});
+const profileInfo=JSON.parse(execFileSync('/usr/bin/python3',['-c',
+  'import sys,plistlib,json,hashlib,datetime;p=plistlib.load(sys.stdin.buffer);print(json.dumps({"team":p.get("TeamIdentifier"),"app":p.get("Entitlements",{}).get("com.apple.application-identifier"),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp(),"devices":bool(p.get("ProvisionedDevices")),"certificates":[hashlib.sha1(x).hexdigest().upper() for x in p.get("DeveloperCertificates",[])]}))'],{input:decoded,stdio:['pipe','pipe','pipe'],maxBuffer:16384}));
+if(JSON.stringify(profileInfo.team)!==JSON.stringify([team])||profileInfo.app!==team+'.'+bundle||profileInfo.expires*1000<=Date.now()||
+  profileInfo.devices!==(mode==='development')||profileInfo.certificates.length!==1||! /^[A-F0-9]{40}$/.test(profileInfo.certificates[0]))throw Error('Exact current-team MAS provisioning profile required');
+const identity=profileInfo.certificates[0];
+const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','codesigning'],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
+if(!identities.includes(identity))throw Error('Provisioned MAS signing identity is absent from this Keychain');
+const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),parent=fs.lstatSync(path.dirname(output));
+if(fs.existsSync(output)||!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==process.getuid()||(parent.mode&0o077)||fs.realpathSync(path.dirname(output))!==path.dirname(output))throw Error('New private task-owned MAS output required');
+const publicInputs=[
+  ['customer-host-entry.json',entryPath,entryBytes],
+  ['customer-guest-baseline.json',input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST')],
+  ['customer-fleet-public-keys.json',input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS')],
+  ['customer-guest-release-trust.json',input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST')],
+  ['PrivacyInfo.xcprivacy',path.join(__dirname,'resources/PrivacyInfo.xcprivacy')],
+].map(([to,from,bytes])=>({to,from,bytes:bytes||read(from,262144)}));
+for(const resource of publicInputs)assertPublicHostBytes(resource.bytes);
+const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs'));
+baseline.parseCustomerGuestBaseline(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-baseline.json').bytes));
+baseline.parseCustomerGuestReleaseTrust(JSON.parse(publicInputs.find(row=>row.to==='customer-guest-release-trust.json').bytes));
+const fleet=JSON.parse(publicInputs.find(row=>row.to==='customer-fleet-public-keys.json').bytes);
+if(!fleet||Object.keys(fleet).sort().join(',')!=='kind,publicKeys'||fleet.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(fleet.publicKeys)||fleet.publicKeys.length<1||fleet.publicKeys.length>100||new Set(fleet.publicKeys).size!==fleet.publicKeys.length)throw Error('Public fleet exclusions required');
+for(const key of fleet.publicKeys)if(typeof key!=='string'||key.length>16384||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
+const oauth=input('AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY'),oauthExecutable=path.join(oauth,'cli-proxy-api'),oauthLicense=path.join(oauth,'LICENSE');
+const oauthBytes=read(oauthExecutable,268435456),licenseBytes=read(oauthLicense,65536);
+if(checkOAuthProxyExecutable(oauthBytes,'darwin-arm64')!=='vendor'||crypto.createHash('sha256').update(licenseBytes).digest('hex')!==oauthProxyLibraryRelease.licenseSha256)throw Error('Pinned public OAuth library required');
+const oauthResources=[{from:oauthExecutable,to:'cli-proxy-api/cli-proxy-api'},{from:oauthLicense,to:'cli-proxy-api/LICENSE'}];
+const entitlements=path.join(__dirname,'resources/entitlements.mac-store.plist'),inherit=path.join(__dirname,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(__dirname,'resources/entitlements.mac-store-engine.plist');
+const command=(args)=>execFileSync('/usr/bin/codesign',args,{stdio:['ignore','pipe','pipe'],maxBuffer:262144});
+const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Original public MAS resource changed');};
+const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
+function copied(root){
+  runtime.verifyCopied(root);for(const resource of publicInputs)if(!read(path.join(root,resource.to),262144).equals(resource.bytes))throw Error('Copied public MAS resource differs');
+  if(!read(path.join(root,'cli-proxy-api/LICENSE'),65536).equals(licenseBytes)||!['vendor','publisher-required'].includes(checkOAuthProxyExecutable(read(path.join(root,'cli-proxy-api/cli-proxy-api'),268435456),'darwin-arm64')))throw Error('Copied MAS OAuth library differs');
+  for(const name of ['customer-tart-channel','customer-tart-lifetime','customer-mac-vnc-client','customer-restore-image','customer-vendor-bootstrap','host-update','app-update.yml'])if(fs.existsSync(path.join(root,name)))throw Error('Non-MAS runtime resource in Store package');
+  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));
+}
+const signing={identity,provisioningProfile:profile,entitlements,entitlementsInherit:inherit,preAutoEntitlements:false,hardenedRuntime:false,gatekeeperAssess:false,notarize:false,
+  sign:async options=>{
+    if(options.platform!=='mas'||!path.isAbsolute(options.app))throw Error('Actual MAS signing context required');
+    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');assertInputs();copied(root);
+    const builder=createRequire(own.resolve('electron-builder/package.json'));
+    const signingRequire=createRequire(builder.resolve('app-builder-lib/package.json'));
+    if(signingRequire('@electron/osx-sign/package.json').version!=='1.3.3')throw Error('Pinned MAS signer required');
+    const osxSign=signingRequire('@electron/osx-sign');
+    await osxSign.signAsync({...options,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
+      optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
+        hardenedRuntime:false,...(mode==='development'?{timestamp:'none'}:{}),
+        ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:
+          path.resolve(file)===path.join(root,'cli-proxy-api/cli-proxy-api')?{additionalArguments:['--identifier',bundle+'.oauth-library']}:{})})});
+    copied(root);
+  }};
+module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',electronVersion:'43.4.1',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
+  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
+  mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',
+    extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false}},
+  mas:{...signing,type:'distribution'},masDev:{...signing,type:'development',timestamp:'none'},
+  beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit')throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},
+  afterPack:async context=>{
+    const root=resources(context);for(const resource of [...runtime.resources,...publicInputs,...oauthResources])fs.chmodSync(path.join(root,resource.to),resource.to==='store-vm-engine'||resource.to==='cli-proxy-api/cli-proxy-api'?0o755:0o644);
+    assertInputs();copied(root);
+    const appPath=path.resolve(root,'../..');assertMacAppHelperLookup(appPath,'mac-app-store');localizeMacAppDisplayName(appPath,'mac-app-store');
+  },
+  afterSign:async context=>{
+    const root=resources(context),appPath=path.resolve(root,'../..');assertInputs();copied(root);
+    command(['--verify','--deep','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'"',appPath]);
+    command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.vm-engine" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'store-vm-engine')]);
+    command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.oauth-library" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'cli-proxy-api/cli-proxy-api')]);
+    if(!read(path.join(appPath,'Contents/embedded.provisionprofile'),1048576).equals(profileBytes))throw Error('Embedded MAS provisioning differs');
+    icon.verifyCopied(appPath);
+  },
+  extraResources:[...runtime.resources,...publicInputs.map(({from,to})=>({from,to})),...oauthResources]};
