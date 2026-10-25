@@ -134,7 +134,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (alive && runtime.state().configured && streams.handles(input.operationId)) {
         const reply = activity.readAsset(input) ?? await streams.request(input);
         if (reply.status === 200) {
-          if (input.operationId === 'getSessionLiveStreams') {
+          if (input.operationId === 'getSessionLiveStreams' && input.query.includeSnapshots !== 'false') {
             const body = reply.body as { snapshots?: Record<string, unknown> };
             reply.body = { ...body, snapshots: { ...body.snapshots, ...activity.snapshots(input.pathParams.sessionId) } };
           } else if (input.operationId === 'getLiveStreamState') {

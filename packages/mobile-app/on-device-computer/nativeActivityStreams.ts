@@ -6,9 +6,9 @@ import type { NativeSessionEvent } from './sessionStore';
 
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const fileActions = new Set(['files_read', 'files_write', 'files_edit', 'files_delete']);
-export function nativeActivityIdentity(action: string) {
+export function nativeActivityIdentity(action: string, path?: string) {
   return action === 'terminal_execute' ? { streamId: 'mini-terminal', appId: 'terminal', appName: 'Terminal', windowId: 'terminal', windowName: 'Terminal' }
-    : fileActions.has(action) ? { streamId: 'mini-files', appId: 'file', appName: 'Files', windowId: 'files', windowName: 'Files' } : null;
+    : fileActions.has(action) ? { streamId: 'mini-files', appId: 'file', appName: 'Files', windowId: path ?? 'files', windowName: path?.split('/').pop() || 'Files' } : null;
 }
 
 /** Canonical activity from real tool receipts, isolated by owned chat. No shell or filesystem action is executed here. */
@@ -31,7 +31,7 @@ export function createNativeActivityStreams(options: {
     if (!alive || !['tool_start', 'tool_complete', 'tool_error'].includes(event.type) || !object(event.data)) return;
     const tool = event.data, args = tool.arguments;
     if (tool.toolName !== 'mini_computer.local_tool' || !object(args) || typeof args.action !== 'string') return;
-    const identity = nativeActivityIdentity(args.action);
+    const identity = nativeActivityIdentity(args.action, typeof args.path === 'string' ? args.path : undefined);
     if (!identity || typeof tool.id !== 'string') return;
     options.assertSession(event.sessionId);
     if (!streams.has(event.sessionId) && streams.size >= 64) return;
@@ -85,10 +85,10 @@ export function createNativeActivityStreams(options: {
       if (!alive || input.version !== 1 || Object.keys(input).some(key => !['version', 'operationId', 'pathParams', 'query', 'body'].includes(key)) ||
           !object(input.pathParams) || Object.keys(input.pathParams).length || !object(input.query) ||
           Object.keys(input.query).some(key => key !== 'deviceId') || (input.query.deviceId !== undefined && input.query.deviceId !== options.deviceId)) throw new Error('Invalid native activity request');
-      options.validate(RUNTIME_API_ROUTE_DEFS.readSessionAsset.requestBodySchema!, input.body);
+      options.validate({ ...RUNTIME_API_ROUTE_DEFS.readSessionAsset.requestBodySchema!, additionalProperties: false }, input.body);
       const asset = parseSessionAssetReference(input.body.reference), routing = new URLSearchParams(input.body.reference.split('?')[1] ?? '');
       if (!asset.reference.startsWith('/session-assets/sessions/') || input.body.reference.includes('#') || asset.assetPath.length !== 3 ||
-          asset.assetPath[0] !== 'live-streams' || asset.assetPath[1] !== 'mobile-activity' || !/^[0-9a-f-]{36}\.txt$/i.test(asset.assetPath[2]) ||
+          asset.assetPath[0] !== 'live-streams' || asset.assetPath[1] !== 'mobile-activity' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt$/i.test(asset.assetPath[2]) ||
           [...routing.keys()].some(key => !['agentId', 'deviceId'].includes(key) || routing.getAll(key).length !== 1) ||
           routing.get('agentId') !== options.agentId || routing.get('deviceId') !== options.deviceId ||
           (input.body.agentId !== undefined && input.body.agentId !== options.agentId) ||
