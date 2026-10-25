@@ -51,6 +51,10 @@ async function build(options){
   for(const file of [output,nodeHeaders,guestManifestPath])if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))failure();
   if(fs.existsSync(output))failure();privateDirectory(path.dirname(output));
   const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract();
+  // Admit the original signed guest source before creating outputs or compiling.
+  // Sparse/missing or changed source must fail before spending native build work.
+  const guestSource=admitCustomerMacVendorBootstrap(guestManifestPath);
+  try{guestSource.assertSource();}finally{guestSource.close();}
   fs.mkdirSync(output,{mode:0o700});let prepared;
   try{
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
