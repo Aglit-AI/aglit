@@ -1561,6 +1561,7 @@ class CodexInvocationRuntime {
   private hasEmittedAssistantMessage = false;
   private terminalTurnFailure: ProviderEventPayload | null = null;
   private terminalResponseDelivered = false;
+  private auditedReplyRevision = 0;
   private lastAssistantMessageText: string | null = null;
   private finalAssistantMessageText: string | null = null;
   private lastCodexThoughtText: string | null = null;
@@ -1571,11 +1572,17 @@ class CodexInvocationRuntime {
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
+  private hasDeliveredTerminalResponse(): boolean {
+    return this.terminalResponseDelivered ||
+      (this.context.getAuditedReplyRevision?.() ?? 0) > this.auditedReplyRevision;
+  }
+
   handleInvocationStart(payload: InvocationStartPayload): void {
     const { verboseLog, runtimeState, sessionPath } = this.context;
     const combinedPrompt = payload.prompt ?? '';
 
     this.invocationStartedAtMs = Date.now();
+    this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
     this.messageIdentityScope = crypto.randomUUID();
     this.hasEmittedAssistantMessage = false;
     this.terminalTurnFailure = null;
@@ -1870,11 +1877,7 @@ class CodexInvocationRuntime {
     if (event.type === 'native.tool_hook') {
       const { observeCodexLifecycleHook } = require('../codex-native-lifecycle-hooks');
       const queue = (this.context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined) ?? Promise.resolve();
-      const scope = this.messageIdentityScope;
-      this.context.runtimeState.nativeHookProjectionQueue = queue.then(async () => {
-        const replied = await observeCodexLifecycleHook(this.context, event.hook);
-        if (replied && scope === this.messageIdentityScope) this.terminalResponseDelivered = true;
-      }).catch((error: unknown) => {
+      this.context.runtimeState.nativeHookProjectionQueue = queue.then(() => observeCodexLifecycleHook(this.context, event.hook)).catch((error: unknown) => {
         this.context.runtimeState.nativeHookProjectionError = error;
         this.context.safeWrite({ type: 'provider_error', provider: 'codex', message: 'Native tool evidence could not be published.' });
       });
@@ -1909,7 +1912,7 @@ class CodexInvocationRuntime {
       const phase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
       const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
       if (payload.type === 'message' && role === 'assistant' && phase === 'final_answer') {
-        if (this.terminalResponseDelivered) return { handled: true };
+        if (this.hasDeliveredTerminalResponse()) return { handled: true };
         const content = Array.isArray(payload.content) ? payload.content : [];
         const text = content
           .map(item =>
@@ -1937,7 +1940,7 @@ class CodexInvocationRuntime {
     if (event.type === 'event_msg' && event.payload && typeof event.payload === 'object') {
       const payload = event.payload as Record<string, unknown>;
       if (payload.type === 'task_complete') {
-        if (this.terminalResponseDelivered) return { handled: true };
+        if (this.hasDeliveredTerminalResponse()) return { handled: true };
         const lastAgentMessage =
           typeof payload.last_agent_message === 'string' ? payload.last_agent_message.trim() : '';
         if (lastAgentMessage) {
@@ -2045,6 +2048,7 @@ class CodexInvocationRuntime {
     }
 
     if (event.type === 'turn.started') {
+      this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
       this.messageIdentityScope = crypto.randomUUID();
       this.terminalResponseDelivered = false;
     }
@@ -2139,18 +2143,7 @@ class CodexInvocationRuntime {
       if (isFileChange) return { handled: true }; // Recorded once by PostToolUse.
       if (isAssistantMessage && typeof item.text === 'string') {
         if (!item.text.trim()) return { handled: true };
-        // A native retry can arrive while the original PostToolUse reply receipt
-        // is still being persisted. Publish it only after that boundary settles.
-        const projection = this.context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined;
-        if (typeof item.id === 'string' && /^native-retry-[0-9]+$/.test(item.id) &&
-            projection && event.nativeHookProjectionSettled !== true) {
-          const scope = this.messageIdentityScope;
-          void projection.then(() => {
-            if (scope === this.messageIdentityScope) this.handleInvocationEvent({...event, nativeHookProjectionSettled:true});
-          });
-          return {handled:true};
-        }
-        if (this.terminalResponseDelivered) {
+        if (this.hasDeliveredTerminalResponse()) {
           // The tool already persisted and streamed the authoritative final answer.
           // Codex may emit a paraphrase without a phase before exiting; it is not a thought.
           return { handled: true };
@@ -2286,7 +2279,7 @@ class CodexInvocationRuntime {
     if (this.terminalTurnFailure) {
       return { providerEvent: this.terminalTurnFailure };
     }
-    if (this.terminalResponseDelivered) {
+    if (this.hasDeliveredTerminalResponse()) {
       return undefined;
     }
 

@@ -3695,6 +3695,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       };
 
       let observedProviderSessionFinalized = false;
+      let auditedReplyRevision = 0;
       let observedProviderClarificationRequested = false;
       let observedProviderVisibleAssistantReply = false;
       let recordedFirstTextDelta = false;
@@ -3790,6 +3791,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           emit: safeWrite,
           markObserved: () => {
             observedProviderSessionFinalized = true;
+            auditedReplyRevision += 1;
           },
         });
         if (eventType === 'message_added') {
@@ -6667,6 +6669,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 },
                 appendAssistantOutput,
                 getAssistantOutput: () => assistantOutputBuffer,
+                getAuditedReplyRevision: () => auditedReplyRevision,
                 requestAbortDueToToolError: () => terminateChild('SIGTERM'),
                 writeToProcess: (chunk: string) => {
                   if (!chunk || typeof invocationHandle.write !== 'function') {
