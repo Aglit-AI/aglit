@@ -1,7 +1,7 @@
 import { createComputerDocumentBridge } from './computerDocumentBridge';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { Linking, Platform, StyleSheet } from 'react-native';
+import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -16,6 +16,7 @@ type Packet = { id: string; seq: number; payload: PrivateNativeRuntimeStreamEven
 export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
   computers?: MobileComputersBridge;
+  active?: boolean;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
@@ -83,6 +84,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
+    dispatchEvent(new Event('aglitMobileBridgeReady'));
     var lastFullscreen;
     function presentation(){var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
       if(fullscreen!==lastFullscreen){lastFullscreen=fullscreen;post('presentation','presentation',{fullscreen:fullscreen});}}
@@ -102,10 +104,11 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
+  const activeRef = useRef(active); activeRef.current = active;
   const host = useRef<{
     document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
     queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
@@ -178,8 +181,21 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, onOp
     const state = host.current;
     try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
     catch { return; }
-    let frame: Frame;
-    try { frame = JSON.parse(event.nativeEvent.data); } catch { return; }
+    let value: unknown;
+    try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    // Match the shared composer's presentation messages without admitting any
+    // runtime operation outside the document/token envelope below.
+    if (record(value) && Object.keys(value).length === 1 &&
+        (value.type === 'mobileNewChatKeyboardRequest' || value.type === 'mobileNewChatKeyboardDismiss')) {
+      if (!activeRef.current || !state.document) return;
+      if (value.type === 'mobileNewChatKeyboardDismiss') Keyboard.dismiss();
+      else {
+        ref.current?.requestFocus();
+        if (Platform.OS === 'android') (NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined)?.showForFocusedWebView?.();
+      }
+      return;
+    }
+    const frame = value as Frame;
     if (!record(frame) || frame.version !== 1 || frame.token !== secret || typeof frame.document !== 'string' || !ID.test(frame.document) ||
         typeof frame.id !== 'string' || !ID.test(frame.id) || typeof frame.method !== 'string' ||
         Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
