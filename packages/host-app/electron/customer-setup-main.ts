@@ -20,9 +20,9 @@ import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority'
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
 import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
-import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
+import type { CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
-import { customerCodexCopyState } from './customer-codex-copy-state';
+import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
@@ -32,8 +32,8 @@ import { requestCustomerGuestNativeValidation } from './customer-guest-native-va
 import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
-import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import { customerLocalProviders, customerMacLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalProvider, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
@@ -51,7 +51,7 @@ export function mountCustomerSetup(deps: {
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
-  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex' | 'reuseCodex' | 'codexModels' | 'oauthAccount'>;
+  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'listExisting' | 'credential' | 'signInCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
     assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
     selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
@@ -93,7 +93,7 @@ export function mountCustomerSetup(deps: {
   const profile = deps.profile ?? app.getPath('userData');
   const principal = createCustomerLocalOsOwner(profile, assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
-  const codexCopy = customerCodexCopyState(deps.storage);
+  const providerCopies = customerProviderCopyState(deps.storage);
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
@@ -104,19 +104,31 @@ export function mountCustomerSetup(deps: {
         view.status === 'sign-in-required' ? 'missing' : 'unavailable', source: 'protected-local-login',
     }];
   };
-  const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
+  const assertHostProviderSession = async (owner: CustomerLocalOsPrincipal, provider: CustomerLocalProvider,
+    assertLive: () => Promise<unknown>) => {
+    await assertScope(owner); await assertLive();
+    const current = await custody.current();
+    if (await providerCopies.state(owner, current.vmId, provider) !== 'not-copied')
+      throw Error('The mini computer keeps its existing provider session');
+    const account = deps.accounts.listExisting(owner.installationId).find(value => value.provider === provider);
+    if (!account || !await providerCopies.ownsHostSession(owner, provider, account.id))
+      throw Error('Connect the provider with OAuth before continuing');
+    return account;
+  };
+  const hostProviderModels = async (owner: CustomerLocalOsPrincipal, provider: CustomerLocalProvider,
     signal: AbortSignal, assertLive: () => Promise<unknown>) => {
+    const live = async () => { await assertHostProviderSession(owner, provider, assertLive); };
+    await live();
+    return provider === 'codex' ? deps.accounts.codexModels(owner, signal, live) :
+      deps.accounts.oauthAccount(owner, provider, 'refresh', signal, live);
+  };
+  const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
+    signal: AbortSignal, assertLive: () => Promise<unknown>, vmId?: string) => {
     for (const provider of draft.providers) {
-      if (provider === 'codex') {
-        const view = await deps.accounts.codexModels(owner, signal, async current => { await assertScope(current); await assertLive(); });
-        await assertLive(); recordModelAccount(view);
-        if (draft.primaryProvider === provider && !view.models.some(model => model.id === draft.model))
-          throw new Error('Choose an available model from your connected account');
-        continue;
-      }
-      recordModelAccount({ provider, status: 'unavailable', models: [] });
-      const view = await deps.accounts.oauthAccount(owner, provider, 'refresh', signal,
-        async current => { await assertScope(current); await assertLive(); });
+      // A copied session belongs to the guest, including token rotation. The
+      // guest model admission below verifies the saved choice on every start.
+      if (vmId && await providerCopies.state(owner, vmId, provider) !== 'not-copied') continue;
+      const view = await hostProviderModels(owner, provider, signal, assertLive);
       await assertLive(); recordModelAccount(view);
       if (view.status !== 'connected' || !view.models.length ||
           (draft.primaryProvider === provider && !view.models.some(model => model.id === draft.model)))
@@ -133,7 +145,7 @@ export function mountCustomerSetup(deps: {
       const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
       await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
       const setup = await configuration.readReady();
-      await checkSelectedAccounts(owner, setup, signal, assertLive);
+      await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (!setup.primaryProvider || !setup.model) throw new Error('Save your AI choices before finishing setup');
@@ -145,31 +157,52 @@ export function mountCustomerSetup(deps: {
         await assertLive();
       };
       await assertSavedSetup();
-      let copiedAccountId = await codexCopy.readyAccountId(owner, enrollment.options.vmId);
-      if (!copiedAccountId || setup.providers.some(provider => provider !== 'codex')) {
+      const copiedAccounts = new Map<CustomerLocalProvider, string>();
+      const pendingProviders: CustomerLocalProvider[] = [];
+      for (const provider of setup.providers) {
+        const state = await providerCopies.state(owner, enrollment.options.vmId, provider);
+        const accountId = state === 'ready' ? await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) : null;
+        if (accountId) copiedAccounts.set(provider, accountId); else pendingProviders.push(provider);
+      }
+      if (pendingProviders.length) {
         const decision = await qualificationConsent()?{response:1}:await dialog.showMessageBox(window, { type: 'question',
-          title: 'Connect model accounts', message: 'Use your selected model accounts in this mini computer?',
-          detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit sends the selected protected accounts over this mini computer’s verified private connection. Accounts already copied into it keep their original login and normal token refresh.`,
-          buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
+          title: 'Connect model accounts', message: 'Connect your new Aglit account sessions to this mini computer?',
+          detail: `For first setup, deliver the new ${pendingProviders.join(', ')} sessions through this mini computer’s verified private connection. The mini computer then manages their token refresh. Existing logins in other apps stay unchanged.`,
+          buttons: ['Cancel', 'Connect accounts'], defaultId: 0, cancelId: 0, noLink: true });
         await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
         const selected = [];
-        for (const provider of setup.providers) {
-          const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
-          selected.push({ provider, accountId: account.id });
+        for (const provider of pendingProviders) {
+          const copyingId = await providerCopies.copyingAccountId(owner, enrollment.options.vmId, provider);
+          if (copyingId) {
+            // Retry only this app's recorded fresh session, without refresh.
+            // The guest's O_EXCL/seeding receipt enforces exact original bytes.
+            const account = deps.accounts.listExisting(owner.installationId).find(value => value.provider === provider && value.id === copyingId);
+            if (!account || !await providerCopies.ownsHostSession(owner, provider, copyingId))
+              throw Error('The original provider session handoff is uncertain; its guest login was preserved');
+            selected.push({ provider, accountId: copyingId });
+          } else {
+            const account = await assertHostProviderSession(owner, provider, assertLive);
+            selected.push({ provider, accountId: account.id });
+          }
         }
-        const codex = selected.find(account => account.provider === 'codex');
-        // Retain an uncertain attempt before any guest credential write. Neither
-        // cancellation nor a later host sign-in may overwrite that guest account.
+        // A durable uncertain handoff disables host refresh before any guest
+        // credential write. A retry never overwrites a guest-owned session.
         await assertSavedSetup();
-        if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'copying');
+        for (const account of selected)
+          await providerCopies.record(owner, enrollment.options.vmId, account.provider, account.accountId, 'copying');
         await assertLive();
-        await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
-          guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
-          credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        try {
+          await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
+            guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
+            credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        } catch { throw Error('The original provider session handoff is uncertain; its guest login was preserved'); }
         await assertLive();
-        if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'ready');
-        if (codex) copiedAccountId = codex.accountId;
+        for (const account of selected) {
+          await providerCopies.record(owner, enrollment.options.vmId, account.provider, account.accountId, 'ready');
+          copiedAccounts.set(account.provider, account.accountId);
+        }
       }
+      const copiedAccountId = copiedAccounts.get('codex');
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
@@ -177,7 +210,8 @@ export function mountCustomerSetup(deps: {
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });
       await assertSavedSetup();
-      if (await codexCopy.readyAccountId(owner, enrollment.options.vmId) !== copiedAccountId) throw new Error('Original Codex account copy changed');
+      for (const [provider, accountId] of copiedAccounts)
+        if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');
       bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
@@ -186,8 +220,7 @@ export function mountCustomerSetup(deps: {
       // A ready guest keeps its original account, including normal token refresh.
       // The native model selector verifies the guest receipt and private login;
       // host vault contents never replace them during reconnect.
-      const selectedAccountId = setup.primaryProvider === 'codex' ? copiedAccountId :
-        deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider)?.id;
+      const selectedAccountId = copiedAccounts.get(setup.primaryProvider);
       if (!selectedAccountId) throw new Error('Selected AI account unavailable');
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
@@ -319,12 +352,14 @@ export function mountCustomerSetup(deps: {
       }
       const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       current = await custody.current();
-      const codexAccountCopy = await codexCopy.state(scope, current.vmId);
+      const providerAccountCopies: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>> = {};
+      for (const provider of customerMacLocalProviders) providerAccountCopies[provider] = await providerCopies.state(scope, current.vmId, provider);
+      const codexAccountCopy = providerAccountCopies.codex;
       await assertOwner();
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
-      const vm = { ...current, runtime: deps.status(), codexAccountCopy,
+      const vm = { ...current, runtime: deps.status(), codexAccountCopy, providerAccountCopies,
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
@@ -333,23 +368,34 @@ export function mountCustomerSetup(deps: {
           computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform] };
     }
     if (fields.action === 'detect-accounts') {
+      if (configurationSaving || vmOperationPending || active.size) throw Error('Finish the current setup step first');
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
-        detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
-        if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
-          detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        // Only sessions created by Aglit's native OAuth may be refreshed. Old
+        // imported/unknown vault entries are preserved without being adopted.
+        detectedAccounts = customerMacLocalProviders.map(provider => ({ provider, status: 'missing' }));
         modelAccounts = [];
-        if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
-          recordModelAccount({ provider: 'codex', status: 'unavailable', models: [] });
-          try { recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); })); }
-          catch { await assertOwner(); controller.signal.throwIfAborted(); }
-        }
-        for (const provider of customerOAuthProviders) {
-          if (!deps.accounts.listExisting(scope.installationId).some(account => account.provider === provider)) continue;
+        const current = await custody.current(), saved = await configuration.read();
+        const accounts = deps.accounts.listExisting(scope.installationId);
+        for (const provider of customerMacLocalProviders) {
+          const state = await providerCopies.state(scope, current.vmId, provider);
+          const account = accounts.find(value => value.provider === provider);
+          if (state !== 'not-copied') {
+            const id = state === 'ready' ? await providerCopies.readyAccountId(scope, current.vmId!, provider) :
+              await providerCopies.copyingAccountId(scope, current.vmId!, provider);
+            // Presentation only. Fresh guest model admission verifies the saved
+            // selection; a host catalog never authorizes guest execution.
+            const models = [...new Set([...(account?.id === id ? account.models : []),
+              ...(saved?.primaryProvider === provider && saved.model ? [saved.model] : [])])];
+            recordModelAccount({ provider, status: models.length ? 'connected' : 'unavailable',
+              ...(id ? {accountId:id} : {}), models: models.map(id => ({id,name:id})),
+              defaultModel: saved?.primaryProvider === provider ? saved.model : models[0] ?? null });
+            continue;
+          }
+          if (!account || !await providerCopies.ownsHostSession(scope, provider, account.id)) continue;
           recordModelAccount({ provider, status: 'unavailable', models: [] });
-          try { recordModelAccount(await deps.accounts.oauthAccount(scope, provider, 'refresh', controller.signal,
-            async owner => { await assertScope(owner); await assertOwner(); })); }
+          try { recordModelAccount(await hostProviderModels(scope, provider, controller.signal, assertOwner)); }
           catch { await assertOwner(); controller.signal.throwIfAborted(); }
         }
         await assertOwner(); return { success: true };
@@ -360,13 +406,22 @@ export function mountCustomerSetup(deps: {
       await assertOwner();
       if (configurationSaving || vmOperationPending || active.size) throw new Error('Finish the current setup step first');
       const controller = new AbortController(); active.add(controller);
-      const abort = () => controller.abort();
-      window.webContents.once('destroyed', abort);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      const assertBeforeHandoff = async () => {
+        await assertOwner();
+        if (await providerCopies.state(scope, (await custody.current()).vmId, input.provider) !== 'not-copied')
+          throw Error('The mini computer keeps its existing provider session');
+      };
       try {
+        await assertBeforeHandoff();
         recordModelAccount({ provider: input.provider, status: 'unavailable', models: [] });
-        const result = await deps.accounts.oauthAccount(scope, input.provider, input.mode, controller.signal,
-          async owner => { await assertScope(owner); await assertOwner(); });
-        await assertOwner(); recordModelAccount(result); return result;
+        const result = input.mode === 'refresh' ? await hostProviderModels(scope, input.provider, controller.signal, assertOwner) :
+          await deps.accounts.oauthAccount(scope, input.provider, 'connect', controller.signal,
+            async owner => { await assertScope(owner); await assertBeforeHandoff(); });
+        await assertBeforeHandoff();
+        if (input.mode === 'connect' && result.status === 'connected' && result.accountId)
+          await providerCopies.recordHostSession(scope, input.provider, result.accountId);
+        recordModelAccount(result); return result;
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
     }
     if (fields.action === 'connect-provider') {
@@ -379,23 +434,20 @@ export function mountCustomerSetup(deps: {
         const current = await custody.current();
         const assertBeforeCopy = async () => {
           await assertOwner();
-          if (await codexCopy.state(scope, current.vmId) !== 'not-copied')
-            throw new Error('The mini computer keeps its existing Codex login. Host sign-in is available only before the first account copy.');
+          if (await providerCopies.state(scope, current.vmId, 'codex') !== 'not-copied')
+            throw new Error('The mini computer keeps its existing provider session');
         };
         await assertBeforeCopy();
-        if((fields.input as {source:string}).source==='existing-login'){
-          await deps.accounts.reuseCodex(scope,controller.signal,async owner=>{await assertScope(owner);await assertBeforeCopy()},window);
-        }else{
-          const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
+        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in with ChatGPT',
           message: 'Sign in with ChatGPT for your mini computer?',
-          detail: isCustomerMacStoreRuntime() ? 'Aglit opens OpenAI’s browser sign-in using its verified bundled provider connection. The login stays encrypted inside this app and is copied to your mini computer only after your separate approval. Existing logins outside this app stay unchanged.' : 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
+          detail: 'Aglit opens OpenAI’s browser sign-in to create an independent session for your mini computer. The new session stays encrypted inside Aglit until you approve connecting it to the mini computer, which then manages its refresh. Existing logins in other apps stay unchanged.',
           buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
         await assertOwner();
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
-        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
-        }
+        const account = await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+        await assertBeforeCopy(); await providerCopies.recordHostSession(scope, 'codex', account.id);
         await assertOwner();
-        recordModelAccount(await deps.accounts.codexModels(scope, controller.signal, async owner => { await assertScope(owner); await assertOwner(); }));
+        recordModelAccount(await hostProviderModels(scope, 'codex', controller.signal, assertOwner));
         return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
@@ -469,7 +521,7 @@ export function mountCustomerSetup(deps: {
       return custody.enroll((fields.input as { sshUser: string }).sshUser);
     }
     if (fields.action === 'activate-vm') {
-      if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      if (configurationSaving || vmOperationPending || active.size) throw new Error('Wait for the current VM operation to finish');
       // Reject an incomplete legacy draft before starting the VM or installing apps.
       await configuration.readReady();
       vmOperationPending = true;
@@ -486,20 +538,19 @@ export function mountCustomerSetup(deps: {
         return await bootstrapCustomerHostComputer({
           hasCodexLogin: async id => {
             await assertComputer(id);
-            if (await codexCopy.state(scope, id) === 'ready' ||
-                deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex')) return true;
-            const detected = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
-            await assertComputer(id);
-            return detected.some(account => account.provider === 'codex' && account.status === 'available');
+            if (await providerCopies.state(scope, id, 'codex') !== 'not-copied') return true;
+            const account = deps.accounts.listExisting(scope.installationId).find(account => account.provider === 'codex');
+            return !!account && await providerCopies.ownsHostSession(scope, 'codex', account.id);
           },
           signInCodex: async (id, signal) => {
             const assertBeforeCopy = async () => {
               await assertComputer(id);
-              if (await codexCopy.state(scope, id) !== 'not-copied') throw Error('The mini computer keeps its existing Codex login');
+              if (await providerCopies.state(scope, id, 'codex') !== 'not-copied') throw Error('The mini computer keeps its existing provider session');
               controller.signal.throwIfAborted();
             };
             await assertBeforeCopy();
-            await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+            const account = await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+            await assertBeforeCopy(); await providerCopies.recordHostSession(scope, 'codex', account.id);
           },
           bootstrapComputer: async (id, signal) => { await assertComputer(id); const options = await custody.options(); signal.throwIfAborted(); return deps.startGuest(options); },
         }, current.vmId, controller.signal);
@@ -520,14 +571,14 @@ export function mountCustomerSetup(deps: {
       return factoryStopped ? { state: 'stopped' } : stopped;
     }
     if (fields.action === 'save') {
-      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+      if (configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
         throw new Error('Stop setup before changing your AI accounts');
       configurationSaving = true;
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
         await assertOwner();
-        await checkSelectedAccounts(scope, parseCustomerLocalDraft(fields.input), controller.signal, assertOwner);
+        await checkSelectedAccounts(scope, parseCustomerLocalDraft(fields.input), controller.signal, assertOwner, (await custody.current()).vmId);
         const result = await configuration.save(fields.input); await assertOwner(); return result;
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); configurationSaving = false; }
     }

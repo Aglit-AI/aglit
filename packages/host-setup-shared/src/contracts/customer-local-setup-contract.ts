@@ -15,10 +15,10 @@ export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
 export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
 
-/** Native code chooses the existing-file grant or explicit fresh login. */
+/** A new provider session is created only through explicit native OAuth. */
 export const customerLocalProviderConnectionSchema = {
   type: 'object', additionalProperties: false, required: ['provider', 'source'],
-  properties: { provider: { enum: customerLocalProviders }, source: { enum: ['existing-login','new-login'] } },
+  properties: { provider: { enum: customerLocalProviders }, source: { enum: ['new-login'] } },
 } as const;
 export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: typeof customerLocalProviderConnectionSchema.properties.source.enum[number] };
 
@@ -165,6 +165,7 @@ export interface CustomerLocalSetupState {
     selectionLocked?: boolean;
     /** Native copy progress only. A host sign-in cannot replace this guest login. */
     codexAccountCopy?: 'not-copied' | 'copying' | 'ready';
+    providerAccountCopies?: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>>;
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {
