@@ -16,7 +16,7 @@ const verify=()=>{producer.frozen(state.sourceCommit);fleet.assertCurrent();if(!
 const app=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app');
 process.once('exit',()=>{fleet.close();});
 module.exports={...config,forceCodeSigning:true,extraResources:[...(config.extraResources||[]),{from:location.fleet,to:'customer-fleet-public-keys.json'}],
- mac:{...config.mac,identity:'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)',target:[{target:'dir',arch:['arm64']}],sign:async options=>{
+ mac:{...config.mac,identity:'Aglit AI, Inc. (8DVJD3J343)',target:[{target:'dir',arch:['arm64']}],sign:async options=>{
   verify();native.verifyCopiedFleet(options.app);
   await signing.sign({...options,preEmbedProvisioningProfile:false,ignore:options.ignore});
   verify();
