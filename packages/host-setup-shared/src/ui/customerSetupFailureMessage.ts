@@ -3,7 +3,7 @@ const publicMessages = {
   SETUP_STORAGE_CHECK_FAILED: 'Aglit couldn’t check storage for your mini computer. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_GUEST_STARTUP_FAILED: 'Aglit couldn’t connect to your mini computer’s setup service. Retry setup to reconnect. Your mini computer is preserved.',
   SETUP_VALIDATION_FAILED: 'Aglit couldn’t verify the setup details. Reopen Aglit and retry setup. Your mini computer is preserved.',
-  SETUP_ENROLLMENT_RECOVERY_REQUIRED: 'Aglit couldn’t recover the completed setup record. Your mini computer is preserved. Keep it and contact support to continue setup.',
+  SETUP_ENROLLMENT_RECOVERY_REQUIRED: 'Aglit couldn’t recover the original setup record. Your mini computer is preserved. Keep it and contact support to continue setup.',
   SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
   SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
   SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
