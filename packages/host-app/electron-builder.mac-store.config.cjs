@@ -12,6 +12,10 @@ const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../script
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
 const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
+// A development number is not an App Store upload reservation. Distribution
+// publication separately requires the canonical upload intent for this sequence.
+const buildNumber=process.env.AGLIT_MAC_STORE_BUILD_NUMBER;
+if(typeof buildNumber!=='string'||! /^[1-9][0-9]{0,3}$/.test(buildNumber))throw Error('Explicit Apple-valid MAS build number required');
 if(process.env.NODE_PATH||process.platform!=='darwin'||process.arch!=='arm64'||process.env.NODE_ENV!=='production'||!['development','distribution'].includes(mode)||
   ['CSC_LINK','CSC_KEY_PASSWORD','SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE'].some(key=>process.env[key])||process.env.CSC_IDENTITY_AUTO_DISCOVERY==='false')throw Error('Keychain-signed native MAS packaging required');
 if(own('electron-builder/package.json').version!=='26.15.3')throw Error('Pinned MAS builder required');
@@ -70,6 +74,10 @@ const oauthResources=[{from:oauthExecutable,to:'cli-proxy-api/cli-proxy-api'},{f
 const entitlements=path.join(__dirname,'resources/entitlements.mac-store.plist'),inherit=path.join(__dirname,'resources/entitlements.mac-store-inherit.plist'),engine=path.join(__dirname,'resources/entitlements.mac-store-engine.plist');
 const command=(args)=>execFileSync('/usr/bin/codesign',args,{stdio:['ignore','pipe','pipe'],maxBuffer:262144});
 const assertInputs=()=>{controller.verify();runtime.verify();icon.verify();if(!read(profile,1048576).equals(profileBytes)||!read(oauthExecutable,268435456).equals(oauthBytes)||!read(oauthLicense,65536).equals(licenseBytes))throw Error('Original MAS inputs changed');for(const resource of publicInputs)if(!read(resource.from,262144).equals(resource.bytes))throw Error('Original public MAS resource changed');};
+function verifyVersions(appPath){
+  const info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',path.join(appPath,'Contents/Info.plist')],{stdio:['ignore','pipe','pipe'],maxBuffer:1048576}));
+  if(info.CFBundleVersion!==buildNumber||info.CFBundleShortVersionString!==entry.version)throw Error('MAS native marketing/build versions differ from frozen inputs');
+}
 const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
 function copied(root){
   runtime.verifyCopied(root);for(const resource of publicInputs)if(!read(path.join(root,resource.to),262144).equals(resource.bytes))throw Error('Copied public MAS resource differs');
@@ -94,19 +102,19 @@ const signing={identity:mode==='distribution'?team:identity,provisioningProfile:
           path.resolve(file)===path.join(root,'cli-proxy-api/cli-proxy-api')?{additionalArguments:['--identifier',bundle+'.oauth-library']}:{})})});
     copied(root);
   }};
-module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',electronVersion:'43.4.1',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
+module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.4.1',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
   extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
-  mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',
+  mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',bundleVersion:buildNumber,bundleShortVersion:entry.version,
     extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false}},
   mas:{...signing,type:'distribution'},masDev:{...signing,type:'development',timestamp:'none'},
-  beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit')throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},
+  beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit'||context.packager.appInfo.buildVersion!==buildNumber)throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},
   afterPack:async context=>{
     const root=resources(context);for(const resource of [...runtime.resources,...publicInputs,...oauthResources])fs.chmodSync(path.join(root,resource.to),resource.to==='store-vm-engine'||resource.to==='cli-proxy-api/cli-proxy-api'?0o755:0o644);
     assertInputs();copied(root);
-    const appPath=path.resolve(root,'../..');assertMacAppHelperLookup(appPath,'mac-app-store');localizeMacAppDisplayName(appPath,'mac-app-store');
+    const appPath=path.resolve(root,'../..');verifyVersions(appPath);assertMacAppHelperLookup(appPath,'mac-app-store');localizeMacAppDisplayName(appPath,'mac-app-store');
   },
   afterSign:async context=>{
-    const root=resources(context),appPath=path.resolve(root,'../..');assertInputs();copied(root);
+    const root=resources(context),appPath=path.resolve(root,'../..');assertInputs();copied(root);verifyVersions(appPath);
     command(['--verify','--deep','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'"',appPath]);
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.vm-engine" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'store-vm-engine')]);
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.oauth-library" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'cli-proxy-api/cli-proxy-api')]);
