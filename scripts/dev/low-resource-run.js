@@ -22,7 +22,7 @@ if (commandArgs.length === 0) {
 const isWin = process.platform === 'win32';
 // Keep background builds below serving processes without starving short compiler and schema
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
-const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '20', 10);
+const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '19', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
 // Legacy serialization flags remain accepted, but no machine queue or CPU slot
 // controls admission. Native producers still verify an actual ancestor-owned

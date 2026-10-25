@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { loadReleaseCredentials } = require('./release-credentials.cjs');
 
 function normalizeOptionalString(value) {
   if (typeof value !== 'string') {
@@ -15,10 +16,11 @@ function expandHomePath(value) {
   return String(value).replace(/^~(?=$|\/)/, process.env.HOME || '~');
 }
 
-function resolveManagedMacCodeSignKeychainPath() {
+function resolveManagedMacCodeSignKeychainPath(credentials) {
   const candidates = [
     process.env.CSC_KEYCHAIN,
     process.env.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN,
+    credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN,
     path.join(os.homedir(), 'Library', 'Keychains', 'aglit-signing.keychain-db'),
   ]
     .map(value => normalizeOptionalString(value))
@@ -28,16 +30,17 @@ function resolveManagedMacCodeSignKeychainPath() {
   return candidates.find(candidate => fs.existsSync(candidate)) || null;
 }
 
-function resolveManagedMacCodeSignKeychainPassword(keychainPath) {
+function resolveManagedMacCodeSignKeychainPassword(credentials) {
   const explicitPassword = normalizeOptionalString(
     process.env.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD ||
+      credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD ||
       process.env.KEYCHAIN_PASSWORD ||
       process.env.ADMIN_PASSWORD
   );
   if (explicitPassword) {
     return explicitPassword;
   }
-  return path.basename(keychainPath || '') === 'aglit-signing.keychain-db' ? 'admin' : null;
+  return null;
 }
 
 function runSecurityTool(args, { allowFail = false } = {}) {
@@ -57,12 +60,13 @@ function runSecurityTool(args, { allowFail = false } = {}) {
 }
 
 function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn } = {}) {
-  const keychainPath = resolveManagedMacCodeSignKeychainPath();
+  const credentials = loadReleaseCredentials();
+  const keychainPath = resolveManagedMacCodeSignKeychainPath(credentials);
   if (!keychainPath) {
     return null;
   }
 
-  const password = resolveManagedMacCodeSignKeychainPassword(keychainPath);
+  const password = resolveManagedMacCodeSignKeychainPassword(credentials);
   if (!password) {
     log(`Using managed macOS signing keychain: ${keychainPath}`);
     log(
@@ -80,6 +84,7 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
     keychains.unshift({
       path: loginKeychainPath,
       password: normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
+        normalizeOptionalString(credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
         normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
         normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) || password,
     });

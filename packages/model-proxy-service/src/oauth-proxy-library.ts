@@ -1,3 +1,4 @@
+import {parseMacStoreEngineEvent} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -97,7 +98,15 @@ export async function startOAuthProxyLibrary(deps: {
       fs.realpathSync(deps.profileRoot) !== deps.profileRoot ||
       stamp(fs.lstatSync(deps.executable)) !== stamp(executable)) throw failure();
   const admission = checkOAuthProxyExecutable(fs.readFileSync(deps.executable), `${process.platform}-${process.arch}`);
-  if (admission === 'publisher-required') {
+  const mas = process.platform==='darwin'&&(process as typeof process&{readonly mas?:boolean}).mas===true;
+  if(mas){
+    const resources=(process as typeof process&{readonly resourcesPath?:string}).resourcesPath;
+    if(typeof resources!=='string'||!path.isAbsolute(resources)||path.resolve(resources)!==resources||deps.executable!==path.join(resources,'cli-proxy-api/cli-proxy-api'))throw failure();
+    await new Promise<void>((resolve,reject)=>execFile(path.join(resources,'store-vm-engine'),['--verify-oauth-library'],
+      {signal:deps.signal,timeout:30000,maxBuffer:4096,encoding:'utf8',env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}},(error,stdout,stderr)=>{
+        try{if(error||stderr||stdout.length>4096)throw failure();const value=parseMacStoreEngineEvent(JSON.parse(stdout));if(value.phase!=='oauth-library-ready')throw failure();resolve()}catch{reject(failure())}
+      }));
+  } else if (admission === 'publisher-required') {
     await new Promise<void>((resolve, reject) => execFile('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures',
       '-R', oauthProxyLibraryRelease.macPublisherRequirement, deps.executable],
     { signal: deps.signal, timeout: 30000, maxBuffer: 4096 }, error => error ? reject(failure()) : resolve()));

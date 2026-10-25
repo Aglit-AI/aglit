@@ -1,3 +1,4 @@
+import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,8 @@ import { importExistingCustomerCodex, loginCustomerCodex } from './customer-code
 import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
 import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { customerOAuthAccount } from './customer-oauth-account';
+import { customerOAuthAccount,customerMacStoreCodexOAuthAccount } from './customer-oauth-account';
+import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Account access is bound to the original local OS principal. */
@@ -35,11 +37,23 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       return vault;
     } catch { key?.fill(0); key = undefined; throw new Error('Original protected account vault required'); }
   };
+  const codexOAuth = (owner:CustomerLocalOsPrincipal,mode:'connect'|'refresh',signal:AbortSignal,live:()=>Promise<unknown>) =>
+    customerMacStoreCodexOAuthAccount({mode,ownerId:owner.installationId,vault:ensure(),signal,
+      executable:options.oauthLibraryPath??path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),
+      profileRoot:path.join(profile,'protected-local-accounts','oauth-profiles'),assertOwner:live,
+      async openOAuthUrl(url,userCode){
+        if(userCode){const decision=await dialog.showMessageBox({type:'info',title:'Connect OpenAI',message:`Enter this code on the OpenAI sign-in page: ${userCode}`,buttons:['Continue','Cancel'],cancelId:1});if(decision.response!==0)throw Error('Provider sign-in cancelled')}
+        await live();await shell.openExternal(url);
+      }});
   return {
     list: (ownerId: string) => ensure().list(ownerId),
     listExisting: (ownerId: string) => fs.existsSync(path.join(profile, 'protected-local-accounts'))
       ? ensure().list(ownerId) : [],
-    credential: (ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') => ensure().credential(ownerId, accountId, provider),
+    credential(ownerId: string, accountId: string, provider: LocalAccountProvider = 'codex') {
+      const bytes=ensure().credential(ownerId,accountId,provider);
+      if(!isCustomerMacStoreRuntime()||provider!=='codex')return bytes;
+      try{return projectCustomerCodexOAuthCredential(bytes)}finally{bytes.fill(0)}
+    },
     async codexModels(principal: CustomerLocalOsPrincipal, signal: AbortSignal, assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
       const live = async () => {
         assertRuntime(); signal.throwIfAborted();
@@ -48,10 +62,22 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       };
       await live();
       const account = this.listExisting(principal.installationId).find(value => value.provider === 'codex');
-      const credential = account ? this.credential(principal.installationId, account.id, 'codex') :
-        await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
-      try { return await readCodexAccountModels(credential, signal, live); }
-      finally { credential.fill(0); }
+      if(isCustomerMacStoreRuntime()){
+        if(!account)throw Error('Connect OpenAI before choosing a model');
+        if(pending)throw Error('Another provider connection is in progress');pending=true;
+        try{await codexOAuth(principal,'refresh',signal,live)}finally{pending=false}
+      }
+      let credential:Buffer|undefined;
+      try {
+        credential = account ? this.credential(principal.installationId, account.id, 'codex') :
+          await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
+        const view=await readCodexAccountModels(credential,signal,live);
+        if(isCustomerMacStoreRuntime()&&account){await live();ensure().updateOAuthLibraryModels(principal.installationId,account.id,'codex',view.status==='connected'?view.models.map(value=>value.id):[]);return {...view,accountId:account.id}}
+        return view;
+      } catch(error) {
+        if(isCustomerMacStoreRuntime()&&account){await live();ensure().updateOAuthLibraryModels(principal.installationId,account.id,'codex',[])}
+        throw error;
+      } finally { credential?.fill(0); }
     },
     async oauthAccount(principal: CustomerLocalOsPrincipal, provider: CustomerOAuthProvider,
       mode: 'connect' | 'refresh', signal: AbortSignal,
@@ -96,6 +122,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       const accounts = ensure(), previous = accounts.list(owner.installationId).find(v => v.provider === provider);
       if (previous) { await live(); return previous; }
       if (provider !== 'codex') throw new Error('Connect the provider with OAuth before continuing');
+      if(isCustomerMacStoreRuntime())throw new Error('Sign in to Codex inside your mini computer');
       pending = true; let credential: Buffer | undefined;
       try {
         const input = { home: app.getPath('home'), assertOwner: live, signal };
@@ -113,6 +140,11 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
         await assertScope(owner);
       };
       await live();
+      if(isCustomerMacStoreRuntime()){
+        if(pending)throw Error('Another provider connection is in progress');pending=true;
+        try{await codexOAuth(owner,'connect',signal,live);await live();const account=ensure().list(owner.installationId).find(value=>value.provider==='codex');if(!account)throw Error('Complete OpenAI sign-in before continuing');return account}
+        finally{pending=false}
+      }
       if (pending) throw new Error('Account import unavailable');
       pending = true; let credential: Buffer | undefined;
       try {

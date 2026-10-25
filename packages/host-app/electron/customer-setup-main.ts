@@ -1,3 +1,4 @@
+import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
@@ -12,7 +13,8 @@ import type { FileStorageManager } from '../../host-setup-shared/src/contracts/c
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { isCustomerHostRuntime } from './customer-host-runtime';
-import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
+import { CustomerMacGuestCustody,type CustomerMacGuestCustodyDependencies } from './customer-mac-guest-custody';
+import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
 import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
@@ -44,6 +46,7 @@ export const customerSetupRequestSchema = {
 
 export function mountCustomerSetup(deps: {
   profile?: string;
+  macStoreRuntime?:Readonly<AdmittedMacStoreRuntime>;
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
@@ -60,6 +63,8 @@ export function mountCustomerSetup(deps: {
   focusGuestWindow?(): Promise<boolean>;
 }) {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
+  if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
+  const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let qualificationOperation:CustomerDownloadQualification|undefined;
@@ -118,7 +123,7 @@ export function mountCustomerSetup(deps: {
     }
   };
   let bootstrapPhase: string | undefined;
-  const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
+  const custodyDependencies:CustomerMacGuestCustodyDependencies = {
     storage: deps.storage, profile, qualificationConsent,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
@@ -203,7 +208,9 @@ export function mountCustomerSetup(deps: {
         return { ...result, readiness: 'installed' as const };
       }) };
     },
-  });
+  };
+  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
+  const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
   const authority = new NativeCustomerMacGuestAuthority(custody);
   const vmControls: CustomerNativeVmControls = {
     async owner() {
@@ -261,8 +268,8 @@ export function mountCustomerSetup(deps: {
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
         (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
-    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, 'mac') : undefined;
-    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, 'mac') : undefined;
+    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, setupPlatform) : undefined;
+    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, setupPlatform) : undefined;
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'oauth-provider') parseCustomerOAuthAccountRequest(fields.input);
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -306,7 +313,7 @@ export function mountCustomerSetup(deps: {
         try { result = await validation.request('status'); }
         catch { result = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
       }
-      const platform = await inspectCustomerHostPlatform();
+      const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       current = await custody.current();
       const codexAccountCopy = await codexCopy.state(scope, current.vmId);
       await assertOwner();
@@ -373,7 +380,7 @@ export function mountCustomerSetup(deps: {
         await assertBeforeCopy();
         const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
           message: 'Sign in with ChatGPT for your mini computer?',
-          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
+          detail: isCustomerMacStoreRuntime() ? 'Aglit opens OpenAI’s browser sign-in using its verified bundled provider connection. The login stays encrypted inside this app and is copied to your mini computer only after your separate approval. Existing logins outside this app stay unchanged.' : 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
           buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
         await assertOwner();
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
@@ -413,7 +420,7 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Finish the current setup step first');
-      const platform = await inspectCustomerHostPlatform();
+      const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
       vmOperationPending = true;
       try { const result = await custody.create(creation!.resources); await assertOwner(); return result; }
@@ -526,8 +533,9 @@ export function mountCustomerSetup(deps: {
     active.clear();
     nativeGuidance.clear();
     nativeValidation.clear();
-    custody.dispose();
+    const disposed=custody.dispose();
     if (deps.registerIpc !== false) ipcMain.removeHandler('customer-first-party-setup');
+    return Promise.resolve(disposed);
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
@@ -548,21 +556,21 @@ export function mountCustomerSetup(deps: {
       return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },
     assertSelectionIdle() { assertFactoryUpdateIdle(); if (['starting', 'recovering'].includes(deps.status().state)) throw Error('Finish connecting this mini computer first'); },
-    async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
-    async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
+    async standbyHostUpdate(requestId:string){const enrollment=await legacyCustody().standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
+    async readWarmHostIdentity(){return legacyCustody().readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
       assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
-      try{return await custody.prepareWarmHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      try{return await legacyCustody().prepareWarmHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
       catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
     },
-    async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await custody.commitWarmHostUpdate(candidatePid,proofSha256);},
-    async assertWarmTransferred(requestId:string,candidatePid:number){const status=await custody.warmHostStatus();if(status.requestId!==requestId||status.candidatePid!==candidatePid||status.phase!=='active')throw Error('Original native warm transfer is not active');},
-    async assertWarmHostUpdateSupported(){assertFactoryUpdateIdle();await custody.assertWarmHostUpdateSupported();},
-    async continueHostUpdate(){const enrollment=await custody.continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
-    async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await custody.inspectHostUpdate();assertFactoryUpdateIdle();return value;},
+    async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await legacyCustody().commitWarmHostUpdate(candidatePid,proofSha256);},
+    async assertWarmTransferred(requestId:string,candidatePid:number){const status=await legacyCustody().warmHostStatus();if(status.requestId!==requestId||status.candidatePid!==candidatePid||status.phase!=='active')throw Error('Original native warm transfer is not active');},
+    async assertWarmHostUpdateSupported(){assertFactoryUpdateIdle();await legacyCustody().assertWarmHostUpdateSupported();},
+    async continueHostUpdate(){const enrollment=await legacyCustody().continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
+    async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await legacyCustody().inspectHostUpdate();assertFactoryUpdateIdle();return value;},
     async prepareFactoryHostUpdate(target:{sourceCommit:string;version:string},assertAdmission:()=>Promise<void>){
       assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
-      try{return await custody.prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      try{return await legacyCustody().prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
       catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
     },
     async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
