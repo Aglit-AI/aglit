@@ -287,6 +287,11 @@ async function writeReport(config) {
     const recordedRecoveryReaderReady=config.report.runner===packageCdRunner.id||deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
+      // A sibling worker also reports this target, without a local source map.
+      // Finish its read-only fallback before capturing occurrence/state/owners:
+      // native work may advance while the branch observation is pending.
+      const observed=reportContext(target);
+      const source=currentBuildSources.get(target.id) || ((!observed.record || observed.record.status==='blocked'&&observed.record.reason==='stale-state') ? await freshBuild.observeMaster(config,target) : undefined);
       let current = reportContext(target), file = current.stateFile;
       let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
       let candidate;
@@ -306,7 +311,9 @@ async function writeReport(config) {
         value.phase='attention';
         value.stage=state.stage||'build';
       }
-      if (currentBuildSources.has(target.id) && (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state')) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state') {
+        if(source)value.buildCurrentSource=source;
+      }
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;
