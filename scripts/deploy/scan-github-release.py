@@ -97,6 +97,7 @@ DOTNET_SOURCE_BLOBS = None
 OAUTH_PROXY_SOURCE_BLOBS = None
 OAUTH_PROXY_MODULE = None
 ICON_SOURCE_BLOB = None
+TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
@@ -121,9 +122,10 @@ OWNED_SOURCE_PATHS = (
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'
+TRAY_SOURCE_PATH = 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png'
 
 def owned_source_paths():
-    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())))
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ())))
 
 
 def oauth_proxy():
@@ -263,7 +265,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB, TRAY_SOURCE_BLOB
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -277,6 +279,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     DOTNET_SOURCE_BLOBS = None
     OAUTH_PROXY_SOURCE_BLOBS = None
     ICON_SOURCE_BLOB = None
+    TRAY_SOURCE_BLOB = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -342,6 +345,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
         ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
+        need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes, 'source-tray-proof')
+        TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
         OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
                                   if owned_blobs is not None and name in owned_blobs}
         try:
@@ -452,6 +457,46 @@ def inspect_portable_git_entry(name, stream, length):
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
     return digest
+
+def inspect_tray_entry(name, stream, length):
+    if TARGET_PLATFORM != 'mac' or name not in (
+            'Aglit AI.app/Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
+            'Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
+            'Aglit AI.app/Contents/_CodeSignature/CodeResources',
+            'Contents/_CodeSignature/CodeResources'):
+        return None, None
+    module = tray_resource()
+    if name in module.SEAL_NAMES and length > 2 * 1024**2:
+        return None, None
+    need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    if name in module.SEAL_NAMES and module.RESOURCE_KEY.encode() not in body:
+        return None, body
+    ranges = []
+    try:
+        if name in module.RESOURCE_NAMES:
+            module.resource(SOURCE_COMMIT, TRAY_SOURCE_BLOB, body)
+        else:
+            ranges = module.ranges(SOURCE_COMMIT, TRAY_SOURCE_BLOB, body)
+    except Exception:
+        raise Rejected('public-tray-source-proof') from None
+    # The email-only key classification must not hide another category which
+    # overlaps a key span, nor any UTF-16 or escaped representation.
+    if ranges:
+        carry = b''
+        for start in range(0, length, 1024 * 1024):
+            window = carry + body[start:start + 1024 * 1024]
+            for view in private_data_views(window):
+                for category, pattern in RULES:
+                    if category != 'email-address':
+                        need(pattern.search(view) is None, category)
+            carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    if ranges:
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest, None
+
 
 def inspect_icon_entry(name, stream, length):
     # Only the exact copied, selected-source public icon has one compressed-data
@@ -700,6 +745,23 @@ def public_name_reason(name):
     return None
 
 
+def tray_resource():
+    spec = importlib.util.spec_from_file_location('release_public_tray',
+        pathlib.Path(__file__).with_name('public_tray_resource_provenance.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def tray_name_sources(name):
+    if TARGET_PLATFORM != 'mac':
+        return []
+    try:
+        return tray_resource().name_sources(name, SOURCE_COMMIT, TRAY_SOURCE_BLOB)
+    except Exception:
+        raise Rejected('public-tray-source-proof') from None
+
+
 def public_name_sources(name):
     if NPM_PROVENANCE is None:
         return []
@@ -733,7 +795,7 @@ def public_path(name):
          'private-resource-path')
     for reason, pattern in RULES:
         need(not pattern.search(name.encode()) or
-             reason == 'email-address' and public_name_sources(name), reason)
+             reason == 'email-address' and (public_name_sources(name) or tray_name_sources(name)), reason)
     return name
 
 def member_name(name, seen):
@@ -950,6 +1012,11 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    tray_digest, tray_fallback = inspect_tray_entry(name, stream, length)
+    if tray_digest is not None:
+        return tray_digest
+    if tray_fallback is not None:
+        stream = io.BytesIO(tray_fallback)
     icon_digest = inspect_icon_entry(name, stream, length)
     if icon_digest is not None:
         return icon_digest
@@ -1149,6 +1216,19 @@ def verify_public_asar_paths(context):
         verify_public_directories(public_files)
 
 
+def verify_tray_inventory(inventory):
+    if TARGET_PLATFORM != 'mac':
+        return
+    module = tray_resource()
+    for seal_name, resource_name in zip(module.SEAL_NAMES, module.RESOURCE_NAMES):
+        sealed = inventory.get(seal_name)
+        if sealed and sealed[0] == 'file' and any(
+                name == seal_name and digest == sealed[1]
+                for name, _length, digest in PUBLIC_BYTE_RANGES):
+            expected = hashlib.sha256(module.source(SOURCE_COMMIT, TRAY_SOURCE_BLOB)).hexdigest()
+            need(inventory.get(resource_name) == ['file', expected], 'public-tray-resource-proof')
+
+
 def inspection_context():
     global WINDOWS_ELECTRON_MODULE
     windows = None
@@ -1207,6 +1287,7 @@ def inspect_zip(stream, depth=0):
         ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
         verify_public_asar_paths(context)
         verify_public_directories(context['physical'])
+        verify_tray_inventory(inventory)
         if context['windows_electron'] is not None:
             context['windows_electron'].verify()
         return inventory
@@ -1257,6 +1338,7 @@ def directory_inventory(root, prefix=''):
         ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
         verify_public_asar_paths(context)
         verify_public_directories(context['physical'])
+        verify_tray_inventory(inventory)
         if context['windows_electron'] is not None:
             context['windows_electron'].verify()
         return inventory

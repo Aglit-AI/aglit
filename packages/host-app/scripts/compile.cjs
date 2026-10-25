@@ -95,6 +95,8 @@ async function build(output){
  const consumerVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-consumer.schema.json'],{stdio:['ignore','pipe','ignore']}));
  const publicVendorSchema={...nativeVendorSchema,$defs:{receipt:nativeVendorSchema.$defs.receipt,nativeManifest:nativeVendorSchema.$defs.nativeManifest}};
  if(JSON.stringify(consumerVendorSchema)!==JSON.stringify(publicVendorSchema))throw Error('Public vendor contract differs from native bootstrap');
+ const maintenanceContract=JSON.parse(execFileSync('git',['-C',repo,'show',source+':packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json'],{stdio:['ignore','pipe','ignore']}));
+ for(const [platform,name]of [['mac','mac.py'],['win','windows.ps1']])if(hash(execFileSync('git',['-C',repo,'show',source+':scripts/deploy/customer-qualification-maintenance-'+name],{stdio:['ignore','pipe','ignore']}))!==maintenanceContract['x-aglit-maintenance-helper-sources']?.[platform])throw Error('Reviewed maintenance helper source pin differs');
  compileStage='native-queues';
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  compileStage='viewer-policy';

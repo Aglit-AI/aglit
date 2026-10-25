@@ -33,6 +33,7 @@ function write(file,value){
  try{fs.writeFileSync(fd,canonical(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
 function context(args,physical=false){
+ if(args?.family==='original-package-physical'){need(physical,'Original PackageCD physical collector required');return require('./original-package-physical.cjs').context(args);}
  if(args?.family==='original-package-cd'){
   closed(args,['family','reference']);need(physical,'Original PackageCD qualification requires the original physical host');
   closed(args.reference,['operationPath','operationSha256']);

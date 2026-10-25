@@ -287,6 +287,11 @@ async function writeReport(config) {
     const recordedRecoveryReaderReady=config.report.runner===packageCdRunner.id||deployedReaderIncludes(config,'ff76c1c7f6d925e5c4c1bb678808a5a0749ebb72',reportJournal);
     const mobileStores=await storeObservations(config,deployedReaderIncludes(config,'3078e71a437607bb3e1e29c74316ba0ad58b8629',reportJournal));
     const targets = await Promise.all(config.targets.filter(target => !target.platform || target.platform === process.platform).map(async target => {
+      // A sibling worker also reports this target, without a local source map.
+      // Finish its read-only fallback before capturing occurrence/state/owners:
+      // native work may advance while the branch observation is pending.
+      const observed=reportContext(target);
+      const source=currentBuildSources.get(target.id) || ((!observed.record || observed.record.status==='blocked'&&observed.record.reason==='stale-state') ? await freshBuild.observeMaster(config,target) : undefined);
       let current = reportContext(target), file = current.stateFile;
       let bytes = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}', state = JSON.parse(bytes);
       let candidate;
@@ -306,7 +311,9 @@ async function writeReport(config) {
         value.phase='attention';
         value.stage=state.stage||'build';
       }
-      if (currentBuildSources.has(target.id) && (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state')) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state') {
+        if(source)value.buildCurrentSource=source;
+      }
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;
@@ -751,7 +758,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             if(outcome.retried||outcome.hold)continue;
           }
           const buildRequest=builds.get(target.id);
-          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || buildRequest.expectedBuildRevision!==undefined&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
+          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || (buildRequest.expectedBuildRevision!==undefined||['attention','build-failed'].includes(readState().phase))&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
             const buildGate=await readGate(config,target,'build');
             if ((buildRequest.expectedBuildRevision===undefined ? buildGate.enabled!==true : buildGate.enabled!==false||buildGate.revision!==buildRequest.expectedBuildRevision) || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
@@ -1019,10 +1026,10 @@ async function runMain(setInvocation) {
       return;
     }
     if(reservation) {
-      let failed=false;
+      let failed=false, oneTimeRetryClosed=false;
       const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
-        admit:async(_owner,configured)=>configured.filter(nativeBuildInputReady).map(target=>target.id),
+        admit:async(_owner,configured)=>oneTimeRetryClosed?[]:configured.filter(nativeBuildInputReady).map(target=>target.id),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
             const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
@@ -1030,7 +1037,13 @@ async function runMain(setInvocation) {
           }));
         },
         publish:async()=>{await observeTargets(config,targets,stopped,false);await publishReport(config);},
-        onExit:async result=>{if(result.exitCode!==0)failed=true;},
+        onExit:async result=>{
+          if(result.exitCode!==0)failed=true;
+          // A finite --retry belongs to one admitted native attempt. Keep busy
+          // admission waiting and uncertain custody held, but never force a new
+          // build after that attempt has durably closed (success or failure).
+          if(options['--retry']&&result.outcome==='closed')oneTimeRetryClosed=true;
+        },
         onError:kind=>{failed=true;console.error('Package CD '+kind+'; admitted work is preserved.');},
       });
       dispatchJournal=dispatcher.journal;
@@ -1038,7 +1051,7 @@ async function runMain(setInvocation) {
       let nextTick=0;
       do {
         if(!stopped()&&Date.now()>=nextTick){await dispatcher.tick();nextTick=Date.now()+config.intervalSeconds*1000;}
-        if(stopped()||!options['--watch']&&dispatcher.settled&&!dispatcher.hasUnclosedWork())break;
+        if(stopped()||oneTimeRetryClosed||!options['--watch']&&dispatcher.settled&&!dispatcher.hasUnclosedWork())break;
         // Continue polling idle package lanes while another package is building.
         await new Promise(resolve=>setTimeout(resolve,Math.min(1000,config.intervalSeconds*1000)));
       }while(true);

@@ -371,9 +371,13 @@ function includes(directory, source, target) {
   for (const name of desktopHostInputs) {
     if (!/^100644 blob [a-f0-9]{40}\t/.test(git(directory,['ls-tree',source,'--',name]))) throw Error('Desktop shared Host source closure unavailable');
   }
+  // The Mac new-source queue must materialize the same non-package compiler
+  // inputs already declared by native release admission, not a second list.
+  const desktopReleaseInputs=process.platform==='darwin' && target.package==='packages/desktop-app'
+    ? require('../../../scripts/deploy/package-release-inputs.cjs').releaseInputs('desktop-app','mac',name=>JSON.parse(git(directory,['show',source+':'+name]))) : [];
   // All workspace manifests keep filtered frozen-lockfile resolution complete;
   // their unselected executable sources/dependencies are not materialized.
-  return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
+  return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...desktopReleaseInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
 async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit,buildGate,assertClosedCommandPredecessor}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
@@ -384,23 +388,26 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   // and only requeue when no source preparation or build state ever existed.
   const requeue=existing?.status==='blocked' && existing.reason==='native-work-active' && existing.request_id===request.requestId &&
     existing.request_bytes===JSON.stringify(request) && !fs.existsSync(attempt.root);
-  const replaceStale=request.expectedBuildRevision!==undefined&&existing?.status==='blocked'&&existing.reason==='stale-state'&&existing.request_id!==request.requestId&&!existing.execution_source&&!fs.existsSync(paths(config,target,parsePackageCdBuildRequest(existing.request_bytes)).root);
-  if (existing && !requeue && !replaceStale) return;
   const bytes = originalBytes(config,target), state = JSON.parse(bytes);
+  // Failed replacements use ordinary enabled progression; paused replacements
+  // retain the exact disabled revision contract. Both require native closure.
+  const failedReplacement=request.expectedBuildRevision===undefined&&['attention','build-failed'].includes(state.phase)&&buildGate?.enabled===true;
+  const replaceStale=(request.expectedBuildRevision!==undefined||failedReplacement)&&existing?.status==='blocked'&&existing.reason==='stale-state'&&existing.request_id!==request.requestId&&!existing.execution_source&&!fs.existsSync(paths(config,target,parsePackageCdBuildRequest(existing.request_bytes)).root);
+  if (existing && !requeue && !replaceStale) return;
   // A held Build can retain a real closed failure. Its operator selects a NEW
   // isolated source while keeping the gate disabled; resuming the old checkout
   // or merely observing a paused, never-started build grants no authority.
   const paused=request.expectedBuildRevision!==undefined&&target.id==='desktop-mac'&&state.phase==='paused'&&state.stage==='build'&&state.failureCommandClosed===true&&state.nativeClosureUnconfirmed!==true&&typeof state.error==='string'&&state.error.length>0&&buildGate?.enabled===false&&buildGate.revision===request.expectedBuildRevision;
-  let reason,pausedProof;
-  const assertPausedClosure=()=>{
+  let reason,closureProof;
+  const assertPredecessorClosure=()=>{
     const proof=assertClosedCommandPredecessor?.(state.sha,target.id,state.failedAt);
-    if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==state.sha||proof.successor_source!==sourceCommit||proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||pausedProof&&JSON.stringify(proof)!==JSON.stringify(pausedProof))throw Error('Closed original command required');
-    pausedProof=proof;
+    if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==state.sha||proof.successor_source!==sourceCommit||proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||closureProof&&JSON.stringify(proof)!==JSON.stringify(closureProof))throw Error('Closed original command required');
+    closureProof=proof;
   };
   if (!supported(config,target) || request.targetId !== target.id || (request.expectedBuildRevision!==undefined?!paused:!['attention','build-failed'].includes(state.phase)) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
-  else if(paused){
+  else if(paused||replaceStale&&failedReplacement){
     try{
-      assertPausedClosure();
+      assertPredecessorClosure();
     }catch{reason='reconciliation-unavailable';}
   }
   if (!reason && target.package === 'packages/web-app' && (state.failureCommandClosed !== true || !['build','default'].includes(state.stage))) reason='reconciliation-unavailable';
@@ -426,7 +433,7 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   else journal.claim(request,signature,bytes,files,retained);
   await publish();
   if (reason) { journal.finish(target.id,'blocked',reason); return; }
-  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState,...(paused?{assertAdmission:assertPausedClosure}:{})});
+  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState,...(paused||replaceStale&&failedReplacement?{assertAdmission:assertPredecessorClosure}:{})});
 }
 // Both operator admission and an archived closed-build successor enter through
 // the same durable preparing claim, object admission and worktree preparation.
@@ -763,7 +770,17 @@ function assertActive(config,target,journal,signature) {
   const current = context(config,target,journal), record=current.record;
   if (!continuesQueue(record)) return current;
   ownedRepository(target.directory);
-  if (record.retained_files !== retainedFiles(target) || record.signature !== signature && !validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)) || digest(originalBytes(config,target)) !== record.original_digest) throw Error('Retained occurrence or build configuration changed');
+  const original=originalBytes(config,target);
+  if(digest(original)!==record.original_digest)throw Error('Retained occurrence or build configuration changed');
+  // Admission loads the retained occurrence's committed pipeline plan before
+  // signing its configuration. Reconstruct that same plan from current config;
+  // raw defaults omit its command metadata and cannot validate the claim.
+  const retainedTarget=require('./package-cd.cjs').targetForRecovery(config,target,JSON.parse(original));
+  const omittedPlan=!target.pipelinePlan && (retainedTarget.buildScript??'build')===(target.buildScript??'build') && JSON.stringify(retainedTarget.stages)===JSON.stringify(target.stages);
+  // Reconstruct omitted derived metadata only. A changed command/stage plan
+  // still needs its current signature and explicit completed-plan admission.
+  const retainedSignature=omittedPlan?planSignature(config,retainedTarget):signature;
+  if (record.retained_files !== retainedFiles(target) || record.signature !== retainedSignature && !validCompletedStagePlan(config,target,current,signature,journal.completedStagePlan(target.id)) || !originalBytes(config,target).equals(original)) throw Error('Retained occurrence or build configuration changed');
   if (git(target.directory,['rev-parse','HEAD']) !== current.request.sourceCommit) throw Error('Retained source checkout changed');
   if (record.status === 'active' && git(current.target.directory,['rev-parse','HEAD']) !== current.executionSource) throw Error('Admitted build source changed');
   if(record.status === 'superseded') {

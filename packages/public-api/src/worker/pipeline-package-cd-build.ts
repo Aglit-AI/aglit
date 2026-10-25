@@ -48,7 +48,12 @@ export async function requestPackageCdBuild(c: Context) {
     const {key: _key, ...binding} = input;
     const report = parsePackageCdReport(await kv.get(input.key) ?? ''), age = Date.now() - Date.parse(report.reportedAt);
     const target = report.targets.find(target => target.id === input.targetId), source = target?.buildCurrentSource;
-    const replaceStale = input.expectedBuildRevision !== undefined && input.requestId !== previous?.requestId && target?.buildCurrent?.requestId === previous?.requestId && target?.buildCurrent?.status === 'blocked' && target.buildCurrent.reason === 'stale-state';
+    // A stale selector can also remain after a later occurrence actually fails.
+    // The failed-occurrence binding is validated below; paused requests still
+    // require their exact disabled Build revision. Native admission separately
+    // proves predecessor closure before preparing a replacement checkout.
+    const heldFailure = target && ['attention', 'build-failed'].includes(target.phase);
+    const replaceStale = (input.expectedBuildRevision !== undefined || heldFailure) && input.requestId !== previous?.requestId && target?.buildCurrent?.requestId === previous?.requestId && target?.buildCurrent?.status === 'blocked' && target.buildCurrent.reason === 'stale-state';
     if (previous && !replaceStale) {
       const {requestedAt: _time, ...original} = previous;
       if (previous.requestId !== input.requestId || JSON.stringify(Object.entries(original).sort()) !== JSON.stringify(Object.entries(binding).sort())) return c.json({error: 'Inspect the existing new build before another request'}, 409);
@@ -67,7 +72,11 @@ export async function requestPackageCdBuild(c: Context) {
         (input.expectedBuildRevision !== undefined ? !paused : !['attention', 'build-failed'].includes(target.phase)) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
         !supportedStages) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
     const retry = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(input.key, input.targetId)) ?? 'null');
-    if (retry && (target.recovery?.requestId !== retry.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
+    // Terminal retries for older occurrences are deliberately reported as
+    // history, not attached to the current failure's recovery field.
+    const retryStatus = target.recovery?.requestId === retry?.requestId ? target.recovery : target.recordedRecovery;
+    const unresolvedRetry = [target.recovery, target.recordedRecovery].some(status => status && (['running', 'deferred'].includes(status.status) || status.reason === 'interrupted'));
+    if (unresolvedRetry || retry && (retryStatus?.requestId !== retry.requestId || retryStatus.requestedAt !== retry.requestedAt)) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
     const request = parsePackageCdBuildRequest(JSON.stringify({...binding, requestedAt: new Date().toISOString()}));
     // Eventual KV writes are selectors only. The original native queue's unique
     // target claim is durable before any checkout, package or publication work.

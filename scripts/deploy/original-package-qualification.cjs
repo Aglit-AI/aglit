@@ -99,13 +99,15 @@ $result=@{};foreach($row in @(@('Aglit AI.exe','executableSha256',268435456),@('
 async function begin(request){
  const admitted=sourceEvidence(request),{source,nativePlatform,employee,built,receipt}=admitted;
  const originals=[admitted.selected,admitted.operation,admitted.archived,admitted.publication,admitted.native.descriptor,admitted.native.seal];
+ // A first read-only DMG mount can add macOS's recent-checksum xattr. Complete
+ // native inspection before pinning file metadata; then independently hash and
+ // hold every original asset against the sealed receipt for the remaining work.
+ const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
+ need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');assertEvidence(originals);
  const held=await files.holdAssets(built.directory,built.assets.map(row=>row.name),32*1024**3);
  try{
   need(same(held.assets,built.assets));
-  // This function owns and closes the existing native publisher guardian. The
-  // observation records that actual mechanism, never an unobserved child PID.
-  const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
-  need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');held.assertUnchanged();assertEvidence(originals);
+  held.assertUnchanged();assertEvidence(originals);
   const hostFiles=nativePlatform==='win'?windowsHostFiles(built):null;
   const coordinator=processIdentity(process.pid),id=crypto.randomUUID();
   const namespace=path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification');await files.privateDirectory(namespace,true);
@@ -133,10 +135,16 @@ async function finish(reference){
  const ctx=read(reference);
  // Admission verifies actual installer lineage, setup/tools, both cold native
  // occurrences, and original-scope restoration. A caller cannot submit success.
- await require('./pipeline-customer-download-acceptance.cjs').admitPublicPhysical({family:'original-package-cd',reference},ctx.channel);
- const receipt=evidence(path.join(ctx.recordRoot,'receipt.json'));
- need(receipt.value.coreSha256===ctx.coreSha256&&receipt.value.producerSource===ctx.job.sha&&receipt.value.inputSha256===ctx.inputSha256&&receipt.value.installerSha256===ctx.candidate.installerSha256);
- const completion={kind:'aglit-original-package-cd-qualification-complete-v1',version:1,operationSha256:reference.operationSha256,receiptSha256:receipt.original.sha256,coreSha256:ctx.coreSha256,completedAt:Date.now()};
+ let receiptSha256;
+ if(ctx.platform==='mac'){
+  const physical=await require('./pipeline-customer-download-physical.cjs').admitOriginal({family:'original-package-cd',reference});
+  need(physical.coreSha256===ctx.coreSha256&&physical.producerSource===ctx.job.sha&&physical.inputSha256===ctx.inputSha256&&physical.installerSha256===ctx.candidate.installerSha256&&read(reference).coreSha256===ctx.coreSha256);receiptSha256=physical.receiptSha256;
+ }else{
+  await require('./pipeline-customer-download-acceptance.cjs').admitPublicPhysical({family:'original-package-cd',reference},ctx.channel);
+  const receipt=evidence(path.join(ctx.recordRoot,'receipt.json'));
+  need(receipt.value.coreSha256===ctx.coreSha256&&receipt.value.producerSource===ctx.job.sha&&receipt.value.inputSha256===ctx.inputSha256&&receipt.value.installerSha256===ctx.candidate.installerSha256);receiptSha256=receipt.original.sha256;
+ }
+ const completion={kind:'aglit-original-package-cd-qualification-complete-v1',version:1,operationSha256:reference.operationSha256,receiptSha256,coreSha256:ctx.coreSha256,completedAt:Date.now()};
  files.exclusive(path.join(path.dirname(reference.operationPath),'completion.json'),JSON.stringify(completion)+'\n');
  return completion;
 }
@@ -231,7 +239,8 @@ async function verifyPublished(channel,employeeId){
  if(platform()==='win'){const ctx=prepareWindowsMaintenance(reference);dispatchWindowsMaintenance(ctx,'checkpoint');await awaitWindowsMaintenance(ctx);}
  // The collector retains this actual process occurrence throughout genuine
  // public download/install, automatic setup, native tools and ordinary reopen.
- await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
+ if(platform()==='mac')await require('./pipeline-customer-download-physical.cjs').collectOriginal({family:'original-package-cd',reference});
+ else await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
  return finish(reference);
 }
 module.exports.publishedRequest=publishedRequest;
