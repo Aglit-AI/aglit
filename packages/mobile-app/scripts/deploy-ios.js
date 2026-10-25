@@ -3023,6 +3023,31 @@ async function ensureManualAppStoreRelease(token, versionId, buildId) {
   });
 }
 
+async function updateAglitAppStoreName(token, appId, versionId, buildId) {
+  if (String(appId) !== '6754395814') throw new Error('Exact Aglit iOS application required for store naming');
+  if (![versionId, buildId].every(id => /^[A-Za-z0-9-]{1,100}$/.test(id || ''))) throw new Error('Exact iOS version and build identities required for store naming');
+  const name = 'Aglit Mini Computer';
+  const selected = (await ascRequest(token, appendQuery(`/appStoreVersions/${versionId}`, {
+    include: 'build', 'fields[appStoreVersions]': 'platform,appStoreState,build',
+  }))).data;
+  if (selected?.attributes?.platform !== 'IOS' || !EDITABLE_APP_STORE_VERSION_STATES.has(selected.attributes.appStoreState) || selected.relationships?.build?.data?.id !== buildId) throw new Error('Exact editable iOS build required before store naming');
+  const infos = await ascRequest(token, appendQuery(`/apps/${appId}/appInfos`, { 'fields[appInfos]': 'appStoreState', limit: 200 }));
+  const editable = (infos.data || []).filter(info => EDITABLE_APP_STORE_VERSION_STATES.has(info.attributes?.appStoreState));
+  if (infos.links?.next || editable.length !== 1 || !/^[A-Za-z0-9-]{1,100}$/.test(editable[0].id || '')) throw new Error('One editable app-information record required for Aglit store naming');
+  const localizations = await ascRequest(token, appendQuery(`/appInfos/${editable[0].id}/appInfoLocalizations`, { 'fields[appInfoLocalizations]': 'locale,name', limit: 200 }));
+  if (localizations.links?.next || !Array.isArray(localizations.data) || !localizations.data.length || !localizations.data.some(item => item.attributes?.locale === 'en-US') || localizations.data.some(item => item.type !== 'appInfoLocalizations' || !/^[A-Za-z0-9-]{1,100}$/.test(item.id || '') || typeof item.attributes?.locale !== 'string' || typeof item.attributes?.name !== 'string')) throw new Error('Complete Aglit app-name localizations required');
+  for (const item of localizations.data) {
+    if (item.attributes?.name !== name) {
+      await ascRequest(token, `/appInfoLocalizations/${item.id}`, {
+        method: 'PATCH', body: JSON.stringify({ data: { type: 'appInfoLocalizations', id: item.id, attributes: { name } } }),
+      });
+    }
+    const observed = (await ascRequest(token, `/appInfoLocalizations/${item.id}?fields[appInfoLocalizations]=locale,name`)).data;
+    if (observed?.attributes?.name !== name || observed.attributes.locale !== item.attributes.locale) throw new Error('Aglit store name was not confirmed');
+  }
+  success(`App Store app-information name verified: ${name}`);
+}
+
 async function replaceOlderPendingAppStoreVersion({ token, config, version, build, buildId, observed, readWindow }) {
   if (String(config.appId) !== '6754395814') throw new Error('Exact Aglit iOS application required');
   const { planSupersession } = require('../../../scripts/deploy/ios-release-supersession.cjs');
@@ -3157,6 +3182,7 @@ async function submitAppStoreVersionForReview(params) {
     const attached=await readWindow(appStoreVersion.id);
     if(!attached.eligible||attached.buildId!==processedBuild.id)throw new Error('Exact replacement build was not confirmed');
   }
+  if (params.packageRelease) await updateAglitAppStoreName(token, config.appId, appStoreVersion.id, processedBuild.id);
   const authorization=await authorizePipelineRelease();
   let releaseType;
   if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
