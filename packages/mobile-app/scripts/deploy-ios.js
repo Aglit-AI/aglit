@@ -3921,7 +3921,7 @@ async function main() {
       if (submitToTestFlight && submitForReview) {
         const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
         const recordTargets=prepareStoreTargetsReceipt(destination,newVersion,String(newBuild??getCurrentBuildNumber()));
-        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
+        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview:packageReceipt?false:submitBetaReview,internalOnly:internalOnly||Boolean(packageReceipt)})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber(),packageRelease:Boolean(packageReceipt)})]];
         const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
           try{const result=await operation();if(target==='app-store'&&(result?.state==='unknown'||!result?.exactSelectedBuild&&(result?.alreadyComplete||!result?.submissionId)))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}

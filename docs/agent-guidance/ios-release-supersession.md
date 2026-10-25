@@ -37,7 +37,9 @@ Apple's review-items request must explicitly include `appStoreVersion` to return
 the relationship used to verify that cancellation contains exactly the original
 iOS version. A sparse field selection alone omits that relationship. Package
 production revalidates the same internal TestFlight groups used by the TestFlight
-stage; external beta-review selection remains separate. Failed store targets
+stage through its package-bound TestFlight target. The standalone
+`--testflight-internal-only` CLI flag still prohibits App Store submission; it is
+not passed to package production. External beta-review selection remains separate. Failed store targets
 retain their original error in command output while preserving upload receipts.
 
 The old explicit manual cleanup command is separate from this package-release
