@@ -7,7 +7,7 @@ import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer
 import vendorSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import engineSchema from '../../host-setup-shared/src/contracts/customer-mac-store-engine.schema.json';
 import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
-import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,type CustomerTartBootstrapOptions} from './customer-tart-bootstrap-client';
+import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,runCustomerMacStoreBootstrapReceipt,type CustomerTartBootstrapOptions} from './customer-tart-bootstrap-client';
 import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import {macStoreEngineCodePrefix,parseMacStoreEnginePackage,parseMacStoreEngineEvent,parseMacStoreImageImport,parseMacStoreImageRecovery} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
@@ -261,7 +261,8 @@ export class CustomerMacStoreVm {
     const uuid=/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12})"/.exec(raw)?.[1];
     const serial=/"IOPlatformSerialNumber"\s*=\s*"([A-Za-z0-9]{8,32})"/.exec(raw)?.[1];
     if(!uuid||!serial)throw denied();
-    return Object.freeze({uuid:uuid.toUpperCase(),serial});
+    // The source-bound vendor receipt uses the canonical lowercase UUID.
+    return Object.freeze({uuid:uuid.toLowerCase(),serial});
   }
   async assertLive():Promise<void> {await this.connectionOptions(Buffer.alloc(0),{signal:AbortSignal.timeout(1000),deadline:performance.now()+1000}).assertLive()}
   async privateAddress(options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
@@ -276,6 +277,9 @@ export class CustomerMacStoreVm {
   async bootstrap(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
     return runCustomerMacStoreVendorBootstrap(this.connectionOptions(input,options,true),{archiveBytes:this.admission.bootstrapArchiveBytes,
       archiveSha256:this.admission.bootstrapArchiveSha256,bytes:this.admission.bootstrapBytes,sha256:this.admission.bootstrapSha256});
+  }
+  async bootstrapReceipt(options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
+    return runCustomerMacStoreBootstrapReceipt(this.connectionOptions(Buffer.alloc(0),options));
   }
   private connectionOptions(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>,currentBootstrap=false):CustomerTartBootstrapOptions {
     return {helper:this.admission.helper,cloneDirectory:this.directory,vmChild:this.child,tartPid:this.pid,input,
