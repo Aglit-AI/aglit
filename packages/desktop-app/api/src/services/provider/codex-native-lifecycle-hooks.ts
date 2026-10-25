@@ -57,8 +57,8 @@ export function drainCodexLifecycleHooks(directory: string, threadId: string, tu
 
 /** PostToolUse is the single original-result observation boundary. Never re-execute
  * a command or recapture a file to create an activity entry. */
-export async function observeCodexLifecycleHook(context: AdapterInvocationContext, hook: Record<string, any>): Promise<void> {
-  if (hook.hook_event_name !== 'PostToolUse') return;
+export async function observeCodexLifecycleHook(context: AdapterInvocationContext, hook: Record<string, any>): Promise<boolean> {
+  if (hook.hook_event_name !== 'PostToolUse') return false;
   const { container } = await import('tsyringe');
   const { getCodexNativeControlService, nativeControlContext } = await import('./adapters/codex-native-control-mirror');
   const scope = nativeControlContext(context);
@@ -75,7 +75,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
       arguments: input, result: output, status: output.isError ? 'failed' : 'completed',
     })) {
       context.runtimeState.codexNativeControlObserved = true;
-      return;
+      return false;
     }
   }
   const { AgentManagementService } = await import('../agent/agent-management-service');
@@ -108,4 +108,10 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
     await controller.persistStreamSnapshot({ ...scope, streamId, streamType: 'terminal', snapshot });
     await controller.publishEvent(scope.agentId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
   }
+  const server = `mcp__aglit-${context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}__`;
+  const reply = (hook.tool_name === server + 'p1_system' && input.action === 'respond_to_user') ||
+    (hook.tool_name === server + 'p1_system__respond_to_user' &&
+      (input.action === undefined || input.action === 'respond_to_user'));
+  return reply && result.isError !== true && result.content.some(block =>
+    block.type === 'text' && (block as {text?: string}).text?.split('\n')[0] === 'Response delivered to the user.');
 }

@@ -1870,7 +1870,11 @@ class CodexInvocationRuntime {
     if (event.type === 'native.tool_hook') {
       const { observeCodexLifecycleHook } = require('../codex-native-lifecycle-hooks');
       const queue = (this.context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined) ?? Promise.resolve();
-      this.context.runtimeState.nativeHookProjectionQueue = queue.then(() => observeCodexLifecycleHook(this.context, event.hook)).catch((error: unknown) => {
+      const scope = this.messageIdentityScope;
+      this.context.runtimeState.nativeHookProjectionQueue = queue.then(async () => {
+        const replied = await observeCodexLifecycleHook(this.context, event.hook);
+        if (replied && scope === this.messageIdentityScope) this.terminalResponseDelivered = true;
+      }).catch((error: unknown) => {
         this.context.runtimeState.nativeHookProjectionError = error;
         this.context.safeWrite({ type: 'provider_error', provider: 'codex', message: 'Native tool evidence could not be published.' });
       });
@@ -2135,6 +2139,17 @@ class CodexInvocationRuntime {
       if (isFileChange) return { handled: true }; // Recorded once by PostToolUse.
       if (isAssistantMessage && typeof item.text === 'string') {
         if (!item.text.trim()) return { handled: true };
+        // A native retry can arrive while the original PostToolUse reply receipt
+        // is still being persisted. Publish it only after that boundary settles.
+        const projection = this.context.runtimeState.nativeHookProjectionQueue as Promise<void> | undefined;
+        if (typeof item.id === 'string' && /^native-retry-[0-9]+$/.test(item.id) &&
+            projection && event.nativeHookProjectionSettled !== true) {
+          const scope = this.messageIdentityScope;
+          void projection.then(() => {
+            if (scope === this.messageIdentityScope) this.handleInvocationEvent({...event, nativeHookProjectionSettled:true});
+          });
+          return {handled:true};
+        }
         if (this.terminalResponseDelivered) {
           // The tool already persisted and streamed the authoritative final answer.
           // Codex may emit a paraphrase without a phase before exiting; it is not a thought.
