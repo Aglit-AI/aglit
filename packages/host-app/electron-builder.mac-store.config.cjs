@@ -21,6 +21,7 @@ const entry=validate(require('../../scripts/deploy/customer-controller-mac-store
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 if(controller.manifest.version!==entry.version)throw Error('Frozen MAS controller version differs');
 const runtime=require('../../scripts/deploy/build-mac-store-runtime.cjs').admit(input('AGLIT_MAC_STORE_RUNTIME_MANIFEST'),entry.sourceCommit);
+if(!entryBytes.equals(read(runtime.entryManifestPath,16384)))throw Error('One exact source-generated MAS entry required');
 if(runtime.manifest.version!==entry.version)throw Error('Frozen MAS engine version differs');
 process.once('exit',()=>runtime.close());
 const icon=require('../../scripts/deploy/customer-macos-app-icon.cjs').admitMacAppIcon(repo,entry.sourceCommit);
