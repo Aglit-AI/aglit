@@ -1,3 +1,4 @@
+import {focusNativeChromeTab} from './native-chrome-focus';
 import { CodexComputerService } from '../codex-computer-service';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -8,6 +9,7 @@ const runFile = promisify(execFile);
  * This small platform adapter has no browser ownership/recovery or capture machinery. */
 export async function focusCodexChromeTab(tabId: number): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }> {
   if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('Invalid native Chrome tab ID.');
+  if (process.platform === 'win32') return focusNativeChromeTab(tabId);
   if (process.platform !== 'darwin') return { success: false, error: 'Native tab focus is not implemented on this platform.' };
   let chromeRunning = false;
   try {

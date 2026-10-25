@@ -57,7 +57,11 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     {host ? <>
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
-        const { width, height } = event.nativeEvent.layout; surfaceSize.current = { width, height };
+        const { width, height } = event.nativeEvent.layout;
+        if (surfaceSize.current.width !== width || surfaceSize.current.height !== height) {
+          inputSurface.current?.invalidateGeometry();
+        }
+        surfaceSize.current = { width, height };
         const tag = findNodeHandle(desktopView.current);
         if (tag && width > 0 && height > 0) host.setDesktopSurface({ tag, width, height, input: (input, signal) => inputSurface.current?.dispatch(input, undefined, signal) ?? Promise.resolve(false) });
       }} style={showDesktop ? StyleSheet.absoluteFill : { position: 'absolute', left: 0, top: 0, width: 1280, height: 800 }} pointerEvents={showDesktop ? 'auto' : 'none'} accessibilityElementsHidden={!showDesktop} importantForAccessibility={showDesktop ? 'auto' : 'no-hide-descendants'}>

@@ -54,6 +54,7 @@ import {
 } from './auth/mobileOAuth';
 import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
+import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -2954,9 +2955,11 @@ function AppContent(): React.JSX.Element {
         />
       </SafeAreaView>
       <Modal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
+        <MobileAdaptiveViewport>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
           computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
           sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
+        </MobileAdaptiveViewport>
       </Modal>
       <MobileAuthenticatedWebViewPage
         styles={styles}
@@ -3074,8 +3077,9 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <AppContent />
-
+      <MobileAdaptiveViewport>
+        <AppContent />
+      </MobileAdaptiveViewport>
     </>
   );
 }

@@ -1,3 +1,4 @@
+import {registerNativeChromeFocus} from '../api/src/services/core/browser/native-chrome-focus';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { DesktopWebAuthnBridge, parseDesktopWebAuthnCommand } from './desktop-webauthn-bridge';
 
@@ -21,6 +22,7 @@ export function registerDesktopWebAuthnIpc(options: {
   getSession: (id: string) => StreamSession | null;
 }): (() => void) & { observeManagedExtension: () => ReturnType<DesktopWebAuthnBridge['observeManagedExtension']> } {
   const bridge = new DesktopWebAuthnBridge(options.userDataPath);
+  const releaseFocus=process.platform==='win32'?registerNativeChromeFocus(tabId=>bridge.focusTab(tabId)):()=>{};
   let owner: {
     senderId: number;
     webrtcSessionId: string;
@@ -130,7 +132,7 @@ export function registerDesktopWebAuthnIpc(options: {
     }
   });
   return Object.assign(() => {
-    disposed = true;
+    disposed = true;releaseFocus();
     options.ipcMain.removeHandler(channel);
     owner?.removeListeners();
     owner = null;

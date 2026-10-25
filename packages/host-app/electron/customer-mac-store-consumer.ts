@@ -81,12 +81,16 @@ export class CustomerMacStoreConsumer {
     if(!record.configurationSha256||digest(bytes)!==record.configurationSha256||value.vmId!==record.nativeVmId||typeof value.bootstrapArchiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.bootstrapArchiveSha256)||typeof value.macAddress!=='string'||!/^02(:[a-f0-9]{2}){5}$/.test(value.macAddress))throw denied();return value;
   }
   async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
-    if(this.busy||this.closed||this.vm)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
+    if(this.busy||this.closed)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
     if(this.cancellation.signal.aborted){if(this.children.size)throw denied();this.cancellation=new AbortController()}
     this.busy=true;
     const operation=(async()=>{
       let record=await this.readCurrent(true);const owner=await this.scope();
-      if(record&&(record.bootstrapStarted||record.bootstrapReceipt||record.state==='enrolled'))throw Error('Your existing mini computer is preserved; continue its original setup');
+      if(record&&(record.bootstrapReceipt||record.state==='enrolled'))throw Error('Your existing mini computer is preserved; continue its original setup');
+      if(record?.bootstrapStarted&&!record.configurationSha256)throw denied();
+      // A failed read-only startup probe can leave our original VM running.
+      // Reconnect to that retained child; never allocate beside it or replay enrollment.
+      if(this.vm&&(!record||!record.configurationSha256||this.vmRecord?.nativeVmId!==record.nativeVmId))throw denied();
       if(!record){
         await this.privateDirectory(this.root,true);const id=randomUUID();await fs.promises.mkdir(path.join(this.root,id),{mode:0o700});
         record={kind:'customer-mac-store-guest-v1',owner,nativeVmId:id,vmId:'aglit-'+id,state:'downloading',configurationSha256:null,bootstrapStarted:false,bootstrapReceipt:null,identitySha256:null,knownHostsSha256:null,manuallyStopped:false};await this.save(record);
@@ -108,15 +112,18 @@ export class CustomerMacStoreConsumer {
             next.state='downloading';await this.save(next);
             await acquireCustomerMacStoreImage({directory:this.directory(next),signal:this.signal(),assertLive:live,
               progress:downloadedBytes=>this.deps.progress({vmId:next.vmId,phase:'Downloading macOS…',downloadedBytes}),
-              importImage:async()=>{next.state='importing';await this.save(next);const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+              importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
           }
         }
-        this.configuration(next);
+        const configuration=this.configuration(next);
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
-        if(!fs.existsSync(zip))await fs.promises.writeFile(zip,fs.readFileSync(this.deps.admission.bootstrapArchive),{flag:'wx',mode:0o600});
-        if(digest(this.held(zip,1048832))!==this.deps.admission.bootstrapArchiveSha256)throw denied();
-        next.state='bootstrapping';await this.save(next);await this.start(next);await this.enroll(next,owner);
+        if(!fs.existsSync(zip)){
+          if(next.bootstrapStarted)throw denied();
+          await fs.promises.writeFile(zip,fs.readFileSync(this.deps.admission.bootstrapArchive),{flag:'wx',mode:0o600});
+        }
+        if(digest(this.held(zip,1048832))!==(next.bootstrapStarted?configuration.bootstrapArchiveSha256:this.deps.admission.bootstrapArchiveSha256))throw denied();
+        next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);
         return{vmId:next.vmId,restoreId:next.nativeVmId};
       }catch(error){next.state='interrupted';await this.save(next);throw error}
     })();this.pending=operation;
@@ -127,7 +134,7 @@ export class CustomerMacStoreConsumer {
     await this.scope(record);this.configuration(record);
     if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
     if(!record.configurationSha256)throw denied();
-    if(record.state!=='enrolled'&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
+    if(record.state!=='enrolled'&&!record.bootstrapStarted&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
     await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',signal:this.signal(),onOwnedChild:this.owned});
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
     void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
@@ -136,21 +143,47 @@ export class CustomerMacStoreConsumer {
       const resumed={...current,manuallyStopped:false};await this.save(resumed);this.vmRecord=resumed;}
   }
   private async enroll(record:MacStoreGuestRecord,owner:Readonly<CustomerLocalOsPrincipal>){
-    if(record.bootstrapStarted||!this.vm)throw denied();const vm=this.vm,live=async()=>{await this.scope(record,owner);await vm.assertLive()};
+    if(!this.vm)throw denied();const vm=this.vm,live=async()=>{await this.scope(record,owner);await vm.assertLive()};
     const options=()=>({signal:this.signal(),deadline:performance.now()+30000,onOwnedChild:this.owned});
-    await live();const identity=await vm.identify(options());await vm.probeAdmin(options());
+    await live();let identity:Readonly<{uuid:string;serial:string}>;
+    try {
+      // Native running is earlier than the guest's agent on a first boot.
+      // The fixed read-only probe may reconnect before any RPC is sent, under
+      // one bounded startup deadline. Bootstrap retains its separate one-shot boundary.
+      identity=await vm.identify({...options(),deadline:performance.now()+180000});await vm.probeAdmin(options());
+    }catch(error){throw Error('Mini computer guest startup did not complete',{cause:error})}
+    this.deps.progress({vmId:record.vmId,phase:'Preparing your mini computer…'});
     const directory=this.directory(record),key=path.join(directory,'identity');
-    if(!fs.existsSync(key)){await execute('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'});await fs.promises.chmod(key,0o600)}
+    if(!fs.existsSync(key)){
+      if(record.bootstrapStarted)throw denied();
+      await execute('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-C','','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'});await fs.promises.chmod(key,0o600)
+    }
     this.held(key,16384);
-    const publicKey=(await execute('/usr/bin/ssh-keygen',['-y','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'})).stdout.trim();
-    const configured=this.configuration(record),request={kind:'aglit-customer-vendor-bootstrap-input-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:record.vmId,imageDigest:customerMacVendorImage.digest,expectedMac:configured.macAddress,expectedSerial:identity.serial,hostPublicKey:publicKey,password:randomBytes(32).toString('base64url')};
-    validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
-    const bytes=Buffer.from(JSON.stringify(request));let raw:string;
-    try{raw=await vm.bootstrap(bytes,{signal:this.signal(),deadline:performance.now()+180000,onOwnedChild:this.owned})}finally{bytes.fill(0);request.password=''}
+    const derived=(await execute('/usr/bin/ssh-keygen',['-y','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'})).stdout.trim();
+    // Preserve a key created by an earlier interrupted setup. OpenSSH may
+    // include its comment; only the actual key belongs in the closed contract.
+    const material=/^ssh-ed25519 ([A-Za-z0-9+/]{68})(?: [^\r\n\0]*)?$/.exec(derived);if(!material)throw denied();
+    const publicKey='ssh-ed25519 '+material[1];
+    const configured=this.configuration(record),binding={installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:record.vmId,imageDigest:customerMacVendorImage.digest,expectedMac:configured.macAddress,expectedSerial:identity.serial,hostPublicKey:publicKey};
+    let raw:string;
+    if(record.bootstrapStarted){
+      // A completed guest may outlive a lost/rejected host response. Admit only
+      // its completed, fully bound receipt; never replay a credential change.
+      this.deps.progress({vmId:record.vmId,phase:'Recovering your mini computer…'});
+      try{raw=await vm.bootstrapReceipt(options())}catch(error){throw Error('Mini computer enrollment receipt is unavailable; original setup is preserved',{cause:error})}
+    }else{
+      const request={kind:'aglit-customer-vendor-bootstrap-input-v1',...binding,password:randomBytes(32).toString('base64url')};
+      validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
+      const bytes=Buffer.from(JSON.stringify(request));
+      try{raw=await vm.bootstrap(bytes,{signal:this.signal(),deadline:performance.now()+180000,onOwnedChild:this.owned})}finally{bytes.fill(0);request.password=''}
+    }
     const receipt=parseFactoryJson(raw) as Record<string,unknown>;validateCustomerMacFactorySourceValue(receipt,bootstrapSchema.$defs.receipt);
-    for(const key of ['installationId','hostBinding','vmId','imageDigest','expectedMac','expectedSerial','hostPublicKey'] as const)if(receipt[key]!==request[key])throw denied();
-    if(receipt.actualMac!==request.expectedMac||receipt.actualSerial!==identity.serial||receipt.actualGuestUuid!==identity.uuid)throw denied();
-    await live();await fs.promises.writeFile(path.join(directory,'known_hosts'),`aglit-guest-${record.vmId} ${receipt.sshHostPublicKey}\n`,{flag:'wx',mode:0o600});
+    for(const key of ['installationId','hostBinding','vmId','imageDigest','expectedMac','expectedSerial','hostPublicKey'] as const)if(receipt[key]!==binding[key])throw Error('Mini computer enrollment receipt does not match its original identity');
+    if(receipt.actualMac!==binding.expectedMac||receipt.actualSerial!==identity.serial||receipt.actualGuestUuid!==identity.uuid)throw Error('Mini computer enrollment receipt does not match its original identity');
+    const knownHosts=path.join(directory,'known_hosts'),expectedKnownHosts=Buffer.from(`aglit-guest-${record.vmId} ${receipt.sshHostPublicKey}\n`);
+    await live();
+    if(fs.existsSync(knownHosts)){if(!this.held(knownHosts,16384).equals(expectedKnownHosts))throw denied()}
+    else await fs.promises.writeFile(knownHosts,expectedKnownHosts,{flag:'wx',mode:0o600});
     record.bootstrapReceipt=receipt;record.identitySha256=digest(this.held(key,16384));record.knownHostsSha256=digest(this.held(path.join(directory,'known_hosts'),16384));record.state='enrolled';await this.save(record);
   }
   async assertLive(record:Readonly<MacStoreGuestRecord>,session?:Readonly<CustomerLocalOsPrincipal>){

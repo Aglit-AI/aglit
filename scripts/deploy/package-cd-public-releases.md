@@ -57,10 +57,14 @@ binding, including `signed` and `unsigned-build-only`; the latter still requires
 its existing publication acceptance. Saved receipts retain the actual policy,
 and the publisher inspects the selected bytes using that policy.
 
-Mac Host installers remain signed and notarized. The Desktop application runs
-inside the VM and requires its Aglit Developer ID signature, without a notary
-ticket. The public Desktop producer, independent publisher and native activation
-gate use that same policy. Receipt hashes and the exact serving build identity
+Public Mac Desktop and Host installers are signed and notarized. Desktop builds
+require an existing `APPLE_NOTARY_PROFILE`, notarize the app before archiving, then
+notarize and validate the signed DMG before sealing the build receipt.
+Internal Desktop installs on registry-resolved managed VMs use the signed-VM
+admission by default, without requiring a notary ticket or Gatekeeper assessment.
+That exception retains the Aglit Developer ID team, hardened runtime, exact
+archive/source and native helper checks; it never changes macOS security settings.
+The public shared-archive validator remains strict by default. Receipt hashes and the exact serving build identity
 remain required. A supervised Desktop update promotes a ready generation through
 the original running supervisor; it does not use the Host installer or restart
 the VM. A whole native baseline update and a compatible code delta are separate

@@ -1093,7 +1093,9 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
 
 const useCompactStreamViewport = (): boolean => {
   const [isCompact, setIsCompact] = React.useState(() =>
-    typeof window === 'undefined' ? false : isCompactStreamWindow(window.innerWidth)
+    typeof window === 'undefined'
+      ? false
+      : detectMobileEmbed() || isCompactStreamWindow(window.innerWidth)
   );
 
   React.useEffect(() => {
@@ -1101,12 +1103,15 @@ const useCompactStreamViewport = (): boolean => {
       return;
     }
     const update = () => {
-      setIsCompact(isCompactStreamWindow(window.innerWidth));
+      // Unfolding a phone must keep the mobile chat and desktop-only controls.
+      setIsCompact(detectMobileEmbed() || isCompactStreamWindow(window.innerWidth));
     };
     update();
     window.addEventListener('resize', update);
+    window.addEventListener('aglitMobileBridgeReady', update);
     return () => {
       window.removeEventListener('resize', update);
+      window.removeEventListener('aglitMobileBridgeReady', update);
     };
   }, []);
 

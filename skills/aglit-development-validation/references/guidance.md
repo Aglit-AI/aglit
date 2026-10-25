@@ -17,6 +17,26 @@ When background actions report `no_safe_background_window`, preserve profiles, u
 
 If opening Chrome returns a Problem Reporter or crash dialog instead of a browser window, inspect its latest screenshot and accessibility controls (using the desktop tools). Handle the observed reopen or dismiss control through the canonical desktop tool on that exact dialog when authorized; do not repeatedly open Chrome or infer recovery from an app-open receipt. Verify a real Chrome window and extension response afterward. Record any user intervention explicitly: in AGLI-2666, the user dismissed the error dialog before browser calls resumed, so the successful call was not an autonomous recovery.
 
+For Host setup operations that navigate the initiating renderer, do not await its
+`webContents.executeJavaScript()` IPC promise after navigation. That frame's promise
+can remain pending even when the new Desktop page and native connection are ready.
+Observe the actual new page and `getConnectionState()` with a bounded deadline,
+including after save/reopen. Persist the real session ID before starting inference
+so a bounded diagnostic can target that request. Keep application-update deadlines
+separate from ordinary reconnect deadlines.
+
+Force a viewer renewal while a real chat stream is active. A replacement relay can
+report the same verified identity and healthy endpoints while still terminating
+that stream. Reauthorize the held native relay in place through fresh guest custody;
+verify transport continuity, not only before/after health or identity equality.
+
+A guest-model admission failure after an audited reply can mean the native provider
+continued requesting inference after the task was completed. End the idle native
+turn on its original successful owned reply receipt; preserve concurrent tools and
+queued user input. Do not weaken live-job admission or suppress errors for unfinished
+requests. Distinguish an operator's elapsed check budget from a transport disconnect;
+completed tools and HTTP 200 alone do not prove a completed reply.
+
 ### Test Scope and Resource Safety
 
 - Chrome bootstrap must stop before spawning a process whenever Chrome is already running, including when a destination URL is supplied. Reuse the verified extension connection or report unavailable; a URL is not permission to create a replacement process/window. Test the real bootstrap method with a spawn spy, rather than only its argument builder. In AGLI-2666, retired October 3 reports showed Node-parented Chrome startup aborts inside macOS application registration; no October 4/5 report tied those incidents to the user's dismissed dialog. Preserve that distinction when diagnosing crash evidence.
@@ -166,6 +186,22 @@ signed parent/helper pair. A doubled sandbox home missed the October 25 capacity
 failure. Inspect the existing setup record first: an empty allocation with
 `bootstrapStarted:false` may continue in place; it does not authorize replaying
 an interrupted bootstrap or deleting a configured VM.
+
+For a native VZ engine consuming a public Tart-layout image, verify its guest-visible
+hardware contract against the pinned guest agent. Agent 0.15.0 exits before starting
+RPC when `/dev/cu.tart-version-*` is absent; October 25's imported guest booted and
+served SSH while that service never started. A larger timeout cannot repair missing
+virtual hardware. Diagnose the original guest, preserve its disk and identity, and
+finish a clean guest OS shutdown before changing hardware that would invalidate a
+saved VM state. Never delete saved state to force a cold boot or replay enrollment.
+
+Exercise the actual enrollment response and interruption recovery in the signed
+app. On October 25, the guest completed bootstrap but the Host rejected its
+lowercase UUID after uppercasing the independent native observation. Normalize
+to the authoritative receipt contract before comparing. If `bootstrapStarted`
+is already true, read only the original guest's completed receipt and validate
+every owner/VM/image/MAC/serial/key/UUID binding; never generate a replacement key
+or replay bootstrap. An absent receipt remains a preserved recovery hold.
 
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the

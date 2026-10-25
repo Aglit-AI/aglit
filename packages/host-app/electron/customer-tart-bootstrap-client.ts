@@ -66,6 +66,14 @@ export async function runCustomerMacStoreAddress(options:CustomerTartBootstrapOp
   if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
   return runBootstrap(options,{name:'/usr/sbin/ipconfig',args:['getifaddr','en0']});
 }
+/** Completed enrollment only: read the original guest's public receipt. This
+ * never invokes the bootstrap worker or reads its pending credential state. */
+export async function runCustomerMacStoreBootstrapReceipt(options:CustomerTartBootstrapOptions):Promise<string> {
+  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  const receipt=await runBootstrap(options,{name:'/usr/bin/sudo',args:['-n','/bin/cat','/private/var/db/aglit-customer-vendor/receipt.json']});
+  if(Buffer.byteLength(receipt)>8192)throw failed();
+  return receipt;
+}
 export async function runCustomerMacStoreAdminProbe(options:CustomerTartBootstrapOptions):Promise<void> {
   if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
   const uid=await runBootstrap(options,{name:'/usr/bin/id',args:['-u']});

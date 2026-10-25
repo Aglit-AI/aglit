@@ -3012,128 +3012,130 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     object-fit: contain !important;
   }
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    min-height: 100dvh;
-    height: 100dvh;
-    width: 100vw;
-    overflow: hidden !important;
-    border-radius: 0 !important;
-    background: #000 !important;
-  }
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-stage,
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    .aglit-new-chat-stream-stage.is-chat-open {
-    position: absolute;
-    inset: 0;
-    right: 0;
-    min-height: 100%;
-    width: 100%;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-  }
+/* Mobile desktop-only mode also fills unfolded phones and tablets. */
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  min-height: 100dvh;
+  height: 100dvh;
+  width: 100vw;
+  overflow: hidden !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-focused-layout,
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary {
-    height: 100dvh;
-    min-height: 100dvh;
-    width: 100dvw;
-    max-width: 100dvw;
-    border-radius: 0;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-stage,
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  .aglit-new-chat-stream-stage.is-chat-open {
+  position: absolute;
+  inset: 0;
+  right: 0;
+  min-height: 100%;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-drawer,
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-composer-dock,
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-placeholder,
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-desktop-thumb {
-    display: none !important;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-focused-layout,
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-primary {
+  height: 100dvh;
+  min-height: 100dvh;
+  width: 100dvw;
+  max-width: 100dvw;
+  border-radius: 0;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-mobile-stream-exit {
-    display: inline-flex;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-drawer,
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-composer-dock,
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-stream-placeholder,
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-desktop-thumb {
+  display: none !important;
+}
 
-  .aglit-new-chat-desktop-frame:has(
-      [data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
-    )
-    .aglit-new-chat-mobile-stream-exit {
-    display: inline-flex;
-    left: max(12px, env(safe-area-inset-left));
-    right: auto;
-    top: max(12px, env(safe-area-inset-top));
-    z-index: 95;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded .aglit-new-chat-mobile-stream-exit {
+  display: inline-flex;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'] {
-    inset: 0 !important;
-    height: 100dvh !important;
-    min-height: 100dvh !important;
-    width: 100dvw !important;
-    max-width: 100dvw !important;
-  }
+.aglit-new-chat-desktop-frame:has(
+    [data-testid='webrtc-live-stream-player'][data-aglit-stream-fullscreen='true']
+  )
+  .aglit-new-chat-mobile-stream-exit {
+  display: inline-flex;
+  left: max(12px, env(safe-area-inset-left));
+  right: auto;
+  top: max(12px, env(safe-area-inset-top));
+  z-index: 95;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-surface'] {
-    /* Follow the media container's axes, which swap on manual rotation. */
-    max-height: 100% !important;
-    max-width: 100% !important;
-    padding-top: 0 !important;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'] {
+  inset: 0 !important;
+  height: 100dvh !important;
+  min-height: 100dvh !important;
+  width: 100dvw !important;
+  max-width: 100dvw !important;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-video'] {
-    object-fit: contain !important;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-surface'] {
+  /* Follow the media container's axes, which swap on manual rotation. */
+  max-height: 100% !important;
+  max-width: 100% !important;
+  padding-top: 0 !important;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-aglit-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-aglit-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-aglit-mobile-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-aglit-mobile-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-testid='webrtc-live-stream-video'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
-    [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: contain !important;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-aglit-remote-stream-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-remote-stream-fallback-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded [data-testid='webrtc-live-stream-video'] {
+  object-fit: contain !important;
+}
 
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-aglit-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-aglit-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-aglit-mobile-remote-stream-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-aglit-mobile-remote-stream-fallback-media='true'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-testid='webrtc-live-stream-video'],
-  .aglit-new-chat-desktop-frame.is-mobile-stream-expanded
-    [data-aglit-stream-type='desktop']
-    [data-testid='webrtc-live-stream-video-mobile'] {
-    object-fit: contain !important;
-  }
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-fallback-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-fallback-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-testid='webrtc-live-stream-player'][data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video-mobile'] {
+  object-fit: contain !important;
+}
+
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-aglit-remote-stream-fallback-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-aglit-mobile-remote-stream-fallback-media='true'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video'],
+.aglit-new-chat-desktop-frame.is-mobile-stream-expanded
+  [data-aglit-stream-type='desktop']
+  [data-testid='webrtc-live-stream-video-mobile'] {
+  object-fit: contain !important;
 }
 
 @media (max-width: 960px) and (orientation: landscape) {
