@@ -17,6 +17,21 @@ When background actions report `no_safe_background_window`, preserve profiles, u
 
 If opening Chrome returns a Problem Reporter or crash dialog instead of a browser window, inspect its latest screenshot and accessibility controls (using the desktop tools). Handle the observed reopen or dismiss control through the canonical desktop tool on that exact dialog when authorized; do not repeatedly open Chrome or infer recovery from an app-open receipt. Verify a real Chrome window and extension response afterward. Record any user intervention explicitly: in AGLI-2666, the user dismissed the error dialog before browser calls resumed, so the successful call was not an autonomous recovery.
 
+For Host setup operations that navigate the initiating renderer, do not await its
+`webContents.executeJavaScript()` IPC promise after navigation. That frame's promise
+can remain pending even when the new Desktop page and native connection are ready.
+Observe the actual new page and `getConnectionState()` with a bounded deadline,
+including after save/reopen. Persist the real session ID before starting inference
+so a bounded diagnostic can target that request. Keep application-update deadlines
+separate from ordinary reconnect deadlines.
+
+A guest-model admission failure after an audited reply can mean the native provider
+continued requesting inference after the task was completed. End the idle native
+turn on its original successful owned reply receipt; preserve concurrent tools and
+queued user input. Do not weaken live-job admission or suppress errors for unfinished
+requests. Distinguish an operator's elapsed check budget from a transport disconnect;
+completed tools and HTTP 200 alone do not prove a completed reply.
+
 ### Test Scope and Resource Safety
 
 - Chrome bootstrap must stop before spawning a process whenever Chrome is already running, including when a destination URL is supplied. Reuse the verified extension connection or report unavailable; a URL is not permission to create a replacement process/window. Test the real bootstrap method with a spawn spy, rather than only its argument builder. In AGLI-2666, retired October 3 reports showed Node-parented Chrome startup aborts inside macOS application registration; no October 4/5 report tied those incidents to the user's dismissed dialog. Preserve that distinction when diagnosing crash evidence.
