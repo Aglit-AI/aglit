@@ -26,7 +26,10 @@ flowchart LR
 The submitter preserves uploaded builds and version metadata by advancing Apple's
 existing editable slot instead of deleting it. A canceled submission becomes
 Developer Rejected; it is therefore an editable predecessor, not a permanent
-build blocker. Interrupted slot updates can resume only with a matching or newer
+build blocker. Supersession compares marketing versions: a distinct processed
+build in a strictly newer version can reuse the prior native build number
+(for example, 1.3.14930 (402) to 1.3.15066 (402)). Native build numbers are not a
+global ordering across version trains. Interrupted slot updates can resume only with a matching or newer
 native build, and attachment is verified against the processed build ID. Actual
 version, submission and replacement build IDs are recorded in command output.
 

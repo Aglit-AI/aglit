@@ -3031,7 +3031,10 @@ async function replaceOlderPendingAppStoreVersion({ token, config, version, buil
   const oldBuild = (await ascRequest(token, `/appStoreVersions/${plan.pending.id}/build`)).data;
   const oldBuildId = oldBuild?.id ?? null;
   if (oldBuild !== null && (!oldBuildId || oldBuild.type !== 'builds')) throw new Error('Original pending build identity unavailable');
-  if (oldBuild && (!/^[1-9][0-9]*$/.test(oldBuild.attributes?.version || '') || BigInt(oldBuild.attributes.version) >= BigInt(selected.build))) throw new Error('Replacement native build must be newer than the pending build');
+  // planSupersession already requires a strictly newer marketing version.
+  // Native build numbers belong to that version's train and may repeat across
+  // trains (for example 1.3.14930 (402) -> 1.3.15066 (402)).
+  if (oldBuild && (!/^[1-9][0-9]*$/.test(oldBuild.attributes?.version || '') || oldBuildId === selected.buildId)) throw new Error('A distinct processed replacement build is required');
   const assertOriginal = async () => {
     const authorization = await authorizePipelineRelease();
     if (authorization && (authorization.authorized !== true || authorization.submitForReview !== true || authorization.compileOnly === true)) throw new Error('Review replacement is not authorized by this release stage');
