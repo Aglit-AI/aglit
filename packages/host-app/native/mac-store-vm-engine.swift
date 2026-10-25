@@ -434,6 +434,12 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.graphicsDevices = [graphics]; configValue.keyboards = [VZMacKeyboardConfiguration()]; configValue.pointingDevices = [VZMacTrackpadConfiguration()]
         let storage = VZVirtioBlockDeviceConfiguration(attachment:try VZDiskImageStorageDeviceAttachment(url:URL(fileURLWithPath:disk.path),readOnly:false)); configValue.storageDevices = [storage]
         let network = VZVirtioNetworkDeviceConfiguration(); network.macAddress = address; network.attachment = VZNATNetworkDeviceAttachment(); configValue.networkDevices = [network]
+        // The pinned public Tart-layout image's guest agent checks this public
+        // console feature marker before starting its RPC service. Preserve that
+        // image contract without a Tart host binary or clipboard attachment.
+        let agentPort = VZVirtioConsolePortConfiguration(); agentPort.name = "tart-version-2.32.1"
+        let agentConsole = VZVirtioConsoleDeviceConfiguration(); agentConsole.ports[0] = agentPort
+        configValue.consoleDevices = [agentConsole]
         configValue.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         let bootstrapDirectory = directory + "/bootstrap"
         var bootstrapInfo = stat(); try require(URL(fileURLWithPath:bootstrapDirectory).resolvingSymlinksInPath().path == bootstrapDirectory && lstat(bootstrapDirectory,&bootstrapInfo) == 0 && bootstrapInfo.st_mode & S_IFMT == S_IFDIR && bootstrapInfo.st_uid == getuid() && bootstrapInfo.st_mode & 0o077 == 0,.custody)

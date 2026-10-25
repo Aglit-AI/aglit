@@ -167,6 +167,14 @@ failure. Inspect the existing setup record first: an empty allocation with
 `bootstrapStarted:false` may continue in place; it does not authorize replaying
 an interrupted bootstrap or deleting a configured VM.
 
+For a native VZ engine consuming a public Tart-layout image, verify its guest-visible
+hardware contract against the pinned guest agent. Agent 0.15.0 exits before starting
+RPC when `/dev/cu.tart-version-*` is absent; October 25's imported guest booted and
+served SSH while that service never started. A larger timeout cannot repair missing
+virtual hardware. Diagnose the original guest, preserve its disk and identity, and
+finish a clean guest OS shutdown before changing hardware that would invalidate a
+saved VM state. Never delete saved state to force a cold boot or replay enrollment.
+
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the
 tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
