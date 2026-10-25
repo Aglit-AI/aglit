@@ -1,5 +1,14 @@
 import type { ComputerSetupResourceOffer } from './customer-computer-resources';
 import {customerWindowsConfiguredAgentIdPattern} from './customer-windows-configured-agent';
+/** Presentation only. The MAS producer additionally requires native admission;
+ * neither this enum nor a renderer claim grants VM/runtime authority. */
+export const customerMacHostPlatformSchema={type:'object',additionalProperties:false,required:['supported','os','vmEngine'],properties:{supported:{const:true},os:{const:'mac'},vmEngine:{enum:['tart','apple-virtualization']}}} as const;
+export type CustomerMacHostPlatform={supported:true;os:'mac';vmEngine:typeof customerMacHostPlatformSchema.properties.vmEngine.enum[number]};
+export function parseCustomerMacHostPlatform(value:unknown):Readonly<CustomerMacHostPlatform> {
+  const v=value as CustomerMacHostPlatform;
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='os,supported,vmEngine'||v.supported!==true||v.os!=='mac'||!customerMacHostPlatformSchema.properties.vmEngine.enum.includes(v.vmEngine))throw Error('Closed native Mac platform required');
+  return Object.freeze({...v});
+}
 /** Native setup contract. These fields never authenticate a backend account. */
 export const customerDefaultEmployeeName = 'Lucas';
 export const customerLocalProviders = ['codex'] as const;
@@ -127,7 +136,7 @@ export interface CustomerLocalSetupState {
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
   requiresConfigurationSave?: boolean;
   providerChoicesEditable?: boolean;
-  platform: { supported: true; os: 'mac'; vmEngine: 'tart' } |
+  platform: CustomerMacHostPlatform |
     { supported: true; os: 'windows'; vmEngine: 'hyper-v'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
   engine?: 'missing' | 'ready' | 'verification-unavailable';
