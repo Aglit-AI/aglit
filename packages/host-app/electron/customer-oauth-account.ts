@@ -1,16 +1,26 @@
 import fs from 'node:fs';
+import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
+import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import type { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
 import { customerOAuthProviders, customerOAuthUnsupportedProviders, type CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Native composition: callers supply verified OS ownership and the protected
  * vault. Only the allowlisted OAuth URL is passed to the browser. */
-export async function customerOAuthAccount(deps: {
-  provider: CustomerOAuthProvider; mode: 'connect' | 'refresh'; ownerId: string;
+type OAuthAccountDependencies = {
+  provider: CustomerOAuthProvider|'codex'; mode: 'connect' | 'refresh'; ownerId: string;
   vault: LocalAccountVault; executable: string; profileRoot: string; signal: AbortSignal;
   assertOwner(): Promise<unknown>;
   openOAuthUrl(url: string, userCode?: string): Promise<void>;
-}) {
-  if (!customerOAuthProviders.includes(deps.provider) || !['connect', 'refresh'].includes(deps.mode))
+};
+export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
+  if(!customerOAuthProviders.includes(deps.provider))throw new Error('OAuth provider unavailable');return runOAuthAccount(deps);
+}
+/** Only immutable native MAS composition supplies the separate Codex route. */
+export function customerMacStoreCodexOAuthAccount(deps:Omit<OAuthAccountDependencies,'provider'>) {
+  if(!isCustomerMacStoreRuntime())throw new Error('App Store Codex OAuth unavailable');return runOAuthAccount({...deps,provider:'codex'});
+}
+async function runOAuthAccount(deps:OAuthAccountDependencies) {
+  if (!(deps.provider==='codex'&&isCustomerMacStoreRuntime()||customerOAuthProviders.some(provider=>provider===deps.provider)) || !['connect', 'refresh'].includes(deps.mode))
     throw new Error('OAuth provider unavailable');
   await deps.assertOwner(); deps.signal.throwIfAborted();
   const { startOAuthProxyLibrary } = await import('../../model-proxy-service/src/oauth-proxy-library.js');
@@ -29,6 +39,7 @@ export async function customerOAuthAccount(deps: {
   let replaced = false;
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
   try {
+    if(deps.provider==='codex'&&credential){const projected=projectCustomerCodexOAuthCredential(credential);projected.fill(0)}
     // A failed refresh must not leave the last catalog selectable as if the
     // account had just been checked successfully.
     if (deps.mode === 'refresh' && account)
@@ -37,6 +48,7 @@ export async function customerOAuthAccount(deps: {
     library = await startOAuthProxyLibrary({ ...deps, credential,
       async persistCredential(bytes) {
         await deps.assertOwner();
+        if(deps.provider==='codex'){const projected=projectCustomerCodexOAuthCredential(bytes);projected.fill(0)}
         if (account) {
           deps.vault.rotate(deps.ownerId, account.id, deps.provider, bytes);
           if (deps.mode === 'connect' && !replaced)

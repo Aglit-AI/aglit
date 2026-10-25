@@ -5,10 +5,12 @@ import {dialog} from 'electron';
 import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import type {NativeCustomerGuestCustody,NativeCustomerGuestEnrollment} from './customer-mac-guest-authority';
 import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from './customer-mac-guest-custody';
+import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
+import {validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-store-consumer';
 import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import {sameLocalOsSession} from './customer-local-os-owner';
-import {acquireCustomerGuestBaseline} from './customer-guest-baseline';
+import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
+import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
 import {installCustomerGuestApp,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
 const denied=()=>Error('Original sandboxed mini computer custody required');
 /** App Store custody owns an actual container VM and the original enrolled SSH
@@ -33,7 +35,23 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private async artifact(record:Readonly<MacStoreGuestRecord>):Promise<CustomerGuestArtifact>{
     const root=path.join(this.deps.profile,'store-guest-publisher');await fs.promises.mkdir(root,{recursive:true,mode:0o700});
     const st=await fs.promises.lstat(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o077)||await fs.promises.realpath(root)!==root)throw denied();
-    return acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const baseline=installedCustomerGuestBaseline(),baselineSha256=createHash('sha256').update(JSON.stringify(baseline,Object.keys(baseline).sort())).digest('hex');
+    const previous=await this.deps.storage.get<unknown>('customer-mac-store-guest-v1','guest-artifact');
+    if(previous!=null){
+      validateCustomerMacFactorySourceValue(previous,recordSchema.$defs.artifact);
+      const saved=previous as {owner:CustomerLocalOsPrincipal;basename:string;baselineSha256:string};
+      if(!sameLocalOsIdentity(saved.owner,record.owner)||saved.baselineSha256!==baselineSha256)throw Error('Original guest artifact source changed; existing files are preserved');
+      return Object.freeze({file:path.join(root,saved.basename),sha256:baseline.sha256,nativeBaseline:baseline});
+    }
+    // A completed download whose record was never committed is uncertain. Do
+    // not accumulate another archive beside it during ordinary setup retries.
+    const directory=await fs.promises.opendir(root);
+    try{if(await directory.read())throw Error('Original guest artifact admission is incomplete; existing files are preserved')}finally{await directory.close()}
+    const artifact=await acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),baselineSha256};
+    validateCustomerMacFactorySourceValue(reference,recordSchema.$defs.artifact);await this.consumer.assertLive(record);
+    if(JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline)||await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')!=null)throw denied();
+    await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);return artifact;
   }
   async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}

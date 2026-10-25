@@ -119,5 +119,62 @@
     "manuallyStopped": {
       "type": "boolean"
     }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "basename",
+        "baselineSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-mac-store-guest-artifact-v1"
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "uid",
+            "hostBinding",
+            "installationId",
+            "nativeSessionId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "customer-local-os-v1"
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^customer-mac:[a-f0-9]{64}$"
+            },
+            "installationId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "nativeSessionId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        },
+        "basename": {
+          "type": "string",
+          "pattern": "^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\\.zip$"
+        },
+        "baselineSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
   }
 }

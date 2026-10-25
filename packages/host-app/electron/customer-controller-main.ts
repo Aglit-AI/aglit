@@ -228,7 +228,9 @@ async function startController() {
   }, { resolve: options => {
     if (!authority) throw new Error('Original native guest enrollment required'); return authority.resolve(options);
   } }, () => {
-    if (!setup || !('custody' in setup)) throw new Error('Native Tart enrollment required'); return setup.custody.tartExecutable();
+    if (!setup || !('custody' in setup) || !('tartExecutable' in setup.custody) ||
+        typeof setup.custody.tartExecutable !== 'function') throw new Error('Native Tart enrollment required');
+    return setup.custody.tartExecutable();
   });
   let accounts: ReturnType<typeof mountCustomerControllerAccounts> | undefined;
   const managedViewerCancelled = Symbol('managed-viewer-cancelled');

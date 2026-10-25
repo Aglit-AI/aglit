@@ -380,7 +380,7 @@ export function mountCustomerSetup(deps: {
         await assertBeforeCopy();
         const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
           message: 'Sign in with ChatGPT for your mini computer?',
-          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
+          detail: isCustomerMacStoreRuntime() ? 'Aglit opens OpenAI’s browser sign-in using its verified bundled provider connection. The login stays encrypted inside this app and is copied to your mini computer only after your separate approval. Existing logins outside this app stay unchanged.' : 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
           buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
         await assertOwner();
         if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');

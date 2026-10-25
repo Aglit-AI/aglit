@@ -4,7 +4,7 @@ import {execFile,spawn,type ChildProcessWithoutNullStreams} from 'node:child_pro
 import {randomBytes} from 'node:crypto';
 import os from 'node:os';
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
-import vendorSchema from '../../../scripts/vm/mac/customer-vendor-bootstrap.schema.json';
+import vendorSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
 import engineSchema from '../../host-setup-shared/src/contracts/customer-mac-store-engine.schema.json';
 import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
 import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAddress,runCustomerMacStoreAdminProbe,type CustomerTartBootstrapOptions} from './customer-tart-bootstrap-client';
