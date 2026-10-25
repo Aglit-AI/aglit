@@ -62,7 +62,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
   const initialized=await request('initSession',{}, {},{agentId,userInitiated:true,focus:false});
   if(initialized.success!==true||typeof initialized.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(initialized.sessionId))throw Error('Native chat initialization unavailable');
-  sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.agentId=agentId;
+  sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.agentId=agentId;save();
   const nonce='AGLIT_LOCAL_'+id.replace(/-/g,'');
   const query=replyOnly?'Reply with exactly '+nonce+'. This is a chat-only check; no tools or task list are needed.':toolReply?'Use the browser tool to open https://example.com and read its page title, then use the terminal tool to print '+nonce+'. Then send your final reply containing '+nonce+' and the observed title. For Chrome, omit the optional visible setting. Keep all actions inside this mini computer, do not speak or play audio, and do not read credentials or interact with the physical host.':'This is an authorized local mini-computer check. First use your browser tool to open https://example.com and read its page title. For Chrome, omit the optional visible setting because that browser has no visibility capability; its window stays inside the headless VM. Keep browser interaction in the browser tool. Next use your computer tool to open a new Windows Notepad window, type '+nonce+' into its new unsaved document, and capture that Notepad window. Select the observed Notepad target from the native inventory. Close only your new unsaved Notepad window without saving after capture. Next use your terminal tool to print '+nonce+'. Keep all operations inside this mini computer. Do not speak or play audio, read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
   const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{agentId,sessionId,query}};
@@ -92,6 +92,18 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(replyOnly)evidence.acceptance={chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true};
   evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),retryFree:evidence.retryNotices===0};
   if(stability&&Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)){
+    evidence.phase='repeat-replies';const repeated:Array<unknown>=[];evidence.repeatedReplies=repeated;save();
+    for(let i=1;i<=2;i++){
+      const marker=nonce+'_FOLLOWUP_'+i;
+      const result=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
+      const stored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
+      const history=stored.messages??stored.conversation?.messages??[];
+      const delivered=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(marker));
+      const retry=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes('Retrying your request; your task is still open.'));
+      repeated.push({stream:result,delivered,retry});save();
+      if(result.status!==200||!result.ended||result.error||result.timedOut||!delivered||retry)throw Error('Repeated chat reply did not complete cleanly');
+    }
+    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),repeatChat:repeated.length===2};
     evidence.phase='stream-stability';const samples:Array<{frames:number;time:number}>=[];evidence.stabilitySamples=samples;save();
     for(let i=0;i<20;i++){
       await new Promise(resolve=>setTimeout(resolve,15000));
@@ -114,9 +126,10 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
     const history=restored.messages??restored.conversation?.messages??[];
     const returned=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(marker));
+    const retained=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(nonce)&&!JSON.stringify(message.content??message.text??'').includes(marker));
     const retry=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes('Retrying your request; your task is still open.'));
     const resumed=evidence.reconnectStream as {status:number;ended:boolean;error:boolean;timedOut:boolean};
-    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),streamStability:samples.length===20,reconnect:returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
+    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),streamStability:samples.length===20,reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
   }
   evidence.phase=Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();
  }catch(error){evidence.phase='failed';evidence.reason=error instanceof Error?error.message.replace(/(?:https?|wss?):\/\/\S+/g,'[endpoint]').slice(0,512):'Native product inspection unavailable';save();}
