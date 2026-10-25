@@ -81,18 +81,23 @@ function reconciledPartial(prior,before){
   files.unchanged(file,held);files.unchanged(path.join(capsule,'intent.json'),original);files.unchanged(path.join(capsule,'pending-selection.json'),pending);
 }
 async function beginPublication(options={}){
+  let preflightPhase='publication-options',heldLease;
+  try{
   proof.closed(options,Object.keys(options).includes('requireAPNs')?['requireAPNs']:[]);
   const {requireAPNs=false}=options;if(typeof requireAPNs!=='boolean')proof.fail();
-  const snapshot=proof.snapshot(),credential=proof.token();
+  preflightPhase='publication-snapshot';const snapshot=proof.snapshot();
+  preflightPhase='publication-credential';const credential=proof.token();
+  preflightPhase='publication-lease';
   const stateRoot=path.dirname(store);if(!fs.existsSync(stateRoot))fs.mkdirSync(stateRoot,{mode:0o700});files.directory(stateRoot);
-  await files.privateDirectory(store);const heldLease=lease();
-  try{
+  await files.privateDirectory(store);heldLease=lease();
+  preflightPhase='publication-selection';
   const previous=files.read(selector),prior=selection(previous);
   if(prior?.status==='pending')proof.fail();
   const deadline=AbortSignal.timeout(180000),before=[];
-  for(const worker of snapshot.workers){const observed=await proof.active(worker,credential,deadline);enrolled(worker,observed,requireAPNs);before.push(observed);}
-  if(prior?.status==='reconciled-partial')reconciledPartial(prior,before);
-  proof.unchanged(snapshot);
+  for(const worker of snapshot.workers){preflightPhase='provider-active-'+worker.name;const observed=await proof.active(worker,credential,deadline);preflightPhase='provider-enrollment-'+worker.name;enrolled(worker,observed,requireAPNs);before.push(observed);}
+  preflightPhase='publication-reconciliation';if(prior?.status==='reconciled-partial')reconciledPartial(prior,before);
+  preflightPhase='publication-source-unchanged';proof.unchanged(snapshot);
+  preflightPhase='publication-intent';
   const id=crypto.randomUUID(),capsule=path.join(store,id);files.exclusiveDirectory(capsule);
   const startedAt=Date.now(),intent=write(path.join(capsule,'intent.json'),{kind:'aglit-public-api-production-intent-v1',id,startedAt,snapshot,before,requireAPNs,previousSelectionSha256:previous?.sha256??null});
   const pending={version:1,status:'pending',id,sourceCommit:snapshot.sourceCommit,receiptSha256:null};
@@ -129,7 +134,7 @@ async function beginPublication(options={}){
       console.log('[public-api-publication] Retained exact four-Worker publication receipt at '+snapshot.sourceCommit);
     },
   };
-  }catch(error){heldLease.close();throw error;}
+  }catch(error){if(error&&typeof error==='object')error.publicationPhase=preflightPhase;heldLease?.close();throw error;}
 }
 // Reconcile local custody only. Never upload, resume a step, roll back, discard
 // receipts, or describe a partial four-Worker activation as a completed release.
