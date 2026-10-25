@@ -31,6 +31,19 @@ const profileInfo=JSON.parse(execFileSync('/usr/bin/python3',['-c',
 if(JSON.stringify(profileInfo.team)!==JSON.stringify([team])||profileInfo.app!==team+'.'+bundle||profileInfo.expires*1000<=Date.now()||
   profileInfo.devices!==(mode==='development')||profileInfo.certificates.length!==1||! /^[A-F0-9]{40}$/.test(profileInfo.certificates[0]))throw Error('Exact current-team MAS provisioning profile required');
 const identity=profileInfo.certificates[0];
+function admitInstaller(sha1){
+  if(typeof sha1!=='string'||! /^[A-F0-9]{40}$/.test(sha1))throw Error('Exact approved MAS installer identity required');
+  const name='3rd Party Mac Developer Installer',valid=execFileSync('/usr/bin/security',['find-identity','-v'],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
+  const candidates=valid.split('\n').filter(line=>line.includes('\"'+name+': ')&&line.endsWith('('+team+')\"'));
+  if(candidates.length!==1||!candidates[0].includes(' '+sha1+' '))throw Error('One exact valid current-team MAS installer key required');
+  const pem=execFileSync('/usr/bin/security',['find-certificate','-a','-c',name,'-p'],{stdio:['ignore','pipe','pipe'],maxBuffer:262144}).toString('utf8');
+  const certificates=(pem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g)||[]).map(text=>new crypto.X509Certificate(text)).filter(cert=>cert.fingerprint.replaceAll(':','')===sha1);
+  if(certificates.length!==1)throw Error('Exact MAS installer certificate required');
+  const cert=certificates[0],subject=Object.fromEntries(cert.subject.split('\n').map(line=>{const at=line.indexOf('=');return[line.slice(0,at),line.slice(at+1)];}));
+  if(subject.OU!==team||!subject.CN?.startsWith(name+': ')||!subject.CN.endsWith('('+team+')')||Date.parse(cert.validTo)<=Date.now())throw Error('Current-team MAS installer certificate required');
+  return Object.freeze({sha1,sha256:cert.fingerprint256.replaceAll(':',''),name:subject.CN});
+}
+const installer=mode==='distribution'?admitInstaller(process.env.AGLIT_MAC_STORE_INSTALLER_IDENTITY):null;
 const identities=execFileSync('/usr/bin/security',['find-identity','-v','-p','codesigning'],{stdio:['ignore','pipe','pipe'],maxBuffer:65536}).toString('utf8');
 if(!identities.includes(identity))throw Error('Provisioned MAS signing identity is absent from this Keychain');
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),parent=fs.lstatSync(path.dirname(output));
@@ -63,7 +76,9 @@ function copied(root){
   for(const name of ['customer-tart-channel','customer-tart-lifetime','customer-mac-vnc-client','customer-restore-image','customer-vendor-bootstrap','host-update','app-update.yml'])if(fs.existsSync(path.join(root,name)))throw Error('Non-MAS runtime resource in Store package');
   verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));
 }
-const signing={identity,provisioningProfile:profile,entitlements,entitlementsInherit:inherit,preAutoEntitlements:false,hardenedRuntime:false,gatekeeperAssess:false,notarize:false,
+// Builder reuses this qualifier for its separate Installer lookup; the custom
+// app signer below always uses the exact profile certificate fingerprint.
+const signing={identity:mode==='distribution'?team:identity,provisioningProfile:profile,entitlements,entitlementsInherit:inherit,preAutoEntitlements:false,hardenedRuntime:false,gatekeeperAssess:false,notarize:false,
   sign:async options=>{
     if(options.platform!=='mas'||!path.isAbsolute(options.app))throw Error('Actual MAS signing context required');
     const root=path.join(fs.realpathSync(options.app),'Contents/Resources');assertInputs();copied(root);
@@ -96,5 +111,13 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',electron
     command(['--verify','--strict','-R','=anchor apple generic and identifier "'+bundle+'.oauth-library" and certificate leaf[subject.OU] = "'+team+'"',path.join(root,'cli-proxy-api/cli-proxy-api')]);
     if(!read(path.join(appPath,'Contents/embedded.provisionprofile'),1048576).equals(profileBytes))throw Error('Embedded MAS provisioning differs');
     icon.verifyCopied(appPath);
+  },
+  artifactBuildCompleted:async event=>{
+    if(mode!=='distribution'||!event.file?.endsWith('.pkg'))return;
+    const file=event.file,relative=path.relative(output,file),before=fs.lstatSync(file),stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.uid,s.nlink].join(':');
+    if(relative.startsWith('..')||path.isAbsolute(relative)||!before.isFile()||before.isSymbolicLink()||before.uid!==process.getuid()||before.nlink!==1||(before.mode&0o022)||fs.realpathSync(file)!==file)throw Error('Owned MAS installer package required');
+    const report=execFileSync('/usr/sbin/pkgutil',['--check-signature',file],{stdio:['ignore','pipe','pipe'],maxBuffer:65536,env:{...process.env,LC_ALL:'C',LANG:'C'}}).toString('utf8');
+    const leaf=/^\s*1\.\s+([^\n]+)$/m.exec(report)?.[1].trim(),fingerprint=/SHA256 Fingerprint:\s*((?:[A-Fa-f0-9]{2}[: \t\r\n]*){32})/.exec(report)?.[1].replace(/[^A-Fa-f0-9]/g,'').toUpperCase();
+    if(!report.includes('Status: signed by a developer certificate issued by Apple for distribution')||leaf!==installer.name||fingerprint!==installer.sha256||stamp(fs.lstatSync(file))!==stamp(before))throw Error('MAS package does not match the exact approved installer identity');
   },
   extraResources:[...runtime.resources,...publicInputs.map(({from,to})=>({from,to})),...oauthResources]};
