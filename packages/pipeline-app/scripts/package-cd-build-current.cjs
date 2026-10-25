@@ -373,7 +373,7 @@ function includes(directory, source, target) {
   }
   // The Mac new-source queue must materialize the same non-package compiler
   // inputs already declared by native release admission, not a second list.
-  const desktopReleaseInputs=target.package==='packages/desktop-app'
+  const desktopReleaseInputs=process.platform==='darwin' && target.package==='packages/desktop-app'
     ? require('../../../scripts/deploy/package-release-inputs.cjs').releaseInputs('desktop-app','mac',name=>JSON.parse(git(directory,['show',source+':'+name]))) : [];
   // All workspace manifests keep filtered frozen-lockfile resolution complete;
   // their unselected executable sources/dependencies are not materialized.
