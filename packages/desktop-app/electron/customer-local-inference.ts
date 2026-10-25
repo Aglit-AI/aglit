@@ -1,4 +1,5 @@
-import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
+import type {CustomerCodexSession} from './customer-codex-session';
+import { CodexAccountAuthorizationError, readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +25,8 @@ export async function createCustomerLocalInference(deps: {
   fleetPublicKeys?: readonly string[];
   credential: () => Buffer;
   rotateCredential: (credential: Buffer) => void;
+  /** Held native guest refresh owner; never renderer or HTTP input. */
+  codexSession?:CustomerCodexSession;
   // Must authenticate through the enrolled guest's consolidated authorization boundary.
   // SSH endpoint identity or claimed request session IDs alone are insufficient.
   authorizeGuestSession: (sessionId: string) => Promise<{ ownerId: string; sessionId: string }>;
@@ -39,12 +42,14 @@ export async function createCustomerLocalInference(deps: {
     try { usesLibrary = JSON.parse(originalCredential.toString('utf8'))?.kind === 'aglit-oauth-library-credential-v1'; } catch {}
   } finally { originalCredential.fill(0); }
   if (!usesLibrary && deps.provider !== 'codex' && deps.provider !== 'grok') throw new Error('Provider OAuth login required');
-  const signerRoot = path.join(app.getPath('userData'), 'protected-local-inference');
+  if(deps.codexSession&&(deps.provider!=='codex'||usesLibrary))throw new Error('Original guest Codex session required');
+  const sourceDevelopment=process.env.NODE_ENV==='development'&&process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER==='1';
+  const signerRoot = path.join(app.getPath('userData'),sourceDevelopment?'protected-local-inference-source-development':'protected-local-inference');
   const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, {...deps,customerNative:true,fleetPublicKeys:[]});
   // An existing signer directory must contain its original identity: never regenerate.
   const signer = fs.existsSync(signerRoot) ? keyStore.load() : keyStore.create();
-  const home = fs.mkdtempSync(path.join(signerRoot, 'account-'));
-  fs.chmodSync(home, 0o700);
+  const home = deps.codexSession?.home??fs.mkdtempSync(path.join(signerRoot, 'account-'));
+  if(!deps.codexSession)fs.chmodSync(home, 0o700);
   const authFile = path.join(home, 'auth.json');
   const grants = new Map<string, LocalModelSessionGrant>();
   const resolveGrant = (id: string) => {
@@ -70,6 +75,7 @@ export async function createCustomerLocalInference(deps: {
     } },
     // Prevent any default HOME credential discovery, including status/catalog paths.
     localAccountScoped: true, codexHomes: [], grokHomes: [],
+    ...(deps.codexSession?{localCodexRefresh:{home,refresh:()=>deps.codexSession!.refresh()}}:{}),
     grokApiKey: null, localCodexModels: admittedCodexModels, allowUnsignedRequests: false,
     requestLogPath: null, responsesTransportCacheDir: null,
   });
@@ -84,7 +90,7 @@ export async function createCustomerLocalInference(deps: {
     server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     await library?.close();
-    fs.rmSync(home, { recursive: true, force: true });
+    if(!deps.codexSession)fs.rmSync(home, { recursive: true, force: true });
   };
   try {
     const credential = deps.credential();
@@ -94,7 +100,7 @@ export async function createCustomerLocalInference(deps: {
         profileRoot: signerRoot, credential, signal: libraryLifetime.signal, assertOwner: deps.assertOwner,
         persistCredential: async bytes => { await deps.assertOwner(); deps.rotateCredential(bytes); },
       });
-      else fs.writeFileSync(authFile, credential, { flag: 'wx', mode: 0o600 });
+      else if(!deps.codexSession)fs.writeFileSync(authFile, credential, { flag: 'wx', mode: 0o600 });
     }
     finally { credential.fill(0); }
     await new Promise<void>((resolve, reject) => {
@@ -125,13 +131,17 @@ export async function createCustomerLocalInference(deps: {
           const models = [{ id: deps.model, name: deps.model }];
           return { models, defaultModel: accountModelDefault(deps.provider, models) };
         }
-        const credential = deps.credential();
-        try {
-          const view = await readCodexAccountModels(credential, libraryLifetime.signal, deps.assertOwner);
-          if (closed) throw new Error('Customer inference unavailable');
-          admittedCodexModels.splice(0, admittedCodexModels.length, ...view.models.map(model => model.id));
-          return view;
-        } finally { credential.fill(0); }
+        for(let attempt=0;;attempt++){
+          const credential=deps.codexSession?await deps.codexSession.credential():deps.credential();
+          try {
+            const view = await readCodexAccountModels(credential, libraryLifetime.signal, deps.assertOwner);
+            if (closed) throw new Error('Customer inference unavailable');
+            admittedCodexModels.splice(0, admittedCodexModels.length, ...view.models.map(model => model.id));
+            return view;
+          } catch(error) {
+            if(attempt!==0||!deps.codexSession||!(error instanceof CodexAccountAuthorizationError)||!await deps.codexSession.refresh())throw error;
+          } finally { credential.fill(0); }
+        }
       }
       const view = await library.models();
       await deps.assertOwner();
@@ -168,6 +178,7 @@ export async function createCustomerLocalInference(deps: {
             await deps.assertOwner();
             if (closed) return;
             if (library) { await library.persistRefresh(); return; }
+            if(deps.codexSession){await deps.codexSession.assertCurrent();return;}
             const handle = fs.openSync(authFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
             let credential: Buffer | undefined;
             try {
@@ -196,6 +207,7 @@ export async function createCustomerLocalInference(deps: {
         await deps.assertOwner();
         if (closed) throw new Error('Customer inference unavailable');
         if (library) { await library.persistRefresh(); return; }
+        if(deps.codexSession){await deps.codexSession.assertCurrent();return;}
         const handle = fs.openSync(authFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
         let credential: Buffer | undefined;
         try {

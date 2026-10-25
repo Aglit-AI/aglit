@@ -1,5 +1,9 @@
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 
+export class CodexAccountAuthorizationError extends Error {
+  constructor() { super('Connected account authorization expired'); }
+}
+
 /** Native account capability only. Never accepts renderer credentials or URLs. */
 export async function readCodexAccountModels(credential: Buffer, signal: AbortSignal, assertOwner: () => Promise<unknown>) {
   await assertOwner(); signal.throwIfAborted();
@@ -15,7 +19,7 @@ export async function readCodexAccountModels(credential: Buffer, signal: AbortSi
     headers: { authorization: 'Bearer ' + tokens.access_token,
       ...(tokens.account_id ? { 'ChatGPT-Account-ID': tokens.account_id } : {}) },
   });
-  if (!response.ok) { await response.body?.cancel(); throw new Error('Connected account model catalog unavailable'); }
+  if (!response.ok) { await response.body?.cancel(); if (response.status === 401) throw new CodexAccountAuthorizationError(); throw new Error('Connected account model catalog unavailable'); }
   const reader = response.body?.getReader();
   if (!reader) throw new Error('Connected account model catalog unavailable');
   const chunks: Uint8Array[] = []; let size = 0;
