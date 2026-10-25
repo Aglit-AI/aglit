@@ -18,6 +18,22 @@ using this checkout refuses inspection. Prefer invoking the Node entrypoint
 directly in a task-owned GUI job, without a parent shell referring to the source
 root. There is no general ancestor-process exemption.
 
+If the running release is pinned to older command code, a reviewed isolated
+operator checkout on the **same original guest** may supply this entrypoint.
+Append its exact commit as a sixth argument:
+
+```
+node /absolute/operator-checkout/packages/public-api/infra/scripts/reconcile-production.cjs inspect OPERATION_ID INTENT_SHA256 ORIGINAL_ATTEMPT_ID CURRENT_TARGET_SOURCE_SHA OPERATOR_SOURCE_SHA
+```
+
+The original private Agle configuration selects the data checkout; the caller
+cannot supply a replacement data path. Both checkouts must be clean and pinned.
+The receipt/evidence modules, receipt-file reader and dispatch lease protocol
+must match byte for byte across them. Recovery calls the original target's
+receipt module and uses its original data directory, package lane, publication
+lease and provider context. This neither installs the operator checkout as the
+runtime nor changes the target's source. Output records both source commits.
+
 Only after inspecting the exact operation and obtaining any required scoped
 CLI fallback approval, replace `inspect` with `apply`. This writes an immutable
 reconciliation receipt and preserves the original pending selector bytes. It
