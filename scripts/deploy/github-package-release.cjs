@@ -278,7 +278,7 @@ function sourceInspectionInput(source,platform) {
     'packages/sdk/scripts/publish-go.js',
     'packages/desktop-app/native/windows-audio-capture-helper/WindowsAudioCaptureHelper.csproj',
   ];
-  if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json');
+  if(platform==='mac') paths.push('packages/sdk/LICENSE','packages/sdk/package.json','assets/icons/icon.icns');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   if(platform==='mac'){
     const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';

@@ -32,6 +32,8 @@ const SOURCE_FILES=Object.freeze([
  'scripts/deploy/pipeline-customer-download-physical-source.cjs',
  'scripts/deploy/pipeline-customer-download-physical.cjs',
  'scripts/deploy/scan-github-release.py',
+ 'scripts/deploy/public_icns_provenance.py',
+ 'assets/icons/icon.icns',
  'scripts/deploy/public_portable_git_source_ranges.py',
  'scripts/deploy/public-portable-git-source-ranges.json',
  'scripts/deploy/public-portable-git-source-ranges.schema.json',
