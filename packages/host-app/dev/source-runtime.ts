@@ -234,7 +234,7 @@ owner_file, owner_bytes, _, requirement = module['customer_guest_capture_scope']
 owner = json.loads(owner_bytes)
 if any(owner.get(key) != value for key, value in request.items()):
     raise RuntimeError('Original capture lease changed')
-module['verify_permissions'](Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+module['verify_permissions'](module['customer_capture_tcc_database'](),
     [('kTCCServiceScreenCapture', module['HELPER_BUNDLE_ID'], requirement)])
 parent = os.getppid()
 count = 0
