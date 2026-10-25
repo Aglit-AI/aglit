@@ -40,7 +40,7 @@ function snapshot(){
   const manifest=JSON.parse(committed('packages/public-api/package.json'));
   if(manifest.name!=='@aglit-ai/public-api'||manifest.scripts?.deploy!=='pnpm run security-scan && node infra/scripts/deploy-hybrid.js'||
       manifest.scripts?.['deploy:verify-production']!=='node infra/scripts/verify-production.cjs'||manifest.scripts.predeploy!==undefined||manifest.scripts.postdeploy!==undefined)fail();
-  for(const name of ['deploy-hybrid.js','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs'])committed('packages/public-api/infra/scripts/'+name);
+  for(const name of ['deploy-hybrid.js','deployment-error.cjs','production-evidence.cjs','production-receipt.cjs','verify-production.cjs','verify-remote-ui.cjs'])committed('packages/public-api/infra/scripts/'+name);
   const workers=bindings.map(binding=>{
     const config=committed('packages/public-api/'+binding.config),top=config.toString('utf8').split(/^\s*\[/m)[0];
     if(top.match(/^name\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==binding.name||top.match(/^account_id\s*=\s*"([^"]+)"\s*(?:#.*)?$/m)?.[1]!==accountId)fail();
