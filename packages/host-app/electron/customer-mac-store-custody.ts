@@ -62,12 +62,12 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline)||await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')!=null)throw denied();
     await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);this.artifactReference=JSON.stringify(reference);return artifact;
   }
-  async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;
+  async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;this.progress=undefined;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}
   async current():ReturnType<CustomerMacGuestCustody['current']>{
     this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest};
     return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,
-      ...(this.creating&&this.progress?this.progress:{}),...(record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
+      ...(this.creating&&this.progress?this.progress:{}),...(!this.creating&&record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
       manuallyStopped:record.manuallyStopped,renewalRequired:!this.issued,
       ...(this.issued?{configuration:this.configurations.get(this.issued.enrollment.revision)}:{})};
   }
