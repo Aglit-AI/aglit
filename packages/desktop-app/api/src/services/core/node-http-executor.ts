@@ -7,6 +7,15 @@ import { request as httpsRequest } from 'node:https';
 
 // Public differential downloads never attach user or device credentials.
 export class NodeHttpExecutor extends HttpExecutor<ClientRequest> {
+  override addTimeOutHandler(request: ClientRequest, callback: (error: Error) => void, timeout: number): void {
+    // The generic executor leaves a timeout listener on the reused TLS socket
+    // for every range. Node's request timeout follows this request's lifecycle.
+    request.setTimeout(timeout, () => {
+      request.destroy();
+      callback(new Error('Request timed out'));
+    });
+  }
+
   async download(url: URL, destination: string, options: DownloadOptions): Promise<string> {
     return await options.cancellationToken.createPromise((resolve, reject, onCancel) => {
       const requestOptions: RequestOptions = {

@@ -91,6 +91,28 @@ async function blockmap(repository:string,receipt:ReleaseReceipt,signal:AbortSig
   return map;
 }
 
+/** The differential engine expects Electron's redirect events. Our Node
+ * executor returns the first HTTP response, so admit the public asset's final
+ * URL before asking that engine for byte ranges. Signed CDN query parameters
+ * stay in memory; the complete reconstructed ZIP still has both receipt hashes. */
+async function publicZipUrl(repository:string,receipt:ReleaseReceipt,signal:AbortSignal):Promise<URL> {
+  let url=new URL(repository+'/releases/download/v'+receipt.version+'/'+receipt.assets[1].name);
+  const hosts=new Set(['github.com','release-assets.githubusercontent.com','objects.githubusercontent.com']);
+  for(let redirects=0;redirects<=8;redirects++) {
+    if(url.protocol!=='https:'||url.username||url.password||url.port||!hosts.has(url.hostname))throw Error('Public ZIP redirect unavailable');
+    const response=await fetch(url,{method:'HEAD',redirect:'manual',credentials:'omit',signal,headers:{'User-Agent':'Aglit-Desktop-Updater'}});
+    try {
+      if([301,302,303,307,308].includes(response.status)) {
+        const location=response.headers.get('location');if(!location)throw Error('Public ZIP redirect unavailable');
+        url=new URL(location,url);continue;
+      }
+      if(response.status!==200||response.headers.get('content-length')!==String(receipt.assets[1].size))throw Error('Public ZIP size differs from its receipt');
+      return url;
+    }finally{await response.body?.cancel()}
+  }
+  throw Error('Public ZIP redirect unavailable');
+}
+
 /** Reuse the installed differential engine; the result remains an exact signed
  * full ZIP. Missing/incompatible cache or ranges fall back to the normal download.
  * Windows currently publishes an EXE blockmap, not a ZIP blockmap, so it falls back.
@@ -120,6 +142,7 @@ export async function tryPublicDesktopZipDelta(input:{
     assertDesktopDownloadCapacity(input.profileRoot,next.assets[1].size);
     input.onAttemptStarted?.();
     const before=fs.fstatSync(oldFd),oldMap=await blockmap(repository,old,abort.signal),newMap=await blockmap(repository,next,abort.signal);
+    const newUrl=await publicZipUrl(repository,next,abort.signal);
     // Opening /dev/fd duplicates our held, verified archive. The engine cannot
     // follow a later replacement of the baseline's on-disk pathname.
     assertDesktopDownloadCapacity(input.profileRoot,next.assets[1].size);
@@ -136,7 +159,7 @@ export async function tryPublicDesktopZipDelta(input:{
       callback(response);
     });
     await new GenericDifferentialDownloader({size:next.assets[1].size,sha512:next.assets[1].sha512},measuredExecutor,{
-      newUrl:new URL(repository+'/releases/download/v'+next.version+'/'+next.assets[1].name),
+      newUrl,
       oldFile:'/dev/fd/'+oldFd,newFile:destination,isUseMultipleRangeRequest:false,
       requestHeaders:{'User-Agent':'Aglit-Desktop-Updater'},cancellationToken:cancellation,
       logger:{info:()=>{},warn:()=>{},error:()=>{}},onProgress:input.onProgress,
