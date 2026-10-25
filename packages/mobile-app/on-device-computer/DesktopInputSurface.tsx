@@ -54,18 +54,21 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
 }>(function DesktopInputSurface({ surfaceRef, getInputBounds, children }, ref) {
   const entries = useRef(new Map<symbol, Registered>());
   const focused = useRef<symbol | null>(null);
+  // The viewer's keyboard belongs to another native WebView. Its focus must not
+  // discard the field selected through the stream.
+  const remoteFocused = useRef<symbol | null>(null);
   const pressed = useRef<{ x: number; y: number; coordinateSystem: string; time: number } | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; entries.current.clear(); focused.current = null; };
+    return () => { mounted.current = false; entries.current.clear(); focused.current = null; remoteFocused.current = null; };
   }, []);
   const context = useMemo<SurfaceContext>(() => ({
     register(entry) {
       entries.current.set(entry.id, entry);
-      return () => { entries.current.delete(entry.id); if (focused.current === entry.id) focused.current = null; };
+      return () => { entries.current.delete(entry.id); if (focused.current === entry.id) focused.current = null; if (remoteFocused.current === entry.id) remoteFocused.current = null; };
     },
-    focus(id) { if (entries.current.has(id)) focused.current = id; },
+    focus(id) { if (entries.current.has(id)) { focused.current = id; if (remoteFocused.current !== id) remoteFocused.current = null; } },
     blur(id) { if (focused.current === id) focused.current = null; },
   }), []);
   const getNativeBounds = useCallback(() => measure(surfaceRef.current), [surfaceRef]);
@@ -82,11 +85,11 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
       input = { ...input, type: 'click' };
     }
     if (input.type === 'focus') {
-      if (!input.focused) focused.current = null;
+      if (!input.focused) { focused.current = null; remoteFocused.current = null; }
       return true;
     }
     if (input.type === 'type' || input.type === 'key') {
-      const id = focused.current;
+      const id = remoteFocused.current ?? focused.current;
       const entry = id ? entries.current.get(id)?.current() : undefined;
       if (!entry || !visible(entry) || !entry.onInput || (input.type === 'type' && input.text.length > 8192)) return false;
       await entry.onInput(input, signal);
@@ -117,12 +120,13 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
       if (x < left || y < top || x >= left + bounds.width || y >= top + bounds.height) continue;
       if (entries.current.get(registered.id) !== registered || !visible(registered.current())) return false;
       const entry = registered.current();
-      if (entry.onInput) { focused.current = registered.id; entry.onFocus?.(); }
-      else focused.current = null;
+      if (entry.onInput) { remoteFocused.current = registered.id; focused.current = registered.id; entry.onFocus?.(); }
+      else { focused.current = null; remoteFocused.current = null; }
       await entry.onPress?.();
       return true;
     }
     focused.current = null;
+    remoteFocused.current = null;
     return false;
   }, [getInputBounds, surfaceRef]);
   useImperativeHandle(ref, () => ({ dispatch, getNativeBounds }), [dispatch, getNativeBounds]);
