@@ -48,6 +48,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/inspect-shared-release-zip.py',
  'scripts/deploy/install-shared-host-controller.ps1',
  'scripts/deploy/macos-signing-keychain.cjs',
+ 'scripts/deploy/release-credentials.cjs',
  'scripts/deploy/managed-chrome-extension-version.cjs',
  'scripts/deploy/managed-controller-entry.schema.json',
  'scripts/deploy/managed-deployer-disk-budget.mjs',
