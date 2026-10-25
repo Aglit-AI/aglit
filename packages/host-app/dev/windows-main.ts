@@ -87,7 +87,7 @@ async function start() {
       fs.writeFileSync(path.join(selected.profile,'development-package-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
     }else if(command==='inspect-native-controls'||command==='inspect-cold-start-runtime'||command==='stop-original-development-vm'||command==='start-original-development-vm'||command==='inspect-preserved-development-software'||command==='retire-preserved-development-software'||command==='inspect-sdk-denials'||command==='inspect-installation-transfer'||command==='inspect-runtime-fast'||command==='inspect-runtime'||command==='inspect-chat-identity'||command==='inspect-native-observer'||command==='repair-sdk-publication'||command==='restart-native-observer'||command==='resume-installed-desktop'||command==='resize-memory-four'){
       await app.whenReady();
-      const inspection=createCustomerWindowsSetup({backgroundVm:true,profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
+      const inspection=createCustomerWindowsSetup({backgroundVm:false,profile:selected.profile,protectedStorage:createCustomerWindowsRecordStorage({profile:selected.profile,assertRuntime:assertOwner,encryption:safeStorage}),
         developmentApplication:developmentWindowsApplication(assertOwner),assertRuntime:assertOwner,
         assertConsent:async(action)=>{if(['inspect-native-controls','inspect-cold-start-runtime','stop-original-development-vm','start-original-development-vm'].includes(command??'')&&(action==='open-mini-computer'||action==='stop-mini-computer'))return;throw Error('Read-only development inspection required');},
         selectWindowsIso:async()=>null,openExternal:async()=>{throw Error('Read-only development inspection required');}});
@@ -126,9 +126,8 @@ async function start() {
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw Error('Local development UI unavailable');
   const origin = `http://127.0.0.1:${address.port}`, entry = origin + '/setup/local-employee';
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), show: !backgroundDevelopment || process.argv.includes('--show-host'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !backgroundDevelopment,
-      offscreen: accountsOnly && backgroundDevelopment && process.argv.includes('--capture-setup') } });
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), show: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
   if(!process.argv.includes('--resume-mini-computer'))await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -143,7 +142,7 @@ async function start() {
   });
   const developmentArgs=[path.join(__dirname,'main.cjs'),'--resources',resources,...(backgroundDevelopment?['--background','--duration-ms','3600000']:[]),...(process.argv.includes('--show-host')?['--show-host']:[]),...(process.argv.includes('--remote-debugging-port=0')?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[])];
   const setup = mountCustomerWindowsFirstPartySetup({developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
-    ...(backgroundDevelopment ? { backgroundVm: true as const } : {}),
+    backgroundVm: false,
     ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
       developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
         assertOwner();
@@ -173,7 +172,7 @@ async function start() {
     { label: 'Mini computer', submenu: [{ label: 'Setup and settings', click: () => { void window.loadURL(entry); } }, { role: 'quit' }] },
     { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
-  app.on('second-instance', (_event, argv) => { if (argv.includes('--background')&&!argv.includes('--show-host')) return; window.show(); window.focus(); });
+  app.on('second-instance', () => { window.show(); window.focus(); });
   let quitting = false, closing = false;
   app.on('before-quit', event => {
     if (quitting) return;
@@ -182,13 +181,14 @@ async function start() {
       if(!accountsOnly)await setup.stopOriginalVm();
       sdk.dispose(); setup.dispose(); server.close();
       quitting = true; app.quit();
-    })().catch(() => { closing = false; if (backgroundDevelopment) console.error('Owned mini computer cleanup remains unconfirmed'); else dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep development open and stop this mini computer through its native controls before quitting.'); });
+    })().catch(() => { closing = false; console.error('Owned mini computer cleanup remains unconfirmed'); dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep development open and stop this mini computer through its native controls before quitting.'); });
   });
   window.on('close', event => { if (!quitting) { event.preventDefault(); app.quit(); } });
   app.on('window-all-closed', () => app.quit());
   boundBackgroundDevelopment(window, selected.profile, entry);
   await window.loadURL(entry);
-  if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
+  window.show(); window.focus();
+  console.log(JSON.stringify({kind:'aglit-development-window-v1',visible:window.isVisible()}));
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
   if (process.argv.includes('--inspect-product')) void inspectWindowsDevelopmentProduct(window, selected.profile, entry,
@@ -204,5 +204,5 @@ void start().catch(error => {
   const failure = { kind: 'host-development-startup-failure', category: known.includes(error?.message) ? error.message : 'native-startup-unavailable', nativeCode: ['ENOENT','EPERM','EACCES','EINVAL'].includes(error?.code) ? error.code : null };
   console.error(JSON.stringify(failure));
   try { const root=hostDevelopmentRoot(); if(isPrivateCustomerProfile(root))fs.writeFileSync(path.join(root,'development-startup-failure-'+Date.now()+'.json'),JSON.stringify(failure),{flag:'wx',mode:0o600}); } catch { /* Preserve native admission failure. */ }
-  if (!backgroundDevelopment) dialog.showErrorBox('Local development unavailable', 'Windows Host development could not start. Existing mini computers are preserved.'); app.exit(1);
+  dialog.showErrorBox('Local development unavailable', 'Windows Host development could not start. Existing mini computers are preserved.'); app.exit(1);
 });

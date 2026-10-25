@@ -12,7 +12,6 @@ export async function inspectDevelopmentPlatformAdapter(adapter: CustomerHostPla
   const inspection = new AbortController();
   const stop = () => inspection.abort(); app.once('before-quit', stop);
   try {
-    if (window.isVisible()) throw Error('Hidden development inspection required');
     const computers = await adapter.listComputers(); inspection.signal.throwIfAborted();
     const observations = [];
     for (const computer of computers) {
@@ -32,11 +31,12 @@ export async function inspectDevelopmentPlatformAdapter(adapter: CustomerHostPla
       kind: 'aglit-development-platform-adapter-v1', version: adapter.version, platform: adapter.platform,
       hidden: !window.isVisible(), foreignRejected, abortedRejected, computers: observations,
     }), { flag: 'wx', mode: 0o600 });
-    console.log('Background native platform adapter inspection saved');
-  } catch { if (!inspection.signal.aborted) console.warn('Background native platform adapter inspection unavailable'); }
+    console.log('Bounded native platform adapter inspection saved');
+  } catch { if (!inspection.signal.aborted) console.warn('Bounded native platform adapter inspection unavailable'); }
   finally { app.removeListener('before-quit', stop); }
 }
 
+// Legacy flag selects bounded automation only; development windows stay visible.
 export const backgroundDevelopment = process.argv.includes('--background');
 // The development wrapper asks the native owner to quit normally. Killing
 // Electron on Windows skips its owned-VM shutdown boundary.
@@ -54,7 +54,7 @@ export function boundBackgroundDevelopment(window: BrowserWindow, profile: strin
     throw Error('Bounded unpackaged development required');
   const expiry = setTimeout(() => app.quit(), duration);
   if (process.argv.includes('--capture-setup')) {
-    // Read-only capture of this hidden local setup renderer. Never activate the
+    // Read-only capture of this local setup renderer. Never activate the
     // window, synthesize input or capture a connected guest/account page.
     const captureDeadline = Date.now() + duration - 5000;
     let capture: ReturnType<typeof setTimeout>;
@@ -69,8 +69,8 @@ export function boundBackgroundDevelopment(window: BrowserWindow, profile: strin
         if (window.isDestroyed() || window.webContents.getURL() !== entry) return;
         const file = path.join(profile, 'development-setup-' + Date.now() + '.png');
         fs.writeFileSync(file, image.toPNG(), { flag: 'wx', mode: 0o600 });
-        console.log('Background local setup capture saved');
-      }).catch(() => console.warn('Background setup capture unavailable'));
+        console.log('Bounded local setup capture saved');
+      }).catch(() => console.warn('Bounded setup capture unavailable'));
     };
     capture = setTimeout(() => { void captureSetup(); }, Math.min(15000, duration - 5000));
     app.once('will-quit', () => clearTimeout(capture));
