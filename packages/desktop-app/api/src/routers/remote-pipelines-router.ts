@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
-import { getDevicePipelineRuntime, startDevicePipelineRuntime } from '../services/core/device-pipeline-runtime';
+import { getDevicePipelineRuntime, startDevicePipelineRuntime, waitForDevicePipelineStartup } from '../services/core/device-pipeline-runtime';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
@@ -31,17 +31,22 @@ export function createRemotePipelinesRouter(): Router {
         Object.values(req.query).some(value => typeof value !== 'string') ||
         (req.query.attemptId !== undefined && !safeId(req.query.attemptId)))
       return res.status(400).json({ error: 'Invalid pipeline query' });
+    if (req.query.before !== undefined && !safeId(req.query.before))
+      return res.status(400).json({ error: 'Invalid pipeline history cursor' });
     next();
   });
   const handle = (action: (req: RemoteAccessRequest, res: Response) => Promise<unknown>) =>
     (req: Request, res: Response, _next: NextFunction) => {
-      Promise.resolve(action(req as RemoteAccessRequest, res)).catch(error => {
+      Promise.resolve().then(async () => {
+        if (['GET', 'HEAD'].includes(req.method)) await waitForDevicePipelineStartup();
+        return action(req as RemoteAccessRequest, res);
+      }).catch(error => {
         if (error?.code === 'PIPELINE_CONFLICT') return res.status(409).json({ error: error.message });
         if (error?.code === 'ENOENT' || /(?:Pipeline|Repository|run|attempt|command) (?:record )?not found/i.test(error?.message || ''))
           return res.status(404).json({ error: 'Pipeline record not found' });
         if (/^(?:Invalid |Repository must |Unknown history cursor|Unsupported pipeline)/.test(error?.message || ''))
           return res.status(400).json({ error: 'Invalid pipeline request' });
-        if (/Another pipeline service owns/.test(error?.message || ''))
+        if (error?.code === 'PIPELINE_STARTING' || /Another pipeline service owns/.test(error?.message || ''))
           return res.status(503).json({ error: 'Pipeline controller is unavailable' });
         console.error('[RemotePipelines] Operation failed', error);
         return res.status(502).json({ error: 'Pipeline operation could not be completed. Refresh to inspect its saved state.' });
@@ -73,8 +78,6 @@ export function createRemotePipelinesRouter(): Router {
   }));
   router.get('/:pipelineId', handle(async (req, res) => res.json(await pipelines().getPipeline(req.params.pipelineId))));
   router.get('/:pipelineId/runs', handle(async (req, res) => {
-    if (req.query.before !== undefined && !safeId(req.query.before))
-      return res.status(400).json({ error: 'Invalid pipeline history cursor' });
     return res.json(await pipelines().listRuns(req.params.pipelineId, {
       limit: 20, ...(typeof req.query.before === 'string' ? { before: req.query.before } : {}),
     }));

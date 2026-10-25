@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
 import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
@@ -292,6 +293,19 @@ export function startDevicePipelineRuntime(): void {
     }, 5000);
     startRetry.unref();
   }
+}
+
+/** Reads may arrive on the same request that lazily starts the controller.
+ * Other lifecycle phases remain subject to the original facade's custody guards. */
+export async function waitForDevicePipelineStartup(): Promise<void> {
+  const deadline = performance.now() + 5000;
+  while (!closing && !stopped) {
+    const status = controller?.inspect();
+    if (status && (status.ready || !['idle', 'activating'].includes(status.phase))) return;
+    if (performance.now() >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw Object.assign(new Error('Pipeline controller is unavailable'), { code: 'PIPELINE_STARTING' });
 }
 
 /** Called by controlled runtime shutdown; native commands retain their own supervisors. */
