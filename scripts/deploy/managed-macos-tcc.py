@@ -749,6 +749,17 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         with os.fdopen(descriptor, 'w') as output:
             json.dump(first_login_expected, output, sort_keys=True)
         return 1
+    if settle_first_login:
+        # An already completed first login has no UI to inspect or authorize.
+        # Keep the exact AX admission below for any still-running assistant.
+        observed = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'Setup Assistant'],
+                                  capture_output=True, text=True, timeout=10)
+        if observed.returncode == 1 and not observed.stdout.strip():
+            if os.getppid() != original_parent or owner_file.read_bytes() != owner_bytes:
+                raise RuntimeError('Original customer bootstrap lifecycle changed')
+            return {'settledFirstLoginAssistants': closed_first_login()}
+        if observed.returncode or len(observed.stdout.split()) != 1:
+            raise RuntimeError('Original customer notification process required')
     core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
     ax = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
     ax.AXIsProcessTrusted.restype = ctypes.c_bool
