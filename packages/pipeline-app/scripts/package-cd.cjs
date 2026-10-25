@@ -1019,10 +1019,10 @@ async function runMain(setInvocation) {
       return;
     }
     if(reservation) {
-      let failed=false;
+      let failed=false, oneTimeRetryClosed=false;
       const workerArgs=['--target','--retry','--prepare-unstarted-build'].flatMap(key=>options[key]?[key,options[key]]:[]);
       dispatcher=dispatch.createPackageDispatcher({configPath,scriptPath:__filename,stateDirectory:config.stateDirectory,targets,intervalMs:config.intervalSeconds*1000,workerArgs,workerEnv:base=>reservation.workerEnv(base),
-        admit:async(_owner,configured)=>configured.filter(nativeBuildInputReady).map(target=>target.id),
+        admit:async(_owner,configured)=>oneTimeRetryClosed?[]:configured.filter(nativeBuildInputReady).map(target=>target.id),
         observe:async journal=>{
           await Promise.all([...new Set(targets.map(dispatch.canonicalPackageOwner))].map(async owner=>{
             const target=targets.find(item=>dispatch.canonicalPackageOwner(item)===owner),sha=await observeHead(config,target);
@@ -1030,7 +1030,13 @@ async function runMain(setInvocation) {
           }));
         },
         publish:async()=>{await observeTargets(config,targets,stopped,false);await publishReport(config);},
-        onExit:async result=>{if(result.exitCode!==0)failed=true;},
+        onExit:async result=>{
+          if(result.exitCode!==0)failed=true;
+          // A finite --retry belongs to one admitted native attempt. Keep busy
+          // admission waiting and uncertain custody held, but never force a new
+          // build after that attempt has durably closed (success or failure).
+          if(options['--retry']&&result.outcome==='closed')oneTimeRetryClosed=true;
+        },
         onError:kind=>{failed=true;console.error('Package CD '+kind+'; admitted work is preserved.');},
       });
       dispatchJournal=dispatcher.journal;
@@ -1038,7 +1044,7 @@ async function runMain(setInvocation) {
       let nextTick=0;
       do {
         if(!stopped()&&Date.now()>=nextTick){await dispatcher.tick();nextTick=Date.now()+config.intervalSeconds*1000;}
-        if(stopped()||!options['--watch']&&dispatcher.settled&&!dispatcher.hasUnclosedWork())break;
+        if(stopped()||oneTimeRetryClosed||!options['--watch']&&dispatcher.settled&&!dispatcher.hasUnclosedWork())break;
         // Continue polling idle package lanes while another package is building.
         await new Promise(resolve=>setTimeout(resolve,Math.min(1000,config.intervalSeconds*1000)));
       }while(true);
