@@ -164,3 +164,10 @@ canonical committed branch through the existing read-only observer. A sibling
 worker must not erase a valid source choice merely because its process did not
 observe that target during admission. Failed observations remain unavailable;
 this does not admit work, change gates, or weaken retained-failure checks.
+
+A new-build selector may use the native runner’s separately recorded terminal
+retry history for the exact saved retry ID and request timestamp. Earlier
+occurrences are not attached to the current failure just to satisfy ingress.
+Any reported running, deferred or interrupted recovery remains a hold; absent
+or mismatched native history remains unknown. The native queue independently
+checks recovery ownership before source preparation.

@@ -72,7 +72,11 @@ export async function requestPackageCdBuild(c: Context) {
         (input.expectedBuildRevision !== undefined ? !paused : !['attention', 'build-failed'].includes(target.phase)) || target.sourceCommit !== input.sourceCommit || target.stage !== input.stage || target.failedAt !== input.failedAt ||
         !supportedStages) return c.json({error: 'The source or held occurrence changed; refresh before building'}, 409);
     const retry = parsePackageCdRecoveryRequest(await kv.get(packageCdRecoveryKey(input.key, input.targetId)) ?? 'null');
-    if (retry && (target.recovery?.requestId !== retry.requestId || ['running', 'deferred'].includes(target.recovery.status) || target.recovery.reason === 'interrupted')) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
+    // Terminal retries for older occurrences are deliberately reported as
+    // history, not attached to the current failure's recovery field.
+    const retryStatus = target.recovery?.requestId === retry?.requestId ? target.recovery : target.recordedRecovery;
+    const unresolvedRetry = [target.recovery, target.recordedRecovery].some(status => status && (['running', 'deferred'].includes(status.status) || status.reason === 'interrupted'));
+    if (retry && (retryStatus?.requestId !== retry.requestId || retryStatus.requestedAt !== retry.requestedAt || unresolvedRetry)) return c.json({error: 'Inspect the outstanding retry before starting a new build'}, 409);
     const request = parsePackageCdBuildRequest(JSON.stringify({...binding, requestedAt: new Date().toISOString()}));
     // Eventual KV writes are selectors only. The original native queue's unique
     // target claim is durable before any checkout, package or publication work.
