@@ -56,14 +56,16 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
     setStatus(null); setCatalog(null); setError(''); setBusy(false);
     if (!userId) { setChecking(false); setCatalogBusy(false); return; }
     setChecking(true);
-    void refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); })
+    const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); })
       .finally(() => { if (generation === scope.current) setChecking(false); });
-    void refreshCatalog();
+    // The Mac bridge permits one StoreKit operation at a time.
+    if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); });
+    else void refreshCatalog();
     const foreground = () => { if (document.visibilityState === 'visible') void refresh().catch(() => {}); };
     document.addEventListener('visibilitychange', foreground);
     const timer = setInterval(foreground, 60000);
     return () => { ++scope.current; clearInterval(timer); document.removeEventListener('visibilitychange', foreground); };
-  }, [userId, refreshCatalog, refresh]);
+  }, [userId, refreshCatalog, refresh, mac]);
   useEffect(() => {
     if (!status?.expiresAt || status.teamExempt) return;
     if (status.expiresAt <= Date.now()) return;
@@ -127,7 +129,7 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
     {error ? <p role="alert" className="text-xs leading-5 text-amber-300">{error}</p> : null}
     {userId ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
-      <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); void refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); void refreshCatalog(); }}>Check access again</button>
+      <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
       {status?.store ? <a className={button} href={managementLinks[status.store]} onClick={event => follow(event, status.store!, managementLinks[status.store!])} target="_blank" rel="noreferrer">Manage subscription</a> : null}
     </div> : null}
     <p className="flex gap-4 text-xs text-slate-400"><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
