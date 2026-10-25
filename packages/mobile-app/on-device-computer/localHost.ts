@@ -1,26 +1,38 @@
 import * as Crypto from 'expo-crypto';
 import { OnDeviceComputer } from './runtime';
 import { openComputerPersistence, openNativeSessionPersistence } from './persistence';
+import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 import { NativeSessionStore, normalizeNativeHarnessEvents } from './sessionStore';
 import { createMobileNativeRuntime, nativeRuntimeBase64 } from './nativeRuntime';
-import { mobileComputerInstructions } from './provider';
+import { bindNativeCodexAccount, mobileComputerInstructions } from './provider';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
 
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
-let computer: Promise<OnDeviceComputer> | null = null;
-let sessions: Promise<NativeSessionStore> | null = null;
-export function getLocalComputer() {
-  if (!computer) computer = openComputerPersistence().then(OnDeviceComputer.open).catch(error => { computer = null; throw error; });
-  return computer;
+const computers = new Map<string, Promise<OnDeviceComputer>>();
+const sessionStores = new Map<string, Promise<NativeSessionStore>>();
+const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
+/** No-argument access preserves the old native QA/setup entrypoint. Product callers
+ * must pass a ref issued by the authenticated native account registry. */
+export function getLocalComputer(computerRef?: LocalComputerRef) {
+  const key = cacheKey(computerRef); // Validates the opaque ref before changing provider scope.
+  bindNativeCodexAccount(computerRef?.accountNamespace);
+  let opening = computers.get(key);
+  if (!opening) {
+    opening = openComputerPersistence(computerRef).then(OnDeviceComputer.open).catch(error => { computers.delete(key); throw error; });
+    computers.set(key, opening);
+  }
+  return opening;
 }
 export type NativeRuntimeDiagnostic = { operationId: string; status: number; error?: string; tool?: string; action?: string };
-export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void) {
-  const runtime = await getLocalComputer();
-  if (!sessions) sessions = (async () => {
-    const persistence = await openNativeSessionPersistence();
+export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) => void, computerRef?: LocalComputerRef) {
+  const key = cacheKey(computerRef);
+  const runtime = await getLocalComputer(computerRef);
+  let sessions = sessionStores.get(key);
+  if (!sessions) { sessions = (async () => {
+    const persistence = await openNativeSessionPersistence(computerRef);
     return NativeSessionStore.open({
       agentId: persistence.agentId, deviceId: runtime.state().device_id,
       state: () => runtime.state(), persistence, uuid: Crypto.randomUUID,
@@ -29,7 +41,8 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         publish: normalizeNativeHarnessEvents(publish),
       }),
     });
-  })().catch(error => { sessions = null; throw error; });
+  })().catch(error => { sessionStores.delete(key); throw error; });
+  sessionStores.set(key, sessions); }
   const store = await sessions;
   let surface: DesktopSurface | null = null;
   const ownedStreamBindings = new Set(['stream-only-device', `stream-only-device-${store.agentId}`]);

@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import type { ConfigureOnDeviceComputerInput } from '@aglit-ai/types/generated/runtime-api-types';
 import type { ComputerPersistence } from './runtime';
+import { computerStorageBinding, type LocalComputerRef } from './computerRegistry';
 
 const PREFIX = 'aglit_on_device_computer_v1_';
 
@@ -18,19 +19,24 @@ async function write(key: string, value: string | null) {
   else await SecureStore.setItemAsync(PREFIX + key, value, { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
 }
 
-export async function openComputerPersistence(): Promise<ComputerPersistence> {
-  let deviceId = await read('device_id');
-  if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await write('device_id', deviceId); }
-  const root = `${FileSystem.documentDirectory}on-device-computer/`;
+export async function openComputerPersistence(computer?: LocalComputerRef): Promise<ComputerPersistence> {
+  const binding = computer ? computerStorageBinding(computer) : null;
+  const key = (value: string) => (binding?.keyPrefix ?? '') + value;
+  const readValue = (value: string) => read(key(value));
+  const writeValue = (value: string, text: string) => write(key(value), text);
+  let deviceId = await readValue('device_id');
+  if (!deviceId) { deviceId = `mobile-${Crypto.randomUUID()}`; await writeValue('device_id', deviceId); }
+  const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
   }
   return {
+    ...(computer ? { providerNamespace: computer.accountNamespace } : {}),
     deviceId, platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
     async loadWorkspace() {
-      if (Platform.OS === 'web') { const saved = await read('workspace'); return saved === null ? null : JSON.parse(saved); }
-      const slot = await read('workspace_slot');
+      if (Platform.OS === 'web') { const saved = await readValue('workspace'); return saved === null ? null : JSON.parse(saved); }
+      const slot = await readValue('workspace_slot');
       if (slot === null) return null;
       if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved workspace slot');
       const path = root + `workspace-${slot}.json`;
@@ -39,18 +45,18 @@ export async function openComputerPersistence(): Promise<ComputerPersistence> {
       return JSON.parse(await FileSystem.readAsStringAsync(path));
     },
     async saveWorkspace(snapshot) {
-      if (Platform.OS === 'web') { await write('workspace', JSON.stringify(snapshot)); return; }
+      if (Platform.OS === 'web') { await writeValue('workspace', JSON.stringify(snapshot)); return; }
       // Write the inactive slot, then atomically switch the small Keychain pointer.
       // A failed or interrupted write leaves the previously committed workspace readable.
-      const slot = await read('workspace_slot') === 'a' ? 'b' : 'a';
+      const slot = await readValue('workspace_slot') === 'a' ? 'b' : 'a';
       await FileSystem.writeAsStringAsync(root + `workspace-${slot}.json`, JSON.stringify(snapshot));
-      await write('workspace_slot', slot);
+      await writeValue('workspace_slot', slot);
     },
     async loadConfiguration() {
-      const saved = await read('configuration');
+      const saved = await readValue('configuration');
       return saved === null ? null : JSON.parse(saved) as ConfigureOnDeviceComputerInput;
     },
-    saveConfiguration: configuration => write('configuration', JSON.stringify(configuration)),
+    saveConfiguration: configuration => writeValue('configuration', JSON.stringify(configuration)),
   };
 }
 
@@ -70,10 +76,14 @@ export async function shareComputerFile(name: string, content: string) {
 }
 
 /** Histories stay inside this installation; the Keychain pointer commits each snapshot. */
-export async function openNativeSessionPersistence() {
-  let agentId = await read('agent_id');
-  if (!agentId) { agentId = Crypto.randomUUID(); await write('agent_id', agentId); }
-  const root = `${FileSystem.documentDirectory}on-device-computer/`;
+export async function openNativeSessionPersistence(computer?: LocalComputerRef) {
+  const binding = computer ? computerStorageBinding(computer) : null;
+  const key = (value: string) => (binding?.keyPrefix ?? '') + value;
+  const readValue = (value: string) => read(key(value));
+  const writeValue = (value: string, text: string) => write(key(value), text);
+  let agentId = await readValue('agent_id');
+  if (!agentId) { agentId = Crypto.randomUUID(); await writeValue('agent_id', agentId); }
+  const root = binding?.directory ?? `${FileSystem.documentDirectory}on-device-computer/`;
   if (Platform.OS !== 'web') {
     if (!FileSystem.documentDirectory) throw new Error('Native document storage is unavailable');
     await FileSystem.makeDirectoryAsync(root, { intermediates: true });
@@ -81,8 +91,8 @@ export async function openNativeSessionPersistence() {
   return {
     agentId,
     async load(): Promise<unknown> {
-      if (Platform.OS === 'web') { const saved = await read('sessions'); return saved === null ? null : JSON.parse(saved); }
-      const slot = await read('sessions_slot');
+      if (Platform.OS === 'web') { const saved = await readValue('sessions'); return saved === null ? null : JSON.parse(saved); }
+      const slot = await readValue('sessions_slot');
       if (slot === null) return null;
       if (slot !== 'a' && slot !== 'b') throw new Error('Invalid saved sessions slot');
       const path = root + `sessions-${slot}.json`, info = await FileSystem.getInfoAsync(path);
@@ -90,10 +100,10 @@ export async function openNativeSessionPersistence() {
       return JSON.parse(await FileSystem.readAsStringAsync(path));
     },
     async save(snapshot: import('./sessionStore').NativeSessionSnapshot) {
-      if (Platform.OS === 'web') { await write('sessions', JSON.stringify(snapshot)); return; }
-      const slot = await read('sessions_slot') === 'a' ? 'b' : 'a';
+      if (Platform.OS === 'web') { await writeValue('sessions', JSON.stringify(snapshot)); return; }
+      const slot = await readValue('sessions_slot') === 'a' ? 'b' : 'a';
       await FileSystem.writeAsStringAsync(root + `sessions-${slot}.json`, JSON.stringify(snapshot));
-      await write('sessions_slot', slot);
+      await writeValue('sessions_slot', slot);
     },
   };
 }
