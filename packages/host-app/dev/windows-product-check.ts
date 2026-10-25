@@ -134,9 +134,10 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   }
   if(!replyOnly&&Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)){
     evidence.phase='audit-ui';save();
-    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/chat?agentId='+encodeURIComponent(agentId!)+'&sessionId='+encodeURIComponent(sessionId!));
+    await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/chat?view=chat&audit=1&agentId='+encodeURIComponent(agentId!)+'&sessionId='+encodeURIComponent(sessionId!));
     const until=Date.now()+20000;
     while(Date.now()<until&&!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')'))await new Promise(resolve=>setTimeout(resolve,500));
+    if(!await native('document.body.innerText.includes('+JSON.stringify(nonce)+')'))throw Error('Original session is not visible in the audit UI');
     evidence.ui=await native(`({text:document.body.innerText.slice(-24000),images:[...document.images].filter(item=>item.getClientRects().length).slice(0,64).map(item=>({alt:item.alt,title:item.title,label:item.parentElement?.textContent?.slice(0,120),width:item.width,height:item.height,naturalWidth:item.naturalWidth,naturalHeight:item.naturalHeight,source:item.src.startsWith('data:')?item.src.split(';')[0]:new URL(item.src,location.href).pathname})),buttons:[...document.querySelectorAll('button')].filter(item=>item.getClientRects().length).slice(0,100).map(item=>({label:item.getAttribute('aria-label'),title:item.title,text:item.innerText.slice(0,120),disabled:item.disabled}))})`);
     await window.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true}).then(image=>fs.writeFileSync(path.join(profile,'development-product-'+id+'-audit-ui.png'),image.toPNG(),{flag:'wx',mode:0o600}));save();
   }
