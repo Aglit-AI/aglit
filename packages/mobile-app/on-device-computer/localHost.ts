@@ -61,7 +61,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
       if (!current) throw new Error('Wait for the mini desktop to finish layout');
       return createMobileForegroundPublisher({ ...options, source: 'view-render', viewTag: current.tag, configuration: { iceServers: [] },
         onInputRejected: report ? reason => report({ operationId: 'desktopInput:rejected', status: 400, error: reason }) : undefined,
-        async onInput(input, signal) { if (surface !== current) throw new Error('Desktop surface changed'); const handled = await current.input(input, signal); if (input.type !== 'move') report?.({ operationId: 'desktopInput:' + input.type, status: handled ? 200 : 400 }); },
+        async onInput(input, signal) { const target = surface; if (!target || target.tag !== current.tag) throw new Error('Desktop surface changed'); const handled = await target.input(input, signal); if (input.type !== 'move') report?.({ operationId: 'desktopInput:' + input.type, status: handled ? 200 : 400 }); },
       });
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
@@ -76,20 +76,35 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     catch (error) { report?.({ operationId: 'nativeActivity', status: 503, error: error instanceof Error ? error.message : 'Native activity unavailable' }); }
   });
   let alive = true, previewRevision = 0, previewInFlight = false;
+  let pendingPreview: { sessionId: string; revision: number; expiresAt: number } | null = null;
   let queuedPreview: { sessionId: string; surface: DesktopSurface; revision: number } | null = null;
+  function finishPreview(revision: number) {
+    if (pendingPreview?.revision === revision) pendingPreview = null;
+    if (queuedPreview?.revision === revision) queuedPreview = null;
+  }
+  function queuePreview() {
+    if (!alive || !pendingPreview || pendingPreview.expiresAt < Date.now()) { pendingPreview = null; return; }
+    if (!surface) return;
+    queuedPreview = { sessionId: pendingPreview.sessionId, surface, revision: pendingPreview.revision };
+    void capturePreview();
+  }
   async function capturePreview() {
     if (!alive || previewInFlight || !queuedPreview) return;
-    const request = queuedPreview, browserWindow = windowSurface; queuedPreview = null; previewInFlight = true;
+    const request = queuedPreview; queuedPreview = null; previewInFlight = true;
     try {
       const image = await snapshotMobileDesktopView(request.surface.tag);
       if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
       store.conversation(request.sessionId);
       streams.publishDesktopFrame(request.sessionId, image);
-      if (browserWindow?.app === 'browser' && windowSurface === browserWindow) {
+      // Browser activation registers its surface in a React effect. Resolve it
+      // after desktop capture, and retain one short-lived receipt if not ready.
+      const browserWindow = windowSurface;
+      if (browserWindow?.app === 'browser') {
         const browserImage = await snapshotMobileDesktopView(browserWindow.tag);
         if (!alive || previewRevision !== request.revision || surface !== request.surface || windowSurface !== browserWindow) return;
         store.conversation(request.sessionId);
         streams.publishBrowserFrame(request.sessionId, browserImage, { width: browserWindow.width, height: browserWindow.height });
+        finishPreview(request.revision);
       }
     } catch (error) {
       if (alive && previewRevision === request.revision && surface === request.surface) {
@@ -112,13 +127,13 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     if (typeof action !== 'string' || !browserActions.has(action)) return;
     // A newer browser action supersedes any pending older pixels. Keep at most
     // one native snapshot in flight and one latest completion waiting behind it.
-    const revision = ++previewRevision; queuedPreview = null;
+    const revision = ++previewRevision; queuedPreview = null; pendingPreview = null;
     try {
       store.conversation(event.sessionId); // A real chat, never a stream-only alias or webpage selector.
       streams.ensureDesktop(event.sessionId);
-      if (event.type === 'tool_complete' && surface) {
-        queuedPreview = { sessionId: event.sessionId, surface, revision };
-        void capturePreview();
+      if (event.type === 'tool_complete') {
+        pendingPreview = { sessionId: event.sessionId, revision, expiresAt: Date.now() + 10000 };
+        queuePreview();
       }
     } catch (error) {
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
@@ -159,7 +174,19 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
+    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; pendingPreview = null; unsubscribeBrowserStreams(); unsubscribeActivity(); activity.invalidate(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; windowSurface = null; },
   };
-  return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(), setWindowSurface(value: WindowSurface | null) { if (alive) { if (value && windowSurface?.tag === value.tag && windowSurface.app === value.app && windowSurface.width === value.width && windowSurface.height === value.height) return; windowSurface = value; } }, setDesktopSurface(value: DesktopSurface) { if (alive) { if (surface?.tag === value.tag) Object.assign(surface, value); else surface = value; } } };
+  return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(),
+    setWindowSurface(value: WindowSurface | null) {
+      if (!alive || value && windowSurface?.tag === value.tag && windowSurface.app === value.app && windowSurface.width === value.width && windowSurface.height === value.height) return;
+      windowSurface = value;
+      if (value?.app === 'browser') queuePreview();
+    },
+    setDesktopSurface(value: DesktopSurface) {
+      if (!alive) return;
+      if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) { surface.input = value.input; return; }
+      surface = value; previewRevision++; queuedPreview = null;
+      if (pendingPreview) { pendingPreview = { ...pendingPreview, revision: previewRevision }; queuePreview(); }
+    },
+  };
 }
