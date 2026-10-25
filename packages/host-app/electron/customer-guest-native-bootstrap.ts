@@ -8,7 +8,7 @@ import { gzipSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
-import { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerMacVendorZipInspection} from './customer-mac-vendor-zip';
 import { blackHoleGuestInstallCommand, type GuestBlackHoleReceipt } from '../../host-setup-shared/src/contracts/guest-blackhole-installer.cjs';
@@ -162,7 +162,7 @@ export async function bootstrapCustomerGuestNative(deps: {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
-  const baseline = parseCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
+  const baseline = admittedCustomerGuestBaseline(deps.enrollment.artifact.nativeBaseline);
   if (baseline.sha256 !== deps.enrollment.artifact.sha256 || baseline.publisherTeamId !== deps.enrollment.publisherTeamId)
     throw new Error('Original enrolled packaged guest baseline required');
   const nativeBaseline = { sourceCommit: baseline.sourceCommit, version: baseline.version,
