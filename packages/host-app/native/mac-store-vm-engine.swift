@@ -268,14 +268,33 @@ func verifyOAuthLibrary() throws {
 // Imports only the already-pinned public OCI image into this app's new private
 // VM namespace. Blob names, offsets and formats come from the exact manifest;
 // neither an archive member path nor a caller-supplied output leaf is accepted.
+// Generated alongside this source by the frozen build from the reviewed image
+// catalog. Callers select an admitted digest, never a disk format or output path.
+struct VendorImage {
+    let digest: String
+    let manifestBytes: Int
+    let compressedBytes: Int64
+    let diskBytes: Int64
+    let diskFileBytes: Int64
+    let layerCount: Int
+    let configLayerBytes: Int
+    let diskFormat: String
+    let minHostMajor: Int
+}
+let legacyImageDigest = "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77"
+func vendorImage(_ digest: String?) throws -> VendorImage {
+    guard let image = compiledVendorImages.first(where: { $0.digest == digest }) else { throw EngineFailure.configuration }
+    try require(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= image.minHostMajor,.configuration)
+    return image
+}
 func imageCapacity(_ request:[String:String]) throws {
-    try parentContext()
+    try parentContext(); let image = try vendorImage(request["imageDigest"])
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
     let root = try customerVmRoot()
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
-    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":86_392_647_081]
+    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
 }
 
@@ -285,7 +304,7 @@ func fileCustodyStamp(_ value: stat) -> String {
     return [String(value.st_dev),String(value.st_ino),String(value.st_size),String(value.st_uid),String(value.st_gid),String(value.st_mode),String(value.st_nlink),String(modified),String(changed)].joined(separator:":")
 }
 func recoverFailedImport(_ request: [String:String]) throws {
-    try parentContext(); let parent = getppid()
+    try parentContext(); let parent = getppid(); let image = try vendorImage(request["imageDigest"])
     guard let vmId = request["vmId"], let directory = request["vmDirectory"], let witnessHash = request["closedWitnessSha256"] else { throw EngineFailure.input }
     let root = try customerVmRoot()
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && matches(witnessHash,"^[a-f0-9]{64}$") && directory == root + "/" + vmId,.custody)
@@ -303,13 +322,20 @@ func recoverFailedImport(_ request: [String:String]) throws {
     func falseBoolean(_ key:String) -> Bool { guard let n = value[key] as? NSNumber else { return false }; return CFGetTypeID(n) == CFBooleanGetTypeID() && !n.boolValue }
     try require(signedBoolean(value["childClosed"]) && falseBoolean("passed") && falseBoolean("spawnError") && falseBoolean("configurationPresent"),.custody)
     try require(kill(pid.int32Value,0) != 0 && errno == ESRCH,.custody)
-    let originalIntent = try frame(intent.last == 10 ? intent.dropLast() : intent,keys:["kind","vmId"])
-    try require(originalIntent["kind"] == "aglit-mac-store-image-import-attempt-v1" && originalIntent["vmId"] == vmId,.custody)
+    let intentData = intent.last == 10 ? intent.dropLast() : intent
+    let originalIntent: [String:String]
+    if let legacy = try? frame(intentData,keys:["kind","vmId"]), legacy["kind"] == "aglit-mac-store-image-import-attempt-v1" {
+        try require(image.digest == legacyImageDigest,.custody); originalIntent = legacy
+    } else {
+        originalIntent = try frame(intentData,keys:["kind","vmId","imageDigest"])
+        try require(originalIntent["kind"] == "aglit-mac-store-image-import-attempt-v2" && originalIntent["imageDigest"] == image.digest,.custody)
+    }
+    try require(originalIntent["vmId"] == vmId,.custody)
     let names = try Set(FileManager.default.contentsOfDirectory(atPath:directory))
     try require(names.isSubset(of:["source","bootstrap","disk.img","nvram.bin","image-import-attempt.json","image-import-closed.json","image-import-recovery","image-import-recovery-attempt.json"]) && names.intersection(["disk.img","nvram.bin"]) == Set(files.keys),.custody)
     var held: [Held] = []; defer { for file in held { close(file.fd) } }
     for leaf in files.keys.sorted() {
-        let file = try Held(directory + "/" + leaf,writable:true,maximum:leaf == "disk.img" ? 50_000_000_000 : 134_217_728)
+        let file = try Held(directory + "/" + leaf,writable:true,maximum:leaf == "disk.img" ? image.diskFileBytes : 134_217_728)
         held.append(file); try require(fileCustodyStamp(file.original) == files[leaf] && flock(file.fd,LOCK_EX | LOCK_NB) == 0,.custody)
     }
     // Tiny exclusive history preserves both original attempts. A partial outcome
@@ -333,7 +359,7 @@ func recoverFailedImport(_ request: [String:String]) throws {
 }
 
 func importVendorImage(_ request: [String:String]) throws {
-    try parentContext()
+    try parentContext(); let image = try vendorImage(request["imageDigest"])
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
     let root = try customerVmRoot()
     try require(directory == root + "/" + vmId && matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"),.custody)
@@ -347,12 +373,12 @@ func importVendorImage(_ request: [String:String]) throws {
         try require(lstat(directory,&current) == 0 && current.st_dev == info.st_dev && current.st_ino == info.st_ino && current.st_uid == getuid() && current.st_mode & 0o077 == 0,.custody)
         try require(poll(&control,1,0) >= 0 && control.revents == 0,.input)
     }
-    let manifest = try Held(source + "/manifest.json",maximum:33465); defer { close(manifest.fd) }
-    let bytes = try manifest.bytes(maximum:33465)
-    try require(bytes.count == 33465 && digest(bytes) == "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",.configuration)
-    guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], let layers = value["layers"] as? [[String:Any]], layers.count == 96 else { throw EngineFailure.configuration }
+    let manifest = try Held(source + "/manifest.json",maximum:Int64(image.manifestBytes)); defer { close(manifest.fd) }
+    let bytes = try manifest.bytes(maximum:image.manifestBytes)
+    try require(bytes.count == image.manifestBytes && digest(bytes) == image.digest,.configuration)
+    guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], let layers = value["layers"] as? [[String:Any]], layers.count == image.layerCount else { throw EngineFailure.configuration }
     let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-    try require((capacity ?? 0) >= 50_000_000_000 + 10_000_000_000,.configuration)
+    try require((capacity ?? 0) >= image.diskBytes + 10_000_000_000,.configuration)
     let diskPath = directory + "/disk.img", disk = open(diskPath,O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW,0o600)
     try require(disk >= 0,.custody); defer { close(disk) }
     try require(flock(disk,LOCK_EX | LOCK_NB) == 0,.custody)
@@ -374,8 +400,8 @@ func importVendorImage(_ request: [String:String]) throws {
         let compressed = try blob.bytes(maximum:Int(count.int64Value))
         try require(compressed.count == count.intValue && digest(compressed) == String(expected.dropFirst(7)),.custody); totalCompressed += count.int64Value
         if index == 0 {
-            try require(type == "application/vnd.cirruslabs.tart.config.v1" && compressed.count == 509,.configuration)
-            guard let config = try JSONSerialization.jsonObject(with:compressed) as? [String:Any], let model = config["hardwareModel"] as? String, let data = Data(base64Encoded:model), VZMacHardwareModel(dataRepresentation:data)?.isSupported == true else { throw EngineFailure.configuration }; hardware = model
+            try require(type == "application/vnd.cirruslabs.tart.config.v1" && compressed.count == image.configLayerBytes,.configuration)
+            guard let config = try JSONSerialization.jsonObject(with:compressed) as? [String:Any], let model = config["hardwareModel"] as? String, let data = Data(base64Encoded:model), VZMacHardwareModel(dataRepresentation:data)?.isSupported == true else { throw EngineFailure.configuration }; try require((config["diskFormat"] as? String ?? "raw") == image.diskFormat,.configuration); hardware = model
         } else if index == layers.count - 1 {
             try require(type == "application/vnd.cirruslabs.tart.nvram.v1" && compressed.count <= 134_217_728,.configuration); try writeNew("nvram.bin",compressed)
         } else {
@@ -383,7 +409,7 @@ func importVendorImage(_ request: [String:String]) throws {
             // Foundation's public Apple LZ4 framing decoder; the compressed
             // bytes are authenticated above before any decompression occurs.
             let data = try (compressed as NSData).decompressed(using:.lz4) as Data
-            try require(data.count == size && digest(data) == String(hash.dropFirst(7)) && offset + Int64(size) <= 50_000_000_000,.custody)
+            try require(data.count == size && digest(data) == String(hash.dropFirst(7)) && offset + Int64(size) <= image.diskFileBytes,.custody)
             try data.withUnsafeBytes { raw in
                 var at = 0
                 while at < raw.count { let count = pwrite(disk,raw.baseAddress!.advanced(by:at),raw.count-at,off_t(offset + Int64(at))); if count < 0 && errno == EINTR { continue }; try require(count > 0,.custody); at += count }
@@ -391,11 +417,11 @@ func importVendorImage(_ request: [String:String]) throws {
         }
         try blob.unchanged(); try manifest.unchanged(); try live()
     }
-    try require(offset == 50_000_000_000 && totalCompressed == 26_392_647_081 && fsync(disk) == 0,.configuration)
+    try require(offset == image.diskFileBytes && totalCompressed == image.compressedBytes && fsync(disk) == 0,.configuration)
     guard let hardware else { throw EngineFailure.configuration }
     var random = [UInt8](repeating:0,count:5); try require(SecRandomCopyBytes(kSecRandomDefault,random.count,&random) == errSecSuccess,.configuration)
     let mac = ([UInt8(2)] + random).map { String(format:"%02x",$0) }.joined(separator:":")
-    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v1","vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":2,"memoryBytes":4_294_967_296,"displayWidth":1024,"displayHeight":768,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
+    let configuration: [String:Any] = ["kind":"aglit-mac-store-vm-configuration-v2","imageDigest":image.digest,"vmId":vmId,"hardwareModel":hardware,"machineIdentifier":VZMacMachineIdentifier().dataRepresentation.base64EncodedString(),"macAddress":mac,"cpuCount":2,"memoryBytes":4_294_967_296,"displayWidth":1024,"displayHeight":768,"bootstrapArchiveSha256":request["bootstrapArchiveSha256"]!]
     try writeNew("configuration.json",JSONSerialization.data(withJSONObject:configuration,options:[.sortedKeys,.withoutEscapingSlashes]))
     emit("image-ready")
 }
@@ -413,8 +439,11 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         try require(flock(config.fd,LOCK_EX | LOCK_NB) == 0,.custody)
         let bytes = try config.bytes(maximum:16384); try require(digest(bytes) == request["configurationSha256"],.custody)
         guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else { throw EngineFailure.configuration }
-        let keys: Set<String> = ["kind","vmId","hardwareModel","machineIdentifier","macAddress","cpuCount","memoryBytes","displayWidth","displayHeight","bootstrapArchiveSha256"]
-        try require(Set(value.keys) == keys && value["kind"] as? String == "aglit-mac-store-vm-configuration-v1" && value["vmId"] as? String == request["vmId"],.configuration)
+        var keys: Set<String> = ["kind","vmId","hardwareModel","machineIdentifier","macAddress","cpuCount","memoryBytes","displayWidth","displayHeight","bootstrapArchiveSha256"]
+        let image: VendorImage
+        if value["kind"] as? String == "aglit-mac-store-vm-configuration-v1" { image = try vendorImage(legacyImageDigest) }
+        else { try require(value["kind"] as? String == "aglit-mac-store-vm-configuration-v2",.configuration); keys.insert("imageDigest"); image = try vendorImage(value["imageDigest"] as? String) }
+        try require(Set(value.keys) == keys && value["vmId"] as? String == request["vmId"],.configuration)
         // Canonical config bytes also reject duplicate keys and alternate encodings.
         try require(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys,.withoutEscapingSlashes]) == bytes,.configuration)
         func number(_ key: String, _ low: UInt64, _ high: UInt64) throws -> UInt64 {
@@ -437,7 +466,7 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         // The pinned public Tart-layout image's guest agent checks this public
         // console feature marker before starting its RPC service. Preserve that
         // image contract without a Tart host binary or clipboard attachment.
-        let agentPort = VZVirtioConsolePortConfiguration(); agentPort.name = "tart-version-2.32.1"
+        let agentPort = VZVirtioConsolePortConfiguration(); agentPort.name = image.diskFormat == "asif" ? "tart-version-2.41.1" : "tart-version-2.32.1"
         let agentConsole = VZVirtioConsoleDeviceConfiguration(); agentConsole.ports[0] = agentPort
         configValue.consoleDevices = [agentConsole]
         configValue.socketDevices = [VZVirtioSocketDeviceConfiguration()]
@@ -588,17 +617,17 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             if CommandLine.arguments[1] == "--context" { try parentContext(); emit("context-ready"); return }
             if CommandLine.arguments[1] == "--verify-oauth-library" { try verifyOAuthLibrary(); return }
             if CommandLine.arguments[1] == "--image-capacity" {
-                let request = try frame(input(),keys:["kind","vmId","vmDirectory"])
+                let request = try frame(input(),keys:["kind","vmId","vmDirectory","imageDigest"])
                 try require(request["kind"] == "aglit-mac-store-image-capacity-request-v1")
                 try imageCapacity(request); return
             }
             if CommandLine.arguments[1] == "--recover-import" {
-                let request = try frame(input(),keys:["kind","vmId","vmDirectory","closedWitnessSha256"])
+                let request = try frame(input(),keys:["kind","vmId","vmDirectory","imageDigest","closedWitnessSha256"])
                 try require(request["kind"] == "aglit-mac-store-image-recovery-v1")
                 try recoverFailedImport(request); return
             }
             if CommandLine.arguments[1] == "--import-image" {
-                let request = try frame(input(),keys:["kind","vmId","vmDirectory","bootstrapArchiveSha256"])
+                let request = try frame(input(),keys:["kind","vmId","vmDirectory","imageDigest","bootstrapArchiveSha256"])
                 try require(request["kind"] == "aglit-mac-store-image-import-v1" && matches(request["bootstrapArchiveSha256"]!,"^[a-f0-9]{64}$"))
                 try importVendorImage(request); return
             }

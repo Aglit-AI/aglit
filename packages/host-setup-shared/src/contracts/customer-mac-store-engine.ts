@@ -1,3 +1,4 @@
+import {customerMacVendorImageForDigest} from './customer-mac-vendor-image-catalog.cjs';
 import {createHash} from 'node:crypto';
 
 export interface MacStoreEnginePackage {
@@ -59,18 +60,19 @@ export function parseMacStoreEngineEvent(value:unknown):Readonly<MacStoreEngineE
   return Object.freeze({...v});
 }
 
-export function parseMacStoreImageImport(value:unknown):Readonly<{kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;bootstrapArchiveSha256:string}> {
-  const v=value as {kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;bootstrapArchiveSha256:string};
-  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='bootstrapArchiveSha256,kind,vmDirectory,vmId'||
+export function parseMacStoreImageImport(value:unknown):Readonly<{kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;imageDigest:string;bootstrapArchiveSha256:string}> {
+  const v=value as {kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;imageDigest:string;bootstrapArchiveSha256:string};
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='bootstrapArchiveSha256,imageDigest,kind,vmDirectory,vmId'||
     v.kind!=='aglit-mac-store-image-import-v1'||typeof v.vmId!=='string'||!/^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.test(v.vmId)||
     typeof v.vmDirectory!=='string'||!v.vmDirectory.startsWith('/')||v.vmDirectory.length>4096||/[\x00-\x1f\x7f]/.test(v.vmDirectory)||
     typeof v.bootstrapArchiveSha256!=='string'||! /^[a-f0-9]{64}$/.test(v.bootstrapArchiveSha256))throw Error('Closed original App Store image import required');
+  customerMacVendorImageForDigest(v.imageDigest);
   return Object.freeze({...v});
 }
 
-export function parseMacStoreImageRecovery(value:unknown):Readonly<{kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;closedWitnessSha256:string}> {
-  const v=value as {kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;closedWitnessSha256:string};
-  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='closedWitnessSha256,kind,vmDirectory,vmId'||v.kind!=='aglit-mac-store-image-recovery-v1'||typeof v.closedWitnessSha256!=='string'||! /^[a-f0-9]{64}$/.test(v.closedWitnessSha256))throw Error('Closed failed App Store import recovery required');
-  parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId:v.vmId,vmDirectory:v.vmDirectory,bootstrapArchiveSha256:v.closedWitnessSha256});
+export function parseMacStoreImageRecovery(value:unknown):Readonly<{kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;imageDigest:string;closedWitnessSha256:string}> {
+  const v=value as {kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;imageDigest:string;closedWitnessSha256:string};
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='closedWitnessSha256,imageDigest,kind,vmDirectory,vmId'||v.kind!=='aglit-mac-store-image-recovery-v1'||typeof v.closedWitnessSha256!=='string'||! /^[a-f0-9]{64}$/.test(v.closedWitnessSha256))throw Error('Closed failed App Store import recovery required');
+  parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId:v.vmId,vmDirectory:v.vmDirectory,imageDigest:v.imageDigest,bootstrapArchiveSha256:v.closedWitnessSha256});
   return Object.freeze({...v});
 }

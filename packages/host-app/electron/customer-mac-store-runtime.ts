@@ -1,3 +1,4 @@
+import {customerMacVendorImageForDigest} from './customer-mac-vendor-contract';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFile,spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
@@ -62,10 +63,10 @@ export interface MacStoreVmIdentity {
 const canonicalImportJson=(value:unknown):string=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);
 /** Foundation important-usage capacity on the actual owned container volume,
  * before the fixed 26GB image download. No caller-selected query directory. */
-export async function assertCustomerMacStoreImageCapacity(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{mode:'image'|'resume';preparedCompressedBytes?:number;signal:AbortSignal;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
-  if(!isAdmittedCustomerMacStoreRuntime(admission)||!options||!['mode,onOwnedChild,signal','mode,onOwnedChild,preparedCompressedBytes,signal'].includes(Object.keys(options).sort().join(','))||!['image','resume'].includes(options.mode)||options.mode==='resume'&&options.preparedCompressedBytes!==undefined||options.preparedCompressedBytes!==undefined&&(!Number.isSafeInteger(options.preparedCompressedBytes)||options.preparedCompressedBytes<0||options.preparedCompressedBytes>26392647081)||options.signal.aborted)throw denied();
+export async function assertCustomerMacStoreImageCapacity(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;mode:'image'|'resume';preparedCompressedBytes?:number;signal:AbortSignal;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
+  if(!isAdmittedCustomerMacStoreRuntime(admission)||!options||!['imageDigest,mode,onOwnedChild,signal','imageDigest,mode,onOwnedChild,preparedCompressedBytes,signal'].includes(Object.keys(options).sort().join(','))||!['image','resume'].includes(options.mode)||options.mode==='resume'&&options.preparedCompressedBytes!==undefined||options.preparedCompressedBytes!==undefined&&(!Number.isSafeInteger(options.preparedCompressedBytes)||options.preparedCompressedBytes<0||options.preparedCompressedBytes>customerMacVendorImageForDigest(options.imageDigest).compressedBytes)||options.signal.aborted)throw denied();
   const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
-  const request={kind:'aglit-mac-store-image-capacity-request-v1',vmId,vmDirectory:directory};validateCustomerMacFactorySourceValue(request,engineSchema.$defs.imageCapacityRequest);
+  const request={kind:'aglit-mac-store-image-capacity-request-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest};validateCustomerMacFactorySourceValue(request,engineSchema.$defs.imageCapacityRequest);
   const child=spawn(admission.helper,['--image-capacity'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),invalid=false,expired=false,stderrBytes=0;const abort=()=>{expired=true;child.stdin.end()};
   options.signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,30000);
@@ -82,25 +83,25 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
       }
       throw failure;
     }
-    const value=parseFactoryJson(output.toString('utf8').trim()) as {pid:number;importantUsageBytes:number;requiredBytes:number};validateCustomerMacFactorySourceValue(value,engineSchema.$defs.imageCapacityResult);
-    if(value.pid!==child.pid)throw denied();const required=options.mode==='resume'?10000000000:value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
+    const value=parseFactoryJson(output.toString('utf8').trim()) as {pid:number;importantUsageBytes:number;requiredBytes:number;imageDigest:string};validateCustomerMacFactorySourceValue(value,engineSchema.$defs.imageCapacityResult);
+    if(value.pid!==child.pid||value.imageDigest!==options.imageDigest)throw denied();const required=options.mode==='resume'?10000000000:value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
   }finally{output.fill(0)}
 }
 
 /** Import only already verified fixed image layers. The original child remains
  * joined through cancellation; a failed namespace is retained with a closed
  * attempt witness so setup can allocate a new namespace without replaying it. */
-export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{signal:AbortSignal;assertLive:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<Readonly<MacStoreVmIdentity>> {
-  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertLive,onOwnedChild,signal')throw denied();
+export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;signal:AbortSignal;assertLive:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<Readonly<MacStoreVmIdentity>> {
+  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertLive,imageDigest,onOwnedChild,signal')throw denied();
   const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
-  const request=parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
+  const request=parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
   await options.assertLive();if(options.signal.aborted||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
   const info=fs.lstatSync(directory);
   if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==process.getuid?.()||(info.mode&0o077)||fs.realpathSync(directory)!==directory)throw denied();
   const attempt=path.join(directory,'image-import-attempt.json'),result=path.join(directory,'image-import-closed.json');
   for(const leaf of ['disk.img','nvram.bin','configuration.json','image-import-closed.json'])if(fs.existsSync(path.join(directory,leaf)))throw denied();
   // Exclusive intent prevents unknown or interrupted imports from being replayed.
-  fs.writeFileSync(attempt,JSON.stringify({kind:'aglit-mac-store-image-import-attempt-v1',vmId})+'\n',{flag:'wx',mode:0o600});
+  fs.writeFileSync(attempt,JSON.stringify({kind:'aglit-mac-store-image-import-attempt-v2',vmId,imageDigest:options.imageDigest})+'\n',{flag:'wx',mode:0o600});
   importingIds.add(vmId);
   const child=spawn(admission.helper,['--import-image'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),stderrBytes=0,invalid=false,spawnError=false,canceled=false;
@@ -123,7 +124,7 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
     if(event.phase!=='image-ready'||event.pid!==child.pid)throw denied();
     await options.assertLive();
     const bytes=held(path.join(directory,'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
-    if(value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
+    if(value.imageDigest!==options.imageDigest||value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
     passed=true;return Object.freeze({vmId,configurationSha256:createHash('sha256').update(bytes).digest('hex')});
   } finally {
     output.fill(0);
@@ -140,29 +141,29 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
   }
 }
 
-export function completedCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string):Readonly<MacStoreVmIdentity>|undefined {
+export function completedCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,imageDigest:string):Readonly<MacStoreVmIdentity>|undefined {
   if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
   const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
-  parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
+  parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId,vmDirectory:directory,imageDigest,bootstrapArchiveSha256:admission.bootstrapArchiveSha256});
   const witness=parseFactoryJson(held(path.join(directory,'image-import-closed.json'),8192).toString('utf8')) as Record<string,unknown>;
   validateCustomerMacFactorySourceValue(witness,engineSchema.$defs.imageImportClosed);
   if(witness.vmId!==vmId||witness.attemptSha256!==createHash('sha256').update(held(path.join(directory,'image-import-attempt.json'),8192)).digest('hex'))throw denied();
   if(witness.passed!==true)return;
   if(witness.childClosed!==true||witness.code!==0||witness.signal!==null||witness.spawnError!==false||witness.stderrBytes!==0||witness.configurationPresent!==true)throw denied();
   const bytes=held(path.join(directory,'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
-  if(value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
+  if((value.kind==='aglit-mac-store-vm-configuration-v1'?'4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77':value.imageDigest)!==imageDigest||value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
   return Object.freeze({vmId,configurationSha256:createHash('sha256').update(bytes).digest('hex')});
 }
 
 /** Recovery is limited to an actually closed, never-configured import. Native
  * locks and original identity/stamps qualify only its known partial outputs. */
-export async function recoverCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{signal:AbortSignal;assertIdle:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
-  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertIdle,onOwnedChild,signal'||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
+export async function recoverCustomerMacStoreImage(admission:Readonly<AdmittedMacStoreRuntime>,vmId:string,options:Readonly<{imageDigest:string;signal:AbortSignal;assertIdle:()=>Promise<void>;onOwnedChild:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
+  if(!isCustomerMacStoreRuntime()||!admittedPackages.has(admission)||!options||Object.keys(options).sort().join(',')!=='assertIdle,imageDigest,onOwnedChild,signal'||importingIds.has(vmId)||activeVmIds.has(vmId)||recoveringIds.has(vmId))throw denied();
   const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId),result=path.join(directory,'image-import-closed.json'),attempt=path.join(directory,'image-import-attempt.json');
   const original=held(result,8192),intent=held(attempt,8192),witness=parseFactoryJson(original.toString('utf8')) as Record<string,unknown>;
   validateCustomerMacFactorySourceValue(witness,engineSchema.$defs.imageImportClosed);
   if(witness.passed!==false||witness.childClosed!==true||witness.configurationPresent!==false||witness.spawnError!==false||witness.vmId!==vmId||fs.existsSync(path.join(directory,'configuration.json')))throw denied();
-  const hash=createHash('sha256').update(original).digest('hex'),request=parseMacStoreImageRecovery({kind:'aglit-mac-store-image-recovery-v1',vmId,vmDirectory:directory,closedWitnessSha256:hash});
+  const hash=createHash('sha256').update(original).digest('hex'),request=parseMacStoreImageRecovery({kind:'aglit-mac-store-image-recovery-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest,closedWitnessSha256:hash});
   await options.assertIdle();if(options.signal.aborted)throw denied();
   const invocation=path.join(directory,'image-import-recovery-attempt.json');
   fs.writeFileSync(invocation,JSON.stringify(request)+'\n',{flag:'wx',mode:0o600});recoveringIds.add(vmId);

@@ -58,68 +58,143 @@
       }
     },
     "configuration": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "vmId",
-        "hardwareModel",
-        "machineIdentifier",
-        "macAddress",
-        "cpuCount",
-        "memoryBytes",
-        "displayWidth",
-        "displayHeight",
-        "bootstrapArchiveSha256"
-      ],
-      "properties": {
-        "kind": {
-          "const": "aglit-mac-store-vm-configuration-v1"
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "vmId",
+            "hardwareModel",
+            "machineIdentifier",
+            "macAddress",
+            "cpuCount",
+            "memoryBytes",
+            "displayWidth",
+            "displayHeight",
+            "bootstrapArchiveSha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-mac-store-vm-configuration-v1"
+            },
+            "vmId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "hardwareModel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            },
+            "machineIdentifier": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "macAddress": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{2}(:[a-f0-9]{2}){5}$"
+            },
+            "cpuCount": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 64
+            },
+            "memoryBytes": {
+              "type": "integer",
+              "minimum": 4294967296,
+              "maximum": 274877906944
+            },
+            "displayWidth": {
+              "type": "integer",
+              "minimum": 640,
+              "maximum": 4096
+            },
+            "displayHeight": {
+              "type": "integer",
+              "minimum": 480,
+              "maximum": 4096
+            },
+            "bootstrapArchiveSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         },
-        "vmId": {
-          "type": "string",
-          "format": "uuid",
-          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
-        },
-        "hardwareModel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 16384
-        },
-        "machineIdentifier": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "macAddress": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{2}(:[a-f0-9]{2}){5}$"
-        },
-        "cpuCount": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 64
-        },
-        "memoryBytes": {
-          "type": "integer",
-          "minimum": 4294967296,
-          "maximum": 274877906944
-        },
-        "displayWidth": {
-          "type": "integer",
-          "minimum": 640,
-          "maximum": 4096
-        },
-        "displayHeight": {
-          "type": "integer",
-          "minimum": 480,
-          "maximum": 4096
-        },
-        "bootstrapArchiveSha256": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "vmId",
+            "hardwareModel",
+            "machineIdentifier",
+            "macAddress",
+            "cpuCount",
+            "memoryBytes",
+            "displayWidth",
+            "displayHeight",
+            "bootstrapArchiveSha256",
+            "imageDigest"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-mac-store-vm-configuration-v2"
+            },
+            "vmId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "hardwareModel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16384
+            },
+            "machineIdentifier": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "macAddress": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{2}(:[a-f0-9]{2}){5}$"
+            },
+            "cpuCount": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 64
+            },
+            "memoryBytes": {
+              "type": "integer",
+              "minimum": 4294967296,
+              "maximum": 274877906944
+            },
+            "displayWidth": {
+              "type": "integer",
+              "minimum": 640,
+              "maximum": 4096
+            },
+            "displayHeight": {
+              "type": "integer",
+              "minimum": 480,
+              "maximum": 4096
+            },
+            "bootstrapArchiveSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "imageDigest": {
+              "enum": [
+                "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+                "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+              ]
+            }
+          }
         }
-      }
+      ]
     },
     "connection": {
       "type": "object",
@@ -421,7 +496,8 @@
         "kind",
         "vmId",
         "vmDirectory",
-        "bootstrapArchiveSha256"
+        "bootstrapArchiveSha256",
+        "imageDigest"
       ],
       "properties": {
         "kind": {
@@ -440,6 +516,12 @@
         "bootstrapArchiveSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "imageDigest": {
+          "enum": [
+            "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+            "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+          ]
         }
       }
     },
@@ -453,7 +535,8 @@
         "kind",
         "vmId",
         "vmDirectory",
-        "closedWitnessSha256"
+        "closedWitnessSha256",
+        "imageDigest"
       ],
       "properties": {
         "kind": {
@@ -472,6 +555,12 @@
         "closedWitnessSha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "imageDigest": {
+          "enum": [
+            "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+            "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+          ]
         }
       }
     },
@@ -593,7 +682,8 @@
       "required": [
         "kind",
         "vmId",
-        "vmDirectory"
+        "vmDirectory",
+        "imageDigest"
       ],
       "properties": {
         "kind": {
@@ -608,6 +698,12 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "imageDigest": {
+          "enum": [
+            "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+            "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+          ]
         }
       }
     },
@@ -618,7 +714,8 @@
         "kind",
         "pid",
         "importantUsageBytes",
-        "requiredBytes"
+        "requiredBytes",
+        "imageDigest"
       ],
       "properties": {
         "kind": {
@@ -635,9 +732,52 @@
           "maximum": 9007199254740991
         },
         "requiredBytes": {
-          "const": 86392647081
+          "enum": [
+            86392647081,
+            94132268774
+          ]
+        },
+        "imageDigest": {
+          "enum": [
+            "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+            "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+          ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "imageDigest": {
+                "const": "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "requiredBytes": {
+                "const": 86392647081
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "imageDigest": {
+                "const": "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "requiredBytes": {
+                "const": 94132268774
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
