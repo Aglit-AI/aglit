@@ -272,7 +272,9 @@ export function configureCustomerHostProfile(app: {
     if(customerMacStoreMode()&&Object.hasOwn(process.env,'AGLIT_PUBLIC_RELEASE_URL'))throw Error('App Store updates are managed by macOS');
     const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin'&&!customerMacStoreMode() ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
       process.platform === 'darwin'&&!customerMacStoreMode() ? customerMacRootInstallFlavor() : undefined);
-    app.setName(process.platform==='darwin'?'Aglit AI':'Aglit Mini Computer');
+    // Electron captures this name for its macOS encryption service before ready.
+    // Preserve that identity across visible branding changes and app updates.
+    app.setName('Aglit Mini Computer');
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;
     const storeMode=customerWindowsStoreMode();

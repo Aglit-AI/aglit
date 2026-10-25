@@ -181,6 +181,9 @@ async function startController() {
   const assertRuntime = () => { if (!isCustomerHostRuntime()||(isCustomerMacStoreRuntime()&&!macStoreRuntime)) throw new Error('Native controller ownership changed'); };
   startupPhase = 'native-ready';
   await app.whenReady();
+  // The original encryption service has been selected before ready. Changing
+  // presentation now must not strand an existing OS-protected account vault.
+  if(process.platform==='darwin')app.setName('Aglit AI');
   if(isCustomerMacStoreRuntime()){const entry=JSON.parse(fs.readFileSync(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8'));macStoreRuntime=await admitCustomerMacStoreRuntime(process.resourcesPath,entry.sourceCommit,app.getVersion());}
   assertRuntime();
   const assets = new Map<string, { path: string; type: string }>([
