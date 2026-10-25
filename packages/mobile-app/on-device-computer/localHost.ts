@@ -17,7 +17,7 @@ export type DesktopSurface = { tag: number; width: number; height: number; input
 
 const computers = new Map<string, Promise<OnDeviceComputer>>();
 const sessionStores = new Map<string, Promise<NativeSessionStore>>();
-const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back']);
+const browserActions = new Set(['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select']);
 const cacheKey = (computer?: LocalComputerRef) => computer ? computerStorageBinding(computer).cacheKey : 'legacy-compatibility';
 /** No-argument access preserves the old native QA/setup entrypoint. Product callers
  * must pass a ref issued by the authenticated native account registry. */

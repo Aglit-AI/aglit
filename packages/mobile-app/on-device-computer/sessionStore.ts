@@ -42,7 +42,7 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     }
     const previous = tools.get(event.id), input = event.input ?? previous?.arguments ?? {};
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
-    const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back'].includes(action);
+    const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
     const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
     const displayName = action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';

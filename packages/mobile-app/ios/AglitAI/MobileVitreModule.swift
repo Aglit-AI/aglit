@@ -75,9 +75,25 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
+private final class WeakVitreTab {
+  weak var view: MobileVitreView?
+  init(_ view: MobileVitreView) { self.view = view }
+}
+
 @objc(MobileVitreView)
 final class MobileVitreView: UIView, WKNavigationDelegate {
   static weak var current: MobileVitreView?
+  private static var tabs: [String: WeakVitreTab] = [:]
+  static func tab(_ id: String) -> MobileVitreView? { tabs[id]?.view }
+  @objc var tabId: String = "" {
+    didSet {
+      if Self.tabs[oldValue]?.view === self { Self.tabs.removeValue(forKey: oldValue) }
+      Self.tabs = Self.tabs.filter { $0.value.view != nil }
+      guard tabId.hasPrefix("tab-"), UUID(uuidString: String(tabId.dropFirst(4))) != nil,
+            Self.tabs[tabId]?.view == nil, Self.tabs.count < 8 else { changed("Browser tab registration unavailable"); return }
+      Self.tabs[tabId] = WeakVitreTab(self); changed()
+    }
+  }
   let web: WKWebView
   private var vitreDelegate: WKNavigationDelegate?
   private let website: WorkspaceWebsite
@@ -86,7 +102,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var committedLocalWebsite = false
   private var previewCompletion: (id: UUID, complete: (Error?) -> Void)?
   private var previewNavigation: WKNavigation?
-  @objc var onChange: RCTBubblingEventBlock?
+  @objc var onChange: RCTBubblingEventBlock? { didSet { if !tabId.isEmpty { changed() } } }
   #if AGLIT_VITRE_EMBEDDED
   private var host: AglitVitreHost?
   private var calls: [String: Int64] = [:]
@@ -107,6 +123,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     host = AglitVitreHost(webView: web, onApproval: { [weak self] message in
       guard let data = message.data(using: .utf8), var request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
       request["website"] = self?.web.url?.host ?? "this website"
+      request["tabId"] = self?.tabId
       guard let payload = try? JSONSerialization.data(withJSONObject: request), let encoded = String(data: payload, encoding: .utf8) else { return }
       MobileVitreModule.current?.approval(encoded)
     })
@@ -159,7 +176,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
   }
-  private func changed(_ error: String = "") { onChange?(["url": website.publicURL(web.url) ?? web.url?.absoluteString ?? "", "title": web.title ?? "", "error": error]) }
+  private func changed(_ error: String = "") { onChange?(["tabId": tabId, "ready": Self.tab(tabId) === self, "url": website.publicURL(web.url) ?? web.url?.absoluteString ?? "", "title": web.title ?? "", "error": error]) }
   private func finishPreview(_ error: Error?) {
     let pending = previewCompletion; previewCompletion = nil; previewNavigation = nil; pending?.complete(error)
   }
@@ -235,6 +252,33 @@ final class MobileVitreModule: RCTEventEmitter {
     #endif
   }
   func approval(_ message: String) { if listening { sendEvent(withName: "MobileVitreApproval", body: message) } }
+  @objc(exchangeForTab:identifier:message:resolver:rejecter:)
+  func exchangeForTab(_ tabId: String, identifier: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.exchange(identifier, message: message, resolve: resolve, reject: reject)
+    }
+  }
+  @objc(cancelForTab:identifier:) func cancelForTab(_ tabId: String, identifier: String) {
+    DispatchQueue.main.async { MobileVitreView.tab(tabId)?.cancel(identifier) }
+  }
+  @objc(approveForTab:identifier:allow:) func approveForTab(_ tabId: String, identifier: NSNumber, allow: Bool) {
+    DispatchQueue.main.async { MobileVitreView.tab(tabId)?.approve(identifier.int64Value, allow: allow) }
+  }
+  @objc(backForTab:resolver:rejecter:) func backForTab(_ tabId: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      view.back(); resolve(nil)
+    }
+  }
+  @objc(previewForTab:message:resolver:rejecter:) func previewForTab(_ tabId: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      do { try view.preview(message) { error in
+        if let error { reject("preview", error.localizedDescription, error) } else { resolve(nil) }
+      } } catch { reject("preview", error.localizedDescription, error) }
+    }
+  }
   @objc(exchange:message:resolver:rejecter:)
   func exchange(_ id: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
