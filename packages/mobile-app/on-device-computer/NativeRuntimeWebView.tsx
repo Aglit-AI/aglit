@@ -41,6 +41,7 @@ function record(value: unknown): value is Record<string, unknown> { return value
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
+    function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
       document.documentElement.classList.add('aglit-mobile-webview-embed');
       document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
@@ -49,7 +50,8 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       if(!surfaceStyle){surfaceStyle=document.createElement('style');surfaceStyle.id='aglit-native-web-surface';(document.head||document.documentElement).appendChild(surfaceStyle);}
       surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS)};
     }
-    mobilePresentation();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
     var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
