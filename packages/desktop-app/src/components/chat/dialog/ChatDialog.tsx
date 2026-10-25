@@ -1,4 +1,5 @@
 import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
@@ -252,6 +253,13 @@ import { useToolStateEvents } from './useToolStateEvents';
 import { useToolSummary } from './useToolSummary';
 import { useToolTimelineEvents } from './useToolTimelineEvents';
 import { isLegacyDuplicateVoiceTranscript } from './voiceTranscriptFilter';
+
+function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
+  const bridge = isMobileNativeRuntimeView() && stream?.type === 'desktop' ? mobileNativeRuntimeBridge() : null;
+  if (!bridge?.openComputer) return false;
+  void bridge.openComputer().catch(error => console.warn('[ChatDialog] Failed to open native computer:', error));
+  return true;
+}
 
 const EMPTY_AVAILABLE_TOOLS_BY_ID = new Map<string, MCPTool>();
 
@@ -5793,6 +5801,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           stream.streamId === streamId &&
           (!stream.sessionId || stream.sessionId === targetSessionId)
       );
+      if (openNativeMobileDesktop(explicitlySelectedStream)) return;
       if (canRenderInLiveStreamSurface(explicitlySelectedStream)) {
         retainedLivePublicPaneStreamRef.current = explicitlySelectedStream;
       }
@@ -5837,6 +5846,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const handleOpenComputerWithSplitReveal = useCallback(
     async (options?: { auto?: boolean }) => {
+      if (!options?.auto && openNativeMobileDesktop(desktopStream)) return;
       if (!options?.auto) {
         setHasExplicitPublicStreamExpansion(true);
       }
@@ -5880,6 +5890,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       activeStream?.streamId,
       activeStreamId,
       closeLiveStreamWithTracking,
+      desktopStream,
       handleOpenComputer,
       isLiveDesktopStreamVisibleInPublicPane,
       isPublicLayout,
@@ -7095,6 +7106,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       const clickAction = resolveCollapsedPreviewClickAction(stream);
+      if (clickAction === 'open-desktop-fullscreen' && openNativeMobileDesktop(stream)) return;
       if (clickAction === 'open-terminal-dialog') {
         const descriptor: TerminalSessionDescriptor = {
           sessionId: stream.sessionId || previewSessionId,
