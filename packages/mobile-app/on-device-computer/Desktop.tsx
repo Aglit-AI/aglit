@@ -1,6 +1,5 @@
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { InputPressable as Pressable } from './DesktopInputSurface';
 
 export type DesktopApp = 'terminal' | 'files' | 'browser';
@@ -19,14 +18,18 @@ export function DesktopWallpaper() {
 }
 
 function BrowserIcon({ size = 58 }: { size?: number }) {
-  return <Svg width={size} height={size} viewBox="0 0 58 58" accessible={false}>
-    <Circle cx="29" cy="29" r="28" fill="#edf4f7" stroke="#b6cbd7" />
-    <Circle cx="29" cy="29" r="24" fill="#168fd0" />
-    {Array.from({ length: 12 }, (_, index) => <Line key={index} x1="29" y1="8" x2="29" y2={index % 3 ? 11 : 13} stroke="#e4f7ff" strokeWidth="1.3" transform={`rotate(${index * 30} 29 29)`} />)}
-    <Path d="M42 16 L32 32 L26 26 Z" fill="#ff635b" />
-    <Path d="M16 42 L26 26 L32 32 Z" fill="#fff" />
-    <Circle cx="29" cy="29" r="2" fill="#eaf5fa" />
-  </Svg>;
+  return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }} accessible={false}>
+    <View style={[d.compass, { transform: [{ scale: size / 58 }] }]}>
+      <View style={d.compassFace}>
+        {Array.from({ length: 12 }, (_, index) => <View key={index} style={[StyleSheet.absoluteFill, { alignItems: 'center', transform: [{ rotate: `${index * 30}deg` }] }]}><View style={{ width: 1.3, height: index % 3 ? 3 : 5, marginTop: 3, backgroundColor: '#e4f7ff' }} /></View>)}
+        <View style={d.compassNeedle}><View style={d.needleNorth} /><View style={d.needleSouth} /></View>
+      </View>
+    </View>
+  </View>;
+}
+
+function CollapseButton({ onPress }: { onPress(): void }) {
+  return <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Collapse computer" accessibilityHint="Return to chat" onPress={onPress} style={d.collapseTarget}><Text style={d.collapseText}>⌄ Collapse</Text></Pressable>;
 }
 
 function AppIcon({ app }: { app: DesktopApp }) {
@@ -43,7 +46,7 @@ export function DesktopHome({ open, settings, exit, closeFullScreen }: {
       <Pressable accessibilityRole="button" accessibilityLabel="Back to Aglit" onPress={exit} style={d.menuButton}><Text style={d.back}>‹</Text></Pressable>
       <View style={d.menuRight}>
         <Pressable accessibilityRole="button" accessibilityLabel="Computer settings" onPress={settings} style={d.menuButton}><Text style={d.settings}>⚙</Text></Pressable>
-        {closeFullScreen && <Pressable accessibilityRole="button" accessibilityLabel="Close full screen" accessibilityHint="Return to chat" onPress={closeFullScreen} style={d.menuButton}><Text style={[d.closeText, { color: '#fff' }]}>×</Text></Pressable>}
+        {closeFullScreen && <CollapseButton onPress={closeFullScreen} />}
       </View>
     </View>
     <View style={d.launchers}>{apps.map(app => <Pressable key={app.id} accessibilityRole="button" accessibilityLabel={`Open ${app.name}`} onPress={() => open(app.id)} style={d.launcher}>
@@ -79,7 +82,7 @@ export function WindowBar({ title, close, minimize, maximize, closeFullScreen }:
       { name: 'Toggle full screen', color: '#29c840', action: maximize },
     ].map(light => <Pressable key={light.name} inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
     <View style={d.windowHeading}>{title === 'Browser' && <BrowserIcon size={18} />}<Text numberOfLines={1} style={d.windowTitle}>{title}</Text></View>
-    <View style={d.windowEnd}>{closeFullScreen && <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Close full screen" accessibilityHint="Return to chat" onPress={closeFullScreen} style={d.closeTarget}><Text style={d.closeText}>×</Text></Pressable>}</View>
+    <View style={d.windowEnd}>{closeFullScreen && <CollapseButton onPress={closeFullScreen} />}</View>
   </View>;
 }
 
@@ -111,6 +114,11 @@ const d = StyleSheet.create({
   folderTab: { position: 'absolute', width: 29, height: 15, backgroundColor: '#8fc6eb', top: 0, left: 2, borderTopLeftRadius: 5, borderTopRightRadius: 5 },
   folderBody: { position: 'absolute', top: 9, bottom: 0, left: 0, right: 0, borderRadius: 6, backgroundColor: '#63ace1', borderWidth: 1, borderColor: '#9cd3ef' },
   folderShine: { position: 'absolute', top: 13, left: 4, right: 4, height: 2, backgroundColor: '#a6d5f0', borderRadius: 1 },
+  compass: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#edf4f7', borderWidth: 1, borderColor: '#b6cbd7', alignItems: 'center', justifyContent: 'center' },
+  compassFace: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#168fd0', alignItems: 'center', justifyContent: 'center' },
+  compassNeedle: { transform: [{ rotate: '45deg' }] },
+  needleNorth: { width: 0, height: 0, borderLeftWidth: 5, borderRightWidth: 5, borderBottomWidth: 20, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: '#ff635b' },
+  needleSouth: { width: 0, height: 0, borderLeftWidth: 5, borderRightWidth: 5, borderTopWidth: 20, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: '#fff' },
   dock: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: 'rgba(195,218,228,0.25)', backgroundColor: '#0d1d29' },
   dockApp: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
   dockActive: { backgroundColor: 'rgba(217,237,245,0.15)' },
@@ -125,7 +133,7 @@ const d = StyleSheet.create({
   light: { width: 13, height: 13, borderRadius: 7, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.15)' },
   windowHeading: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
   windowTitle: { flexShrink: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
-  windowEnd: { width: 88, alignItems: 'flex-end' },
-  closeTarget: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  closeText: { color: '#3f424b', fontSize: 28, lineHeight: 32 },
+  windowEnd: { width: 104, alignItems: 'flex-end' },
+  collapseTarget: { minWidth: 100, height: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: '#c5cbd2', backgroundColor: '#fff' },
+  collapseText: { color: '#253442', fontSize: 13, fontWeight: '600' },
 });

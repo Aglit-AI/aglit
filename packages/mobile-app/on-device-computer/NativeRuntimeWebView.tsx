@@ -1,5 +1,5 @@
 import { createComputerDocumentBridge } from './computerDocumentBridge';
-import { MOBILE_WEB_SURFACE_BACKGROUND, MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
+import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
 import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
@@ -44,12 +44,18 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
     function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
-      document.documentElement.classList.add('aglit-mobile-webview-embed');
+      document.documentElement.classList.add('aglit-mobile-webview-embed','aglit-native-mini-computer');
       document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
       if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
       var surfaceStyle=document.getElementById('aglit-native-web-surface');
       if(!surfaceStyle){surfaceStyle=document.createElement('style');surfaceStyle.id='aglit-native-web-surface';(document.head||document.documentElement).appendChild(surfaceStyle);}
-      surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS)};
+      surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS + `
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active),
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active) body,
+        html.aglit-native-mini-computer .aglit-new-chat-surface:not(.is-remote-launched-desktop) { background: #fff !important; }
+        html.aglit-native-mini-computer .aglit-new-chat-surface::before,
+        html.aglit-native-mini-computer .aglit-new-chat-grain { display: none !important; }
+      `)};
     }
     mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
     addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
@@ -295,4 +301,4 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
   />;
 }
-const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: MOBILE_WEB_SURFACE_BACKGROUND } });
+const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: '#fff' } });

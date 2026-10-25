@@ -8,7 +8,6 @@ import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
 import { DesktopInputSurface, type DesktopInputSurfaceHandle } from './DesktopInputSurface';
 import { computerStyles as s } from './styles';
-import { MOBILE_WEB_SURFACE_BACKGROUND } from '../utils/mobileWebSurface';
 
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
@@ -20,7 +19,6 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const [setupScreen, setSetupScreen] = useState(true);
   const desktopView = useRef<View>(null);
   const inputSurface = useRef<DesktopInputSurfaceHandle>(null);
   const editing = useRef(false);
@@ -42,7 +40,6 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
       value.bridge.getConnectionState = async () => {
         const state = await readState();
         const result = state.state === 'ready' && (editing.current || !value.computer.state().provider_connected) ? { ...state, state: 'setup' as const } : state;
-        if (!cancelled) setSetupScreen(result.state !== 'ready');
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });
@@ -52,8 +49,8 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     return () => { cancelled = true; disposeSetup?.(); lifecycle.remove(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
   const showDesktop = desktop;
-  return <View style={[s.root, { backgroundColor: !host || setupScreen ? '#fff' : showDesktop ? '#143448' : fullscreen ? '#000' : MOBILE_WEB_SURFACE_BACKGROUND }]}>
-    {!setupScreen && !fullscreen && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: showDesktop ? '#24485e' : MOBILE_WEB_SURFACE_BACKGROUND }]} />}
+  return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
+    {showDesktop && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: '#24485e' }]} />}
     <SafeAreaView style={s.flex}>
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
