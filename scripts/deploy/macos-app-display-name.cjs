@@ -7,15 +7,20 @@ const need=value=>{if(!value)throw Error('Mac app display localization refused')
 function directory(file){const s=fs.lstatSync(file);need(s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(file)===file);}
 const exists=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
 function dictionary(file){const s=fs.lstatSync(file);need(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=1048576);const value=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',file],{encoding:'utf8',timeout:10000,maxBuffer:1048576}));need(value&&typeof value==='object'&&!Array.isArray(value));return value;}
+function identity(flavor){
+ need(flavor===undefined||flavor==='mac-app-store');
+ return flavor==='mac-app-store'?{name:'Aglit',bundle:'ai.aglit.desktop.store'}:{name:'Aglit AI',bundle:'ai.aglit.desktop'};
+}
 const escape=value=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 // Electron's native startup looks up helpers using the raw main CFBundleName.
 // executableName controls the outer filename but does not control builder helper
 // names. Refuse a mismatch before signing, while keeping visible localization.
-function assertMacAppHelperLookup(app){
- need(typeof app==='string'&&path.isAbsolute(app)&&path.basename(app)==='Aglit AI.app');directory(app);
+function assertMacAppHelperLookup(app,flavor){
+ const expected=identity(flavor);
+ need(typeof app==='string'&&path.isAbsolute(app)&&path.basename(app)===expected.name+'.app');directory(app);
  const contents=path.join(app,'Contents');directory(contents);
  const info=dictionary(path.join(contents,'Info.plist'));
- need(info.CFBundleName==='Aglit AI'&&info.CFBundleExecutable==='Aglit AI'&&info.CFBundleIdentifier==='ai.aglit.desktop');
+ need(info.CFBundleName===expected.name&&info.CFBundleExecutable===expected.name&&info.CFBundleIdentifier===expected.bundle);
  const frameworks=path.join(contents,'Frameworks');directory(frameworks);
  for(const [suffix,id]of [['',''],[' (GPU)','.GPU'],[' (Plugin)','.Plugin'],[' (Renderer)','.Renderer']]){
   const name=info.CFBundleName+' Helper'+suffix,helper=path.join(frameworks,name+'.app');directory(helper);
@@ -25,10 +30,11 @@ function assertMacAppHelperLookup(app){
     file.isFile()&&!file.isSymbolicLink()&&file.nlink===1&&fs.realpathSync(executable)===executable&&Boolean(file.mode&0o111));
  }
 }
-function localizeMacAppDisplayName(app){
- need(typeof app==='string'&&path.isAbsolute(app)&&path.basename(app)==='Aglit AI.app');directory(app);
+function localizeMacAppDisplayName(app,flavor){
+ const expected=identity(flavor);
+ need(typeof app==='string'&&path.isAbsolute(app)&&path.basename(app)===expected.name+'.app');directory(app);
  const contents=path.join(app,'Contents'),resources=path.join(contents,'Resources');directory(contents);directory(resources);
- const info=dictionary(path.join(contents,'Info.plist'));need(info.CFBundleName==='Aglit AI'&&info.CFBundleDisplayName==='Aglit AI'&&info.CFBundleDevelopmentRegion==='en');
+ const info=dictionary(path.join(contents,'Info.plist'));need(info.CFBundleName===expected.name&&info.CFBundleDisplayName===expected.name&&info.CFBundleIdentifier===expected.bundle&&info.CFBundleDevelopmentRegion==='en');
  const locales=fs.readdirSync(resources).filter(name=>name.endsWith('.lproj'));need(locales.length<=128&&locales.every(name=>/^[A-Za-z0-9_-]+\.lproj$/.test(name)));
  if(!locales.includes('en.lproj'))locales.push('en.lproj');
  // Admit all destinations before changing any locale. Preserve every unrelated
