@@ -25,7 +25,7 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private progress?:{vmId:string;phase:string;downloadedBytes?:number};private creating=false;
   private issuing?:Promise<Readonly<NativeCustomerGuestEnrollment>>;
   private artifactStamp?:string;
-  constructor(private readonly deps:CustomerMacGuestCustodyDependencies,private readonly admission:Readonly<AdmittedMacStoreRuntime>){
+  constructor(private readonly deps:CustomerMacGuestCustodyDependencies&{configurationReady():Promise<boolean>},private readonly admission:Readonly<AdmittedMacStoreRuntime>){
     if(!isAdmittedCustomerMacStoreRuntime(admission))throw denied();
     this.consumer=new CustomerMacStoreConsumer({storage:deps.storage,admission,signal:this.cancellation.signal,
       owner:deps.localPrincipal,assertRuntime:()=>this.live(),progress:value=>{this.progress=value;deps.onProgress?.(value)}});
@@ -63,7 +63,10 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       ...(this.issued?{configuration:this.configurations.get(this.issued.enrollment.revision)}:{})};
   }
   async resolve(vmId:string):Promise<Readonly<NativeCustomerGuestEnrollment>>{
-    const record=await this.record();if(record.vmId!==vmId)throw denied();await this.consumer.start(record);
+    if(!this.issued||this.issued.record.vmId!==vmId)throw denied();await this.assertLive(this.issued.enrollment);return this.issued.enrollment;
+  }
+  private async activate():Promise<Readonly<NativeCustomerGuestEnrollment>>{
+    let record=await this.record();await this.consumer.start(record);record=await this.record();
     if(this.issued){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
     if(this.issuing)return this.issuing;
     const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
@@ -110,14 +113,15 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
     const held=this.issued;if(!held||held.enrollment.revision!==enrollment.revision)throw denied();const transport=this.transports.get(enrollment.revision);await transport?.close();this.transports.delete(enrollment.revision);
   }
-  async options(){const record=await this.record();return(await this.resolve(record.vmId)).options}
+  async options(){return(await this.activate()).options}
   async renew(){await this.options()}
   async openSetup(signal?:AbortSignal){if(signal?.aborted)throw denied();this.live();return this.consumer.openSetup()}
   async cancelFactorySetup(){this.live();return this.consumer.cancelOwnedSetup()}
   /** The public VZ path saves and joins its original child. This is suspension,
    * not a claimed guest OS shutdown or a Tart/launchd operation. */
-  async suspendVendorGuestExplicitly(){this.live();await this.consumer.cancelOwnedSetup()}
-  async stopVendorGuestExplicitly(){return this.suspendVendorGuestExplicitly()}
+  async closeOriginalSetup(){this.live();await this.consumer.cancelOwnedSetup();this.consumer.assertOwnedClosed()}
+  async suspendVendorGuestExplicitly(){await this.closeOriginalSetup()}
+  async stopVendorGuestExplicitly(){await this.closeOriginalSetup();if(await this.deps.configurationReady())await this.consumer.markManuallyStopped();this.configurations.clear();this.issued=undefined}
   async chooseDownloadedFactory(){throw Error('The App Store app downloads its image directly from the official vendor')}
   async setupInstructions(){throw Error('App Store mini computer enrollment is automatic')}
   async enroll(_sshUser:string){throw Error('App Store mini computer enrollment is automatic')}

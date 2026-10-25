@@ -66,13 +66,13 @@ export class CustomerMacStoreConsumer {
     try{if(stamp(fs.fstatSync(fd))!==stamp(before))throw denied();const b=fs.readFileSync(fd);if(b.length!==before.size||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before))throw denied();return b}finally{fs.closeSync(fd)}
   }
   private owned=(child:ChildProcess)=>{this.children.add(child);child.once('close',()=>this.children.delete(child))};
-  private async readCurrent(bind=false):Promise<Readonly<MacStoreGuestRecord>|undefined>{
-    const owner=await this.scope(undefined,undefined,!bind),value=await this.deps.storage.get<unknown>(namespace,'current');if(bind)this.originalJson=value==null?null:JSON.stringify(value);
+  private async readCurrent(bind=false,cleanup=false):Promise<Readonly<MacStoreGuestRecord>|undefined>{
+    const owner=await this.scope(undefined,undefined,!bind||cleanup),value=await this.deps.storage.get<unknown>(namespace,'current');if(bind)this.originalJson=value==null?null:JSON.stringify(value);
     if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner))throw denied();return record;
   }
   async current():Promise<Readonly<MacStoreGuestRecord>|undefined>{return this.readCurrent()}
-  private async save(record:MacStoreGuestRecord){
-    const validated=parseMacStoreGuestRecord(record);await this.scope(validated);
+  private async save(record:MacStoreGuestRecord,cleanup=false){
+    const validated=parseMacStoreGuestRecord(record);await this.scope(validated,undefined,cleanup);
     const previous=await this.deps.storage.get<unknown>(namespace,'current');if((previous==null?null:JSON.stringify(previous))!==this.originalJson)throw denied();
     await this.deps.storage.put(namespace,'current',validated);this.originalJson=JSON.stringify(validated);
   }
@@ -131,6 +131,8 @@ export class CustomerMacStoreConsumer {
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
     void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
     await vm.ready;await this.scope(record);await vm.assertLive();
+    if(record.manuallyStopped){const current=await this.readCurrent(true);if(!current||JSON.stringify(current)!==JSON.stringify(record))throw denied();
+      const resumed={...current,manuallyStopped:false};await this.save(resumed);this.vmRecord=resumed;}
   }
   private async enroll(record:MacStoreGuestRecord,owner:Readonly<CustomerLocalOsPrincipal>){
     if(record.bootstrapStarted||!this.vm)throw denied();const vm=this.vm,live=async()=>{await this.scope(record,owner);await vm.assertLive()};
@@ -166,5 +168,7 @@ export class CustomerMacStoreConsumer {
     if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
     const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
   async cancelOwnedSetup(){this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
+  assertOwnedClosed(){if(this.vm||this.children.size||this.busy||this.pending)throw Error('Original mini computer cleanup has not settled')}
+  async markManuallyStopped(){this.assertOwnedClosed();const record=await this.readCurrent(true,true);if(record?.state==='enrolled')await this.save({...record,manuallyStopped:true},true)}
   async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){await this.vm.suspend();await this.vm.closed}if(this.children.size)throw denied()}
 }

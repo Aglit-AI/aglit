@@ -209,7 +209,7 @@ export function mountCustomerSetup(deps: {
       }) };
     },
   };
-  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody(custodyDependencies,deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
+  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
   const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
   const authority = new NativeCustomerMacGuestAuthority(custody);
   const vmControls: CustomerNativeVmControls = {
