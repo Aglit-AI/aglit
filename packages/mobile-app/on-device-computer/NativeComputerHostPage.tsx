@@ -69,6 +69,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
           return { x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
         }}>
         <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => { setConfigured(true); setDesktop(false); }}
+          onWindowSurface={host.setWindowSurface}
           onClose={() => { if (host.computer.state().configured) setDesktop(false); else onClose(); }} />
         </DesktopInputSurface>
       </View>

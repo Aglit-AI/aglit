@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
+import { AppState, findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
 import type { OnDeviceComputerState } from '@aglit-ai/types/generated/runtime-api-types';
 import { OnDeviceComputer } from './runtime';
-import { getLocalComputer } from './localHost';
+import { getLocalComputer, type WindowSurface } from './localHost';
 import { ComputerSetup } from './ComputerSetup';
 import { ComputerFiles } from './ComputerFiles';
 import { DesktopHome, DesktopDock, DesktopWallpaper, WindowBar, desktopStyles, type DesktopApp } from './Desktop';
@@ -31,12 +31,19 @@ export function OnDeviceComputerPage({ onClose }: { onClose: () => void }) {
   </SafeAreaView>;
 }
 
-export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void }) {
+export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMinimize, onWindowSurface }: { computer: OnDeviceComputer; onClose: () => void; onConfigured?: () => void; onSetup?: () => void; onMinimize?: () => void; onWindowSurface?(surface: WindowSurface | null): void }) {
   const [state, setState] = useState<OnDeviceComputerState>(computer.state());
   const [setup, setSetup] = useState(!state.configured && !onSetup);
   const [desktop, setDesktop] = useState(computer.desktopState());
   const [browserGeneration, setBrowserGeneration] = useState(0);
   const tab = desktop.active_app === 'desktop' ? null : desktop.active_app;
+  const windowView = useRef<View>(null);
+  const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const tag = findNodeHandle(windowView.current);
+    onWindowSurface?.(tab && tag && windowSize.width >= 2 && windowSize.height >= 2 ? { app: tab, tag, ...windowSize } : null);
+    return () => onWindowSurface?.(null);
+  }, [tab, windowSize, onWindowSurface]);
   const maximized = desktop.windows.find(window => window.app === tab)?.maximized !== false;
   const runningApps = new Set<DesktopApp>(desktop.windows.filter(window => window.state !== 'closed').map(window => window.app));
   const controlWindow = (app: DesktopApp, operation: 'open' | 'minimize' | 'close' | 'maximize' | 'restore') => {
@@ -105,7 +112,10 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
     <DesktopWallpaper />
     {!tab && <DesktopHome
       open={openApp} settings={() => { if (onSetup) onSetup(); else setSetup(true); }} exit={() => { computer.stop(); onClose(); }} />}
-    <View style={tab ? [desktopStyles.window, !maximized && desktopStyles.restoredWindow] : s.hidden} pointerEvents={tab ? 'auto' : 'none'}>
+    <View ref={windowView} collapsable={false} onLayout={event => {
+      const { width, height } = event.nativeEvent.layout;
+      setWindowSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+    }} style={tab ? [desktopStyles.window, !maximized && desktopStyles.restoredWindow] : s.hidden} pointerEvents={tab ? 'auto' : 'none'}>
       <WindowBar title={tab ? tab[0].toUpperCase() + tab.slice(1) : ''}
         close={() => { if (tab) controlWindow(tab, 'close'); }} minimize={() => { if (tab) controlWindow(tab, 'minimize'); }} maximize={() => { if (tab) controlWindow(tab, maximized ? 'restore' : 'maximize'); }}
         />
