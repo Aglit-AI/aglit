@@ -44,7 +44,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup']],
     ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
     ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete']],
-    ['SETUP_VALIDATION_FAILED', ['Closed source-bound Mac factory contract required', 'Original sandboxed mini computer required', 'Mini computer enrollment receipt does not match its original identity']],
+    ['SETUP_VALIDATION_FAILED', ['Closed source-bound Mac factory contract required', 'Original sandboxed mini computer required', 'Mini computer enrollment receipt does not match its original identity', 'Customer guest install requires its original enrolled SSH transport']],
     ['SETUP_ENROLLMENT_RECOVERY_REQUIRED', ['Mini computer enrollment receipt is unavailable; original setup is preserved']],
     ['SETUP_MACOS_DOWNLOAD_INTERRUPTED', [publicMessages.SETUP_MACOS_DOWNLOAD_INTERRUPTED]],
     ['SETUP_WINDOWS_DOWNLOAD_REQUIRED', [publicMessages.SETUP_WINDOWS_DOWNLOAD_REQUIRED]],
