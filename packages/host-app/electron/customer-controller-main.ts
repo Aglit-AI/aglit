@@ -67,6 +67,27 @@ import { mountCustomerHostUpdateCustody } from './customer-host-update-custody';
 import type { CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 
 let startupPhase = 'package-admission', startupFailureRecorded = false;
+const startupFailureCodes = Object.freeze({
+  'package-admission': 'HOST_STARTUP_PACKAGE_ADMISSION',
+  'private-profile': 'HOST_STARTUP_PRIVATE_PROFILE',
+  'native-ready': 'HOST_STARTUP_NATIVE_READY',
+  'managed-enrollment': 'HOST_STARTUP_MANAGED_ENROLLMENT',
+  'windows-original-vm-inspection': 'HOST_STARTUP_WINDOWS_ORIGINAL_VM_INSPECTION',
+  'windows-guest-authorization': 'HOST_STARTUP_WINDOWS_GUEST_AUTHORIZATION',
+  'windows-existing-vm-consent': 'HOST_STARTUP_WINDOWS_EXISTING_VM_CONSENT',
+  'console-presentation': 'HOST_STARTUP_CONSOLE_PRESENTATION',
+  'windows-native-host-identity': 'HOST_STARTUP_WINDOWS_NATIVE_HOST_IDENTITY',
+  'local-os-owner': 'HOST_STARTUP_LOCAL_OS_OWNER',
+  'native-sdk-mount': 'HOST_STARTUP_NATIVE_SDK_MOUNT',
+  'guest-connection': 'HOST_STARTUP_GUEST_CONNECTION',
+  'customer-storage-preparation': 'HOST_STARTUP_CUSTOMER_STORAGE_PREPARATION',
+  'customer-storage-admission': 'HOST_STARTUP_CUSTOMER_STORAGE_ADMISSION',
+  'native-update-owner': 'HOST_STARTUP_NATIVE_UPDATE_OWNER',
+});
+function publicStartupFailureCode(): string {
+  return Object.hasOwn(startupFailureCodes,startupPhase) ? startupFailureCodes[startupPhase as keyof typeof startupFailureCodes] : 'HOST_STARTUP_UNKNOWN';
+}
+
 const retryOccurrence = randomUUID();
 let retrySequence = 0;
 function recordStartupFailure(error: unknown, retry = false) {
@@ -203,7 +224,7 @@ async function startController() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   startupPhase = 'managed-enrollment';
-  const managed = process.platform==='darwin'&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
+  const managed = process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
   const managedWindows = miniComputer ? null : await readCustomerManagedWindowsEnrollment();
   const managedVBox=managedWindows&&'binding' in managedWindows?managedWindows:null;
@@ -630,4 +651,4 @@ async function startController() {
   }
   catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(error => { recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });
+void startController().catch(error => { recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',(startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.')+'\n\nError code: '+publicStartupFailureCode()); app.exit(1); });
