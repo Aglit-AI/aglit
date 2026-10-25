@@ -17,3 +17,6 @@ RCT_EXTERN_METHOD(preview:(NSString *)message resolver:(RCTPromiseResolveBlock)r
 RCT_EXPORT_VIEW_PROPERTY(onChange, RCTBubblingEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(tabId, NSString)
 @end
+
+@interface RCT_EXTERN_REMAP_MODULE(MobileVitreBrowserScope, MobileVitreBrowserScopeManager, RCTViewManager)
+@end

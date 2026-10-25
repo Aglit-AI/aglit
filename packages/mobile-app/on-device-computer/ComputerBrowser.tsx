@@ -28,6 +28,8 @@ const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<V
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>('MobileVitreView') : null;
 
+const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps>('MobileVitreBrowserScope') : null;
+
 export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
   const [state, setState] = useState<BrowserState>(() => { const tab = newTab(); return { tabs: [tab], activeId: tab.id }; });
   const current = useRef(state);
@@ -179,12 +181,12 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     </View>
     {tab.error ? <Text style={s.error}>{tab.error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}
-    {NativeBrowser ? state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
+    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
       const change = event.nativeEvent;
       if (change.tabId !== item.id || !current.current.tabs.some(value => value.id === item.id)) return;
       if (change.ready) registered.current.add(item.id);
       for (const finish of [...waiting.current.get(item.id) ?? []]) finish(change.ready ? undefined : new Error(change.error || 'Browser tab unavailable'));
       edit(item.id, { ...(change.url ? { address: change.url, url: change.url } : {}), title: change.title.slice(0, 256), error: change.error });
-    }} /></View>) : <Text style={s.small}>The on-device browser is available in the iOS app.</Text>}
+    }} /></View>)}</NativeBrowserScope> : <Text style={s.small}>The on-device browser is available in the iOS app.</Text>}
   </View>;
 }

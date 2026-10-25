@@ -75,6 +75,12 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
 
+/** One ephemeral cookie/storage partition per mounted computer Browser window.
+ * Tabs share it; another Browser scope can never adopt this instance by ID. */
+private final class MobileVitreBrowserScope: UIView {
+  let dataStore = WKWebsiteDataStore.nonPersistent()
+}
+
 private final class WeakVitreTab {
   weak var view: MobileVitreView?
   init(_ view: MobileVitreView) { self.view = view }
@@ -84,17 +90,34 @@ private final class WeakVitreTab {
 final class MobileVitreView: UIView, WKNavigationDelegate {
   static weak var current: MobileVitreView?
   private static var tabs: [String: WeakVitreTab] = [:]
-  static func tab(_ id: String) -> MobileVitreView? { tabs[id]?.view }
+  static func tab(_ id: String) -> MobileVitreView? {
+    guard let view = tabs[id]?.view, view.web != nil, let scope = view.enclosingScope(), scope === view.boundScope else { return nil }
+    #if AGLIT_VITRE_EMBEDDED
+    guard view.host != nil else { return nil }
+    #endif
+    return view
+  }
   @objc var tabId: String = "" {
     didSet {
       if Self.tabs[oldValue]?.view === self { Self.tabs.removeValue(forKey: oldValue) }
-      Self.tabs = Self.tabs.filter { $0.value.view != nil }
-      guard tabId.hasPrefix("tab-"), UUID(uuidString: String(tabId.dropFirst(4))) != nil,
-            Self.tabs[tabId]?.view == nil, Self.tabs.count < 8 else { changed("Browser tab registration unavailable"); return }
-      Self.tabs[tabId] = WeakVitreTab(self); changed()
+      registerTab()
     }
   }
-  let web: WKWebView
+  private var web: WKWebView?
+  private weak var boundScope: MobileVitreBrowserScope?
+  private func enclosingScope() -> MobileVitreBrowserScope? {
+    var parent = superview
+    while let view = parent { if let scope = view as? MobileVitreBrowserScope { return scope }; parent = view.superview }
+    return nil
+  }
+  private func registerTab() {
+    guard web != nil, !tabId.isEmpty else { return }
+    Self.tabs = Self.tabs.filter { $0.value.view != nil }
+    if Self.tabs[tabId]?.view === self { changed(); return }
+    guard tabId.hasPrefix("tab-"), UUID(uuidString: String(tabId.dropFirst(4))) != nil,
+          Self.tabs[tabId]?.view == nil, Self.tabs.count < 8 else { changed("Browser tab registration unavailable"); return }
+    Self.tabs[tabId] = WeakVitreTab(self); changed()
+  }
   private var vitreDelegate: WKNavigationDelegate?
   private let website: WorkspaceWebsite
   private var localWebsite = false
@@ -102,27 +125,38 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var committedLocalWebsite = false
   private var previewCompletion: (id: UUID, complete: (Error?) -> Void)?
   private var previewNavigation: WKNavigation?
-  @objc var onChange: RCTBubblingEventBlock? { didSet { if !tabId.isEmpty { changed() } } }
+  @objc var onChange: RCTBubblingEventBlock? { didSet { if web != nil && !tabId.isEmpty { changed() } } }
   #if AGLIT_VITRE_EMBEDDED
   private var host: AglitVitreHost?
   private var calls: [String: Int64] = [:]
   #endif
 
   override init(frame: CGRect) {
-    let website = WorkspaceWebsite()
-    self.website = website
+    website = WorkspaceWebsite()
+    super.init(frame: frame)
+  }
+  private func prepareBrowser() {
+    guard let scope = enclosingScope() else { return }
+    // A live tab cannot be reparented to a different computer's cookie scope.
+    if web != nil {
+      if boundScope !== scope {
+        if Self.tabs[tabId]?.view === self { Self.tabs.removeValue(forKey: tabId) }
+        changed("Browser tab scope changed")
+      }
+      return
+    }
     let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
+    configuration.websiteDataStore = scope.dataStore
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.setURLSchemeHandler(website, forURLScheme: "aglit-workspace")
-    web = WKWebView(frame: .zero, configuration: configuration)
-    super.init(frame: frame)
+    let web = WKWebView(frame: bounds, configuration: configuration)
+    self.web = web; boundScope = scope
     addSubview(web)
     Self.current = self
     #if AGLIT_VITRE_EMBEDDED
     host = AglitVitreHost(webView: web, onApproval: { [weak self] message in
       guard let data = message.data(using: .utf8), var request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-      request["website"] = self?.web.url?.host ?? "this website"
+      request["website"] = self?.web?.url?.host ?? "this website"
       request["tabId"] = self?.tabId
       guard let payload = try? JSONSerialization.data(withJSONObject: request), let encoded = String(data: payload, encoding: .utf8) else { return }
       MobileVitreModule.current?.approval(encoded)
@@ -130,10 +164,13 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     vitreDelegate = web.navigationDelegate
     #endif
     web.navigationDelegate = self
+    registerTab()
     web.load(URLRequest(url: URL(string: "https://example.com/")!))
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
-  override func layoutSubviews() { super.layoutSubviews(); web.frame = bounds }
+  override func didMoveToSuperview() { super.didMoveToSuperview(); prepareBrowser() }
+  override func didMoveToWindow() { super.didMoveToWindow(); prepareBrowser() }
+  override func layoutSubviews() { super.layoutSubviews(); prepareBrowser(); web?.frame = bounds }
   deinit {
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     #if AGLIT_VITRE_EMBEDDED
@@ -176,23 +213,24 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     if let previewNavigation, navigation === previewNavigation { finishPreview(error) }
     changed(error.localizedDescription)
   }
-  private func changed(_ error: String = "") { onChange?(["tabId": tabId, "ready": Self.tab(tabId) === self, "url": website.publicURL(web.url) ?? web.url?.absoluteString ?? "", "title": web.title ?? "", "error": error]) }
+  private func changed(_ error: String = "") { onChange?(["tabId": tabId, "ready": Self.tab(tabId) === self, "url": website.publicURL(web?.url) ?? web?.url?.absoluteString ?? "", "title": web?.title ?? "", "error": error]) }
   private func finishPreview(_ error: Error?) {
     let pending = previewCompletion; previewCompletion = nil; previewNavigation = nil; pending?.complete(error)
   }
   func preview(_ message: String, completion: @escaping (Error?) -> Void) throws {
+    guard let web, Self.tab(tabId) === self else { throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "Browser tab is unavailable"]) }
     let url = try website.install(message)
     finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
     let id = UUID(); previewCompletion = (id, completion)
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
       guard let self, self.previewCompletion?.id == id else { return }
-      self.web.stopLoading(); self.localWebsite = self.committedLocalWebsite
+      self.web?.stopLoading(); self.localWebsite = self.committedLocalWebsite
       self.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
     }
     localWebsite = true; previewNavigation = web.load(URLRequest(url: url))
   }
   func back() {
-    guard let item = web.backForwardList.backItem else { return }
+    guard let web, Self.tab(tabId) === self, let item = web.backForwardList.backItem else { return }
     if item.url.scheme == "aglit-workspace" && !website.admits(item.url) { return }
     localWebsite = item.url.scheme == "aglit-workspace"
     web.goBack()
@@ -227,6 +265,12 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     host?.answerApproval(id: id, allow: allow)
     #endif
   }
+}
+
+@objc(MobileVitreBrowserScopeManager)
+final class MobileVitreBrowserScopeManager: RCTViewManager {
+  override static func requiresMainQueueSetup() -> Bool { true }
+  override func view() -> UIView! { MobileVitreBrowserScope(frame: .zero) }
 }
 
 @objc(MobileVitreViewManager)
