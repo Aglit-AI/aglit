@@ -78,6 +78,10 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
       return false;
     }
   }
+  const server = `mcp__aglit-${context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}__`;
+  const reply = (hook.tool_name === server + 'p1_system' && input.action === 'respond_to_user') ||
+    (hook.tool_name === server + 'p1_system__respond_to_user' &&
+      (input.action === undefined || input.action === 'respond_to_user'));
   const { AgentManagementService } = await import('../agent/agent-management-service');
   const result: CallToolResult = output && typeof output === 'object' && Array.isArray(output.content)
     ? output : { content: [{ type: 'text', text: typeof output === 'string' ? output : JSON.stringify(output ?? null) }] };
@@ -85,7 +89,8 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
   const displayName = terminal ? 'Terminal' : hook.tool_name === 'apply_patch' ? 'Edit files' : hook.tool_name;
   const executionId = `${invocationId}:${hook.tool_use_id}`;
   await container.resolve(AgentManagementService).recordProviderNativeToolResult({ ...scope,
-    executionId, toolName: hook.tool_name, arguments: input, result,
+    executionId, toolName: reply ? 'p1_system' : hook.tool_name,
+    arguments: reply ? {...input, action:'respond_to_user'} : input, result,
     metadata: { displayName, source: 'codex-lifecycle-hook', nativeToolName: hook.tool_name },
   });
   if (terminal) {
@@ -108,10 +113,7 @@ export async function observeCodexLifecycleHook(context: AdapterInvocationContex
     await controller.persistStreamSnapshot({ ...scope, streamId, streamType: 'terminal', snapshot });
     await controller.publishEvent(scope.agentId, scope.sessionId, snapshot, { forceFrameBroadcast: true });
   }
-  const server = `mcp__aglit-${context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}__`;
-  const reply = (hook.tool_name === server + 'p1_system' && input.action === 'respond_to_user') ||
-    (hook.tool_name === server + 'p1_system__respond_to_user' &&
-      (input.action === undefined || input.action === 'respond_to_user'));
-  return reply && result.isError !== true && result.content.some(block =>
+  return reply && result.isError !== true &&
+    result._meta?.x_aglit_tool_skipped_for_user_message !== true && !result._meta?.x_aglit_user_msg && result.content.some(block =>
     block.type === 'text' && (block as {text?: string}).text?.split('\n')[0] === 'Response delivered to the user.');
 }
