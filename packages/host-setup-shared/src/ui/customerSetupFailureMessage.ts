@@ -1,5 +1,6 @@
 const publicMessages = {
   SETUP_STORAGE_REQUIRED: 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.',
+  SETUP_STORAGE_CHECK_FAILED: 'Aglit couldn’t check storage for your mini computer. Reopen Aglit and try again. Your mini computer is preserved.',
   SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
   SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
   SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
@@ -30,6 +31,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
   const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup']],
+    ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
     ['SETUP_MACOS_DOWNLOAD_INTERRUPTED', [publicMessages.SETUP_MACOS_DOWNLOAD_INTERRUPTED]],
     ['SETUP_WINDOWS_DOWNLOAD_REQUIRED', [publicMessages.SETUP_WINDOWS_DOWNLOAD_REQUIRED]],
     ['SETUP_TERMS_REQUIRED', ['Current computer setup license acceptance required', 'Accept the computer setup license terms first']],

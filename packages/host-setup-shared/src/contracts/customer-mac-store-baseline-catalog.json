@@ -14,6 +14,19 @@
       "publisherTeamId": "8DVJD3J343",
       "bundleId": "ai.aglit.desktop",
       "baselineFingerprint": "754fd0f35a339de7d61122e4e103baf3a6785ca5c3d0250fe36640302d5bf79c"
+    },
+    {
+      "kind": "aglit-customer-native-guest-archive-v2",
+      "platform": "darwin",
+      "arch": "arm64",
+      "sourceCommit": "65084525896783567f48eecf59a890164c393d81",
+      "version": "5.0.15150",
+      "url": "https://github.com/Aglit-AI/desktop-app-release-canary/releases/download/v5.0.15150/Aglit.AI-5.0.15150-mac-arm64.zip",
+      "bytes": 655013584,
+      "sha256": "dc286bf5c88f464b5a310289bd2c10a67d15522eaf8cc84213bc0f9f1440fd78",
+      "publisherTeamId": "8DVJD3J343",
+      "bundleId": "ai.aglit.desktop",
+      "baselineFingerprint": "d28d5b0940eb92f3def85ff88be397c365414403ec0e68d13cacb57554d8d6d1"
     }
   ]
 }

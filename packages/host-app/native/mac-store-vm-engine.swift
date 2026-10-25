@@ -103,6 +103,18 @@ func parentContext() throws {
           signedBoolean(entitlements["com.apple.security.app-sandbox"]) else { throw EngineFailure.context }
     try require(getppid() == pid,.context)
 }
+// An inherited sandbox does not redirect Foundation's home directory: it can
+// still return the physical account home. Derive the already-authorized parent
+// app's fixed container from the OS account, never HOME or a request path.
+func customerVmRoot() throws -> String {
+    guard let account = getpwuid(getuid()), let directory = account.pointee.pw_dir else { throw EngineFailure.custody }
+    let home = String(cString:directory)
+    try require(home.hasPrefix("/") && URL(fileURLWithPath:home).resolvingSymlinksInPath().path == home,.custody)
+    let container = URL(fileURLWithPath:home).appendingPathComponent("Library/Containers/ai.aglit.desktop.store/Data").path
+    var info = stat()
+    try require(lstat(container,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o022 == 0 && URL(fileURLWithPath:container).resolvingSymlinksInPath().path == container,.custody)
+    return URL(fileURLWithPath:container).appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+}
 struct Held {
     let path: String, fd: Int32, original: stat; let mask: mode_t
     init(_ path: String, writable: Bool = false, maximum: Int64, publicGuestWorker: Bool = false) throws {
@@ -215,7 +227,7 @@ func connectAgent(_ request: [String:String]) throws {
     try parentContext()
     guard let expected = Int32(request["enginePid"]!), expected > 1 else { throw EngineFailure.input }
     let directory = request["vmDirectory"]!
-    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+    let root = try customerVmRoot()
     try require(directory == root + "/" + request["vmId"]! && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory && FileManager.default.changeCurrentDirectoryPath(directory),.custody)
     var socketBefore = stat(); try require(lstat("agent.sock",&socketBefore) == 0 && socketBefore.st_mode & S_IFMT == S_IFSOCK && socketBefore.st_uid == getuid() && socketBefore.st_mode & 0o077 == 0,.custody)
     let fd = socket(AF_UNIX,SOCK_STREAM,0); try require(fd >= 0,.custody); defer { close(fd) }
@@ -259,7 +271,7 @@ func verifyOAuthLibrary() throws {
 func imageCapacity(_ request:[String:String]) throws {
     try parentContext()
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
-    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+    let root = try customerVmRoot()
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
@@ -275,7 +287,7 @@ func fileCustodyStamp(_ value: stat) -> String {
 func recoverFailedImport(_ request: [String:String]) throws {
     try parentContext(); let parent = getppid()
     guard let vmId = request["vmId"], let directory = request["vmDirectory"], let witnessHash = request["closedWitnessSha256"] else { throw EngineFailure.input }
-    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+    let root = try customerVmRoot()
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && matches(witnessHash,"^[a-f0-9]{64}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     var missing = stat(); try require(lstat(directory + "/configuration.json",&missing) != 0 && errno == ENOENT,.custody)
@@ -323,7 +335,7 @@ func recoverFailedImport(_ request: [String:String]) throws {
 func importVendorImage(_ request: [String:String]) throws {
     try parentContext()
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
-    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+    let root = try customerVmRoot()
     try require(directory == root + "/" + vmId && matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"),.custody)
     var info = stat(); try require(URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory && lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0,.custody)
     let source = directory + "/source"
@@ -394,7 +406,7 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
     func launch(_ request: [String:String]) throws {
         try parentContext(); parent = getppid(); nonce = request["nonce"]!; directory = request["vmDirectory"]!; vmId = request["vmId"]!; configurationDigest = request["configurationSha256"]!
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+        let root = try customerVmRoot()
         try require(directory == root + "/" + request["vmId"]! && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
         var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0,.custody)
         let config = try Held(directory + "/configuration.json",maximum:16384); held.append(config)

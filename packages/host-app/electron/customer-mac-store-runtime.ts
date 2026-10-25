@@ -75,9 +75,15 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
   if(!invalid)child.stdin.end(JSON.stringify(request)+'\n');if(options.signal.aborted)abort();
   const outcome=await closed;clearTimeout(timer);options.signal.removeEventListener('abort',abort);
   try{
-    if(invalid||expired||outcome.code!==0||outcome.signal!==null||stderrBytes)throw denied();
+    if(invalid||expired||outcome.code!==0||outcome.signal!==null||stderrBytes){
+      const failure=Error('Mini computer storage check failed');
+      if(!invalid&&!expired&&!stderrBytes&&outcome.signal===null){
+        try{const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));if(event.pid===child.pid&&event.phase==='refused'&&event.code)Object.assign(failure,{code:event.code})}catch{}
+      }
+      throw failure;
+    }
     const value=parseFactoryJson(output.toString('utf8').trim()) as {pid:number;importantUsageBytes:number;requiredBytes:number};validateCustomerMacFactorySourceValue(value,engineSchema.$defs.imageCapacityResult);
-    if(value.pid!==child.pid)throw denied();const required=options.mode==='resume'?10000000000:value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('Not enough free storage for your mini computer');
+    if(value.pid!==child.pid)throw denied();const required=options.mode==='resume'?10000000000:value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
   }finally{output.fill(0)}
 }
 

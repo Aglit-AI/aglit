@@ -158,6 +158,15 @@ Admit the fixed SSH policy bytes before enrollment; run native effective-policy
 and syntax checks after generating the new guest host key. An absent-key rejection
 does not show that the policy itself is invalid.
 
+For MAS helpers with an inherited sandbox, Foundation can return the physical
+account home while Electron returns the app container. Derive the fixed parent
+app container from the native OS account after signed-parent admission; never
+trust `HOME` or a caller's directory as authority. Validate this in an actually
+signed parent/helper pair. A doubled sandbox home missed the October 25 capacity
+failure. Inspect the existing setup record first: an empty allocation with
+`bootstrapStarted:false` may continue in place; it does not authorize replaying
+an interrupted bootstrap or deleting a configured VM.
+
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the
 tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
