@@ -8,6 +8,7 @@ import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
 import { DesktopInputSurface, type DesktopInputSurfaceHandle } from './DesktopInputSurface';
 import { computerStyles as s } from './styles';
+import { MOBILE_WEB_SURFACE_BACKGROUND } from '../utils/mobileWebSurface';
 
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
@@ -51,8 +52,8 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     return () => { cancelled = true; disposeSetup?.(); lifecycle.remove(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
   const showDesktop = desktop;
-  return <View style={[s.root, { backgroundColor: !host || setupScreen ? '#fff' : showDesktop ? '#143448' : fullscreen ? '#000' : '#f3f4f7' }]}>
-    {!setupScreen && !fullscreen && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: showDesktop ? '#24485e' : '#fff' }]} />}
+  return <View style={[s.root, { backgroundColor: !host || setupScreen ? '#fff' : showDesktop ? '#143448' : fullscreen ? '#000' : MOBILE_WEB_SURFACE_BACKGROUND }]}>
+    {!setupScreen && !fullscreen && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: showDesktop ? '#24485e' : MOBILE_WEB_SURFACE_BACKGROUND }]} />}
     <SafeAreaView style={s.flex}>
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={s.flex}>
@@ -62,7 +63,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
         const { width, height } = event.nativeEvent.layout; surfaceSize.current = { width, height };
         const tag = findNodeHandle(desktopView.current);
         if (tag && width > 0 && height > 0) host.setDesktopSurface({ tag, width, height, input: (input, signal) => inputSurface.current?.dispatch(input, undefined, signal) ?? Promise.resolve(false) });
-      }} style={StyleSheet.absoluteFill} pointerEvents={showDesktop ? 'auto' : 'none'} accessibilityElementsHidden={!showDesktop} importantForAccessibility={showDesktop ? 'auto' : 'no-hide-descendants'}>
+      }} style={showDesktop ? StyleSheet.absoluteFill : { position: 'absolute', left: 0, top: 0, width: 1280, height: 800 }} pointerEvents={showDesktop ? 'auto' : 'none'} accessibilityElementsHidden={!showDesktop} importantForAccessibility={showDesktop ? 'auto' : 'no-hide-descendants'}>
         <DesktopInputSurface ref={inputSurface} surfaceRef={desktopView} getInputBounds={input => {
           const { width, height } = surfaceSize.current;
           const scale = 'coordinateSystem' in input && input.coordinateSystem === 'viewport' ? Math.min(2, 1024 / Math.max(width, height)) : 1;
@@ -74,7 +75,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
         </DesktopInputSurface>
       </View>
       {<View style={showDesktop ? s.hidden : [s.flex, { backgroundColor: '#fff' }]} pointerEvents={showDesktop ? 'none' : 'auto'}>
-        <NativeRuntimeWebView onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
+        <NativeRuntimeWebView active={!showDesktop} onFullscreenChange={setFullscreen} onViewerDiagnostic={onDiagnostic ? stage => onDiagnostic({ operationId: 'viewer', status: 0, error: stage }) : undefined} onDocumentReset={() => { void host.releaseViewers(); }} nativeRuntime={host.bridge} computers={computers} sourceUrl={sourceUrl} onOpenComputer={() => { if (!host.computer.state().configured) throw new Error('Finish setup first'); setDesktop(true); }} />
       </View>}
     </> : <View style={s.content}>
       <Text style={s.title}>{error ? 'Unable to open computer' : 'Opening your computer…'}</Text>

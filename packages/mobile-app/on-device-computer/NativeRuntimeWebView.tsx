@@ -1,4 +1,5 @@
 import { createComputerDocumentBridge } from './computerDocumentBridge';
+import { MOBILE_WEB_SURFACE_BACKGROUND, MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
 import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
@@ -44,6 +45,9 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       document.documentElement.classList.add('aglit-mobile-webview-embed');
       document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
       if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
+      var surfaceStyle=document.getElementById('aglit-native-web-surface');
+      if(!surfaceStyle){surfaceStyle=document.createElement('style');surfaceStyle.id='aglit-native-web-surface';(document.head||document.documentElement).appendChild(surfaceStyle);}
+      surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS)};
     }
     mobilePresentation();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
     var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
@@ -288,4 +292,4 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
   />;
 }
-const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: '#fff' } });
+const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: MOBILE_WEB_SURFACE_BACKGROUND } });

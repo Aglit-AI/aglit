@@ -14,6 +14,7 @@ import {
 import WebView, { type WebViewProps } from 'react-native-webview';
 
 import { buildMobileWebViewDocumentBridge } from '../../utils/mobileWebViewDocumentBridge';
+import { MOBILE_WEB_SURFACE_CSS } from '../../utils/mobileWebSurface';
 import { createMobileWebViewLivenessRecovery } from '../../utils/mobileWebViewLivenessRecovery';
 import {
   buildMobileWebViewInstanceKey,
@@ -322,15 +323,7 @@ export function MobileAuthenticatedWebViewPage({
       padding-right: 0 !important;
       padding-left: 0 !important;
     }
-    html.aglit-mobile-webview-embed,
-    html.aglit-mobile-webview-embed body {
-      background: #f3f4f7 !important;
-    }
-    html.aglit-stream-fullscreen-active,
-    body.aglit-stream-fullscreen-active,
-    body.aglit-stream-fullscreen-active #root {
-      background: #000 !important;
-    }
+    ${MOBILE_WEB_SURFACE_CSS}
     html[data-aglit-native-cutout-side='right'] [data-aglit-landscape-action-rail='true'] {
       left: 0 !important;
       right: auto !important;

@@ -1,4 +1,5 @@
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
 import { InputPressable as Pressable } from './DesktopInputSurface';
 
 export type DesktopApp = 'terminal' | 'files' | 'browser';
@@ -41,13 +42,18 @@ export function DesktopHome({ open, settings, exit }: {
 export function DesktopDock({ active, running, select, minimizeComputer }: {
   minimizeComputer?: () => void; active: DesktopApp | null; running: ReadonlySet<DesktopApp>; select: (app: DesktopApp) => void;
 }) {
+  const [time, setTime] = useState(() => new Date());
+  useEffect(() => { const timer = setInterval(() => setTime(new Date()), 30000); return () => clearInterval(timer); }, []);
   return <View style={d.dock}>{apps.map(app => <Pressable key={app.id} accessibilityRole="button"
     accessibilityLabel={`${active === app.id ? 'Minimize' : running.has(app.id) ? 'Restore' : 'Open'} ${app.name}`}
     accessibilityState={{ selected: active === app.id }} onPress={() => select(app.id)}
     style={[d.dockApp, active === app.id && d.dockActive]}>
     <View style={d.dockIcon}><AppIcon app={app.id} /></View>
     {running.has(app.id) && <View style={[d.runningDot, active === app.id && { backgroundColor: '#fff' }]} />}
-  </Pressable>)}{minimizeComputer && <Pressable accessibilityRole="button" accessibilityLabel="Minimize computer" onPress={minimizeComputer} style={d.dockApp}><Text style={{ color: '#fff', fontSize: 30 }}>⌄</Text></Pressable>}</View>;
+  </Pressable>)}<View style={{ flex: 1 }} />{minimizeComputer && <Pressable accessibilityRole="button" accessibilityLabel="Minimize computer" onPress={minimizeComputer} style={d.dockApp}><Text style={{ color: '#fff', fontSize: 26 }}>⌄</Text></Pressable>}<View style={d.clock} accessibilityLabel={time.toLocaleString()}>
+    <Text style={d.clockText}>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
+    <Text style={d.clockDate}>{time.toLocaleDateString([], { month: 'short', day: 'numeric' })}</Text>
+  </View></View>;
 }
 
 export function WindowBar({ title, close, minimize, maximize }: {
@@ -96,10 +102,13 @@ const d = StyleSheet.create({
   globe: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#3e97d1', borderColor: '#2874a5', borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   globeMeridian: { height: 44, width: 22, borderRadius: 12, borderWidth: 1.5, borderColor: '#caecfa' },
   globeEquator: { position: 'absolute', width: 44, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: '#caecfa' },
-  dock: { flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: 8, padding: 5, marginTop: 6, marginBottom: 10, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(195,218,228,0.25)', backgroundColor: 'rgba(13,29,41,0.83)' },
-  dockApp: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  dock: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: 'rgba(195,218,228,0.25)', backgroundColor: '#0d1d29' },
+  dockApp: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
   dockActive: { backgroundColor: 'rgba(217,237,245,0.15)' },
-  dockIcon: { transform: [{ scale: 0.7 }], height: 58, alignItems: 'center', justifyContent: 'center' },
+  dockIcon: { transform: [{ scale: 0.58 }], height: 48, alignItems: 'center', justifyContent: 'center' },
+  clock: { minWidth: 68, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  clockText: { color: '#f5f6f7', fontSize: 12, fontVariant: ['tabular-nums'] },
+  clockDate: { color: '#b6c7d2', fontSize: 10 },
   runningDot: { position: 'absolute', bottom: 1, width: 4, height: 4, borderRadius: 2, backgroundColor: '#a3c8db' },
   windowBar: { height: 46, backgroundColor: '#e9e9ec', borderBottomWidth: 1, borderBottomColor: '#ceced3', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
   trafficLights: { flexDirection: 'row', width: 88 },
