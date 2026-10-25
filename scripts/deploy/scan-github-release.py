@@ -96,6 +96,7 @@ SDK_SOURCE_BLOBS = None
 DOTNET_SOURCE_BLOBS = None
 OAUTH_PROXY_SOURCE_BLOBS = None
 OAUTH_PROXY_MODULE = None
+ICON_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
@@ -119,9 +120,10 @@ OWNED_SOURCE_PATHS = (
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
+ICON_SOURCE_PATH = 'assets/icons/icon.icns'
 
 def owned_source_paths():
-    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())))
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH,) if TARGET_PLATFORM == 'mac' else ())))
 
 
 def oauth_proxy():
@@ -261,7 +263,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -274,6 +276,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     SDK_SOURCE_BLOBS = None
     DOTNET_SOURCE_BLOBS = None
     OAUTH_PROXY_SOURCE_BLOBS = None
+    ICON_SOURCE_BLOB = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -337,6 +340,8 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
     if TARGET_PLATFORM == 'mac':
+        need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
+        ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
         OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
                                   if owned_blobs is not None and name in owned_blobs}
         try:
@@ -447,6 +452,42 @@ def inspect_portable_git_entry(name, stream, length):
     if ranges:
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
     return digest
+
+def inspect_icon_entry(name, stream, length):
+    # Only the exact copied, selected-source public icon has one compressed-data
+    # coincidence. This is not an image-wide or IDAT-wide privacy exemption.
+    if TARGET_PLATFORM != 'mac' or name not in (
+            'Aglit AI.app/Contents/Resources/icon.icns', 'Contents/Resources/icon.icns'):
+        return None
+    need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and
+         total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    try:
+        spec = importlib.util.spec_from_file_location('release_public_icon',
+            pathlib.Path(__file__).with_name('public_icns_provenance.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ranges = module.ranges(SOURCE_COMMIT, ICON_SOURCE_BLOB, body)
+    except Exception:
+        raise Rejected('public-icon-source-proof') from None
+    # Every other privacy category sees original bytes in every representation,
+    # including findings that overlap the one proved email interval.
+    carry = b''
+    for start in range(0, length, 1024 * 1024):
+        window = carry + body[start:start + 1024 * 1024]
+        views = private_data_views(window)
+        for index, view in enumerate(views):
+            if any(view == previous for previous in views[:index]):
+                continue
+            for category, pattern in RULES:
+                if category != 'email-address':
+                    need(pattern.search(view) is None, category)
+        carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
+
 
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
@@ -909,6 +950,9 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    icon_digest = inspect_icon_entry(name, stream, length)
+    if icon_digest is not None:
+        return icon_digest
     if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
         return asar_context['windows_electron'].capture(stream, length)
     codex_macos_digest = inspect_codex_macos_entry(name, stream, length)
