@@ -27,7 +27,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
-let stage,mounted,installPhase='admission';
+let stage,mounted,installPhase='admission',installStep='admission';
 const progress=phase=>{installPhase=phase;process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-progress-v1',phase})+'\n')};
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'])}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
 process.on('SIGHUP',()=>{cleanup();process.exit(1)});process.on('SIGTERM',()=>{cleanup();process.exit(1)});
@@ -107,37 +107,37 @@ process.stdin.on('end',()=>{try{
   return{app:destination,version,installedByBootstrap:true};
   }finally{fs.closeSync(fd)}
  };
- progress('vendor-policy');
+ progress('vendor-policy');installStep='vendor-policy';
  const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
  const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
  const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline})})));
  if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
- progress('chrome');
+ progress('chrome');installStep='chrome';
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
  // A versioned official asset keeps shipped setup independent of latest-release changes.
  // Different bytes still require review before extraction/copying.
- progress('codex');
+ progress('codex');installStep='codex';
  const codex=install(['Codex.app','ChatGPT.app'],'com.openai.codex','2DC432GLL2',${JSON.stringify(customerMacCodexRelease.url)},2*1024*1024*1024,
   ${JSON.stringify(customerMacCodexRelease.sha256)},${JSON.stringify(customerMacCodexRelease.version)},${JSON.stringify(customerMacCodexRelease.archiveKind)});
- progress('computer-tools');
+ progress('computer-tools');installStep='helper-signature';
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
- prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
+ installStep='public-assets';prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
  // Both setup paths prepare Chrome policy after the original first-login
  // assistant has settled; checking forced preferences before login can fail.
- ${permissions ? `const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);
+ ${permissions ? `installStep='permission-grants';const permissions=path.join(stage,'permissions.py');fs.writeFileSync(permissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});run('/usr/bin/python3',[permissions,'--customer-guest-bootstrap']);
  // This program already runs beneath the original installed signed Node. Reuse
  // its existing AX custody only during setup; never add this to capture watches.
- const firstLogin=JSON.parse(run('/usr/bin/python3',[permissions,'--settle-customer-first-login-only']));
+ installStep='first-login';const firstLogin=JSON.parse(run('/usr/bin/python3',[permissions,'--settle-customer-first-login-only']));
  if(firstLogin.success!==true||![0,1].includes(firstLogin.settledFirstLoginAssistants))throw Error('Native first-login setup unavailable');
- if(prepareCustomerGuestBrowser(chrome.app).launch!=='requested')throw Error('Native first-login setup unavailable');` : ''}
+ installStep='browser-policy';if(prepareCustomerGuestBrowser(chrome.app).launch!=='requested')throw Error('Native first-login setup unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
- progress('microphone');
+ progress('microphone');installStep='microphone';
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
-}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
+}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,step:installStep,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
 `; }
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
@@ -189,6 +189,14 @@ export async function bootstrapCustomerGuestNative(deps: {
         try { const event = JSON.parse(line);
           if (Object.keys(event).sort().join(',') === 'kind,phase' && event.kind === 'aglit-guest-prerequisite-progress-v1' &&
               ['vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase)) deps.progress?.(event.phase);
+          if (Object.keys(event).sort().join(',') === 'browserPhase,browserPolicyPhase,browserPolicyReason,command,kind,nativeCode,phase,reason,status,step,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' &&
+              event.kind === 'aglit-guest-prerequisite-failed-v1' &&
+              ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase) &&
+              ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','microphone'].includes(event.step) &&
+              (event.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(event.command)) &&
+              (event.status === null || Number.isInteger(event.status) && event.status >= 0 && event.status <= 255) && typeof event.timedOut === 'boolean')
+            console.warn(JSON.stringify({kind:'aglit-customer-native-prerequisite-failure-v1',phase:event.phase,step:event.step,
+              command:event.command,status:event.status,timedOut:event.timedOut}));
         } catch { /* Vendor output and errors never cross into the product. */ }
       }
     });
