@@ -1,0 +1,88 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../model-proxy-service/src/server';
+
+const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
+const unavailable=()=>Error('Original guest ChatGPT session unavailable');
+export class CustomerCodexLegacySessionError extends Error {
+  readonly code='CUSTOMER_CODEX_LEGACY_SESSION_PRESERVED';
+  constructor(){super('Stop the original guest runtime and retry the AI connection. Existing login data is preserved; remaining legacy data requires recovery.')}
+}
+type Dependencies={home:string;binding:string;legacyRoots:readonly string[];assertOwner():Promise<unknown>;credential():Buffer;rotateCredential(bytes:Buffer):void};
+type Session={binding:string;home:string;references:number;closing?:Promise<void>;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
+export type CustomerCodexSession={readonly home:string;assertCurrent():Promise<void>;credential():Promise<Buffer>;refresh():Promise<boolean>;close():Promise<void>};
+
+/** One native refresh owner across held worker generations in the stable broker.
+ * Darwin's held exclusive file lock also excludes any competing process; a
+ * process-local map alone would not establish that boundary. No credential copy
+ * or claimed account grants access: callers retain the admitted guest owner and
+ * private receipt reader/writer, and every request retains SDK authorization. */
+export async function acquireCustomerCodexSession(deps:Dependencies):Promise<CustomerCodexSession> {
+  await deps.assertOwner();
+  if(process.platform!=='darwin'||!path.isAbsolute(deps.home)||fs.realpathSync(deps.home)!==deps.home||!deps.binding||deps.binding.length>4096)throw unavailable();
+  const directory=fs.lstatSync(deps.home);
+  if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid?.()||(directory.mode&0o077))throw unavailable();
+  const shared=globalThis as typeof globalThis&{[registryKey]?:Map<string,Session>};
+  const registry=shared[registryKey]??=new Map<string,Session>();
+  let state=registry.get(deps.home);
+  if(state?.closing){await state.closing;state=registry.get(deps.home)}
+  if(state&&state.binding!==deps.binding)throw unavailable();
+  if(!state){
+    // Older admitted workers did not share this lock. Their private temporary
+    // account home is positive evidence of a possibly live refresh owner.
+    // Never delete/adopt it or start another owner during a generation change.
+    if(!Array.isArray(deps.legacyRoots)||deps.legacyRoots.length>2)throw unavailable();
+    for(const root of deps.legacyRoots){
+      let st:fs.Stats;try{st=fs.lstatSync(root)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+      if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o077)||fs.realpathSync(root)!==root)throw new CustomerCodexLegacySessionError();
+      const entries=fs.readdirSync(root);if(entries.length>128)throw new CustomerCodexLegacySessionError();
+      for(const entry of entries.filter(name=>/^account-[A-Za-z0-9]+$/.test(name))){
+        try{fs.lstatSync(path.join(root,entry,'auth.json'))}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+        throw new CustomerCodexLegacySessionError();
+      }
+    }
+    // O_EXLOCK=0x20 and O_NONBLOCK=0x04 in Darwin sys/fcntl.h. libuv keeps
+    // this descriptor close-on-exec. Keep the empty 0600 lock inode in place;
+    // unlinking it would permit another process to lock a different inode.
+    const file=path.join(deps.home,'.aglit-refresh.lock');
+    const fd=fs.openSync(file,fs.constants.O_RDWR|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK|0x20,0o600);
+    let pending:Promise<boolean>|undefined,closed=false;
+    try{
+      const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
+      if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
+      const initial=deps.credential();let accountId:string|undefined;
+      const validate=(bytes:Buffer)=>{
+        if(bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
+        try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
+        if(value.auth_mode!=='chatgpt'||value.OPENAI_API_KEY||!value.tokens||
+            ['account_id','access_token','refresh_token','id_token'].some(key=>typeof value.tokens[key]!=='string'||!value.tokens[key]||value.tokens[key].length>(key==='account_id'?256:65536)||/[\x00-\x20\x7f]/.test(value.tokens[key]))||
+            accountId&&value.tokens.account_id!==accountId)throw unavailable();
+        return value.tokens;
+      };
+      try{accountId=validate(initial).account_id}finally{initial.fill(0)}
+      const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
+      const refresh=()=>pending??=(async()=>{
+        await assertCurrent();
+        const current=deps.credential();try{validate(current)}finally{current.fill(0)}
+        const passed=await refreshCustomerCodexSession(deps.home,async bytes=>{
+          await assertCurrent();validate(bytes);deps.rotateCredential(bytes);
+          const saved=deps.credential();try{validate(saved);if(createHash('sha256').update(saved).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw unavailable()}finally{saved.fill(0)}
+        });
+        await assertCurrent();return passed;
+      })().finally(()=>{pending=undefined});
+      state={binding:deps.binding,home:deps.home,references:0,assertCurrent,refresh,
+        async credential(){await assertCurrent();if(pending)await pending;let bytes=deps.credential();try{const tokens=validate(bytes);if(codexAccessTokenExpiresSoon(tokens.access_token)){bytes.fill(0);if(!await refresh())throw unavailable();bytes=deps.credential();validate(bytes)}return bytes}catch{bytes.fill(0);throw unavailable()}},
+        async close(){await pending?.catch(()=>undefined);closed=true;fs.closeSync(fd)},
+      };
+      registry.set(deps.home,state);
+    }catch(error){fs.closeSync(fd);throw error}
+  }
+  await state.assertCurrent();state.references++;
+  const original=state;let released=false;
+  const live=async()=>{if(released)throw unavailable();await deps.assertOwner();await original.assertCurrent()};
+  return Object.freeze({home:original.home,assertCurrent:live,
+    async credential(){await live();return original.credential()},async refresh(){await live();return original.refresh()},
+    async close(){if(released)return;released=true;if(--original.references===0){original.closing=original.close();try{await original.closing}finally{if(registry.get(deps.home)===original)registry.delete(deps.home)}}},
+  });
+}
