@@ -99,13 +99,15 @@ $result=@{};foreach($row in @(@('Aglit AI.exe','executableSha256',268435456),@('
 async function begin(request){
  const admitted=sourceEvidence(request),{source,nativePlatform,employee,built,receipt}=admitted;
  const originals=[admitted.selected,admitted.operation,admitted.archived,admitted.publication,admitted.native.descriptor,admitted.native.seal];
+ // A first read-only DMG mount can add macOS's recent-checksum xattr. Complete
+ // native inspection before pinning file metadata; then independently hash and
+ // hold every original asset against the sealed receipt for the remaining work.
+ const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
+ need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');assertEvidence(originals);
  const held=await files.holdAssets(built.directory,built.assets.map(row=>row.name),32*1024**3);
  try{
   need(same(held.assets,built.assets));
-  // This function owns and closes the existing native publisher guardian. The
-  // observation records that actual mechanism, never an unobserved child PID.
-  const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
-  need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');held.assertUnchanged();assertEvidence(originals);
+  held.assertUnchanged();assertEvidence(originals);
   const hostFiles=nativePlatform==='win'?windowsHostFiles(built):null;
   const coordinator=processIdentity(process.pid),id=crypto.randomUUID();
   const namespace=path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification');await files.privateDirectory(namespace,true);
