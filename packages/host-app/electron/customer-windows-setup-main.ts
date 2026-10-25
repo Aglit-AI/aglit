@@ -97,12 +97,15 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         // Reauthorize the same running native VM before its bounded relay expires.
         // This does not start a stopped VM, install software, or copy accounts.
         if((await setup.vmControls.state()).state!=='running')return;
-        const next=await (await setup.getConnection()).openProductUi();
-        if(closed||epoch!==uiEpoch){await next.detach?.();return;}
         const previousLive=actual.isLive?.()===true;
-        if(JSON.stringify(next.nativeIdentity)!==JSON.stringify(actual.nativeIdentity)){await next.detach?.();throw Error('Original native viewer identity changed');}
-        await publishGuest(next,true);
-        if(deps.developmentRenewalCheck&&!app.isPackaged)fs.writeFileSync(path.join(profile,'development-viewer-renewal-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-viewer-renewal-v1',previousLive,newLive:next.isLive?.()===true,sameIdentity:true}),{flag:'wx',mode:0o600});
+        if(!actual.renew)throw Error('Original native viewer renewal unavailable');
+        await actual.renew();
+        if(closed||epoch!==uiEpoch||publishedUi!==actual)return;
+        if(actual.isLive?.()!==true)throw Error('Original native viewer renewal failed');
+        // Preserve the original object, URL and capability. Active SDK/voice and
+        // video streams retain their admitted transport across reauthorization.
+        uiRenewal=setTimeout(()=>void renew(),12*60*1000);uiRenewal.unref();
+        if(deps.developmentRenewalCheck&&!app.isPackaged)fs.writeFileSync(path.join(profile,'development-viewer-renewal-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-viewer-renewal-v1',previousLive,newLive:true,sameIdentity:true,transportPreserved:true}),{flag:'wx',mode:0o600});
       }catch{
         if(!closed&&epoch===uiEpoch&&actual.isLive?.()){
           uiRenewal=setTimeout(()=>void renew(),30000);uiRenewal.unref();

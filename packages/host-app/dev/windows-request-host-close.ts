@@ -12,6 +12,13 @@ using System;using System.Runtime.InteropServices;
 public static class AglitDevelopmentHostArguments {
  [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CommandLineToArgvW(string command,out int count);
  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
+ delegate bool WindowVisitor(IntPtr window,IntPtr state);
+ [DllImport("user32.dll")]static extern bool EnumWindows(WindowVisitor visit,IntPtr state);
+ [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr window,System.Text.StringBuilder name,int capacity);
+ [DllImport("user32.dll",SetLastError=true)]static extern bool PostMessage(IntPtr window,uint message,IntPtr wparam,IntPtr lparam);
+ // Close the already-admitted owner's hidden BrowserWindow without activating it.
+ public static bool CloseHidden(uint process){bool closed=false;EnumWindows((window,state)=>{uint actual;GetWindowThreadProcessId(window,out actual);if(actual!=process)return true;var name=new System.Text.StringBuilder(256);GetClassName(window,name,name.Capacity);if(name.ToString()!="Chrome_WidgetWin_1")return true;closed=PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero);return !closed;},IntPtr.Zero);return closed;}
  public static string[] Read(string command){int count;IntPtr at=CommandLineToArgvW(command,out count);if(at==IntPtr.Zero||count<1||count>40)throw new InvalidOperationException();try{string[] result=new string[count];for(int i=0;i<count;i++)result[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(at,i*IntPtr.Size));return result;}finally{LocalFree(at);}}
 }
 '@
@@ -30,7 +37,7 @@ foreach($row in @(Get-CimInstance Win32_Process -Filter "Name='electron.exe'")){
   if(!$current -or $current.CreationDate -ne $row.CreationDate -or $current.ExecutablePath -cne $r.executable -or $current.CommandLine -cne $row.CommandLine){throw 'Changed Host process preserved'}
   $owner=Invoke-CimMethod -InputObject $current -MethodName GetOwnerSid
   if($owner.ReturnValue -ne 0 -or $owner.Sid -cne $sid){throw 'Foreign Host process preserved'}
-  if($handle.HasExited){continue};if($handle.MainWindowHandle -eq [IntPtr]::Zero){continue};if(!$handle.CloseMainWindow()){throw 'Original Host close request unavailable'};$closed++
+  if($handle.HasExited){continue};$requested=if($handle.MainWindowHandle -eq [IntPtr]::Zero){[AglitDevelopmentHostArguments]::CloseHidden([uint32]$row.ProcessId)}else{$handle.CloseMainWindow()};if(!$requested){throw 'Original Host close request unavailable'};$closed++
  }finally{if($handle){$handle.Dispose()}}
 }
 @{kind='aglit-development-host-close-request-v1';requested=$closed}|ConvertTo-Json -Compress

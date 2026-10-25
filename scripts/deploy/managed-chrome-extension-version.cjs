@@ -62,10 +62,13 @@ try {
  }
  [Console]::Write('owned-task-stage')
 } catch {exit 3}`;
+  // Windows PowerShell must load its own signed ACL module, not pwsh's module path.
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
   try {
     const result = execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-      { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      { encoding: 'utf8', timeout: 15000, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
     if (result !== 'owned-task-stage') throw denied();
   } catch { throw denied(); }
   canonicalDirectory(directory);

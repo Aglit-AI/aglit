@@ -31,6 +31,7 @@ interface SpawnInvocationOptions {
   stdinContent?: string | null;
   codexNative?: {
     sessionId: string;
+    agentId: string;
     input: CodexNativeInput;
     mailbox: NativeUserMailbox;
     onTurnCompleted?: () => Promise<void>;
