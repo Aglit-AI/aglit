@@ -33,6 +33,9 @@ const shouldBundleDistModels = (process.env.AGLIT_BUNDLE_DIST_MODELS || '').trim
 
 const config = {
   ...baseConfig,
+  // Electron resolves Mac helpers from raw CFBundleName, not executableName.
+  // Localized names and app.setName retain the visible Mini Computer title.
+  productName: process.platform === 'darwin' ? 'Aglit AI' : baseConfig.productName,
   win: {
     ...(baseConfig.win || {}),
     signtoolOptions: {

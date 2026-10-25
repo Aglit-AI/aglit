@@ -201,7 +201,9 @@ module.exports = async function afterPack(context) {
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
   if (macAppPath) {
-    require('../../../scripts/deploy/macos-app-display-name.cjs').localizeMacAppDisplayName(macAppPath);
+    const macNames = require('../../../scripts/deploy/macos-app-display-name.cjs');
+    macNames.assertMacAppHelperLookup(macAppPath);
+    macNames.localizeMacAppDisplayName(macAppPath);
   }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
