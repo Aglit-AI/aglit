@@ -23,14 +23,15 @@ function noSourceUsers(){
     if(Number(match[1])!==process.pid&&Number(match[1])!==ps.pid&&match[2].includes(root))need(false);
   }
   const list=command('/usr/sbin/lsof',['-nP','-a','-u',String(process.getuid()),'-d','cwd','-Fpn']);
-  need(list.status===0&&!list.stderr);let pid,ownDirectorySeen=false;
+  need(list.status===0&&!list.stderr);let pid,cwdDescriptor=false,ownDirectorySeen=false;
   for(const line of list.stdout.trim().split('\n')){
     if(!line)continue;
-    if(/^p\d+$/.test(line))pid=Number(line.slice(1));
-    else if(line.startsWith('n')){need(Number.isSafeInteger(pid));const directory=line.slice(1),scoped=directory===root||directory.startsWith(root+path.sep);if(pid===process.pid&&scoped)ownDirectorySeen=true;if(pid!==process.pid&&pid!==list.pid&&scoped)need(false);}
+    if(/^p\d+$/.test(line)){need(!cwdDescriptor);pid=Number(line.slice(1));}
+    else if(line==='fcwd'){need(Number.isSafeInteger(pid)&&!cwdDescriptor);cwdDescriptor=true;}
+    else if(line.startsWith('n')){need(Number.isSafeInteger(pid)&&cwdDescriptor);cwdDescriptor=false;const directory=line.slice(1),scoped=directory===root||directory.startsWith(root+path.sep);if(pid===process.pid&&scoped)ownDirectorySeen=true;if(pid!==process.pid&&pid!==list.pid&&scoped)need(false);}
     else need(false);
   }
-  need(ownDirectorySeen);
+  need(ownDirectorySeen&&!cwdDescriptor);
 }
 async function main(){
   const [mode,operationId,intentSha256,attemptId,sourceCommit,...extra]=process.argv.slice(2);
