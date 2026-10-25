@@ -84,7 +84,7 @@ async function build(input){
  run('ui',pnpm,['run','build:ui']);run('api',process.execPath,['scripts/build-api.js']);run('electron',process.execPath,['scripts/build-electron-main.js']);
  run('runtime',pnpm,['run','prepare:runtime']);frozen(value.sourceCommit);
  run('build-info',process.execPath,['scripts/write-build-info.js']);frozen(value.sourceCommit);
- run('package',process.execPath,[require.resolve('electron-builder/cli.js',{paths:[desktop]}),'--projectDir',desktop,'--config',path.join(__dirname,'local-packaged-customer-guest-builder.config.cjs'),'--mac','--arm64','--dir','--publish','never']);
+ run('package',process.execPath,[require.resolve('electron-builder/cli.js',{paths:[desktop]}),'--projectDir',desktop,'--config',path.join(__dirname,'local-packaged-customer-guest-builder.config.cjs'),'--mac','--arm64','--dir','--publish','never'],desktop,{APPLE_SKIP_NOTARIZE:'1'});
  }finally{fs.closeSync(log);}
  phase='archive';frozen(value.sourceCommit);original.archive.assertCurrent();original.descriptor.assertCurrent();
  const app=path.join(location.output,'mac-arm64/Aglit AI.app');native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);

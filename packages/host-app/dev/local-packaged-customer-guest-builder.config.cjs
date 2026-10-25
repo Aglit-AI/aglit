@@ -4,7 +4,7 @@ const path=require('node:path'),fs=require('node:fs'),{createRequire}=require('n
 const producer=require('./local-packaged-customer-guest.cjs');
 const state=producer.readState(process.env.AGLIT_LOCAL_PACKAGED_GUEST_BUILD_STATE),root=path.resolve(__dirname,'../../..'),desktop=path.join(root,'packages/desktop-app');
 const native=require('../../../scripts/deploy/customer-mac-native-guest.cjs'),location=producer.paths(state.input);
-if(process.env.NODE_ENV!=='production'||process.env.AGLIT_GITHUB_RELEASE!=='1'||process.env.AGLIT_GITHUB_RELEASE_PACKAGE!=='desktop-app'||process.env.AGLIT_RELEASE_DIR!==location.output||['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_FAST_PACK','AGLIT_MANAGED_PLAIN_FILES'].some(key=>process.env[key]))throw Error('Local signed production-entry guest required');
+if(process.env.NODE_ENV!=='production'||process.env.AGLIT_GITHUB_RELEASE!=='1'||process.env.AGLIT_GITHUB_RELEASE_PACKAGE!=='desktop-app'||process.env.AGLIT_RELEASE_DIR!==location.output||process.env.APPLE_SKIP_NOTARIZE!=='1'||['SKIP_CODE_SIGNING','AGLIT_FAST_PACK','AGLIT_MANAGED_PLAIN_FILES'].some(key=>process.env[key]))throw Error('Local signed production-entry guest required');
 const config=require(path.join(desktop,'electron-builder.config.cjs'));
 const own=createRequire(path.join(desktop,'package.json')),builder=createRequire(own.resolve('electron-builder/package.json'));
 const signing=builder('app-builder-lib/out/codeSign/macCodeSign');
