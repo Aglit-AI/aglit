@@ -46,15 +46,31 @@ export function macStoreEngineCodePrefix(bytes: Buffer): Readonly<{bytes:number;
 }
 
 export interface MacStoreEngineEvent {
-  readonly kind:'aglit-mac-store-engine-event-v1';readonly phase:'context-ready'|'starting'|'restoring'|'running'|'suspended'|'stopped'|'failed'|'refused';
+  readonly kind:'aglit-mac-store-engine-event-v1';readonly phase:'oauth-library-ready'|'image-recovered'|'image-ready'|'context-ready'|'starting'|'restoring'|'running'|'suspended'|'stopped'|'failed'|'refused';
   readonly pid:number;readonly code?:string;
 }
 export function parseMacStoreEngineEvent(value:unknown):Readonly<MacStoreEngineEvent> {
   const v=value as MacStoreEngineEvent,failure=v?.phase==='failed'||v?.phase==='refused';
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==(failure?'code,kind,phase,pid':'kind,phase,pid')||
     v.kind!=='aglit-mac-store-engine-event-v1'||!Number.isSafeInteger(v.pid)||v.pid<2||v.pid>2147483647||
-    !['context-ready','starting','restoring','running','suspended','stopped','failed','refused'].includes(v.phase)||
+    !['oauth-library-ready','image-recovered','image-ready','context-ready','starting','restoring','running','suspended','stopped','failed','refused'].includes(v.phase)||
     (failure&&!(typeof v.code==='string'&&['MAS_VM_INPUT_INVALID','MAS_VM_CONTEXT_REQUIRED','MAS_VM_CUSTODY_REQUIRED','MAS_VM_CONFIGURATION_INVALID','MAS_VM_START_FAILED','MAS_VM_SUSPEND_FAILED'].includes(v.code))))
     throw Error('Closed native App Store engine event required');
+  return Object.freeze({...v});
+}
+
+export function parseMacStoreImageImport(value:unknown):Readonly<{kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;bootstrapArchiveSha256:string}> {
+  const v=value as {kind:'aglit-mac-store-image-import-v1';vmId:string;vmDirectory:string;bootstrapArchiveSha256:string};
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='bootstrapArchiveSha256,kind,vmDirectory,vmId'||
+    v.kind!=='aglit-mac-store-image-import-v1'||typeof v.vmId!=='string'||!/^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.test(v.vmId)||
+    typeof v.vmDirectory!=='string'||!v.vmDirectory.startsWith('/')||v.vmDirectory.length>4096||/[\x00-\x1f\x7f]/.test(v.vmDirectory)||
+    typeof v.bootstrapArchiveSha256!=='string'||! /^[a-f0-9]{64}$/.test(v.bootstrapArchiveSha256))throw Error('Closed original App Store image import required');
+  return Object.freeze({...v});
+}
+
+export function parseMacStoreImageRecovery(value:unknown):Readonly<{kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;closedWitnessSha256:string}> {
+  const v=value as {kind:'aglit-mac-store-image-recovery-v1';vmId:string;vmDirectory:string;closedWitnessSha256:string};
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!=='closedWitnessSha256,kind,vmDirectory,vmId'||v.kind!=='aglit-mac-store-image-recovery-v1'||typeof v.closedWitnessSha256!=='string'||! /^[a-f0-9]{64}$/.test(v.closedWitnessSha256))throw Error('Closed failed App Store import recovery required');
+  parseMacStoreImageImport({kind:'aglit-mac-store-image-import-v1',vmId:v.vmId,vmDirectory:v.vmDirectory,bootstrapArchiveSha256:v.closedWitnessSha256});
   return Object.freeze({...v});
 }
