@@ -111,12 +111,13 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
   return <KeyboardAvoidingView enabled={active} style={desktopStyles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <DesktopWallpaper />
     {!tab && <DesktopHome
-      open={openApp} settings={() => { if (onSetup) onSetup(); else setSetup(true); }} exit={() => { computer.stop(); onClose(); }} />}
+      open={openApp} settings={() => { if (onSetup) onSetup(); else setSetup(true); }} closeFullScreen={active ? onMinimize : undefined} exit={() => { if (onMinimize) onMinimize(); else { computer.stop(); onClose(); } }} />}
     <View ref={windowView} collapsable={false} onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       setWindowSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
     }} style={tab ? [desktopStyles.window, !maximized && desktopStyles.restoredWindow] : s.hidden} pointerEvents={tab ? 'auto' : 'none'}>
       <WindowBar title={tab ? tab[0].toUpperCase() + tab.slice(1) : ''}
+        closeFullScreen={active ? onMinimize : undefined}
         close={() => { if (tab) controlWindow(tab, 'close'); }} minimize={() => { if (tab) controlWindow(tab, 'minimize'); }} maximize={() => { if (tab) controlWindow(tab, maximized ? 'restore' : 'maximize'); }}
         />
     <View style={[s.flex, tab !== 'files' && s.hidden]} pointerEvents={tab === 'files' ? 'auto' : 'none'}><ComputerFiles computer={computer} active={!setup && tab === 'files'} /></View>

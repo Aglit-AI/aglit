@@ -1,5 +1,6 @@
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useEffect, useState } from 'react';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { InputPressable as Pressable } from './DesktopInputSurface';
 
 export type DesktopApp = 'terminal' | 'files' | 'browser';
@@ -17,20 +18,32 @@ export function DesktopWallpaper() {
   </View>;
 }
 
+function BrowserIcon({ size = 58 }: { size?: number }) {
+  return <Svg width={size} height={size} viewBox="0 0 58 58" accessible={false}>
+    <Circle cx="29" cy="29" r="28" fill="#edf4f7" stroke="#b6cbd7" />
+    <Circle cx="29" cy="29" r="24" fill="#168fd0" />
+    {Array.from({ length: 12 }, (_, index) => <Line key={index} x1="29" y1="8" x2="29" y2={index % 3 ? 11 : 13} stroke="#e4f7ff" strokeWidth="1.3" transform={`rotate(${index * 30} 29 29)`} />)}
+    <Path d="M42 16 L32 32 L26 26 Z" fill="#ff635b" />
+    <Path d="M16 42 L26 26 L32 32 Z" fill="#fff" />
+    <Circle cx="29" cy="29" r="2" fill="#eaf5fa" />
+  </Svg>;
+}
+
 function AppIcon({ app }: { app: DesktopApp }) {
   if (app === 'terminal') return <View style={[d.icon, d.terminalIcon]}><Text style={d.prompt}>›_</Text></View>;
   if (app === 'files') return <View style={d.folderIcon}><View style={d.folderTab} /><View style={d.folderBody} /><View style={d.folderShine} /></View>;
-  return <View style={[d.icon, d.browserIcon]}><View style={d.globe}><View style={d.globeMeridian} /><View style={d.globeEquator} /></View></View>;
+  return <View style={d.icon}><BrowserIcon /></View>;
 }
 
-export function DesktopHome({ open, settings, exit }: {
-  open: (app: DesktopApp) => void; settings: () => void; exit: () => void;
+export function DesktopHome({ open, settings, exit, closeFullScreen }: {
+  open: (app: DesktopApp) => void; settings: () => void; exit: () => void; closeFullScreen?: () => void;
 }) {
   return <View style={d.home}>
     <View style={d.menuBar}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to Aglit" onPress={exit} style={d.menuButton}><Text style={d.back}>‹</Text></Pressable>
       <View style={d.menuRight}>
         <Pressable accessibilityRole="button" accessibilityLabel="Computer settings" onPress={settings} style={d.menuButton}><Text style={d.settings}>⚙</Text></Pressable>
+        {closeFullScreen && <Pressable accessibilityRole="button" accessibilityLabel="Close full screen" accessibilityHint="Return to chat" onPress={closeFullScreen} style={d.menuButton}><Text style={[d.closeText, { color: '#fff' }]}>×</Text></Pressable>}
       </View>
     </View>
     <View style={d.launchers}>{apps.map(app => <Pressable key={app.id} accessibilityRole="button" accessibilityLabel={`Open ${app.name}`} onPress={() => open(app.id)} style={d.launcher}>
@@ -56,8 +69,8 @@ export function DesktopDock({ active, running, select, minimizeComputer }: {
   </View></View>;
 }
 
-export function WindowBar({ title, close, minimize, maximize }: {
-  title: string; close: () => void; minimize: () => void; maximize: () => void;
+export function WindowBar({ title, close, minimize, maximize, closeFullScreen }: {
+  title: string; close: () => void; minimize: () => void; maximize: () => void; closeFullScreen?: () => void;
 }) {
   return <View style={d.windowBar}>
     <View style={d.trafficLights}>{[
@@ -65,8 +78,8 @@ export function WindowBar({ title, close, minimize, maximize }: {
       { name: 'Minimize window', color: '#febc2e', action: minimize },
       { name: 'Toggle full screen', color: '#29c840', action: maximize },
     ].map(light => <Pressable key={light.name} inputVisible={Boolean(title)} accessibilityRole="button" accessibilityLabel={light.name} onPress={light.action} style={d.lightTarget}><View style={[d.light, { backgroundColor: light.color }]} /></Pressable>)}</View>
-    <Text numberOfLines={1} style={d.windowTitle}>{title}</Text>
-    <View style={{ width: 88 }} />
+    <View style={d.windowHeading}>{title === 'Browser' && <BrowserIcon size={18} />}<Text numberOfLines={1} style={d.windowTitle}>{title}</Text></View>
+    <View style={d.windowEnd}>{closeFullScreen && <Pressable inputVisible accessibilityRole="button" accessibilityLabel="Close full screen" accessibilityHint="Return to chat" onPress={closeFullScreen} style={d.closeTarget}><Text style={d.closeText}>×</Text></Pressable>}</View>
   </View>;
 }
 
@@ -98,10 +111,6 @@ const d = StyleSheet.create({
   folderTab: { position: 'absolute', width: 29, height: 15, backgroundColor: '#8fc6eb', top: 0, left: 2, borderTopLeftRadius: 5, borderTopRightRadius: 5 },
   folderBody: { position: 'absolute', top: 9, bottom: 0, left: 0, right: 0, borderRadius: 6, backgroundColor: '#63ace1', borderWidth: 1, borderColor: '#9cd3ef' },
   folderShine: { position: 'absolute', top: 13, left: 4, right: 4, height: 2, backgroundColor: '#a6d5f0', borderRadius: 1 },
-  browserIcon: { backgroundColor: '#deeff6', borderRadius: 29 },
-  globe: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#3e97d1', borderColor: '#2874a5', borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  globeMeridian: { height: 44, width: 22, borderRadius: 12, borderWidth: 1.5, borderColor: '#caecfa' },
-  globeEquator: { position: 'absolute', width: 44, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: '#caecfa' },
   dock: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: 'rgba(195,218,228,0.25)', backgroundColor: '#0d1d29' },
   dockApp: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 7 },
   dockActive: { backgroundColor: 'rgba(217,237,245,0.15)' },
@@ -114,5 +123,9 @@ const d = StyleSheet.create({
   trafficLights: { flexDirection: 'row', width: 88 },
   lightTarget: { width: 28, height: 44, alignItems: 'center', justifyContent: 'center' },
   light: { width: 13, height: 13, borderRadius: 7, borderWidth: 0.5, borderColor: 'rgba(0,0,0,0.15)' },
-  windowTitle: { flex: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
+  windowHeading: { flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
+  windowTitle: { flexShrink: 1, textAlign: 'center', color: '#3f424b', fontSize: 13, fontWeight: '600' },
+  windowEnd: { width: 88, alignItems: 'flex-end' },
+  closeTarget: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  closeText: { color: '#3f424b', fontSize: 28, lineHeight: 32 },
 });
