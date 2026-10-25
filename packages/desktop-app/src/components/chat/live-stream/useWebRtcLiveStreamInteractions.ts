@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
 import type {
@@ -441,8 +442,9 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
-  const preferFallbackInputTransport = detectMobileEmbed() ||
-    (Boolean(registeredDeviceId) && isCustomerHostGuestView());
+  const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
+  const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
+    (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
@@ -760,7 +762,7 @@ export const useWebRtcLiveStreamInteractions = ({
     // lane available while a mobile WebView repairs its input channel. The fallback
     // scheduler preserves reliable ordering and target identity, so Send must not
     // silently no-op while decoded video remains usable during a reconnect.
-    requireDirectInputTransport: false,
+    requireDirectInputTransport: nativeMobileInput,
     directInputFallback: async payload => {
       const resolvedAgentId = (agentId ?? '').trim();
       if (!sessionId || !resolvedAgentId) {
