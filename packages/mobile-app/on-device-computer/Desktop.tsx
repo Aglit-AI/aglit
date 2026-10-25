@@ -38,16 +38,12 @@ function AppIcon({ app }: { app: DesktopApp }) {
   return <View style={d.icon}><BrowserIcon /></View>;
 }
 
-export function DesktopHome({ open, settings, exit, closeFullScreen }: {
-  open: (app: DesktopApp) => void; settings: () => void; exit: () => void; closeFullScreen?: () => void;
+export function DesktopHome({ open, closeFullScreen }: {
+  open: (app: DesktopApp) => void; closeFullScreen?: () => void;
 }) {
   return <View style={d.home}>
     <View style={d.menuBar}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to Aglit" onPress={exit} style={d.menuButton}><Text style={d.back}>‹</Text></Pressable>
-      <View style={d.menuRight}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Computer settings" onPress={settings} style={d.menuButton}><Text style={d.settings}>⚙</Text></Pressable>
-        {closeFullScreen && <CollapseButton onPress={closeFullScreen} />}
-      </View>
+      {closeFullScreen && <CollapseButton onPress={closeFullScreen} />}
     </View>
     <View style={d.launchers}>{apps.map(app => <Pressable key={app.id} accessibilityRole="button" accessibilityLabel={`Open ${app.name}`} onPress={() => open(app.id)} style={d.launcher}>
       <AppIcon app={app.id} /><Text style={d.appName}>{app.name}</Text>
@@ -55,8 +51,8 @@ export function DesktopHome({ open, settings, exit, closeFullScreen }: {
   </View>;
 }
 
-export function DesktopDock({ active, running, select, minimizeComputer }: {
-  minimizeComputer?: () => void; active: DesktopApp | null; running: ReadonlySet<DesktopApp>; select: (app: DesktopApp) => void;
+export function DesktopDock({ active, running, select }: {
+  active: DesktopApp | null; running: ReadonlySet<DesktopApp>; select: (app: DesktopApp) => void;
 }) {
   const [time, setTime] = useState(() => new Date());
   useEffect(() => { const timer = setInterval(() => setTime(new Date()), 30000); return () => clearInterval(timer); }, []);
@@ -66,7 +62,7 @@ export function DesktopDock({ active, running, select, minimizeComputer }: {
     style={[d.dockApp, active === app.id && d.dockActive]}>
     <View style={d.dockIcon}><AppIcon app={app.id} /></View>
     {running.has(app.id) && <View style={[d.runningDot, active === app.id && { backgroundColor: '#fff' }]} />}
-  </Pressable>)}<View style={{ flex: 1 }} />{minimizeComputer && <Pressable accessibilityRole="button" accessibilityLabel="Minimize computer" onPress={minimizeComputer} style={d.dockApp}><Text style={{ color: '#fff', fontSize: 26 }}>⌄</Text></Pressable>}<View style={d.clock} accessibilityLabel={time.toLocaleString()}>
+  </Pressable>)}<View style={{ flex: 1 }} /><View style={d.clock} accessibilityLabel={time.toLocaleString()}>
     <Text style={d.clockText}>{time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
     <Text style={d.clockDate}>{time.toLocaleDateString([], { month: 'short', day: 'numeric' })}</Text>
   </View></View>;
@@ -99,11 +95,7 @@ const d = StyleSheet.create({
   nearMountain: { position: 'absolute', width: 650, height: 430, backgroundColor: '#1d485d', transform: [{ rotate: '32deg' }], borderRadius: 80, bottom: '-6%', right: -310 },
   foreground: { position: 'absolute', width: 800, height: 360, backgroundColor: '#143448', transform: [{ rotate: '-20deg' }], borderRadius: 100, bottom: -210, left: -200 },
   home: { flex: 1 },
-  menuBar: { height: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: 'rgba(10,26,38,0.35)' },
-  menuRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  menuButton: { minHeight: 44, justifyContent: 'center' },
-  back: { color: '#f5f6f7', fontSize: 28 },
-  settings: { color: '#eff5f6', fontSize: 22 },
+  menuBar: { height: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', backgroundColor: 'rgba(10,26,38,0.35)' },
   launchers: { padding: 24, gap: 24, alignItems: 'flex-start' },
   launcher: { width: 76, alignItems: 'center', gap: 8, paddingVertical: 6 },
   appName: { color: '#fff', fontSize: 13, fontWeight: '500', textShadowColor: 'rgba(0,0,0,0.5)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
