@@ -16,6 +16,7 @@ const {pipelineRunKey,pipelineRunIndexKey,pipelineCurrentKey,pipelineLogKey,pars
 const { createRecoveryJournal, readRecordedRecovery, reconcileRecovery, consumeRecovery, storedRequest, completedCanaryRecovery, historicalCanaryRecovery } = require('./package-cd-recovery.cjs');
 const freshBuild = require('./package-cd-build-current.cjs');
 const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
+const {pausedClosedCommandFailure}=require('./package-cd-failed-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
 const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
@@ -775,7 +776,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
               assertRecoveryClosed:()=>{if(recoveryJournal.deferred(target.id)||recoveryJournal.unresolved(target.id))throw Error('Unstarted recovery custody changed');}});
             target=nextTarget;
           }
-          const failedCommand=['build-failed','attention'].includes(failedBuild.phase)||failedBuild.phase==='waiting'&&failedBuild.error&&failedBuild.failureCommandClosed===true;
+          const failedCommand=['build-failed','attention'].includes(failedBuild.phase)||failedBuild.phase==='waiting'&&failedBuild.error&&failedBuild.failureCommandClosed===true||pausedClosedCommandFailure(config,target,failedBuild);
           if(failedCommand&&!matchingRetry&&options['--retry']!==target.id){
             const nextSource=packageSourceCommit||await observeHead(config,currentContext.target);
             if(stopped())continue;
