@@ -36,6 +36,8 @@ const SOURCE_FILES=Object.freeze([
  'scripts/deploy/pipeline-customer-download-physical.cjs',
  'scripts/deploy/scan-github-release.py',
  'scripts/deploy/public_icns_provenance.py',
+ 'scripts/deploy/public_tray_resource_provenance.py',
+ 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png',
  'assets/icons/icon.icns',
  'scripts/deploy/public_portable_git_source_ranges.py',
  'scripts/deploy/public-portable-git-source-ranges.json',
