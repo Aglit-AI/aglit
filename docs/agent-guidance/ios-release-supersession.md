@@ -33,6 +33,13 @@ global ordering across version trains. Interrupted slot updates can resume only 
 native build, and attachment is verified against the processed build ID. Actual
 version, submission and replacement build IDs are recorded in command output.
 
+Apple's review-items request must explicitly include `appStoreVersion` to return
+the relationship used to verify that cancellation contains exactly the original
+iOS version. A sparse field selection alone omits that relationship. Package
+production revalidates the same internal TestFlight groups used by the TestFlight
+stage; external beta-review selection remains separate. Failed store targets
+retain their original error in command output while preserving upload receipts.
+
 The old explicit manual cleanup command is separate from this package-release
 path. This policy does not enable gates, change publication mode, withdraw an
 approved release, or mutate Google Play submissions.

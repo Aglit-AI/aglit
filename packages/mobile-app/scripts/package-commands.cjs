@@ -188,7 +188,7 @@ async function main() {
     const built = builds.get(platform);
     const operation = await custody.begin({ action, platform, sourceRoot: root, source, version, outputDirectory: built.directory, artifact: built.artifact, stateFile: state });
     try {
-      if (platform === 'ios') await run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, ...(action === 'testflight' ? ['--testflight-internal-only'] : []), ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight'], operation,source);
+      if (platform === 'ios') await run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, '--package-build-receipt', state, '--testflight-internal-only', ...(action === 'production' ? ['--submit-for-review', '--automatic-publication'] : ['--no-submit-for-review']), '--testflight'], operation,source);
       else await run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--package-production-receipt', state, '--send-for-review', '--no-console-automation'] : [])], operation,source);
       unchangedSource();
       operation.finish(true);

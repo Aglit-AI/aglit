@@ -3049,7 +3049,7 @@ async function replaceOlderPendingAppStoreVersion({ token, config, version, buil
     if (!versions.some(item => item.id === plan.pending.id)) continue;
     if (!/^[A-Za-z0-9-]{1,100}$/.test(submission.id || '')) throw new Error('Exact review submission identity required');
     if (versions.length !== 1 || versions[0].attributes?.platform !== 'IOS' || versions[0].attributes?.versionString !== plan.pending.version) throw new Error('Mixed or changed review submission must be preserved');
-    const items = await ascRequest(token, appendQuery(`/reviewSubmissions/${submission.id}/items`, { 'fields[reviewSubmissionItems]': 'appStoreVersion', limit: 200 }));
+    const items = await ascRequest(token, appendQuery(`/reviewSubmissions/${submission.id}/items`, { include: 'appStoreVersion', 'fields[reviewSubmissionItems]': 'appStoreVersion', 'fields[appStoreVersions]': 'versionString,appStoreState,platform', limit: 200 }));
     if (items.links?.next || !Array.isArray(items.data) || items.data.length !== 1 || items.data[0].relationships?.appStoreVersion?.data?.id !== plan.pending.id) throw new Error('A submission containing other review items must be preserved');
     matching.push(submission);
   }
@@ -3927,16 +3927,18 @@ async function main() {
           try{const result=await operation();if(target==='app-store'&&(result?.state==='unknown'||!result?.exactSelectedBuild&&(result?.alreadyComplete||!result?.submissionId)))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
         };
         let outcomes;
-        if((await authorizePipelineRelease())?.submitForReview===true){
+        const targetAuthorization=await authorizePipelineRelease();
+        if(packageReceipt||targetAuthorization?.submitForReview===true){
           outcomes=[];
           for(const target of targets){
             try{const value=await executeTarget(target);outcomes.push({status:'fulfilled',value});}
-            catch{outcomes.push({status:'rejected'});break;}
+            catch(reason){outcomes.push({status:'rejected',reason});break;}
           }
           while(outcomes.length<targets.length)outcomes.push({status:'rejected'});
         }else outcomes=await Promise.allSettled(targets.map(executeTarget));
         recordTargets({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))});
-        if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
+        const failure=outcomes.find(r=>r.status==='rejected');
+        if(failure)throw failure.reason||new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview,internalOnly});
       } else if (submitForReview) {
