@@ -1,3 +1,4 @@
+import {readNativeWindowsAppIcon,cachedNativeWindowsAppIcon,clearNativeWindowsAppIcons} from './windows-native-app';
 import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -488,20 +489,20 @@ export async function preloadWindowEnumeration(): Promise<void> {
   }
 }
 
-export async function getAppIconBase64(_appId: string): Promise<string | null> {
-  return null;
+export async function getAppIconBase64(appId: string): Promise<string | null> {
+  return readNativeWindowsAppIcon(appId);
 }
 
 export async function preloadAppIcons(_bundleIds: string[]): Promise<void> {
   return;
 }
 
-export function getCachedAppIcon(_appId: string): string | null | undefined {
-  return null;
+export function getCachedAppIcon(appId: string): string | null | undefined {
+  return cachedNativeWindowsAppIcon(appId);
 }
 
 export function clearAppIconCache(): void {
-  return;
+  clearNativeWindowsAppIcons();
 }
 
 @singleton()

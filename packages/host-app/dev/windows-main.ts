@@ -190,7 +190,12 @@ async function start() {
   if (!backgroundDevelopment || process.argv.includes('--show-host')) { window.show(); window.focus(); }
   if(!operation)void inspectDevelopmentPlatformAdapter(setup.platformAdapter, window, selected.profile);
   if (operation) void runWindowsDevelopmentOperation(window, selected.profile, entry, operation);
-  if (process.argv.includes('--inspect-product')) void inspectWindowsDevelopmentProduct(window, selected.profile, entry).finally(() => app.quit());
+  if (process.argv.includes('--inspect-product')) void inspectWindowsDevelopmentProduct(window, selected.profile, entry,
+    process.argv.includes('--refresh-development-application') ? async () => {
+      const current=product;if(!current?.isLive?.())throw Error('Original live development connection required');
+      product=await setup.refreshDevelopmentProductUi(current);
+      await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
+    } : undefined).finally(() => app.quit());
   else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
 }
 void start().catch(error => {

@@ -79,7 +79,7 @@ export class CodexNativeControlService {
           const bindings = JSON.parse(fs.readFileSync(bindingsPath, 'utf8'));
           if (Array.isArray(bindings)) for (const target of bindings.slice(0, 128)) {
             if (typeof target.key === 'string' && typeof target.streamId === 'string' &&
-                /^[a-zA-Z0-9_.-]{1,180}$/.test(target.appId) && typeof target.windowId === 'string' &&
+                (process.platform==='win32' ? typeof target.appId==='string'&&target.appId.length<=1024&&!/[\x00-\x1f\x7f]/.test(target.appId) : /^[a-zA-Z0-9_.-]{1,180}$/.test(target.appId)) && typeof target.windowId === 'string' &&
                 ['app', 'browser'].includes(target.streamType) &&
                 (!target.tabId || /^[1-9]\d*$/.test(target.tabId))) state.targets.set(target.key, target);
           }
@@ -177,7 +177,9 @@ export class CodexNativeControlService {
         throw error;
       }
     } else throw new Error('Native stream has no exact supported focus target.');
+    const appIcon=nativeIcon(target.appIcon)??nativeIcon(await this.ports.resolveAppIcon?.(target.appId).catch(()=>null));
     return { success: true, streamId, appId: target.appId, windowId: target.windowId,
+      ...(appIcon?{appIcon}:{}), focusSupported:true,
       ...(target.tabId ? { tabId: Number(target.tabId) } : {}) };
   }
 
@@ -254,6 +256,7 @@ export class CodexNativeControlService {
       for (const target of observation.targets) {
         const canonical = resolveCanonicalToolAppIcon(target.appId, null);
         target.appIcon = canonical ?? await this.ports.resolveAppIcon?.(target.appId).catch(() => null) ?? undefined;
+        if (target.nativeWindowIdentity) target.canFocus = Boolean(this.ports.focusAppWindow);
         if (!target.tabId && !target.nativeWindowIdentity && this.ports.resolveAppCaptureWindow) {
           try {
             const binding = await this.ports.resolveAppCaptureWindow(target.appId, context.capturedWindowName);

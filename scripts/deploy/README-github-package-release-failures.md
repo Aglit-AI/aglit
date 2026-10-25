@@ -134,3 +134,17 @@ metafile against the scope before treating the narrowed closure as qualified.
 
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
+
+Public Mac Desktop builds require the existing `APPLE_NOTARY_PROFILE`. The
+GitHub target must not set `APPLE_SKIP_NOTARIZE`: its signed app runs the normal
+after-sign notarization hook, then packaging verifies the app ticket, notarizes
+and staples the signed DMG, and verifies its ticket and Gatekeeper admission
+before sealing the build receipt. Both notarization stages record actual timing.
+An inherited skip request cannot silently produce another signed-only public build.
+
+Internal managed Mac guest installs use the existing signed-VM admission by
+default after explicit original devices resolve through the registry. They omit
+Apple notarization/Gatekeeper assessment, while retaining the exact archive hash,
+Developer ID team, hardened runtime, clean source, native helper provenance and
+ordinary identity/active-work guards. The public shared-archive validator remains
+strict by default. `--managed-release-signed-mac-vm` remains a compatible alias.

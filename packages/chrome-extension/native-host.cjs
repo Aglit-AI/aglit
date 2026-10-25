@@ -75,7 +75,7 @@ function connect() {
       try { message = JSON.parse(buffered.subarray(0, newline).toString('utf8')); }
       catch { stop(); return; }
       buffered = buffered.subarray(newline + 1);
-      if (!record(message) || !['ready', 'observe', 'attach', 'heartbeat', 'complete', 'detach'].includes(message.type)) { stop(); return; }
+      if (!record(message) || !['ready', 'observe', 'attach', 'heartbeat', 'complete', 'detach', 'focus-tab'].includes(message.type)) { stop(); return; }
       send(message);
     }
   });
@@ -91,10 +91,11 @@ function connect() {
 function receive(message) {
   if (!record(message)) { stop(); return; }
   if (!handshake) {
-    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'extensionVersion', 'supported', 'observationProtocol'].includes(key)) ||
+    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'extensionVersion', 'supported', 'observationProtocol', 'focusProtocol'].includes(key)) ||
         message.type !== 'hello' || message.version !== 1 || origin !== `chrome-extension://${message.extensionId}/` ||
         typeof message.extensionVersion !== 'string' || !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || message.supported !== true ||
-        message.observationProtocol !== undefined && message.observationProtocol !== 1) {
+        (message.observationProtocol !== undefined && message.observationProtocol !== 1) ||
+        (message.focusProtocol !== undefined && message.focusProtocol !== 1)) {
       stop(); return;
     }
     handshake = message;
