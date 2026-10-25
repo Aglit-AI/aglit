@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { ChatAttachmentPayload } from './types';
@@ -268,6 +269,14 @@ export const useChatInputActions = ({
       const storeState = useSessionStreamingStore.getState();
       onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
+      if (mobileNativeRuntimeBridge()) {
+        if (isSessionActive) {
+          showError('Wait for the current phone task to finish before sending another message.');
+          return;
+        }
+        await sendTextMessage(trimmed, { clearMatchingDraft: true });
+        return;
+      }
 
       if (!isSessionActive) {
         console.log(
@@ -293,6 +302,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      sendTextMessage,
       onQueuedUserMessage,
       resolvedAgentName,
       sessionId,
@@ -318,6 +328,14 @@ export const useChatInputActions = ({
       const storeState = useSessionStreamingStore.getState();
       onQueuedUserMessage?.();
       const isSessionActive = storeState.isActive(activeSessionId);
+      if (mobileNativeRuntimeBridge()) {
+        if (isSessionActive) {
+          showError('Wait for the current phone task to finish before sending another message.');
+          return;
+        }
+        await sendTextMessage(trimmed, { clearMatchingDraft: true });
+        return;
+      }
 
       if (!isSessionActive) {
         console.log(
@@ -343,6 +361,7 @@ export const useChatInputActions = ({
       handleStream,
       message,
       queueMessageToSession,
+      sendTextMessage,
       onQueuedUserMessage,
       resolvedAgentName,
       sessionId,

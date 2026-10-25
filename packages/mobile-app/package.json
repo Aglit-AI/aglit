@@ -5,6 +5,7 @@
   "main": "./index.js",
   "aglitPipeline": { "retryScripts": ["build:ios", "build:android", "deploy:verify-production"], "retryScriptsByBuild": { "build:android": ["deploy:production"] } },
   "scripts": {
+    "native-ui:assets": "node ../../scripts/mobile/build-local-ui-assets.cjs",
     "predev": "node ./scripts/install-expo-client.js",
     "start": "node ./scripts/start-expo.js --skip-build --clear",
     "dev": "node ./scripts/start-expo.js --skip-build",
@@ -52,6 +53,7 @@
     "@aglit-ai/types": "workspace:*",
     "@babel/runtime": "^7.29.7",
     "@expo/vector-icons": "^15.0.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@noble/ciphers": "^1.2.1",
     "@noble/curves": "^1.7.0",
     "@noble/hashes": "^1.6.1",
@@ -90,6 +92,7 @@
     "expo-web-browser": "~15.0.0",
     "i18next": "^24.2.3",
     "invariant": "2.2.4",
+    "just-bash": "3.6.0",
     "lucide-react-native": "^0.555.0",
     "node-forge": "^1.3.3",
     "react": "19.1.0",
@@ -100,9 +103,19 @@
     "react-native-webrtc": "124.0.8",
     "react-native-webview": "~13.15.0",
     "tweetnacl": "^1.0.3",
+    "zod": "4.6.7",
     "expo-iap": "6.1.1"
   },
   "devDependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "@babel/core": "^7.24.9",
     "@babel/plugin-syntax-typescript": "^7.27.1",
     "@babel/plugin-transform-flow-strip-types": "^7.27.1",
@@ -115,6 +128,7 @@
     "babel-plugin-transform-remove-console": "^6.9.4",
     "babel-preset-expo": "54.0.10",
     "eslint": "^9.8.0",
+    "esbuild": "0.25.12",
     "typescript": "~5.9.3"
   }
 }

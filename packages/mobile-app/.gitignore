@@ -3,6 +3,7 @@
 dist/
 node_modules/
 web-build/
+on-device-computer/generated/
 
 # Compiled output
 App.js

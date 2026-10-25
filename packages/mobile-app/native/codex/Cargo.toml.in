@@ -1,0 +1,25 @@
+[package]
+name = "aglit-mobile-codex"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+codex-app-server-client = { path = "@CODEX_RS@/app-server-client" }
+codex-app-server-protocol = { path = "@CODEX_RS@/app-server-protocol" }
+codex-arg0 = { path = "@CODEX_RS@/arg0" }
+codex-config = { path = "@CODEX_RS@/config" }
+codex-core = { path = "@CODEX_RS@/core" }
+codex-feedback = { path = "@CODEX_RS@/feedback" }
+codex-protocol = { path = "@CODEX_RS@/protocol" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "s"
+debug = 0

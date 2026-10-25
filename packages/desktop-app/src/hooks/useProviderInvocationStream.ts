@@ -1,4 +1,5 @@
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
+import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { getPublicChatAuthSessionId } from '../config/api';
 import {
   decryptBody as decryptSymmetricBody,
@@ -154,14 +155,21 @@ export async function streamProviderInvocation(
   notifyStart(streamId);
 
   try {
-    let requestBody: any = { ...body, agentId, streamId };
+    // Stream correlation belongs to the transport, not the closed public body.
+    let requestBody: any = { ...body, agentId };
     const isRemoteSessionContext = runtimeAPI.getContext() === 'remote';
     const isUserRemote = isRemoteSessionContext;
     const publicAuthSessionId = isRemoteSessionContext ? null : getPublicChatAuthSessionId();
     let remoteSessionAesKeyBase64: string | null = null;
     let response: Response;
 
-    if (isRemoteSessionContext) {
+    if (mobileNativeRuntimeBridge()) {
+      response = await runtimeAPI.fetchRaw('POST', '/chats/stream', requestBody, {
+        sessionId: body.sessionId,
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+    } else if (isRemoteSessionContext) {
       const streamPath = deviceId?.trim()
         ? `/chats/stream?deviceId=${encodeURIComponent(deviceId.trim())}`
         : '/chats/stream';

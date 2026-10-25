@@ -7162,6 +7162,13 @@ components:
         - deviceId
         - deviceName
       properties:
+        executionTarget:
+          type: string
+          enum: [desktop, on-device-computer]
+          description: Presentation of the execution environment. Never authorizes a local runtime or substitutes for remote enrollment.
+        localOnly:
+          type: boolean
+          description: True for native in-process inventory. Must not be advertised as an enrolled remotely reachable computer.
         attachedDevices:
           type: array
           description: Registered companion devices available through this employee's computer. This is inventory, not live connection status or an access grant.
@@ -7255,6 +7262,8 @@ components:
             - mac
             - win
             - linux
+            - ios
+            - android
         specs:
           $ref: '#/components/schemas/PublicApiDeviceSpecs'
     PublicApiManagedWorkspace:

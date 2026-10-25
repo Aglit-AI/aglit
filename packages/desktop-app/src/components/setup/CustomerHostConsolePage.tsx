@@ -6,8 +6,8 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {useEffect,useState,Suspense,lazy} from 'react';
 import {CustomerSetupEntry} from '../../../../host-setup-shared/src/ui/CustomerSetupEntry';
 import {getCustomerLocalSetupBridge} from '../../../../host-setup-shared/src/ui/customerSetupBridge';
-import {customerHostBridge,readCustomerHostConnectionState,leaveCustomerHostGuestView,customerHostConfiguredAgent} from '../../api/customer-host-transport';
-import {CustomerHostAgentContext} from './CustomerHostAgentContext';
+import { privateNativeRuntimeBridge, readPrivateNativeRuntimeState, leavePrivateNativeRuntimeView, privateNativeRuntimeConfiguredAgent, subscribePrivateNativeRuntimeInvalidation } from '../../api/private-native-runtime';
+import {NativeRuntimeAgentContext} from './CustomerHostAgentContext';
 import {runtimeAPI} from '../../api/runtime-api';
 import type {ApiAgent} from '../../types/api';
 import {clearRemoteRuntimeWindowState} from '../../config/remote-runtime';
@@ -15,8 +15,8 @@ import {clearRemoteRuntimeWindowState} from '../../config/remote-runtime';
 const Product=lazy(()=>import('../../App'));
 /** Public metadata-free entry. Local state is supplied only by the native bridge;
  * neither a URL nor this component authenticates any cloud/runtime request. */
-export function CustomerHostConsolePage(){
- const setup=getCustomerLocalSetupBridge();const host=customerHostBridge();
+export function NativeRuntimeConsolePage(){
+ const setup=getCustomerLocalSetupBridge();const host=privateNativeRuntimeBridge();
  const agentSettingsOpen=useAgentConfigStore(state=>state.isOpen);
  const agentSettingsTarget=useAgentConfigStore(state=>state.target);
  const closeAgentSettings=useAgentConfigStore(state=>state.close);
@@ -36,22 +36,25 @@ export function CustomerHostConsolePage(){
  };
  useEffect(()=>{
   let cancelled=false,wasReady=false,timer:ReturnType<typeof setTimeout>|undefined;
+  const stopObserving=subscribePrivateNativeRuntimeInvalidation(()=>{
+   if(cancelled)return;wasReady=false;setNativeAgent(null);setConnectionState('unavailable');
+  });
   async function poll(){
-   try{const state=host?await readCustomerHostConnectionState():'unavailable';if(cancelled){leaveCustomerHostGuestView();return;}
+   try{const state=host?await readPrivateNativeRuntimeState():'unavailable';if(cancelled){leavePrivateNativeRuntimeView();return;}
     if(state==='ready'&&!wasReady){
      clearRemoteRuntimeWindowState();
-     const agentId=await customerHostConfiguredAgent();
+     const agentId=await privateNativeRuntimeConfiguredAgent();
      const agent=await runtimeAPI.getAgent(agentId);
      if(cancelled)return;
      if(!agent||agent.id!==agentId)throw Error('Original mini computer employee unavailable');
      setNativeAgent(agent);
     }else if(state!=='ready')setNativeAgent(null);
     wasReady=state==='ready';setConnectionState(state);
-   }catch{if(!cancelled){wasReady=false;leaveCustomerHostGuestView();setNativeAgent(null);setConnectionState('unavailable');}}
+   }catch{if(!cancelled){wasReady=false;leavePrivateNativeRuntimeView();setNativeAgent(null);setConnectionState('unavailable');}}
    if(!cancelled)timer=setTimeout(()=>void poll(),2000);
   }
   if(host)void poll();
-  return()=>{cancelled=true;if(timer)clearTimeout(timer);leaveCustomerHostGuestView();};
+  return()=>{cancelled=true;stopObserving();if(timer)clearTimeout(timer);leavePrivateNativeRuntimeView();};
  },[host]);
  if(!host&&!setup)return <main className="mx-auto min-h-screen max-w-xl space-y-4 bg-white px-6 py-16 text-neutral-950">
   <h1 className="text-3xl font-semibold">Set up your mini computer</h1>
@@ -67,7 +70,10 @@ export function CustomerHostConsolePage(){
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;
- return <QueryClientProvider client={queryClient}><CustomerHostAgentContext.Provider value={nativeAgent}>
+ return <QueryClientProvider client={queryClient}><NativeRuntimeAgentContext.Provider value={nativeAgent}>
    <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
- </CustomerHostAgentContext.Provider></QueryClientProvider>;
+ </NativeRuntimeAgentContext.Provider></QueryClientProvider>;
 }
+
+/** Retained for existing desktop host entry imports. */
+export const CustomerHostConsolePage = NativeRuntimeConsolePage;

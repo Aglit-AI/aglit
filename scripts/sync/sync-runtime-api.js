@@ -311,7 +311,9 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
     for (const param of op.parameters) {
       if (seenInputPropNames.has(param.name)) continue;
       seenInputPropNames.add(param.name);
-      const required = param.required ? '' : '?';
+      const bodySchema = op.requestBody?.content?.['application/json']?.schema;
+      const requiredInBody = !bodySchema?.$ref && (bodySchema?.required || []).includes(param.name);
+      const required = param.required || requiredInBody ? '' : '?';
       const type = buildType(param.schema, schemas, allSpecs);
       const propertyName = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(param.name)
         ? param.name
@@ -656,7 +658,7 @@ const buildRemoteBrowserRoutes = remoteSpec => {
   return lines.join('\n');
 };
 
-const buildContextRoutes = (baseOps, remoteOps) => {
+const buildContextRoutes = (baseOps, remoteOps, schemas, allSpecs) => {
   const lines = [];
 
   lines.push('');
@@ -760,7 +762,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    rejectUnknownQuery: ${op.rejectUnknownQuery === true},`);
-    const inlineBodySchema = op.requestBody?.content?.['application/json']?.schema;
+    const inlineBodySchema = resolveRefNode(op.requestBody?.content?.['application/json']?.schema, schemas, allSpecs);
     if (inlineBodySchema && !inlineBodySchema.$ref) lines.push(`    requestBodySchema: ${JSON.stringify(inlineBodySchema)},`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
     lines.push(`    localSdkAlternative: ${op.localSdkAlternative === true},`);
@@ -850,7 +852,10 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  }');
   lines.push('  const bodyEntries = Object.entries(inputRecord).filter(([key, value]) => {');
   lines.push(
-    '    return !def.params.includes(key) && !def.queryParams.includes(key) && value !== undefined;'
+    '    const declaredInBody = Object.prototype.hasOwnProperty.call(def.requestBodySchema?.properties ?? {}, key);'
+  );
+  lines.push(
+    '    return value !== undefined && (declaredInBody || (!def.params.includes(key) && !def.queryParams.includes(key)));'
   );
   lines.push('  });');
   lines.push('  if (bodyEntries.length === 0) {');
@@ -1276,7 +1281,9 @@ const main = () => {
   output.push(buildRemoteBrowserRoutes(remoteSpec));
 
   // Generate context-specific route lists
-  output.push(buildContextRoutes(baseOps, remoteOps));
+  output.push('/** Canonical component schemas for private native request validation. */');
+  output.push(`export const RUNTIME_API_COMPONENT_SCHEMAS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = ${JSON.stringify(schemas)};`);
+  output.push(buildContextRoutes(baseOps, remoteOps, schemas, allSpecs));
 
   // Write output
   const outputDir = path.dirname(typeOutputPath);

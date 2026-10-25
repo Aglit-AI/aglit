@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge } from '../../api/private-native-runtime';
 import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 /* eslint-disable max-lines */
 import {
@@ -916,7 +917,7 @@ class SSESubscriptionManager {
       try {
         const url = runtimeAPI.getActiveSessionsStreamUrl();
         const response =
-          (runtimeAPI.getContext() === 'remote'||isCustomerHostGuestView())
+          (runtimeAPI.getContext() === 'remote'||isCustomerHostGuestView()||Boolean(mobileNativeRuntimeBridge()))
             ? await runtimeAPI.fetchRaw(
                 'GET',
                 `${new URL(url, window.location.origin).pathname}${

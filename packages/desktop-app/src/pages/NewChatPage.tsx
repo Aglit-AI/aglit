@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
@@ -86,8 +87,7 @@ import {
 } from '@aglit-ai/types';
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
-import { CustomerHostAgentContext } from '../components/setup/CustomerHostAgentContext';
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -1735,7 +1735,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     []
   );
-  const nativeAgent = React.useContext(CustomerHostAgentContext);
+  const nativeAgent = React.useContext(NativeRuntimeAgentContext);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1788,7 +1788,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
     );
   }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
-  const effectiveRemoteDeviceId = nativeAgent ? `agent:${nativeAgent.id}` : resolveSelectedRemoteDesktopDeviceId({
+  const effectiveRemoteDeviceId = nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
@@ -4456,7 +4456,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
-      isCustomerHostGuestView() ||
+      isPrivateNativeRuntimeView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (

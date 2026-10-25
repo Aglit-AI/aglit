@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        A61700092E5500010044C1D9 /* MobileComputerCaptureModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */; };
+        A61700012E5500010044C1D9 /* MobileCodexModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61700022E5500010044C1D9 /* MobileCodexModule.swift */; };
+        A61700052E5500010044C1D9 /* MobileVitreModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61700062E5500010044C1D9 /* MobileVitreModule.swift */; };
+        A61700032E5500010044C1D9 /* MobileCodexModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61700042E5500010044C1D9 /* MobileCodexModule.m */; };
+        A61700072E5500010044C1D9 /* MobileVitreModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61700082E5500010044C1D9 /* MobileVitreModule.m */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
 		6CD5520EB71BF759A1060B25 /* ExpoModulesProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28AFBAAEAAE097457C2032FB /* ExpoModulesProvider.swift */; };
@@ -67,6 +72,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+        A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileComputerCaptureModule.m; path = AglitAI/MobileComputerCaptureModule.m; sourceTree = "<group>"; };
+        A61700022E5500010044C1D9 /* MobileCodexModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileCodexModule.swift; path = AglitAI/MobileCodexModule.swift; sourceTree = "<group>"; };
+        A61700062E5500010044C1D9 /* MobileVitreModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileVitreModule.swift; path = AglitAI/MobileVitreModule.swift; sourceTree = "<group>"; };
+        A61700042E5500010044C1D9 /* MobileCodexModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileCodexModule.m; path = AglitAI/MobileCodexModule.m; sourceTree = "<group>"; };
+        A61700082E5500010044C1D9 /* MobileVitreModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileVitreModule.m; path = AglitAI/MobileVitreModule.m; sourceTree = "<group>"; };
 		13B07F961A680F5B00A75B9A /* AglitAI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AglitAI.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = AglitAI/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = AglitAI/Info.plist; sourceTree = "<group>"; };
@@ -141,6 +151,11 @@
 				F11748542D0B56780044C1D9 /* OrientationLockModule.swift */,
 				F117485A2D0B89120044C1D9 /* MobileVoiceSessionModule.m */,
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
+                A61700022E5500010044C1D9 /* MobileCodexModule.swift */,
+                A61700062E5500010044C1D9 /* MobileVitreModule.swift */,
+                A61700042E5500010044C1D9 /* MobileCodexModule.m */,
+                A61700082E5500010044C1D9 /* MobileVitreModule.m */,
+                A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */,
 				F117485E2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m */,
 				F117485C2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift */,
 				LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */,
@@ -574,6 +589,11 @@
 				F11748552D0B56780044C1D9 /* OrientationLockModule.swift in Sources */,
 				F117485B2D0B89120044C1D9 /* MobileVoiceSessionModule.m in Sources */,
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,
+                A61700012E5500010044C1D9 /* MobileCodexModule.swift in Sources */,
+                A61700052E5500010044C1D9 /* MobileVitreModule.swift in Sources */,
+                A61700032E5500010044C1D9 /* MobileCodexModule.m in Sources */,
+                A61700072E5500010044C1D9 /* MobileVitreModule.m in Sources */,
+                A61700092E5500010044C1D9 /* MobileComputerCaptureModule.m in Sources */,
 				F117485F2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m in Sources */,
 				F117485D2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift in Sources */,
 				LIVE001000000000000001 /* VoiceLiveActivityAttributes.swift in Sources */,
@@ -642,8 +662,12 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"$(AGLIT_MOBILE_CODEX_LDFLAGS)",
+					"$(AGLIT_MOBILE_VITRE_LDFLAGS)",
+                    "-framework",
+                    ReplayKit,
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile;
 				PRODUCT_NAME = AglitAI;
 				SWIFT_OBJC_BRIDGING_HEADER = "AglitAI/AglitAI-Bridging-Header.h";
@@ -676,8 +700,12 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"$(AGLIT_MOBILE_CODEX_LDFLAGS)",
+					"$(AGLIT_MOBILE_VITRE_LDFLAGS)",
+                    "-framework",
+                    ReplayKit,
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile;
 				PRODUCT_NAME = AglitAI;
 				SWIFT_OBJC_BRIDGING_HEADER = "AglitAI/AglitAI-Bridging-Header.h";
@@ -837,7 +865,7 @@
 				MARKETING_VERSION = 1.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivityV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -880,7 +908,7 @@
 				);
 				MARKETING_VERSION = 1.3.0;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.VoiceLiveActivityV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -921,7 +949,7 @@
 				MARKETING_VERSION = 1.3.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationServiceV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -963,7 +991,7 @@
 				);
 				MARKETING_VERSION = 1.3.0;
 				MTL_FAST_MATH = YES;
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile.NotificationServiceV2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
