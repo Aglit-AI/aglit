@@ -56,7 +56,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     {!setupScreen && !fullscreen && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { bottom: '50%', backgroundColor: showDesktop ? '#24485e' : MOBILE_WEB_SURFACE_BACKGROUND }]} />}
     <SafeAreaView style={s.flex}>
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
-    <View style={s.flex}>
+    <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
