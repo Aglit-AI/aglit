@@ -55,6 +55,24 @@ select_after = '''            "if(el.focus)el.focus();" +
 if source.count(select_before) != 1:
     raise SystemExit("Pinned Vitre select adapter anchor changed")
 generated_input.write_text(source.replace(select_before, select_after))
+click_path = pathlib.Path("dev/ggoggam/vitre/core/workflow/ClickJs.kt")
+click_source = upstream / "vitre-core/src/commonMain/kotlin" / click_path
+click_blob = subprocess.check_output(["git", "hash-object", str(click_source)], text=True).strip()
+if click_blob != "50ce117923b26a16883bd7a2428e45e148f31e3c":
+    raise SystemExit("Pinned Vitre ClickJs changed; review the focus-before-click adapter")
+generated_click = core / click_path
+source = generated_click.read_text()
+click_before = '''          el.click();
+          return true;'''
+click_after = '''          // DOM click alone does not transfer focus/commit the previous field.
+          if (typeof el.focus === 'function') el.focus();
+          if (!el.isConnected) return 'The target was removed during focus. Take a new snapshot.';
+          if (el.matches(':disabled')) return 'The target became disabled during focus. Wait for it to become enabled.';
+          el.click();
+          return true;'''
+if source.count(click_before) != 1:
+    raise SystemExit("Pinned Vitre click adapter anchor changed")
+generated_click.write_text(source.replace(click_before, click_after))
 for name in ["gradlew", "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties"]:
     destination = project / name
     destination.parent.mkdir(parents=True, exist_ok=True)
