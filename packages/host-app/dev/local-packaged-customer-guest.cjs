@@ -27,37 +27,37 @@ function publicInputs(value){
  const descriptor=native.held(value.publicBaselineDescriptor,16384),archive=native.hashed(value.publicBaselineArchive,2147483648);
  try{const d=JSON.parse(descriptor.bytes);for(const [key,x]of Object.entries(pinned))need(d[key]===x);need(d.kind==='aglit-customer-native-guest-archive-v2'&&d.publisherTeamId==='8DVJD3J343'&&d.bundleId==='ai.aglit.desktop'&&d.version==='5.0.15150'&&archive.bytes===pinned.bytes&&archive.sha256===pinned.sha256);descriptor.assertCurrent();archive.assertCurrent();return{descriptor,archive,close(){descriptor.close();archive.close()}};}catch(error){descriptor.close();archive.close();throw error;}
 }
-function extractGit(value,target){
- // Read only these five immutable public members. Never extract the app/profile.
- const names=['COPYING','bin/git','libexec/git-core/git-remote-http','libexec/git-core/git-remote-https','portable-git.json'];
- const script=String.raw`import os,stat,sys,zipfile
-names=['COPYING','bin/git','libexec/git-core/git-remote-http','libexec/git-core/git-remote-https','portable-git.json']
-prefix='Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/'
-with zipfile.ZipFile(sys.argv[1]) as z:
- for name in names:
-  rows=[i for i in z.infolist() if i.filename==prefix+name]
-  assert len(rows)==1
-  i=rows[0];assert 0<i.file_size<=134217728 and not stat.S_ISLNK(i.external_attr>>16)
-  file=os.path.join(sys.argv[2],name);os.makedirs(os.path.dirname(file),mode=0o700,exist_ok=True)
-  with open(file,'xb') as f:f.write(z.read(i));f.flush();os.fsync(f.fileno())
-  os.chmod(file,0o500 if name in names[1:4] else 0o400)
-`;
- native.command('/usr/bin/python3',['-I','-S','-c',script,value.publicBaselineArchive,target],1048576,120000);
- const manifest=native.held(path.join(target,'portable-git.json'),524288);try{const sha=digest(manifest.bytes),git=native.portable(target,sha);try{git.assertCurrent();return sha;}finally{git.close();}}finally{manifest.close();}
+function appInfo(app,source){
+ const resources=native.resources(app);native.publisher(app);native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
+ const file=native.held(path.join(resources,'app.asar.unpacked/dist-electron/desktop-app/build-info.json'),16777216);
+ try{
+  const info=JSON.parse(file.bytes),identity=require('../../../packages/desktop-app/scripts/utils/build-info-fingerprint').computeBuildIdentity(info);
+  need(info.gitCommit===source&&info.dirty===false&&!Object.hasOwn(info,'runtimeReleaseFeedUrl')&&info.fingerprint===identity.fingerprint&&info.buildId===identity.buildId&&info.version===require(path.join(desktop,'package.json')).version);
+  const asar=require(require.resolve('@electron/asar',{paths:[desktop]})),archive=path.join(resources,'app.asar');
+  const extract=name=>{need(typeof name==='string'&&!name.split('/').some(x=>!x||x==='.'||x==='..')&&!/[\\:\x00-\x1f\x7f]/.test(name));const stat=asar.statFile(archive,name);need(!stat.link&&Number.isSafeInteger(stat.size)&&stat.size>0&&stat.size<=134217728);return asar.extractFile(archive,name)};
+  need(Array.isArray(info.files)&&info.files.length>0&&info.files.length<=50000);const seen=new Set();
+  for(const row of info.files){need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&!seen.has(row.path)&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&/^[a-f0-9]{64}$/.test(row.sha256));seen.add(row.path);const bytes=extract('dist-electron/desktop-app/'+row.path);need(bytes.length===row.bytes&&digest(bytes)===row.sha256);}
+  for(const name of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-mac-guest-worker.js','electron/customer-mac-model-admission.js','electron/customer-gemini-worker.js','bin/screen-capture-helper','bin/screen-capture-helper.app/Contents/MacOS/screen-capture-helper'])need(seen.has(name));
+  const roots=new Set(['index.html','dialog-overlay.html','interactive-learning.html','screen-overlay.html','session-overlay.html','stream-dock.html']);
+  const ui=asar.listPackage(archive).map(x=>x.replace(/^\//,'')).filter(x=>x.startsWith('dist/')&&(roots.has(x.slice(5))||/^dist\/assets\/[^/]+\.(?:js|css)$/.test(x))).sort((a,b)=>a.localeCompare(b)).map(name=>{const bytes=extract(name);return{path:'ui/'+name.slice(5),sha256:digest(bytes),bytes:bytes.length}});
+  need(ui.some(row=>row.path==='ui/index.html')&&info.uiBuild&&info.uiBuild.fingerprint===digest(Buffer.from(JSON.stringify(ui.map(row=>[row.path,row.sha256,row.bytes]))))&&info.uiBuild.fileCount===ui.length&&info.uiBuild.bytes===ui.reduce((n,row)=>n+row.bytes,0));
+  for(const name of ['dist-electron/runtime/node','node_modules/better-sqlite3/prebuilds/darwin-arm64.node','dist-electron/desktop-app/bin/camera-capture-helper']){const h=native.held(path.join(resources,'app.asar.unpacked',name),268435456);try{h.assertCurrent()}finally{h.close()}}
+  const codex=['node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex','node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/codex/codex'].filter(name=>fs.existsSync(path.join(resources,'app.asar.unpacked',name)));need(codex.length===1);
+  require('../../../scripts/deploy/managed-chrome-extension-version.cjs').inspectPackagedExtension({directory:path.join(resources,'chrome-extension')});native.verifyCopiedFleet(app);file.assertCurrent();return info;
+ }finally{file.close();}
 }
 function readState(file){
  physical();need(path.isAbsolute(file)&&path.resolve(file)===file);const held=native.held(file,32768);try{
- const state=JSON.parse(held.bytes);need(Object.keys(state).sort().join(',')==='gitManifestSha256,input,kind,sourceCommit'&&state.kind==='aglit-local-customer-guest-build-state-v1');
- parse(state.input);need(state.sourceCommit===state.input.sourceCommit&&file===paths(state.input).state&&/^[a-f0-9]{64}$/.test(state.gitManifestSha256));frozen(state.sourceCommit);held.assertCurrent();return state;
+ const state=JSON.parse(held.bytes);need(Object.keys(state).sort().join(',')==='input,kind,sourceCommit'&&state.kind==='aglit-local-customer-guest-build-state-v1');
+ parse(state.input);need(state.sourceCommit===state.input.sourceCommit&&file===paths(state.input).state);frozen(state.sourceCommit);held.assertCurrent();return state;
  }finally{held.close();}
 }
 async function build(input){
  physical();const value=parse(input);frozen(value.sourceCommit);const location=paths(value);need(!fs.existsSync(location.stage));fs.mkdirSync(location.stage,{recursive:true,mode:0o700});native.directory(location.stage);
- const original=publicInputs(value);let phase='public-git';
+ const original=publicInputs(value);let phase='public-reference';
  try{
- const gitRoot=path.join(desktop,'dist-electron/runtime/git');need(!fs.existsSync(gitRoot));fs.mkdirSync(gitRoot,{recursive:true,mode:0o700});const gitManifestSha256=extractGit(value,gitRoot);
  const fleet=native.publicFleet();try{fs.writeFileSync(location.fleet,fleet.bytes,{flag:'wx',mode:0o400});fleet.assertCurrent();}finally{fleet.close();}
- write(location.state,{kind:'aglit-local-customer-guest-build-state-v1',sourceCommit:value.sourceCommit,input:value,gitManifestSha256});
+ write(location.state,{kind:'aglit-local-customer-guest-build-state-v1',sourceCommit:value.sourceCommit,input:value});
  const pnpm=path.join(root,'packages/host-app/.dev/pnpm');need(digest(fs.readFileSync(pnpm))==='3a4b2674fc12ff655113b32ea58ef25d83fff48fc9bb217789a50de316a822d4');
  const version=require(path.join(desktop,'package.json')).version;
  const env={...process.env,NODE_ENV:'production',AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:'desktop-app',AGLIT_PACKAGE_RELEASE_VERSION:version,
@@ -88,16 +88,16 @@ async function build(input){
  }finally{fs.closeSync(log);}
  phase='archive';frozen(value.sourceCommit);original.archive.assertCurrent();original.descriptor.assertCurrent();
  const app=path.join(location.output,'mac-arm64/Aglit AI.app');native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
- const admitted=native.buildArchiveInfo(app,value.sourceCommit),tree=nativeGuestTree(app,value.sourceCommit);fs.mkdirSync(location.artifact,{mode:0o700});const archive=path.join(location.artifact,'customer-development-guest-runtime.zip');
+ const admitted=appInfo(app,value.sourceCommit),tree=nativeGuestTree(app,value.sourceCommit);fs.mkdirSync(location.artifact,{mode:0o700});const archive=path.join(location.artifact,'customer-development-guest-runtime.zip');
  native.command('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',app,archive],1048576,900000);need(nativeGuestTree(app,value.sourceCommit)===tree);const held=native.hashed(archive,2147483648);
  try{
   phase='privacy';const privacy=JSON.parse(native.command('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],65536,1800000));
   need(privacy&&Object.keys(privacy).sort().join(',')==='archiveBytes,archiveSha256,kind,platform,sourceCommit'&&privacy.kind==='aglit-public-native-guest-privacy-v1'&&privacy.platform==='mac'&&privacy.sourceCommit===value.sourceCommit&&privacy.archiveBytes===held.bytes&&privacy.archiveSha256===held.sha256);
-  held.assertCurrent();need(nativeGuestTree(app,value.sourceCommit)===tree);native.buildArchiveInfo(app,value.sourceCommit);frozen(value.sourceCommit);
+  held.assertCurrent();need(nativeGuestTree(app,value.sourceCommit)===tree);appInfo(app,value.sourceCommit);frozen(value.sourceCommit);
   write(path.join(location.artifact,'privacy-receipt.json'),privacy);
-  write(path.join(location.artifact,'development-artifact.json'),{kind:'aglit-local-packaged-customer-guest-artifact-v1',sourceCommit:value.sourceCommit,version,bytes:held.bytes,sha256:held.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:admitted.info.fingerprint,appPath:app,archive});held.assertCurrent();return{kind:'aglit-local-customer-guest-build-completed-v1',artifact:location.artifact,sourceCommit:value.sourceCommit,bytes:held.bytes,sha256:held.sha256,installationVerified:false};
+  write(path.join(location.artifact,'development-artifact.json'),{kind:'aglit-local-packaged-customer-guest-artifact-v1',sourceCommit:value.sourceCommit,version,bytes:held.bytes,sha256:held.sha256,publisherTeamId:'8DVJD3J343',bundleId:'ai.aglit.desktop',baselineFingerprint:admitted.fingerprint,appPath:app,archive});held.assertCurrent();return{kind:'aglit-local-customer-guest-build-completed-v1',artifact:location.artifact,sourceCommit:value.sourceCommit,bytes:held.bytes,sha256:held.sha256,installationVerified:false};
  }finally{held.close();}
  }catch{throw Object.assign(Error('Local customer guest development build stopped'),{phase});}finally{original.close();}
 }
-module.exports={parse,paths,readState,build,frozen};
-if(require.main===module){void(async()=>{need(process.argv.length===3);const held=native.held(process.argv[2],16384);let input;try{input=parse(JSON.parse(held.bytes));held.assertCurrent();}finally{held.close();}console.info(JSON.stringify(await build(input)));})().catch(error=>{console.error(JSON.stringify({kind:'aglit-local-customer-guest-build-failed-v1',phase:['public-git','dependencies','interfaces','shared','sdk','electron','native','native-modules','oauth','ui','api','runtime','build-info','package','archive','privacy'].includes(error.phase)?error.phase:'admission'}));process.exitCode=1;});}
+module.exports={parse,paths,readState,build,frozen,appInfo};
+if(require.main===module){void(async()=>{need(process.argv.length===3);const held=native.held(process.argv[2],16384);let input;try{input=parse(JSON.parse(held.bytes));held.assertCurrent();}finally{held.close();}console.info(JSON.stringify(await build(input)));})().catch(error=>{console.error(JSON.stringify({kind:'aglit-local-customer-guest-build-failed-v1',phase:['public-reference','dependencies','interfaces','shared','sdk','electron','native','native-modules','oauth','ui','api','runtime','build-info','package','archive','privacy'].includes(error.phase)?error.phase:'admission'}));process.exitCode=1;});}
