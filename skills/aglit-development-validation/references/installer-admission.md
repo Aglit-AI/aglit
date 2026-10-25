@@ -30,6 +30,13 @@ Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+For Mac privacy-scanner or packaged-resource changes, run the normal complete
+release inspection on the actual retained ZIP and DMG before another Pipeline
+build. A ZIP-only privacy pass does not cover the mounted DMG app inventory or
+extras such as `.VolumeIcon.icns`. Exercise the focused changed-path denials,
+then use the canonical read-only DMG inspection and confirm its owned mount is
+detached. Preserve the retained signed artifacts; never patch their bytes or
+skip source/hash/provenance checks to obtain a pass.
 The thin Host renderer admits exact shared UI leaves through `browserSourceAllowed`
 in `packages/host-app/scripts/compile.cjs`. Trace the normal `setup-renderer.tsx`
 entry when a shared component adds imports: `CustomerProgressRing.tsx` required
