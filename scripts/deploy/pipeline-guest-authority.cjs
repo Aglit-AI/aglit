@@ -53,7 +53,14 @@ async function openGuestAuthority(input){
  const live=await inventory(),generation=live.generations?.find(g=>g.id===live.activeGenerationId&&g.live);
  if(live.deviceId!==check.deviceId||live.activeGenerationId!==check.generationId||generation?.gitCommit!==check.sourceCommit)throw Error('Original serving generation changed');
  const endpointName='sdk-'+check.generationId.replace(/[^A-Za-z0-9._-]+/g,'-').slice(0,96);
- const expectedEndpoint=sdk.transport==='unix'?path.join(ipcDir,endpointName+'.sock'):"\\\\.\\pipe\\aglit-ai-sdk-"+crypto.createHash('sha256').update(ipcDir+'-'+endpointName).digest('hex').slice(0,12);
+ let expectedEndpoint;
+ if(sdk.transport==='unix'){
+  // Match local-sdk-endpoint.ts: sun_path includes the private IPC directory.
+  const limit=process.platform==='darwin'?103:107;
+  expectedEndpoint=path.join(ipcDir,endpointName+'.sock');
+  if(Buffer.byteLength(expectedEndpoint)>limit)expectedEndpoint=path.join(ipcDir,'sdk-'+crypto.createHash('sha256').update(expectedEndpoint).digest('hex').slice(0,24)+'.sock');
+  if(Buffer.byteLength(expectedEndpoint)>limit)throw Error('Original SDK endpoint unavailable');
+ }else expectedEndpoint="\\\\.\\pipe\\aglit-ai-sdk-"+crypto.createHash('sha256').update(ipcDir+'-'+endpointName).digest('hex').slice(0,12);
  if(sdk.endpoint!==expectedEndpoint||!Number.isSafeInteger(generation.pid)||generation.pid<1)throw Error('Original active SDK owner differs');
  function assertSocketOwner(){
   const cp=require('node:child_process');
