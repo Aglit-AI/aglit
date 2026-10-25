@@ -80,6 +80,7 @@ export class DesktopWebAuthnBridge {
   private expectedVersion = '1.2.67';
   private socketId: string | null = null;
   private socketObservations = false;
+  private socketFocus = false;
   private observing = false;
   private observation: { nonce: string; resolve: (value: ManagedExtensionLiveObservation) => void;
     reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -124,6 +125,25 @@ export class DesktopWebAuthnBridge {
         catch (error) { clearTimeout(timer); this.observation = null; reject(error); }
       });
     } finally { this.observing = false; }
+  }
+
+  /** Separate native capability: never enables a passkey lease or site scripting. */
+  async focusTab(tabId:number):Promise<{success:boolean;error?:string}> {
+    if(!Number.isSafeInteger(tabId)||tabId<=0||this.disposed||this.queuedOperations>=8)return{success:false,error:'Native tab focus unavailable.'};
+    this.queuedOperations++;
+    try{
+      if(this.closing)await this.closing;
+      if(!this.init)this.init=this.start().catch(async error=>{this.server?.close();this.server=null;await this.cleanup();this.init=null;throw error;});
+      await this.init;
+      const deadline=Date.now()+5000;
+      while(!this.socket&&Date.now()<deadline&&!this.disposed)await new Promise(resolve=>setTimeout(resolve,100));
+      if(!this.socket||!this.socketFocus||this.sockets.size!==1||this.disposed)throw Error('One verified Chrome focus connection required.');
+      const original=this.socket;
+      await this.sendCommand({type:'focus-tab',tabId});
+      if(this.socket!==original||this.disposed)throw Error('Original Chrome focus connection changed.');
+      return{success:true};
+    }catch{return{success:false,error:'Exact native Chrome tab focus could not be verified.'};}
+    finally{this.queuedOperations--;}
   }
 
   private rejectObservation(): void {
@@ -332,13 +352,14 @@ export class DesktopWebAuthnBridge {
         try { message = JSON.parse(frame.toString('utf8')); }
         catch { socket.destroy(); return; }
         if (!authenticated) {
-          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported', 'observationProtocol']) ||
+          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported', 'observationProtocol', 'focusProtocol']) ||
               message.type !== 'hello' || message.version !== 1 || message.supported !== true ||
               message.extensionId !== this.extensionId || typeof message.extensionVersion !== 'string' ||
               !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || typeof message.secret !== 'string' ||
               !/^[0-9a-f]{64}$/.test(message.secret) ||
               !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket ||
-              message.observationProtocol !== undefined && message.observationProtocol !== 1) {
+              (message.observationProtocol !== undefined && message.observationProtocol !== 1) ||
+              (message.focusProtocol !== undefined && message.focusProtocol !== 1)) {
             socket.destroy(); return;
           }
           authenticated = true;
@@ -346,6 +367,7 @@ export class DesktopWebAuthnBridge {
           this.socket = socket;
           this.socketId = crypto.randomUUID();
           this.socketObservations = message.observationProtocol === 1;
+          this.socketFocus = message.focusProtocol === 1;
           this.write({ type: 'ready', expectedVersion: this.expectedVersion });
         } else if (!this.receive(message)) { socket.destroy(); return; }
       }
@@ -358,6 +380,7 @@ export class DesktopWebAuthnBridge {
       this.socket = null;
       this.socketId = null;
       this.socketObservations = false;
+      this.socketFocus = false;
       this.rejectObservation();
       this.releaseLease();
       for (const command of this.commands.values()) {
@@ -492,6 +515,7 @@ export class DesktopWebAuthnBridge {
     this.socket = null;
     this.socketId = null;
     this.socketObservations = false;
+    this.socketFocus = false;
     this.rejectObservation();
     for (const socket of this.sockets) socket.destroy();
     this.server?.close();

@@ -64,6 +64,22 @@ function renew(milliseconds) {
 
 async function handleCommand(message) {
   if (!record(message) || typeof message.type !== 'string') throw new Error('Invalid message');
+  if (message.type === 'focus-tab' && keys(message, ['type', 'tabId', 'commandId']) &&
+      Number.isSafeInteger(message.tabId) && message.tabId > 0 &&
+      typeof message.commandId === 'string' && /^[0-9a-f-]{36}$/.test(message.commandId)) {
+    // Native-only explicit focus. No page script, URL substitution, navigation,
+    // debugger permission, or WebAuthn attachment is involved.
+    try {
+      const original = await chrome.tabs.get(message.tabId);
+      if (original.id !== message.tabId || !Number.isSafeInteger(original.windowId)) throw new Error();
+      await chrome.tabs.update(original.id, { active: true });
+      await chrome.windows.update(original.windowId, { focused: true });
+      const [tab, window] = await Promise.all([chrome.tabs.get(original.id), chrome.windows.get(original.windowId)]);
+      if (tab.id !== original.id || tab.windowId !== original.windowId || !tab.active || !window.focused) throw new Error();
+      acknowledge(message, true);
+    } catch { acknowledge(message, false, 'Exact native Chrome tab focus could not be verified.'); }
+    return;
+  }
   if (message.type === 'observe' && keys(message, ['type', 'nonce']) &&
       typeof message.nonce === 'string' && /^[0-9a-f-]{36}$/.test(message.nonce)) {
     // Metadata only: never attach the credential proxy or apply saved scripts.
@@ -202,7 +218,7 @@ function connect() {
       lastError = 'Install the native host, open Aglit, then choose Connect.';
       enqueue(() => detach(false));
     });
-    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version, supported, observationProtocol: 1 });
+    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version, supported, observationProtocol: 1, focusProtocol: 1 });
   } catch {
     port = null;
     lastError = 'The native host could not be started.';
