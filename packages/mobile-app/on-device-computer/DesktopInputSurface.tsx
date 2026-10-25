@@ -45,6 +45,7 @@ export type DesktopInputSurfaceHandle = {
    */
   dispatch(input: MobileStreamInput, coordinateBounds?: DesktopInputBounds, signal?: AbortSignal): Promise<boolean>;
   getNativeBounds(): Promise<DesktopInputBounds | null>;
+  invalidateGeometry(): void;
 };
 
 export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
@@ -58,6 +59,11 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
   // discard the field selected through the stream.
   const remoteFocused = useRef<symbol | null>(null);
   const pressed = useRef<{ x: number; y: number; coordinateSystem: string; time: number } | null>(null);
+  const geometryGeneration = useRef(0);
+  const invalidateGeometry = useCallback(() => {
+    geometryGeneration.current += 1;
+    pressed.current = null;
+  }, []);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -74,6 +80,7 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
   const getNativeBounds = useCallback(() => measure(surfaceRef.current), [surfaceRef]);
   const dispatch = useCallback(async (input: MobileStreamInput, suppliedBounds?: DesktopInputBounds, signal?: AbortSignal) => {
     if (!mounted.current || signal?.aborted) return false;
+    const generation = geometryGeneration.current;
     if (input.type === 'mouseDown') {
       pressed.current = input.clickType === 'left' ? { x: input.x, y: input.y, coordinateSystem: input.coordinateSystem, time: Date.now() } : null;
       return Boolean(pressed.current);
@@ -100,7 +107,7 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
     if (!validBounds(coordinates)) return false;
     const rootView = surfaceRef.current;
     const root = await measure(rootView);
-    if (!root || signal?.aborted || !mounted.current) return false;
+    if (!root || signal?.aborted || !mounted.current || generation !== geometryGeneration.current) return false;
     const x = (input.x - coordinates.x) * root.width / coordinates.width;
     const y = (input.y - coordinates.y) * root.height / coordinates.height;
     if (x < 0 || y < 0 || x >= root.width || y >= root.height) return false;
@@ -113,7 +120,7 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
     const measured = await Promise.all(candidates.map(async registered => ({
       registered, bounds: await measure(registered.current().ref.current),
     })));
-    if (signal?.aborted || !mounted.current || surfaceRef.current !== rootView) return false;
+    if (signal?.aborted || !mounted.current || surfaceRef.current !== rootView || generation !== geometryGeneration.current) return false;
     for (const { registered, bounds } of measured) {
       if (!bounds) continue;
       const left = bounds.x - root.x, top = bounds.y - root.y;
@@ -129,7 +136,7 @@ export const DesktopInputSurface = forwardRef<DesktopInputSurfaceHandle, {
     remoteFocused.current = null;
     return false;
   }, [getInputBounds, surfaceRef]);
-  useImperativeHandle(ref, () => ({ dispatch, getNativeBounds }), [dispatch, getNativeBounds]);
+  useImperativeHandle(ref, () => ({ dispatch, getNativeBounds, invalidateGeometry }), [dispatch, getNativeBounds, invalidateGeometry]);
   return <Context.Provider value={context}>{children}</Context.Provider>;
 });
 

@@ -52,6 +52,7 @@ import {
 } from './auth/mobileOAuth';
 import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
+import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -3053,18 +3054,22 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <AppContent />
-      <Modal visible={localComputerOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setLocalComputerOpen(false)}>
-        {localComputerOpen && <NativeComputerHostPage sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={() => setLocalComputerOpen(false)} />}
-      </Modal>
-      {!localComputerOpen && <>
-        <Pressable accessibilityRole="button" accessibilityLabel="Set up or open this phone as a computer"
-          onPress={() => setLocalComputerOpen(true)}
-          style={{ position: 'absolute', right: 16, bottom: 36, minHeight: 44, paddingHorizontal: 16,
-            justifyContent: 'center', borderRadius: 22, backgroundColor: '#245ac5' }}>
-          <Text style={{ color: '#ffffff', fontWeight: '600' }}>This phone</Text>
-        </Pressable>
-      </>}
+      <MobileAdaptiveViewport>
+        <AppContent />
+        <Modal visible={localComputerOpen} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setLocalComputerOpen(false)}>
+          <MobileAdaptiveViewport>
+            {localComputerOpen && <NativeComputerHostPage sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={() => setLocalComputerOpen(false)} />}
+          </MobileAdaptiveViewport>
+        </Modal>
+        {!localComputerOpen && <>
+          <Pressable accessibilityRole="button" accessibilityLabel="Set up or open this phone as a computer"
+            onPress={() => setLocalComputerOpen(true)}
+            style={{ position: 'absolute', right: 16, bottom: 36, minHeight: 44, paddingHorizontal: 16,
+              justifyContent: 'center', borderRadius: 22, backgroundColor: '#245ac5' }}>
+            <Text style={{ color: '#ffffff', fontWeight: '600' }}>This phone</Text>
+          </Pressable>
+        </>}
+      </MobileAdaptiveViewport>
     </>
   );
 }
