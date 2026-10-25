@@ -61,8 +61,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
   const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
   const creationInput = (media: 'automatic' | 'downloaded') => ({ accepted: true as const, termsVersion: terms.version, media, ...(creationAllocation ? { resources: creationAllocation } : {}) });
-  const terms = state?.platform.os === 'windows' ? computerSetupTerms.windows :
-    state?.platform.supported && state.platform.vmEngine === 'apple-virtualization' ? computerSetupTerms.macStore : computerSetupTerms.mac;
+  const terms = state?.setupTerms ?? (state?.platform.os === 'windows' ? computerSetupTerms.windows :
+    state?.platform.supported && state.platform.vmEngine === 'apple-virtualization' ? computerSetupTerms.macStore : computerSetupTerms.mac);
   useEffect(() => setTermsAccepted(false), [terms.version]);
   const live = useRef(true);
   const actionBusy = useRef(false);

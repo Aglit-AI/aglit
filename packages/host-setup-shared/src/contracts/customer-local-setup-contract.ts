@@ -131,6 +131,8 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 }
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
+  /** Main derives these documents from the selected original image and engine. */
+  setupTerms?:import('./customer-computer-setup').ComputerSetupTerms;
   resourceOffer?: ComputerSetupResourceOffer;
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
@@ -150,6 +152,8 @@ export interface CustomerLocalSetupState {
     state: 'new' | 'creating' | 'setup' | 'enrolled';
     creationRetryAvailable?: boolean;
     vmId?: string;
+    imageDigest?:string;
+    tartVersion?:string;
     phase?: string;
     pauseReason?: 'host-memory';
     downloadedBytes?: number;

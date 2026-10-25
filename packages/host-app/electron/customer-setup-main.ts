@@ -1,5 +1,5 @@
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTermsForImage, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
@@ -268,8 +268,11 @@ export function mountCustomerSetup(deps: {
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
         (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
-    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, setupPlatform) : undefined;
-    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, setupPlatform) : undefined;
+    const selectedTerms=async()=>{const current=await custody.current();return current.imageDigest?
+      computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform]};
+    const terms=fields.action==='create-vm'||fields.action==='open-setup-terms'?await selectedTerms():undefined;
+    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, setupPlatform,terms) : undefined;
+    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, setupPlatform,terms) : undefined;
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'oauth-provider') parseCustomerOAuthAccountRequest(fields.input);
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -325,7 +328,8 @@ export function mountCustomerSetup(deps: {
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
-        detectedAccounts, modelAccounts, draft, vm, platform };
+        detectedAccounts, modelAccounts, draft, vm, platform,setupTerms:current.imageDigest?
+          computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform] };
     }
     if (fields.action === 'detect-accounts') {
       const controller = new AbortController(); active.add(controller);
@@ -423,7 +427,8 @@ export function mountCustomerSetup(deps: {
       const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
       vmOperationPending = true;
-      try { const result = await custody.create(creation!.resources); await assertOwner(); return result; }
+      try { if((await selectedTerms()).version!==creation!.termsVersion)throw Error('Original mini computer setup terms changed');
+        const result = await custody.create(creation!.resources); await assertOwner(); return result; }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();

@@ -1,4 +1,5 @@
 import { parseComputerSetupResources, type ComputerSetupResources } from './customer-computer-resources';
+import {customerMacVendorImageForDigest} from './customer-mac-vendor-image-catalog.cjs';
 /** Shared, versioned first-party setup contract. No renderer-supplied URL/path. */
 export const computerSetupTerms = {
   windows: { version: 'windows11-26h2-hyperv-v1', documents: [
@@ -13,18 +14,37 @@ export const computerSetupTerms = {
   ] },
 } as const;
 export type ComputerSetupPlatform = keyof typeof computerSetupTerms;
+export type ComputerSetupTerms = Readonly<{version:string;documents:readonly Readonly<{id:string;label:string;url:string}>[]}>;
+const tahoeCurrentTartTerms={version:'macos-tahoe26-tart2.41.1-v1',documents:[
+  computerSetupTerms.mac.documents[0],{id:'tart',label:'Tart license',url:'https://github.com/openai/tart/blob/2.41.1/LICENSE'},
+]} as const;
+const goldenGateTerms={version:'macos-goldengate27-public-vz-v1',documents:[
+  {id:'macos',label:'Apple macOS Golden Gate license agreement',url:'https://www.apple.com/legal/sla/docs/macOSGoldenGate.pdf'},
+]} as const;
+const goldenGateTartTerms={version:'macos-goldengate27-tart2.41.1-v1',documents:[
+  goldenGateTerms.documents[0],tahoeCurrentTartTerms.documents[1],
+]} as const;
+/** Main selects the retained record image and verified engine; renderer fields
+ * cannot choose an image, substitute license URLs or accept another version. */
+export function computerSetupTermsForImage(os:'mac'|'macStore',imageDigest:string,tartVersion?:string):ComputerSetupTerms {
+  const image=customerMacVendorImageForDigest(imageDigest);
+  if(os==='macStore')return image.osMajor===27?goldenGateTerms:computerSetupTerms.macStore;
+  if(tartVersion==='2.41.1')return image.osMajor===27?goldenGateTartTerms:tahoeCurrentTartTerms;
+  if(tartVersion==='2.32.1'&&image.osMajor===26)return computerSetupTerms.mac;
+  throw Error('Original macOS image and reviewed VM runtime terms required');
+}
 export type ComputerSetupInput = { accepted: true; termsVersion: string; media: 'automatic' | 'downloaded'; resources?: ComputerSetupResources };
-export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform): ComputerSetupInput {
+export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform,terms:ComputerSetupTerms=computerSetupTerms[os]): ComputerSetupInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Accept the computer setup license terms first');
   const v = value as Record<string, unknown>;
   if (!['accepted,media,termsVersion', 'accepted,media,resources,termsVersion'].includes(Object.keys(v).sort().join(',')) || v.accepted !== true ||
-      v.termsVersion !== computerSetupTerms[os].version || !['automatic', 'downloaded'].includes(v.media as string) ||
+      v.termsVersion !== terms.version || !['automatic', 'downloaded'].includes(v.media as string) ||
       (os !== 'windows' && v.media !== 'automatic')) throw Error('Current computer setup license acceptance required');
   return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.prototype.hasOwnProperty.call(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
 }
-export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform): string {
+export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform,terms:ComputerSetupTerms=computerSetupTerms[os]): string {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'term') throw Error('One setup license document required');
-  const document = computerSetupTerms[os].documents.find(document => document.id === (input as { term?: unknown }).term);
+  const document = terms.documents.find(document => document.id === (input as { term?: unknown }).term);
   if (!document) throw Error('Unknown setup license document');
   return document.url;
 }

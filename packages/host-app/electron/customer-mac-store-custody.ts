@@ -8,6 +8,7 @@ import type {CustomerMacGuestCustodyDependencies,CustomerMacGuestCustody} from '
 import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
 import {validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-store-consumer';
+import {customerMacVendorImage} from './customer-mac-vendor-contract';
 import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
@@ -64,8 +65,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}
   async current():ReturnType<CustomerMacGuestCustody['current']>{
-    this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor'};
-    return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',
+    this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest};
+    return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,
       ...(this.creating&&this.progress?this.progress:{}),...(record.state==='interrupted'?{phase:'Setup was interrupted. Your mini computer is preserved.'}:{}),
       manuallyStopped:record.manuallyStopped,renewalRequired:!this.issued,
       ...(this.issued?{configuration:this.configurations.get(this.issued.enrollment.revision)}:{})};
