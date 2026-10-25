@@ -85,6 +85,7 @@ select_before = '''            "el.selectedIndex=i;" +
             "return 'ok';}"'''
 select_after = '''            "vfocus(el,true);" +
             "if(!el.isConnected)return 'missing';if(el.disabled)return 'disabled';" +
+            "if(el.options[i]!==os[i]||(os[i].value!==W&&vlabel(os[i])!==W))return 'options-changed-during-focus';" +
             "el.selectedIndex=i;" +
             "el.dispatchEvent(new Event('input',{bubbles:true}));" +
             "el.dispatchEvent(new Event('change',{bubbles:true}));" +

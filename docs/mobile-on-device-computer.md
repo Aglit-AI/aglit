@@ -172,6 +172,15 @@ type and wait actions are enabled; arbitrary evaluation, cookies and messaging
 tools are excluded. Click/type require native confirmation. Sensitive fields
 require manual input. The WebKit data store is ephemeral and separate from Aglit
 and provider sign-in. Native navigation enforces HTTPS, including redirects.
+The build adapter verifies pinned upstream source and patches only a generated
+core copy: selecting an option focuses before changing its value and blurs after
+input/change; clicking focuses the target before activation. This preserves form
+frameworks that track a value on focus and commit it on blur. For a WebKit view
+without native focus, the adapter observes the actual DOM focus transition and
+supplies only focus lifecycle event types that WebKit withheld. Text fill retains
+focus until the next action. Click still checks
+visibility, disabled and inert state, and rejects targets removed or disabled by
+focus handlers. These DOM actions do not provide full native pointer emulation.
 For local website development, write a project under `/home/mobile/<project>` and
 open `aglit-workspace://preview/home/mobile/<project>/index.html` with
 `browser_navigate`. The native browser serves an immutable snapshot of only that
@@ -258,11 +267,18 @@ session survived simulator app reinstalls. Earlier file create/exact edit/readba
 and a saved shell script run returned the actual expected output.
 
 A public Colorado Revenue Online workflow navigated to license/exemption
-verification through approved browser clicks. `browser_type` selected the CAN
-option, and the next snapshots showed `value="CAN"`; the portal kept its number
-field disabled. No tax lookup was submitted or claimed complete. The harness
-saved that limitation in a Markdown file. This is a workflow capability check,
-not a tax determination or a private customer batch.
+verification through approved browser clicks. Initially selecting CAN changed
+the DOM value while the portal kept its number field disabled. The generated
+Vitre focus lifecycle adapter repaired that failure in the simulator with the
+shared Product UI covering the native browser. A fresh OAuth-backed Codex turn
+selected CAN, observed the enabled field, entered public CSU number `09802381`,
+clicked Search and inspected the returned `COLO DEPT OF HIGHER EDUCATION`,
+`098023810000`, `Sales/Use Tax Exempt` record. The harness replaced the earlier
+blocker report with the real result at `/home/mobile/tax-result-fixed.md`;
+persisted file readback matched the portal result. This is a workflow capability
+check, not a tax determination or a private customer batch. The canonical HTTPS
+portal route `/revenueonline/_/` loaded successfully; the bare `/revenueonline`
+route interrupted its frame load and was not counted as a successful navigation.
 
 The shared WebRTC viewer was also exercised directly: launcher open, dock
 minimize/restore, yellow traffic-light minimize, and opening the generated report
