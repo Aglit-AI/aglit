@@ -1,7 +1,7 @@
 import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
-import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout } from './CustomerSetupFields';
+import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
@@ -12,7 +12,6 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
-const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
 const buttonLayout = customerSetupButtonLayout;

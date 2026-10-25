@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { customerDefaultEmployeeName } from '../contracts/customer-local-setup-contract';
+import { customerDefaultEmployeeName, customerMacLocalProviders } from '../contracts/customer-local-setup-contract';
 import {
   parseMobileAgentSetupConfiguration, parseMobileAgentSetupState,
   type MobileAgentSetupAdapter, type MobileAgentSetupState,
 } from '../contracts/mobile-agent-setup';
 import { CustomerProgressRing } from './CustomerProgressRing';
-import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButton, customerSetupPrimaryButton } from './CustomerSetupFields';
+import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButton, customerSetupPrimaryButton, customerProviderLabels } from './CustomerSetupFields';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 
 /** The Host account/name presentation, backed by an actual private phone computer. */
@@ -54,8 +54,8 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
   }
   const currentGeneration = generation.current;
   const busyNow = Boolean(pending);
-  return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
-    <div className={`w-full ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 text-center`}>
+  return <main className="h-full min-h-0 overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ WebkitOverflowScrolling: 'touch', paddingTop: 'max(2rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(2rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
+    <div className={`mx-auto w-full ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 text-center`}>
       <header className="space-y-4 text-center">
         {busyNow && <CustomerProgressRing />}
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{step === 'provider' ? 'Choose an AI provider' : 'Name your AI'}</h1>
@@ -63,10 +63,14 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
       </header>
       {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         <fieldset disabled={busyNow} className="space-y-7">
-          <div role="radiogroup" aria-label="AI provider" className="mx-auto grid max-w-[140px] grid-cols-1 gap-3 pb-1 pt-3">
-            <CustomerSetupProviderButton id="codex" label="ChatGPT / Codex" selected connected={Boolean(connected)} unsupported={false} accountSetupRequired={state?.account.issue === 'provider-setup-required'} disabled={busyNow} onSelect={() => {}} />
+          <div role="radiogroup" aria-label="AI provider" className="mx-auto grid max-w-xl grid-cols-2 gap-3 pb-1 pt-3 sm:grid-cols-3">
+            {customerMacLocalProviders.map(provider => {
+              const unavailable = provider !== 'codex' || state?.account.status === 'unavailable';
+              return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === 'codex'} connected={provider === 'codex' && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === 'codex' && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => {}} />;
+            })}
           </div>
-          {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state} onClick={() => void run('Connecting ChatGPT…', async () => {
+          <p className="text-xs leading-5 text-neutral-500">This phone currently supports ChatGPT / Codex.</p>
+          {!connected && <button type="button" className={customerSetupButton} disabled={busyNow || !state || state.account.status === 'unavailable'} onClick={() => void run('Connecting ChatGPT…', async () => {
             await adapter.connectProvider({ provider: 'codex', source: 'new-login' });
             const value = await adapter.getState(); if (generation.current === currentGeneration) apply(value);
           })}>Connect OpenAI</button>}
