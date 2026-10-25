@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Compile pinned CLIProxyAPI as a native iOS archive; never starts its service."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tarfile
+
+COMMIT = 'ceb045a129d43f805e93a5e4aef3a59b108f34f7'
+ARCHIVE_SHA256 = 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1'
+
+
+def replace_once(path, old, new):
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise RuntimeError('Pinned listener adaptation does not match: ' + str(path))
+    path.write_text(text.replace(old, new))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-archive', type=Path, required=True)
+    parser.add_argument('--go', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--cache-root', type=Path, required=True)
+    parser.add_argument('--target', choices=['simulator', 'device'], default='simulator')
+    args = parser.parse_args()
+    if args.source_archive.stat().st_size > 30_000_000 or hashlib.sha256(args.source_archive.read_bytes()).hexdigest() != ARCHIVE_SHA256:
+        raise RuntimeError('Pinned upstream source archive required')
+    version = subprocess.check_output([str(args.go), 'version'], text=True).strip()
+    if version != 'go version go1.26.10 darwin/arm64':
+        raise RuntimeError('Use the desktop-pinned Go1.26.10 arm64 toolchain: ' + version)
+    args.output.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(args.output).free < 2 * 1024**3:
+        raise RuntimeError('At least 2GiB free required for focused native build')
+    source = args.output / ('CLIProxyAPI-' + COMMIT)
+    if source.exists():
+        raise RuntimeError('Choose a fresh task-owned output directory; existing source preserved')
+    with tarfile.open(args.source_archive) as archive:
+        members = archive.getmembers()
+        if sum(member.size for member in members) > 300_000_000:
+            raise RuntimeError('Source expansion exceeds bound')
+        for member in members:
+            target = (args.output / member.name).resolve()
+            if not str(target).startswith(str(args.output.resolve()) + '/') or not (member.isfile() or member.isdir()):
+                raise RuntimeError('Unsafe source archive entry')
+        archive.extractall(args.output)
+
+    license_file = source / 'LICENSE'
+    if hashlib.sha256(license_file.read_bytes()).hexdigest() != '879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6':
+        raise RuntimeError('Desktop-pinned upstream license required')
+    shutil.copyfile(license_file, args.output / 'CLIProxyAPI-LICENSE')
+
+    # SDK Server.Start owns its listener but has no public injection option.
+    # Preserve a real prebound loopback :0 listener through startup: no port
+    # guessing, reserve-close race or interface expansion. No auth code changes.
+    options = source / 'internal/api/server_options.go'
+    replace_once(options, '"context"', '"context"\n "net"')
+    replace_once(options, 'type serverOptionConfig struct {', 'type serverOptionConfig struct {\n listener net.Listener')
+    options.write_text(options.read_text() + '\n// WithListener accepts a caller-owned prebound native listener.\nfunc WithListener(listener net.Listener) ServerOption { return func(cfg *serverOptionConfig) { cfg.listener = listener } }\n')
+    server = source / 'internal/api/server.go'
+    replace_once(server, 'type Server struct {', 'type Server struct {\n initialListener net.Listener')
+    replace_once(server, 's := &Server{', 's := &Server{\n initialListener: optionState.listener,')
+    replace_once(server, 'listener, errListen := net.Listen("tcp", addr)', 'listener := s.initialListener\n var errListen error\n if listener == nil { listener, errListen = net.Listen("tcp", addr) }')
+    # OAuth management waiters use Background contexts. Hold native lifecycle
+    # ownership across the complete credential commit, including runtime sync.
+    # Stop waits an in-flight save; cancelled late waiters cannot enter another.
+    replace_once(options, 'type serverOptionConfig struct {', 'type serverOptionConfig struct {\n nativeOAuthSaveGuard func() (func(), error)')
+    options.write_text(options.read_text() + '\nfunc WithNativeOAuthSaveGuard(guard func() (func(), error)) ServerOption { return func(cfg *serverOptionConfig) { cfg.nativeOAuthSaveGuard = guard } }\n')
+    handler = source / 'internal/api/handlers/management/handler.go'
+    replace_once(handler, 'type Handler struct {', 'type Handler struct {\n nativeOAuthSaveGuard func() (func(), error)')
+    handler.write_text(handler.read_text() + '\nfunc (h *Handler) SetNativeOAuthSaveGuard(guard func() (func(), error)) { h.nativeOAuthSaveGuard = guard }\n')
+    replace_once(server, 's.mgmt.SetPluginHost(optionState.pluginHost)', 's.mgmt.SetPluginHost(optionState.pluginHost)\n s.mgmt.SetNativeOAuthSaveGuard(optionState.nativeOAuthSaveGuard)')
+    fields = source / 'internal/api/handlers/management/auth_files_fields.go'
+    signature = 'func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (string, error) {'
+    replace_once(fields, signature, signature + '\n if h.nativeOAuthSaveGuard != nil { release, err := h.nativeOAuthSaveGuard(); if err != nil { return "", err }; defer release() }')
+    entry = source / 'cmd/aglit-mobile-embed'
+    entry.mkdir()
+    shutil.copyfile(Path(__file__).with_name('main.go'), entry / 'main.go')
+    sdk = 'iphonesimulator' if args.target == 'simulator' else 'iphoneos'
+    sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
+    target = 'arm64-apple-ios16.0' + ('-simulator' if args.target == 'simulator' else '')
+    args.cache_root.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, 'GOOS': 'ios', 'GOARCH': 'arm64', 'CGO_ENABLED': '1', 'GOTOOLCHAIN': 'local', 'GOMAXPROCS': '2',
+           'GOCACHE': str(args.cache_root / 'build-cache'), 'GOMODCACHE': str(args.cache_root / 'mod-cache'),
+           'CC': '/usr/bin/clang', 'CGO_CFLAGS': '-target ' + target + ' -isysroot ' + sdk_path,
+           'CGO_LDFLAGS': '-target ' + target + ' -isysroot ' + sdk_path}
+    artifact = args.output / ('aglit-oauth-proxy-' + args.target + '-arm64.a')
+    command = [str(args.go), 'build', '-p', '2', '-buildmode=c-archive', '-o', str(artifact), './cmd/aglit-mobile-embed']
+    with (args.output / 'build.log').open('w') as log:
+        process = subprocess.Popen(command, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            result = process.wait(timeout=600)
+        except BaseException:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=10)
+            raise
+    if result:
+        raise RuntimeError('Native compilation failed; inspect task-owned build.log')
+    print(artifact)
+    print(artifact.with_suffix('.h'))
+
+
+if __name__ == '__main__':
+    main()
