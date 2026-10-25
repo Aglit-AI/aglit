@@ -54,7 +54,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
   }
   const currentGeneration = generation.current;
   const busyNow = Boolean(pending);
-  return <main className="h-full min-h-0 overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ WebkitOverflowScrolling: 'touch', paddingTop: 'max(2rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(2rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
+  return <main className="h-full min-h-0 overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(2rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(2rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
     <div className={`mx-auto w-full ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 text-center`}>
       <header className="space-y-4 text-center">
         {busyNow && <CustomerProgressRing />}
