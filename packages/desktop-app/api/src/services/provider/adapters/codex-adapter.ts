@@ -18,7 +18,7 @@ import {
   materializeCodexValidationSkillsAsync,
   refreshCodexAgentSkills,
 } from '../../skills/skills-service';
-import { isSuccessfulTerminalSystemToolResult } from '../../chat/provider-finalization-policy';
+import { isSuccessfulCodexReplyToolCall } from '../codex-native-reply';
 
 import { resolveProviderPlanInfo } from '../provider-plan-status';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
@@ -1561,6 +1561,7 @@ class CodexInvocationRuntime {
   private hasEmittedAssistantMessage = false;
   private terminalTurnFailure: ProviderEventPayload | null = null;
   private terminalResponseDelivered = false;
+  private auditedReplyRevision = 0;
   private lastAssistantMessageText: string | null = null;
   private finalAssistantMessageText: string | null = null;
   private lastCodexThoughtText: string | null = null;
@@ -1571,11 +1572,17 @@ class CodexInvocationRuntime {
 
   constructor(private readonly context: AdapterInvocationContext) {}
 
+  private hasDeliveredTerminalResponse(): boolean {
+    return this.terminalResponseDelivered ||
+      (this.context.getAuditedReplyRevision?.() ?? 0) > this.auditedReplyRevision;
+  }
+
   handleInvocationStart(payload: InvocationStartPayload): void {
     const { verboseLog, runtimeState, sessionPath } = this.context;
     const combinedPrompt = payload.prompt ?? '';
 
     this.invocationStartedAtMs = Date.now();
+    this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
     this.messageIdentityScope = crypto.randomUUID();
     this.hasEmittedAssistantMessage = false;
     this.terminalTurnFailure = null;
@@ -1905,7 +1912,7 @@ class CodexInvocationRuntime {
       const phase = typeof payload.phase === 'string' ? payload.phase.trim().toLowerCase() : '';
       const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
       if (payload.type === 'message' && role === 'assistant' && phase === 'final_answer') {
-        if (this.terminalResponseDelivered) return { handled: true };
+        if (this.hasDeliveredTerminalResponse()) return { handled: true };
         const content = Array.isArray(payload.content) ? payload.content : [];
         const text = content
           .map(item =>
@@ -1933,7 +1940,7 @@ class CodexInvocationRuntime {
     if (event.type === 'event_msg' && event.payload && typeof event.payload === 'object') {
       const payload = event.payload as Record<string, unknown>;
       if (payload.type === 'task_complete') {
-        if (this.terminalResponseDelivered) return { handled: true };
+        if (this.hasDeliveredTerminalResponse()) return { handled: true };
         const lastAgentMessage =
           typeof payload.last_agent_message === 'string' ? payload.last_agent_message.trim() : '';
         if (lastAgentMessage) {
@@ -2041,6 +2048,7 @@ class CodexInvocationRuntime {
     }
 
     if (event.type === 'turn.started') {
+      this.auditedReplyRevision = this.context.getAuditedReplyRevision?.() ?? 0;
       this.messageIdentityScope = crypto.randomUUID();
       this.terminalResponseDelivered = false;
     }
@@ -2052,32 +2060,8 @@ class CodexInvocationRuntime {
         (typeof item.type === 'string' ? item.type : undefined) ??
         '';
       const normalizedItemType = rawItemType.toLowerCase();
-      if (
-        normalizedItemType === 'mcp_tool_call' &&
-        item.server === `aglit-${this.context.agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}` &&
-        ((item.tool === 'p1_system' && item.arguments?.action === 'respond_to_user') ||
-          (item.tool === 'p1_system__respond_to_user' &&
-            (!item.arguments?.action || item.arguments.action === 'respond_to_user'))) &&
-        item.status === 'completed' &&
-        !item.error &&
-        item.result?.isError !== true &&
-        (isSuccessfulTerminalSystemToolResult({
-          content: Array.isArray(item.result?.content)
-            ? item.result.content
-                .filter((block: { type?: string }) => block.type === 'text')
-                .map((block: { text?: string }) => block.text)
-                .join('\n')
-            : undefined,
-          isError: item.result?.isError,
-        }) ||
-          (item.result?._meta?.toolName === 'p1_system' &&
-            item.result?._meta?.action === 'respond_to_user' &&
-            item.result?.content?.some(
-              (block: { type?: string; text?: string }) =>
-                block.type === 'text' &&
-                block.text?.split('\n')[0] === 'Response delivered to the user.'
-            )))
-      ) {
+      if (normalizedItemType === 'mcp_tool_call' &&
+          isSuccessfulCodexReplyToolCall(item, this.context.agentId)) {
         this.terminalResponseDelivered = true;
         return { handled: true };
       }
@@ -2135,7 +2119,7 @@ class CodexInvocationRuntime {
       if (isFileChange) return { handled: true }; // Recorded once by PostToolUse.
       if (isAssistantMessage && typeof item.text === 'string') {
         if (!item.text.trim()) return { handled: true };
-        if (this.terminalResponseDelivered) {
+        if (this.hasDeliveredTerminalResponse()) {
           // The tool already persisted and streamed the authoritative final answer.
           // Codex may emit a paraphrase without a phase before exiting; it is not a thought.
           return { handled: true };
@@ -2271,7 +2255,7 @@ class CodexInvocationRuntime {
     if (this.terminalTurnFailure) {
       return { providerEvent: this.terminalTurnFailure };
     }
-    if (this.terminalResponseDelivered) {
+    if (this.hasDeliveredTerminalResponse()) {
       return undefined;
     }
 

@@ -1,3 +1,4 @@
+import { isSuccessfulCodexReplyToolCall } from './codex-native-reply';
 import { drainCodexLifecycleHooks } from './codex-native-lifecycle-hooks';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
@@ -137,6 +138,7 @@ export class CodexNativeConversation {
   constructor(
     private readonly options: {
       sessionId: string;
+      agentId: string;
       codexHome?: string;
       cwd?: string;
       guard?: CodexNativeGuard;
@@ -606,7 +608,17 @@ export class CodexNativeConversation {
               type: 'mcp_tool_call',
             },
           });
-          if (this.pendingTurnCompletion) void this.completeTurn();
+          const replyDelivered = isSuccessfulCodexReplyToolCall(item, this.options.agentId) &&
+            !this.sending && this.pendingMcpCalls.size === 0 &&
+            this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length === 0;
+          if (replyDelivered) {
+            // The audited reply already closed the customer job. Do not ask the
+            // model for another response against that now-completed authority.
+            // A concurrent tool/input keeps the ordinary native drain path.
+            this.finalMessage = null;
+            this.pendingTurnCompletion = true;
+          }
+          if (this.pendingTurnCompletion) void this.completeTurn(replyDelivered);
         } else if (item?.type === 'commandExecution') {
           this.options.emit({
             type: 'item.completed',
@@ -692,7 +704,7 @@ export class CodexNativeConversation {
     }
   }
 
-  private async completeTurn(): Promise<void> {
+  private async completeTurn(replyDelivered = false): Promise<void> {
     if (
       this.stopped ||
       this.sending ||
@@ -703,18 +715,18 @@ export class CodexNativeConversation {
       return;
     this.pendingTurnCompletion = false;
     try {
-      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+      if (!replyDelivered && this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
       }
       this.completingTurn = true;
       try {
-        await this.options.onTurnCompleted?.();
+        if (!replyDelivered) await this.options.onTurnCompleted?.();
       } finally {
         this.completingTurn = false;
       }
       if (this.stopped) return;
-      if (this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
+      if (!replyDelivered && this.options.mailbox.peekNativeUserEntries(this.options.sessionId).length) {
         await this.deliverFollowUps();
         return;
       }
@@ -837,6 +849,7 @@ export const spawnCodexNativeInvocation = (options: {
   env: NodeJS.ProcessEnv;
   cwd: string;
   sessionId: string;
+  agentId: string;
   input: CodexNativeInput;
   guard: CodexNativeGuard;
   mailbox: NativeUserMailbox;
@@ -931,6 +944,7 @@ export const spawnCodexNativeInvocation = (options: {
   let stdoutChars = 0, stderrChars = 0, stdoutLines = 0;
   const conversation = new CodexNativeConversation({
     sessionId: options.sessionId,
+    agentId: options.agentId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
     cwd: options.cwd,
     guard: options.guard,

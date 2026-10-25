@@ -1,3 +1,4 @@
+import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal';
 import {customerWindowsDevelopmentSoftwareRetirement} from './customer-windows-development-software-retirement';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
@@ -920,6 +921,14 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
      // processes for assets/streams; teardown and expiry revoke this lease.
      assertLive:async()=>{this.deps.assertRuntime();},
     }));
+    lease.renewSdkToken=async()=>{
+     await this.assertEnrolledVm(v.vmId);let token:Buffer|undefined;
+     try{
+      const raw=await this.runRecord(v,customerWindowsGuestUiRenewal,{owner:enrollment},AbortSignal.timeout(60000),30000);
+      if(!/^[A-Za-z0-9._~-]{16,8190}$/.test(raw))throw Error('Fresh original guest authorization required');
+      token=Buffer.from(raw);await this.assertEnrolledVm(v.vmId);return token;
+     }catch(error){token?.fill(0);throw error;}
+    };
     let observer:((value:object)=>void)|undefined,diagnostic:number|undefined;
     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
     const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};

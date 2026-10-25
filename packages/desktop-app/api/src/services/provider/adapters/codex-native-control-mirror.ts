@@ -1,3 +1,4 @@
+import {resolveNativeWindowsApp} from '../../core/window/windows-native-app';
 import { container } from 'tsyringe';
 import * as path from 'path';
 import { getDefaultAppName, type CallToolResult } from '@aglit-ai/types';
@@ -62,6 +63,12 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       const numericId = Number(windowId);
       if (!/^[1-9]\d*$/.test(windowId) || !Number.isSafeInteger(numericId)) {
         throw new Error('Invalid native app window identity.');
+      }
+      if(process.platform==='win32'){
+        const target=await resolveNativeWindowsApp(numericId,appId);
+        if(!target)throw Object.assign(new Error('Original native Windows app is unavailable.'),{code:'native_target_unavailable'});
+        if(!await desktop.focusWindow(target.executablePath,numericId,target.processName,target.pid))throw Error('Original native Windows window focus failed.');
+        return;
       }
       const window = (await desktop.getWindows(appId)).find(window => window.id === numericId && window.appId === appId);
       if (!window) throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
