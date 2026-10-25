@@ -371,9 +371,13 @@ function includes(directory, source, target) {
   for (const name of desktopHostInputs) {
     if (!/^100644 blob [a-f0-9]{40}\t/.test(git(directory,['ls-tree',source,'--',name]))) throw Error('Desktop shared Host source closure unavailable');
   }
+  // The Mac new-source queue must materialize the same non-package compiler
+  // inputs already declared by native release admission, not a second list.
+  const desktopReleaseInputs=process.platform==='darwin' && target.package==='packages/desktop-app'
+    ? require('../../../scripts/deploy/package-release-inputs.cjs').releaseInputs('desktop-app','mac',name=>JSON.parse(git(directory,['show',source+':'+name]))) : [];
   // All workspace manifests keep filtered frozen-lockfile resolution complete;
   // their unselected executable sources/dependencies are not materialized.
-  return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
+  return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...desktopReleaseInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
 async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit,buildGate,assertClosedCommandPredecessor}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
