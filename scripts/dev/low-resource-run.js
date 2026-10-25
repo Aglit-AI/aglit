@@ -84,10 +84,13 @@ async function openWorkInvocation() {
   const base = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
   if (!path.isAbsolute(base)) throw new Error('Work invocation root must be absolute');
   fs.mkdirSync(base, { recursive: true });
-  const lockRoot = fs.mkdtempSync(path.join(base, 'aglit-work-invocation-'));
-  const lockPath = path.join(lockRoot, `aglit-low-resource-${os.userInfo().uid}-0.lock`);
+  const privateWindows = isWin
+    ? require('./windows-work-invocation.cjs').createWindowsWorkInvocation(base, os.userInfo().uid)
+    : null;
+  const lockRoot = privateWindows?.lockRoot || fs.mkdtempSync(path.join(base, 'aglit-work-invocation-'));
+  const lockPath = privateWindows?.lockPath || path.join(lockRoot, `aglit-low-resource-${os.userInfo().uid}-0.lock`);
   const ownerPath = path.join(lockPath, 'owner.json');
-  fs.mkdirSync(lockPath, { mode: 0o700 });
+  if (!isWin) fs.mkdirSync(lockPath, { mode: 0o700 });
   fs.writeFileSync(ownerPath, JSON.stringify({ pid: process.pid,
     startedAt: new Date().toISOString(), command: commandArgs }), { flag: 'wx', mode: 0o600 });
   return { inherited: false, lockRoot, lockPath, ownerPath };
