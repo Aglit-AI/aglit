@@ -3633,6 +3633,12 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          description: Agent scope selector used by the shared client; never grants access to the chat.
+          schema:
+            $ref: '#/components/schemas/AgentId'
         - name: deviceId
           in: query
           required: false
