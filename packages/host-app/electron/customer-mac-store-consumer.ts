@@ -144,7 +144,7 @@ export class CustomerMacStoreConsumer {
         if(digest(this.held(zip,1048832))!==(next.bootstrapStarted?configuration.bootstrapArchiveSha256:this.deps.admission.bootstrapArchiveSha256))throw denied();
         next.state='bootstrapping';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Starting your mini computer…'});await this.start(next);await this.enroll(next,owner);
         return{vmId:next.vmId,restoreId:next.nativeVmId};
-      }catch(error){next.state='interrupted';await this.save(next);throw error}
+      }catch(error){next.state='interrupted';await this.save(next,this.cancellation.signal.aborted);throw error}
     })();this.pending=operation;
     try{return await operation}finally{this.busy=false;this.pending=undefined}
   }
