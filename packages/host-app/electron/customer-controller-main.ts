@@ -1,4 +1,5 @@
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
+import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
@@ -345,16 +346,10 @@ async function startController() {
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
     callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':selectedProduct()!.token}:headers});
   });
-  window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
-    try{
-      const target=new URL(details.url),current=new URL(window.webContents.getURL());
-      if(selectedProduct()&&current.origin===productOrigin()&&['http:','ws:'].includes(target.protocol)&&['127.0.0.1','localhost'].includes(target.hostname)&&[49117,49217,managed?.options.guestApiPort].includes(Number(target.port))){
-        const redirect=new URL(selectedProduct()!.url);if(target.protocol==='ws:')redirect.protocol='ws:';redirect.pathname=target.pathname;redirect.search=target.search;
-        if(redirect.href!==details.url){callback({redirectURL:redirect.href});return;}
-      }
-      callback({});
-    }catch{callback({});}
-  });
+  window.webContents.session.webRequest.onBeforeRequest(createCustomerHostBeforeRequest({
+    macStore:isCustomerMacStoreRuntime(),consoleOrigin:CUSTOMER_HOST_CONSOLE_ORIGIN,
+    currentUrl:()=>window.webContents.getURL(),selectedProduct,productOrigin,guestApiPort:managed?.options.guestApiPort,
+  }));
   let presentationGeneration=0;
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
