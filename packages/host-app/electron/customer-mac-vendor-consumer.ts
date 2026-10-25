@@ -156,7 +156,7 @@ export class CustomerMacVendorConsumer {
               if(!/^(100|[1-9]?[0-9])%\r?$/.test(line))continue;
               const percent=parseInt(line,10);
               if(percent<=lastDownloadPercent)continue;lastDownloadPercent=percent;
-              this.deps.progress({vmId:record.vmId,phase:`Downloading macOS disk image… ${percent}%`});
+              this.deps.progress({vmId:record.vmId,phase:`Downloading macOS disk image… (${percent}%)`});
             }
           }
         }

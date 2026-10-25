@@ -130,7 +130,7 @@ export class CustomerMacStoreConsumer {
             await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes,signal:this.signal(),onOwnedChild:this.owned});
             next.state='downloading';await this.save(next);
             await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,
-              progress:downloadedBytes=>this.deps.progress({vmId:next.vmId,phase:'Downloading macOS…',downloadedBytes}),
+              progress:downloadedBytes=>this.deps.progress({vmId:next.vmId,phase:`Downloading macOS… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
               importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
           }
         }
