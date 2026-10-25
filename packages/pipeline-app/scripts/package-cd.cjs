@@ -306,7 +306,13 @@ async function writeReport(config) {
         value.phase='attention';
         value.stage=state.stage||'build';
       }
-      if (currentBuildSources.has(target.id) && (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state')) value.buildCurrentSource = currentBuildSources.get(target.id);
+      if (!current.record || current.record.status==='blocked'&&current.record.reason==='stale-state') {
+        // Every package worker reports the complete target set. A sibling has
+        // no local observation for this target; refresh it instead of erasing
+        // the operator's new-build choice in the shared report.
+        const source=currentBuildSources.get(target.id) || await freshBuild.observeMaster(config,target);
+        if(source)value.buildCurrentSource=source;
+      }
       if (current.buildCurrent) { value.buildCurrent = current.buildCurrent; value.retainedFailure = current.retainedFailure; }
       // Capability belongs to this runner version, not an in-flight intent read.
       value.recoverySupported = true; value.recoveryVersion = 2;

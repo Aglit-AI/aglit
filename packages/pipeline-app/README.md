@@ -155,3 +155,12 @@ The outer device-authority wrapper serves this read directly from its preserved
 cloud archive, even when execution authority was moved to the retired device.
 It never forwards the archive read or initializes that device engine. Later
 device-only records may be absent; the UI identifies this archive explicitly.
+
+### Source choices in shared reports
+
+Every package worker publishes the complete configured target set. For eligible
+new-build targets, a reporter without its own source observation reads the
+canonical committed branch through the existing read-only observer. A sibling
+worker must not erase a valid source choice merely because its process did not
+observe that target during admission. Failed observations remain unavailable;
+this does not admit work, change gates, or weaken retained-failure checks.
