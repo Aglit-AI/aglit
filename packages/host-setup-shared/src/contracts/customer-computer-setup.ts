@@ -26,7 +26,8 @@ const goldenGateTartTerms={version:'macos-goldengate27-tart2.41.1-v1',documents:
 ]} as const;
 /** Main selects the retained record image and verified engine; renderer fields
  * cannot choose an image, substitute license URLs or accept another version. */
-export function computerSetupTermsForImage(os:'mac'|'macStore',imageDigest:string,tartVersion?:string):ComputerSetupTerms {
+export function computerSetupTermsForImage(os:ComputerSetupPlatform,imageDigest:string,tartVersion?:string):ComputerSetupTerms {
+  if(os==='windows')throw Error('Native Mac image terms required');
   const image=customerMacVendorImageForDigest(imageDigest);
   if(os==='macStore')return image.osMajor===27?goldenGateTerms:computerSetupTerms.macStore;
   if(tartVersion==='2.41.1')return image.osMajor===27?goldenGateTartTerms:tahoeCurrentTartTerms;
