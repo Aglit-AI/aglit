@@ -702,7 +702,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         checked_owner, checked_bytes, app, capture_requirement = customer_guest_capture_scope()
         if checked_owner != owner_file or checked_bytes != owner_bytes:
             raise RuntimeError('Customer prompt enrollment changed')
-        verify_permissions(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+        verify_permissions(customer_capture_tcc_database(),
                            [('kTCCServiceScreenCapture', HELPER_BUNDLE_ID, capture_requirement)])
         if app.is_dir():
             run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
@@ -716,7 +716,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             node, _ = customer_development_launcher()
         customer_bootstrap_launcher_ancestor(node)
         if 'Codex Computer Use' in names:
-            verify_native_capture_consent_identity(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db')
+            verify_native_capture_consent_identity(customer_capture_tcc_database())
     legacy_receipt = owner_file.parent / 'first-login-assistant.json'
     owner_sha256 = hashlib.sha256(owner_bytes).hexdigest()
     legacy_expected = {'kind': 'customer-first-login-assistant-v1', 'ownerSha256': owner_sha256, 'state': 'settled'}
@@ -1166,6 +1166,10 @@ print(str(target))
 
 
 def verify_native_capture_consent_identity(tcc_db):
+    owner = Path.home() / "Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json"
+    if owner.exists() or owner.is_symlink():
+        customer_guest_capture_scope()
+        tcc_db = customer_capture_tcc_database()
     # The prompt belongs to this helper, not its much larger parent app. The
     # complete parent signature and both clients remain a bootstrap requirement.
     relative = "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
@@ -1276,6 +1280,19 @@ def ensure_guest_keepawake():
     return {"success": True, "mode": "guest-keepawake-only", "installed": installed}
 
 
+def customer_capture_tcc_database():
+    """OS 27 customer capture keeps its existing system grants; never open the
+    relocated protected per-user database. Effective capture/input is verified
+    separately by the signed native clients, not by database placement.
+    """
+    version = run(["/usr/bin/sw_vers", "-productVersion"]).stdout.strip()
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", version):
+        raise RuntimeError("Customer capture macOS version unavailable")
+    if int(version.split(".")[0]) >= 27:
+        return Path("/Library/Application Support/com.apple.TCC/TCC.db")
+    return Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+
+
 def customer_guest_capture_scope(home=None, uid=None):
     """The native enrollment, fixed paths and publisher signatures own this scope."""
     if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
@@ -1331,16 +1348,19 @@ def bootstrap_customer_guest_permissions():
     grants += native_codex_grants(required=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed before permission bootstrap")
-    user_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+    capture_db = customer_capture_tcc_database()
+    system_db = Path("/Library/Application Support/com.apple.TCC/TCC.db")
     capture = [g for g in grants if g[0] in CAPTURE_SERVICES]
-    user_changed = grant_permissions(user_db, capture)
-    system = grant_system_permissions(Path("/Library/Application Support/com.apple.TCC/TCC.db"), grants)
+    # OS 27 moved per-user privacy storage behind a protected native container.
+    # Retain the exact existing system grant writer; never synthesize a user DB.
+    user_changed = grant_permissions(capture_db, capture) if capture_db != system_db else False
+    system = grant_system_permissions(system_db, grants)
     if user_changed or system["changed"]:
         subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"],
                        capture_output=True, check=False, timeout=10)
         reload_user_tccd()
-    verify_permissions(user_db, capture)
-    native_grant_epoch = max(latest_native_grant_epoch(user_db, capture), system.get("nativeGrantEpoch", 0))
+    verify_permissions(capture_db, capture)
+    native_grant_epoch = max(latest_native_grant_epoch(capture_db, capture), system.get("nativeGrantEpoch", 0))
     helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
     source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
@@ -1622,7 +1642,7 @@ def main():
         if len(sys.argv) != 2:
             parser.error("customer capture consent requires its own mode")
         owner_file, owner_bytes, _, requirement = customer_guest_capture_scope()
-        verify_permissions(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db",
+        verify_permissions(customer_capture_tcc_database(),
                            [("kTCCServiceScreenCapture", HELPER_BUNDLE_ID, requirement)])
         result = resolve_managed_capture_prompts(customer_capture=True)
         if owner_file.read_bytes() != owner_bytes:
