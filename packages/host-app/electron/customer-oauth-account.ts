@@ -10,7 +10,7 @@ type OAuthAccountDependencies = {
   provider: CustomerOAuthProvider|'codex'; mode: 'connect' | 'refresh'; ownerId: string;
   vault: LocalAccountVault; executable: string; profileRoot: string; signal: AbortSignal;
   assertOwner(): Promise<unknown>;
-  openOAuthUrl(url: string, userCode?: string): Promise<void>;
+  openOAuthUrl(url: string): Promise<void>;
 };
 export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
   if(!customerOAuthProviders.includes(deps.provider))throw new Error('OAuth provider unavailable');return runOAuthAccount(deps);
@@ -36,7 +36,6 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
   // Refreshing restores only the existing protected library credential.
   const credential = deps.mode === 'refresh' && account
     ? deps.vault.credential(deps.ownerId, account.id, deps.provider) : undefined;
-  const deviceLogin = deps.provider === 'codex' && deps.mode === 'connect' && isCustomerMacStoreRuntime();
   let replaced = false;
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
   try {
@@ -46,7 +45,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (deps.mode === 'refresh' && account)
       account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider, []);
     fs.mkdirSync(deps.profileRoot, { mode: 0o700, recursive: true });
-    library = await startOAuthProxyLibrary({ ...deps, credential, ...(deviceLogin ? {codexLoginMode:'device' as const} : {}),
+    library = await startOAuthProxyLibrary({ ...deps, credential,
       async persistCredential(bytes) {
         await deps.assertOwner();
         if(deps.provider==='codex'){const projected=projectCustomerCodexOAuthCredential(bytes);projected.fill(0)}
@@ -62,9 +61,8 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (deps.mode === 'connect') {
       const login = await library.beginLogin();
       await deps.assertOwner(); deps.signal.throwIfAborted();
-      const loginStartedAt = Date.now();
-      await deps.openOAuthUrl(login.url, login.userCode);
-      const deadline = (deviceLogin ? loginStartedAt : Date.now()) + (deviceLogin ? 15 : 10) * 60 * 1000;
+      const deadline = Date.now() + 10 * 60 * 1000;
+      await deps.openOAuthUrl(login.url);
       for (;;) {
         await deps.assertOwner(); deps.signal.throwIfAborted();
         const status = await library.loginStatus();
@@ -84,7 +82,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
       view.status === 'connected' ? view.models.map(model => model.id) : []);
     return { ...view, provider: deps.provider, ...(account ? { accountId: account.id } : {}) };
   } catch (error) {
-    if (deviceLogin) throw new Error(deps.signal.aborted || error instanceof Error && error.message === 'Provider sign-in cancelled'
+    if (deps.provider === 'codex' && deps.mode === 'connect') throw new Error(deps.signal.aborted || error instanceof Error && error.message === 'Provider sign-in cancelled'
       ? 'Provider sign-in cancelled' : 'Provider sign-in did not complete');
     throw error;
   } finally {

@@ -85,13 +85,9 @@ export async function startOAuthProxyLibrary(deps: {
   assertOwner(): Promise<unknown>;
   persistCredential(bytes: Buffer): Promise<void>;
   credential?: Buffer;
-  /** Native customer composition only; existing refresh/inference paths omit it. */
-  codexLoginMode?: 'device';
 }) {
   await deps.assertOwner(); deps.signal.throwIfAborted();
-  if (!Object.hasOwn(providers, deps.provider) ||
-      (deps.codexLoginMode !== undefined && (deps.codexLoginMode !== 'device' || deps.provider !== 'codex' || deps.credential !== undefined))) throw failure();
-  const deviceLogin = deps.codexLoginMode === 'device';
+  if (!Object.hasOwn(providers, deps.provider)) throw failure();
   const expected = oauthProxyLibraryRelease.executableSha256[`${process.platform}-${process.arch}`];
   if (!expected || !path.isAbsolute(deps.executable) || !path.isAbsolute(deps.profileRoot)) throw failure();
   const executable = fs.lstatSync(deps.executable), root = fs.lstatSync(deps.profileRoot);
@@ -213,90 +209,22 @@ export async function startOAuthProxyLibrary(deps: {
       usage: { 'usage-statistics-enabled': false } },
   }), { flag: 'wx', mode: 0o600 });
   } catch { removeDirectory(); throw failure(); }
-  const childEnvironment = { HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory, TMPDIR: directory,
-    PATH: process.platform === 'win32' ? (process.env.SystemRoot ?? 'C:\\Windows') + '\\System32' : '/usr/bin:/bin', LANG: 'en_US.UTF-8' };
-  let child: ReturnType<typeof spawn> | undefined, exited = true, stopped: Promise<void> = Promise.resolve();
-  let deviceChild: ReturnType<typeof spawn> | undefined, deviceExited = true, deviceExitCode: number | null = null;
-  let deviceStopped: Promise<void> = Promise.resolve(), deviceReady = false, deviceFailed = false;
-  let deviceFinishing: Promise<boolean> | undefined, deviceDeadline: ReturnType<typeof setTimeout> | undefined;
-  let deviceForceKill: ReturnType<typeof setTimeout> | undefined;
-  const startServer = () => {
-    if (!active || lifetime.signal.aborted || deps.signal.aborted || !exited || !deviceExited) throw failure();
-    child = spawn(deps.executable, ['-config', config, '-local-model'], {
-      cwd: directory, shell: false, stdio: 'ignore', env: childEnvironment,
-    });
-    exited = false;
-    child.on('error', () => { lifetime.abort(); });
-    stopped = new Promise<void>(resolve => child!.once('close', () => { exited = true; lifetime.abort(); resolve(); }));
-  };
-  if (!deviceLogin) startServer();
-  const beginDeviceLogin = (): Promise<{url:string;userCode:string}> => new Promise((resolve, reject) => {
-    if (!deviceLogin || deviceChild || !exited || !active || deps.signal.aborted) { reject(failure()); return; }
-    let pending = Buffer.alloc(0), total = 0, url: string | undefined, userCode: string | undefined, reported = false;
-    const fail = () => {
-      deviceFailed = true; pending.fill(0); pending = Buffer.alloc(0); reject(failure());
-      if (!deviceExited) {
-        deviceChild?.kill('SIGTERM');
-        deviceForceKill ??= setTimeout(() => { if (!deviceExited) deviceChild?.kill('SIGKILL'); }, 2000);
-      }
-    };
-    const line = (bytes: Buffer) => {
-      let text: string;
-      try { text = new TextDecoder('utf-8', {fatal:true}).decode(bytes).replace(/\r$/, ''); } catch { fail(); return; }
-      if (text.startsWith('Codex device URL: ')) {
-        if (url || text !== 'Codex device URL: https://auth.openai.com/codex/device') { fail(); return; }
-        url = 'https://auth.openai.com/codex/device';
-      } else if (text.startsWith('Codex device code: ')) {
-        const code = text.slice('Codex device code: '.length);
-        if (userCode || !/^[A-Z0-9][A-Z0-9-]{3,31}$/.test(code)) { fail(); return; }
-        userCode = code;
-      }
-      // Unrecognized vendor output is discarded, never logged or returned.
-      if (url && userCode && !reported && !deviceFailed) {
-        reported = true;
-        void live().then(() => resolve({url:url!,userCode:userCode!})).catch(fail);
-      }
-    };
-    deviceChild = spawn(deps.executable, ['-config', config, '-codex-device-login', '-no-browser', '-local-model'], {
-      cwd: directory, shell: false, stdio: ['ignore','pipe','ignore'], env: childEnvironment,
-    });
-    deviceExited = false;
-    deviceDeadline = setTimeout(fail, 15 * 60 * 1000);
-    deviceChild.stdout!.on('data', (chunk: Buffer) => {
-      if (deviceFailed) { chunk.fill(0); return; }
-      total += chunk.length;
-      if (total > 65536) { chunk.fill(0); fail(); return; }
-      const next = Buffer.concat([pending,chunk]); pending.fill(0); chunk.fill(0); pending = next;
-      for (;;) {
-        const at = pending.indexOf(10);
-        if (at < 0) { if (pending.length > 4096) fail(); break; }
-        if (at > 4096) { fail(); break; }
-        line(pending.subarray(0,at));
-        if (deviceFailed) break;
-        const remaining = Buffer.from(pending.subarray(at+1)); pending.fill(0); pending = remaining;
-      }
-    });
-    deviceChild.once('error', fail);
-    deviceStopped = new Promise<void>(done => deviceChild!.once('close', code => {
-      deviceExited = true; deviceExitCode = code;
-      if (deviceDeadline) clearTimeout(deviceDeadline);
-      if (deviceForceKill) clearTimeout(deviceForceKill);
-      if (pending.length && !deviceFailed) line(pending);
-      pending.fill(0); pending = Buffer.alloc(0);
-      if (code !== 0 || !reported) fail();
-      done();
-    }));
+  const child = spawn(deps.executable, ['-config', config, '-local-model'], {
+    cwd: directory, shell: false, stdio: 'ignore',
+    env: { HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory, TMPDIR: directory,
+      PATH: process.platform === 'win32' ? (process.env.SystemRoot ?? 'C:\\Windows') + '\\System32' : '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
   });
+  let exited = false;
+  child.on('error', () => { lifetime.abort(); });
+  const stopped = new Promise<void>(resolve => child.once('close', () => { exited = true; lifetime.abort(); resolve(); }));
   const close = () => closing ??= (async () => {
     active = false; lifetime.abort(); if (timer) clearInterval(timer);
     if (callbackServer) { callbackServer.closeAllConnections(); await new Promise<void>(resolve => callbackServer!.close(() => resolve())); callbackServer = undefined; }
     deps.signal.removeEventListener('abort', abort);
-    if (deviceDeadline) clearTimeout(deviceDeadline);
-    if (!exited) child?.kill('SIGTERM');
-    if (!deviceExited) deviceChild?.kill('SIGTERM');
-    const kill = setTimeout(() => { if (!exited) child?.kill('SIGKILL'); if (!deviceExited) deviceChild?.kill('SIGKILL'); }, 2000);
-    try { await Promise.all([stopped,deviceStopped]); await deviceFinishing; await flushPending; if (!deps.signal.aborted && (!deviceLogin || deviceReady)) await flush(); }
-    finally { clearTimeout(kill); if (deviceForceKill) clearTimeout(deviceForceKill); removeDirectory(); }
+    if (!exited) child.kill('SIGTERM');
+    const kill = setTimeout(() => { if (!exited) child.kill('SIGKILL'); }, 2000);
+    try { await stopped; await flushPending; if (!deps.signal.aborted) await flush(); }
+    finally { clearTimeout(kill); removeDirectory(); }
   })();
   const abort = () => { void close().catch(() => undefined); };
   deps.signal.addEventListener('abort', abort, { once: true }); if (deps.signal.aborted) abort();
@@ -371,7 +299,6 @@ export async function startOAuthProxyLibrary(deps: {
     return allowed;
   })();
   const models = async (): Promise<OAuthProxyAccountView> => {
-    if (deviceLogin && !deviceReady) { await live(); return {provider:deps.provider,status:'sign-in-required' as const,models:[]}; }
     await live(); await flush();
     const data = await json('/auth-files');
     if (!Array.isArray(data.files) || data.files.length > 1) throw failure();
@@ -421,31 +348,16 @@ export async function startOAuthProxyLibrary(deps: {
     const defaultModel = accountModelDefault(deps.provider, values);
     return { provider: deps.provider, status: 'connected', models: values, defaultModel };
   };
-  const waitForServer = async () => {
+  try {
     const startupDeadline = Date.now() + 15000;
     for (let i = 0; ; i++) {
       await live();
       try { await json('/auth-files'); break; }
       catch { if (Date.now() >= startupDeadline || i >= 60 || exited) throw failure(); await new Promise(resolve => setTimeout(resolve, 250)); }
     }
-  };
-  const finishDeviceLogin = () => deviceFinishing ??= (async () => {
-    try {
-      if (!deviceLogin || !deviceExited || deviceExitCode !== 0 || deviceFailed) return false;
-      await live();
-      const credential = privateCredential();
-      if (!credential) throw failure();
-      credential.fill(0); oauthAuthorized = true;
-      await flush(); await live();
-      startServer(); await waitForServer();
-      deviceReady = true; return true;
-    } catch { deviceFailed = true; return false; }
-  })();
-  try {
-    if (!deviceLogin) await waitForServer();
     let checking = false;
     timer = setInterval(() => {
-      if (checking || deviceLogin && !deviceReady) return; checking = true;
+      if (checking) return; checking = true;
       void (async () => { await live(); await flush(); })().catch(abort).finally(() => { checking = false; });
     }, 1000);
     return {
@@ -456,14 +368,55 @@ export async function startOAuthProxyLibrary(deps: {
         loginPending = true;
         try {
           if ((await models()).status !== 'sign-in-required') throw failure();
-          if (deviceLogin) return await beginDeviceLogin();
           oauthAuthorized = true;
-          const result = await json('/' + providers[deps.provider].route + (deps.provider === 'claude' ? '?is_webui=false' : '?is_webui=true'));
+          const result = await json('/' + providers[deps.provider].route + (['claude', 'codex'].includes(deps.provider) ? '?is_webui=false' : '?is_webui=true'));
           if (typeof result.state !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(result.state) || typeof result.url !== 'string') throw failure();
+          // Customer sign-in is browser OAuth only; never surface a device code.
+          if (result.user_code !== undefined) throw failure();
           const url = new URL(result.url);
           if (url.protocol !== 'https:' || url.username || url.password || url.port ||
               !(providers[deps.provider].hosts as readonly string[]).includes(url.hostname)) throw failure();
+          if (deps.provider === 'codex' && (url.pathname !== '/oauth/authorize' ||
+              url.searchParams.get('response_type') !== 'code' || url.searchParams.get('state') !== result.state ||
+              url.searchParams.get('code_challenge_method') !== 'S256' ||
+              !/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge') ?? ''))) throw failure();
           loginState = result.state;
+          if (deps.provider === 'codex') {
+            // Keep the registered browser redirect on loopback. The pinned
+            // helper's web-UI forwarder otherwise listens on every interface.
+            if (url.searchParams.get('redirect_uri') !== 'http://localhost:1455/auth/callback') throw failure();
+            let submitted = false;
+            callbackServer = createServer((request, response) => {
+              response.setHeader('cache-control', 'no-store');
+              response.setHeader('referrer-policy', 'no-referrer');
+              response.setHeader('content-type', 'text/plain; charset=utf-8');
+              const send = (status: number, message: string) => { if (!response.destroyed && !response.writableEnded) { response.writeHead(status); response.end(message); } };
+              let callback: URL;
+              try { callback = new URL(request.url ?? '/', 'http://localhost:1455'); }
+              catch { send(400, 'Invalid OAuth callback'); return; }
+              const code = callback.searchParams.get('code'), error = callback.searchParams.get('error');
+              if (!active || request.method !== 'GET' || callback.pathname !== '/auth/callback' ||
+                  (request.url?.length ?? 0) > 16384 || !['localhost:1455', '127.0.0.1:1455'].includes(request.headers.host ?? '') ||
+                  !loginState || callback.searchParams.getAll('state').length !== 1 || callback.searchParams.get('state') !== loginState ||
+                  callback.searchParams.getAll('code').length > 1 || callback.searchParams.getAll('error').length > 1 ||
+                  Boolean(code) === Boolean(error)) {
+                send(400, 'Invalid OAuth callback'); return;
+              }
+              if (submitted) { send(409, 'This callback has already been received. Return to Aglit.'); return; }
+              submitted = true;
+              void (async () => {
+                const result = await json('/oauth-callback', { method: 'POST', body: JSON.stringify({
+                  provider: 'codex', state: loginState, ...(code ? { code } : { error }),
+                }) });
+                if (result.status !== 'ok') throw failure();
+                send(200, error ? 'Sign-in was cancelled. Return to Aglit to try again.' : 'Sign-in received. You can return to Aglit.');
+              })().catch(() => send(400, 'This sign-in could not be completed. Return to Aglit to try again.'));
+            });
+            await new Promise<void>((resolve, reject) => {
+              callbackServer!.once('error', reject);
+              callbackServer!.listen(1455, '127.0.0.1', resolve);
+            });
+          }
           if (deps.provider === 'claude') {
             // Upstream's web-UI forwarder binds every interface. Own only the
             // fixed loopback redirect registered by Claude's OAuth client.
@@ -491,16 +444,10 @@ export async function startOAuthProxyLibrary(deps: {
               callbackServer!.listen(54545, '127.0.0.1', resolve);
             });
           }
-          return { url: url.toString(), ...(typeof result.user_code === 'string' && /^[A-Z0-9-]{1,32}$/i.test(result.user_code) ? { userCode: result.user_code } : {}) };
+          return { url: url.toString() };
         } finally { loginPending = false; }
       },
       async loginStatus(): Promise<'waiting' | 'connected' | 'failed'> {
-        if (deviceLogin) {
-          await live();
-          if (deviceFailed || !deviceChild) return 'failed';
-          if (!deviceExited) return 'waiting';
-          return await finishDeviceLogin() ? 'connected' : 'failed';
-        }
         if (!loginState) throw failure();
         const result = await json('/get-auth-status?' + new URLSearchParams({ state: loginState }));
         if (result.status === 'wait') return 'waiting';

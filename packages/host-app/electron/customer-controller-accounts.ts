@@ -2,7 +2,7 @@ import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, dialog, safeStorage, shell } from 'electron';
+import { app, safeStorage, shell } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-shared/src/native/local-account-vault';
 import { LocalAccountKeyStore } from './local-account-key-store';
@@ -40,9 +40,8 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
     customerMacStoreCodexOAuthAccount({mode,ownerId:owner.installationId,vault:ensure(),signal,
       executable:options.oauthLibraryPath??path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),
       profileRoot:path.join(profile,'protected-local-accounts','oauth-profiles'),assertOwner:live,
-      async openOAuthUrl(url,userCode){
+      async openOAuthUrl(url){
         if(mode!=='connect')throw Error('Aglit ChatGPT login could not be refreshed');
-        if(userCode){const decision=await dialog.showMessageBox({type:'info',title:'Connect OpenAI',message:`Enter this code on the OpenAI sign-in page: ${userCode}`,buttons:['Continue','Cancel'],cancelId:1});if(decision.response!==0)throw Error('Provider sign-in cancelled')}
         await live();await shell.openExternal(url);
       }});
   return {
@@ -96,13 +95,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
           executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
           profileRoot: path.join(profile, 'protected-local-accounts', 'oauth-profiles'),
           assertOwner: live,
-          async openOAuthUrl(url, userCode) {
-            if (userCode) {
-              const choice = await dialog.showMessageBox({ type: 'info', title: 'Connect model provider',
-                message: `Enter this code on the provider sign-in page: ${userCode}`,
-                buttons: ['Continue', 'Cancel'], cancelId: 1 });
-              if (choice.response !== 0) throw new Error('Provider sign-in cancelled');
-            }
+          async openOAuthUrl(url) {
             await live(); await shell.openExternal(url);
           },
         });
