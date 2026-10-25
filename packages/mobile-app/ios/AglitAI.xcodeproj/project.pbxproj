@@ -37,6 +37,9 @@
 		NOTIF001000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = NOTIF002000000000000001 /* NotificationService.swift */; };
 		NOTIF001000000000000002 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = NOTIF003000000000000001 /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F1D020010000000000000001 /* MobileWebAuthnModule.m in Sources */ = {isa = PBXBuildFile; fileRef = F1D020010000000000000002 /* MobileWebAuthnModule.m */; };
+		D00202610250000000000001 /* MobileUsableRegionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000002 /* MobileUsableRegionView.swift */; };
+		D00202610250000000000003 /* MobileAdaptiveViewportManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */; };
+		D00202610250000000000005 /* MobileAdaptiveViewportManager.m in Sources */ = {isa = PBXBuildFile; fileRef = D00202610250000000000006 /* MobileAdaptiveViewportManager.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -110,6 +113,9 @@
 		NOTIF002000000000000003 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 		NOTIF003000000000000001 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F1D020010000000000000002 /* MobileWebAuthnModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileWebAuthnModule.m; path = AglitAI/MobileWebAuthnModule.m; sourceTree = "<group>"; };
+		D00202610250000000000002 /* MobileUsableRegionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileUsableRegionView.swift; sourceTree = "<group>"; };
+		D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAdaptiveViewportManager.swift; sourceTree = "<group>"; };
+		D00202610250000000000006 /* MobileAdaptiveViewportManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MobileAdaptiveViewportManager.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +148,9 @@
 			isa = PBXGroup;
 			children = (
 				F11748412D0307B40044C1D9 /* AppDelegate.swift */,
+				D00202610250000000000006 /* MobileAdaptiveViewportManager.m */,
+				D00202610250000000000004 /* MobileAdaptiveViewportManager.swift */,
+				D00202610250000000000002 /* MobileUsableRegionView.swift */,
 				F11748452E3200010044C1D9 /* AglitAIDevLauncherBridge.m */,
 				F11748472E3200020044C1D9 /* AglitAIDevServer.generated.swift */,
 				F11748522D0B12340044C1D9 /* SharedKeychainModule.m */,
@@ -580,6 +589,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */,
+				D00202610250000000000005 /* MobileAdaptiveViewportManager.m in Sources */,
+				D00202610250000000000003 /* MobileAdaptiveViewportManager.swift in Sources */,
+				D00202610250000000000001 /* MobileUsableRegionView.swift in Sources */,
 				F11748462E3200010044C1D9 /* AglitAIDevLauncherBridge.m in Sources */,
 				F11748482E3200020044C1D9 /* AglitAIDevServer.generated.swift in Sources */,
 				F11748532D0B12340044C1D9 /* SharedKeychainModule.m in Sources */,
