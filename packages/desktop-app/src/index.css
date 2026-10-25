@@ -2014,6 +2014,24 @@ h6 {
   letter-spacing: 0;
 }
 
+/* The phone computer has a wide desktop canvas. Keep its unexpanded screen
+   proportional instead of stretching black video backing down to the composer. */
+html.aglit-mobile-webview-embed
+  .aglit-new-chat-desktop-frame.is-native-mini-computer:not(.is-chat-open):not(.is-stream-fullscreen):not(.is-mobile-stream-expanded) {
+  background: transparent !important;
+}
+
+html.aglit-mobile-webview-embed
+  .aglit-new-chat-desktop-frame.is-native-mini-computer:not(.is-chat-open):not(.is-stream-fullscreen):not(.is-mobile-stream-expanded)
+  .aglit-new-chat-stream-stage:not(.is-employee-connecting) {
+  flex: 0 1 auto !important;
+  height: auto !important;
+  max-height: none !important;
+  aspect-ratio: 8 / 5;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
 .aglit-new-chat-grain {
   background-image:
     linear-gradient(rgba(15, 23, 42, 0.018) 1px, transparent 1px),
