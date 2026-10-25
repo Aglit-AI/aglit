@@ -124,6 +124,7 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
     if(event.phase!=='image-ready'||event.pid!==child.pid)throw denied();
     await options.assertLive();
     const bytes=held(path.join(directory,'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
+    validateCustomerMacFactorySourceValue(value,engineSchema.$defs.configuration);
     if(value.imageDigest!==options.imageDigest||value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
     passed=true;return Object.freeze({vmId,configurationSha256:createHash('sha256').update(bytes).digest('hex')});
   } finally {
@@ -151,6 +152,7 @@ export function completedCustomerMacStoreImage(admission:Readonly<AdmittedMacSto
   if(witness.passed!==true)return;
   if(witness.childClosed!==true||witness.code!==0||witness.signal!==null||witness.spawnError!==false||witness.stderrBytes!==0||witness.configurationPresent!==true)throw denied();
   const bytes=held(path.join(directory,'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
+  validateCustomerMacFactorySourceValue(value,engineSchema.$defs.configuration);
   if((value.kind==='aglit-mac-store-vm-configuration-v1'?'4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77':value.imageDigest)!==imageDigest||value.vmId!==vmId||value.bootstrapArchiveSha256!==admission.bootstrapArchiveSha256)throw denied();
   return Object.freeze({vmId,configurationSha256:createHash('sha256').update(bytes).digest('hex')});
 }
