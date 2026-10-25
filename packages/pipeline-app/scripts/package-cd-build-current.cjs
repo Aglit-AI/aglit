@@ -384,23 +384,26 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   // and only requeue when no source preparation or build state ever existed.
   const requeue=existing?.status==='blocked' && existing.reason==='native-work-active' && existing.request_id===request.requestId &&
     existing.request_bytes===JSON.stringify(request) && !fs.existsSync(attempt.root);
-  const replaceStale=request.expectedBuildRevision!==undefined&&existing?.status==='blocked'&&existing.reason==='stale-state'&&existing.request_id!==request.requestId&&!existing.execution_source&&!fs.existsSync(paths(config,target,parsePackageCdBuildRequest(existing.request_bytes)).root);
-  if (existing && !requeue && !replaceStale) return;
   const bytes = originalBytes(config,target), state = JSON.parse(bytes);
+  // Failed replacements use ordinary enabled progression; paused replacements
+  // retain the exact disabled revision contract. Both require native closure.
+  const failedReplacement=request.expectedBuildRevision===undefined&&['attention','build-failed'].includes(state.phase)&&buildGate?.enabled===true;
+  const replaceStale=(request.expectedBuildRevision!==undefined||failedReplacement)&&existing?.status==='blocked'&&existing.reason==='stale-state'&&existing.request_id!==request.requestId&&!existing.execution_source&&!fs.existsSync(paths(config,target,parsePackageCdBuildRequest(existing.request_bytes)).root);
+  if (existing && !requeue && !replaceStale) return;
   // A held Build can retain a real closed failure. Its operator selects a NEW
   // isolated source while keeping the gate disabled; resuming the old checkout
   // or merely observing a paused, never-started build grants no authority.
   const paused=request.expectedBuildRevision!==undefined&&target.id==='desktop-mac'&&state.phase==='paused'&&state.stage==='build'&&state.failureCommandClosed===true&&state.nativeClosureUnconfirmed!==true&&typeof state.error==='string'&&state.error.length>0&&buildGate?.enabled===false&&buildGate.revision===request.expectedBuildRevision;
-  let reason,pausedProof;
-  const assertPausedClosure=()=>{
+  let reason,closureProof;
+  const assertPredecessorClosure=()=>{
     const proof=assertClosedCommandPredecessor?.(state.sha,target.id,state.failedAt);
-    if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==state.sha||proof.successor_source!==sourceCommit||proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||pausedProof&&JSON.stringify(proof)!==JSON.stringify(pausedProof))throw Error('Closed original command required');
-    pausedProof=proof;
+    if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==state.sha||proof.successor_source!==sourceCommit||proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||closureProof&&JSON.stringify(proof)!==JSON.stringify(closureProof))throw Error('Closed original command required');
+    closureProof=proof;
   };
   if (!supported(config,target) || request.targetId !== target.id || (request.expectedBuildRevision!==undefined?!paused:!['attention','build-failed'].includes(state.phase)) || state.sha !== request.sourceCommit || state.stage !== request.stage || state.failedAt !== request.failedAt) reason='stale-state';
-  else if(paused){
+  else if(paused||replaceStale&&failedReplacement){
     try{
-      assertPausedClosure();
+      assertPredecessorClosure();
     }catch{reason='reconciliation-unavailable';}
   }
   if (!reason && target.package === 'packages/web-app' && (state.failureCommandClosed !== true || !['build','default'].includes(state.stage))) reason='reconciliation-unavailable';
@@ -426,7 +429,7 @@ async function admitBuild({config,target,request,journal,signature,recoveryJourn
   else journal.claim(request,signature,bytes,files,retained);
   await publish();
   if (reason) { journal.finish(target.id,'blocked',reason); return; }
-  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState,...(paused?{assertAdmission:assertPausedClosure}:{})});
+  return prepareClaimedBuild({config,target,request,journal,bytes,files,observed,sourceCommit,readState,...(paused||replaceStale&&failedReplacement?{assertAdmission:assertPredecessorClosure}:{})});
 }
 // Both operator admission and an archived closed-build successor enter through
 // the same durable preparing claim, object admission and worktree preparation.

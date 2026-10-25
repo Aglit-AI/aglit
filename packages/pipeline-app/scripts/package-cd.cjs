@@ -751,7 +751,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
             if(outcome.retried||outcome.hold)continue;
           }
           const buildRequest=builds.get(target.id);
-          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || buildRequest.expectedBuildRevision!==undefined&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
+          if (buildRequest && (!currentContext.record || canRequeueBuild(currentContext) || (buildRequest.expectedBuildRevision!==undefined||['attention','build-failed'].includes(readState().phase))&&currentContext.record.status==='blocked'&&currentContext.record.reason==='stale-state') && !recoveryJournal.deferred(target.id)) {
             const buildGate=await readGate(config,target,'build');
             if ((buildRequest.expectedBuildRevision===undefined ? buildGate.enabled!==true : buildGate.enabled!==false||buildGate.revision!==buildRequest.expectedBuildRevision) || stopped()) continue;
             storage.assertCapacity(storage.configuration(target.directory,config.stateDirectory));
