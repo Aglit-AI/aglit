@@ -551,8 +551,10 @@ def inspect_owned_entry(name, stream, length):
          'inspection-budget')
     body = stream.read(length + 1)
     need(type(body) is bytes and len(body) == length, 'entry-size')
-    if SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM):
-        # SDK proofs classify email only; every other category sees original
+    if (SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM) or
+            TECHNICAL_LITERAL_PROVENANCE is not None and
+            TECHNICAL_LITERAL_PROVENANCE.requires_original_non_email_scan(logical, TARGET_PLATFORM)):
+        # Email-only SDK and generated-schema proofs leave other categories on original
         # bytes in every representation before any email span is masked.
         views = private_data_views(body)
         for index, view in enumerate(views):
