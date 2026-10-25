@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private original sandboxed Mac guest progress",
+  "description": "Progress and original resource bindings only. Native context, current OS owner, original process and guest proof remain required.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "owner",
+    "nativeVmId",
+    "vmId",
+    "state",
+    "configurationSha256",
+    "bootstrapStarted",
+    "bootstrapReceipt",
+    "identitySha256",
+    "knownHostsSha256",
+    "manuallyStopped"
+  ],
+  "properties": {
+    "kind": {
+      "const": "customer-mac-store-guest-v1"
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "uid",
+        "hostBinding",
+        "installationId",
+        "nativeSessionId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-local-os-v1"
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[a-f0-9]{64}$"
+        },
+        "installationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "nativeSessionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        }
+      }
+    },
+    "nativeVmId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "vmId": {
+      "type": "string",
+      "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "state": {
+      "enum": [
+        "downloading",
+        "importing",
+        "bootstrapping",
+        "enrolled",
+        "interrupted"
+      ]
+    },
+    "configurationSha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "bootstrapStarted": {
+      "type": "boolean"
+    },
+    "bootstrapReceipt": {
+      "anyOf": [
+        {
+          "$ref": "../../../../scripts/vm/mac/customer-vendor-consumer.schema.json#/$defs/receipt"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "identitySha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "knownHostsSha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "manuallyStopped": {
+      "type": "boolean"
+    }
+  }
+}

@@ -98,6 +98,24 @@ async function transferLayer(source:string,layer:Layer,get:()=>Promise<Response>
   }
   await assertLive();await directory(source);if(fileStamp(await fs.promises.lstat(partial))!==fileStamp(after!))throw refused();await fs.promises.link(partial,file);await fs.promises.unlink(partial);await fs.promises.unlink(partial+'.interrupted.json');
 }
+/** Credit only complete source-bound cached layers, never arbitrary file sizes
+ * or an interrupted download. The native import still checks every full hash. */
+export async function verifiedCustomerMacStoreImageBytes(vmDirectory:string):Promise<number> {
+  const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms'),id=path.basename(vmDirectory);
+  if(!isCustomerMacStoreRuntime()||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||vmDirectory!==path.join(root,id))throw refused();
+  await directory(vmDirectory);const source=path.join(vmDirectory,'source');
+  try{await directory(source)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 0;throw error}
+  const file=path.join(source,'manifest.json');
+  try{await verifiedFile(file,customerMacVendorImage.manifestBytes,customerMacVendorImage.digest)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return 0;throw error}
+  const handle=await fs.promises.open(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);let manifest:Buffer;
+  try{const before=await handle.stat();if(before.size!==customerMacVendorImage.manifestBytes)throw refused();manifest=Buffer.alloc(before.size);const read=await handle.read(manifest,0,manifest.length,0);if(read.bytesRead!==manifest.length||fileStamp(await handle.stat())!==fileStamp(before)||fileStamp(await fs.promises.lstat(file))!==fileStamp(before))throw refused()}finally{await handle.close()}
+  let total=0;
+  for(const layer of macStoreVendorLayers(manifest!)){
+    try{await verifiedFile(path.join(source,layer.digest.slice(7)+'.blob'),layer.size,layer.digest.slice(7));total+=layer.size}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
+  }
+  return total;
+}
+
 /** The fixed public OCI reference is the existing product image authority. No
  * employee cache, external path, registry override or caller-selected URL enters
  * this sandbox acquisition path. The token exists only for anonymous public pull. */

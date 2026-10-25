@@ -62,6 +62,10 @@ export async function runCustomerMacStoreIdentity(options:CustomerTartBootstrapO
   if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
   return runBootstrap(options,{name:'/usr/sbin/ioreg',args:['-rd1','-c','IOPlatformExpertDevice']});
 }
+export async function runCustomerMacStoreAddress(options:CustomerTartBootstrapOptions):Promise<string> {
+  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  return runBootstrap(options,{name:'/usr/sbin/ipconfig',args:['getifaddr','en0']});
+}
 export async function runCustomerMacStoreAdminProbe(options:CustomerTartBootstrapOptions):Promise<void> {
   if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
   const uid=await runBootstrap(options,{name:'/usr/bin/id',args:['-u']});

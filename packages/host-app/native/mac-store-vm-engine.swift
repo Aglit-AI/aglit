@@ -256,6 +256,17 @@ func verifyOAuthLibrary() throws {
 // Imports only the already-pinned public OCI image into this app's new private
 // VM namespace. Blob names, offsets and formats come from the exact manifest;
 // neither an archive member path nor a caller-supplied output leaf is accepted.
+func imageCapacity(_ request:[String:String]) throws {
+    try parentContext()
+    guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
+    let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Aglit Customer Host/store-native-vms").path
+    try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
+    var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
+    guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
+    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":86_392_647_081]
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
+}
+
 func fileCustodyStamp(_ value: stat) -> String {
     let modified = Int64(value.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(value.st_mtimespec.tv_nsec)
     let changed = Int64(value.st_ctimespec.tv_sec) * 1_000_000_000 + Int64(value.st_ctimespec.tv_nsec)
@@ -558,6 +569,11 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
             guard CommandLine.arguments.count == 2 else { throw EngineFailure.input }
             if CommandLine.arguments[1] == "--context" { try parentContext(); emit("context-ready"); return }
             if CommandLine.arguments[1] == "--verify-oauth-library" { try verifyOAuthLibrary(); return }
+            if CommandLine.arguments[1] == "--image-capacity" {
+                let request = try frame(input(),keys:["kind","vmId","vmDirectory"])
+                try require(request["kind"] == "aglit-mac-store-image-capacity-request-v1")
+                try imageCapacity(request); return
+            }
             if CommandLine.arguments[1] == "--recover-import" {
                 let request = try frame(input(),keys:["kind","vmId","vmDirectory","closedWitnessSha256"])
                 try require(request["kind"] == "aglit-mac-store-image-recovery-v1")

@@ -10,6 +10,8 @@ import { customerMiniComputerArgument } from '../../host-setup-shared/src/contra
 import { customerMiniComputers } from './customer-mini-computers';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
+/** Immutable native build flavor selects a container, never device authority. */
+export function customerMacStoreMode():boolean {return process.platform==='darwin'&&(process as NodeJS.Process&{readonly mas?:boolean}).mas===true;}
 /** Native package selection only; package IDs grant no device or SDK authority. */
 export function customerWindowsStoreMode(): 'store' | 'local-test' | undefined {
   if(process.platform!=='win32'||process.windowsStore!==true)return;
@@ -147,8 +149,8 @@ export function isCustomerHostPackage(runtime: {
     const plist = fs.readFileSync(path.join(runtime.resourcesPath, '..', 'Info.plist'), 'utf8');
     // Preserve the isolated legacy customer bundle. New customer releases retain
     // the standard app identity, so the same signed app can run managed or personal.
-    if (/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(plist)) return true;
-    if (!/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/.test(plist) ||
+    if (!customerMacStoreMode()&&/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.customer-host<\/string>/.test(plist)) return true;
+    if (!(customerMacStoreMode()?/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop\.store<\/string>/:/<key>CFBundleIdentifier<\/key>\s*<string>ai\.aglit\.desktop<\/string>/).test(plist) ||
         hasManagedCustomerEnvironment() || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID) return false;
     } else {
       if (path.basename(process.execPath).toLowerCase() !== 'aglit ai.exe' ||
@@ -162,15 +164,17 @@ export function isCustomerHostPackage(runtime: {
     // This packaged marker selects a private profile only (Windows may be unsigned). It grants no
     // owner, device, guest, inference or publishing authority.
     if(Object.hasOwn(entry??{},'buildFlavor')&&entry.buildFlavor!=='managed-existing-vm')return false;
+    const store=customerMacStoreMode();
+    if(store&&(entry?.kind!=='aglit-mac-store-controller-entry-v1'||Object.hasOwn(entry,'buildFlavor')))return false;
     const vendor = entry?.kind === 'aglit-customer-controller-entry-v2';
     if (vendor && (runtime.platform !== 'darwin' || entry.setupSource !== 'official-vendor-image' || Object.hasOwn(entry, 'buildFlavor'))) return false;
-    const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' || vendor ? {
+    const expected: Record<string, unknown> = store || entry?.kind === 'aglit-customer-controller-entry-v1' || vendor ? {
       ...(entry.buildFlavor==='managed-existing-vm'?{buildFlavor:'managed-existing-vm'}:{}),
-      ...(vendor ? { setupSource: 'official-vendor-image' } : {}),
-      kind: vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
+      ...(vendor||store ? { setupSource: 'official-vendor-image' } : {}),
+      kind: store?'aglit-mac-store-controller-entry-v1':vendor ? 'aglit-customer-controller-entry-v2' : 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
       setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
-      hostUpdateProtocol: vendor ? 'warm-generation-v2' : 'warm-generation-v1',
+      hostUpdateProtocol: store?'app-store-v1':vendor ? 'warm-generation-v2' : 'warm-generation-v1',
     } : {
       kind: 'aglit-customer-host-entry', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, hostLeaseMounted: true,
@@ -188,7 +192,7 @@ export function isCustomerHostPackage(runtime: {
 /** Package selection only, after the ordinary packaged/native profile checks. */
 export function isCustomerControllerPackage(resourcesPath: string): boolean {
   if (!isCustomerHostPackage({ packaged: true, platform: process.platform, resourcesPath })) return false;
-  try { return ['aglit-customer-controller-entry-v1', 'aglit-customer-controller-entry-v2'].includes(JSON.parse(fs.readFileSync(path.join(resourcesPath, 'customer-host-entry.json'), 'utf8')).kind); }
+  try { return ['aglit-customer-controller-entry-v1', 'aglit-customer-controller-entry-v2',...(customerMacStoreMode()?['aglit-mac-store-controller-entry-v1']:[])].includes(JSON.parse(fs.readFileSync(path.join(resourcesPath, 'customer-host-entry.json'), 'utf8')).kind); }
   catch { return false; }
 }
 export function hasManagedCustomerEnvironment(): boolean {
@@ -265,8 +269,9 @@ export function configureCustomerHostProfile(app: {
   try {
     assertFreshCustomerProfileEnvironment();
     const miniComputer=process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
-    const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin' ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
-      process.platform === 'darwin' ? customerMacRootInstallFlavor() : undefined);
+    if(customerMacStoreMode()&&Object.hasOwn(process.env,'AGLIT_PUBLIC_RELEASE_URL'))throw Error('App Store updates are managed by macOS');
+    const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin'&&!customerMacStoreMode() ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
+      process.platform === 'darwin'&&!customerMacStoreMode() ? customerMacRootInstallFlavor() : undefined);
     app.setName('Aglit Mini Computer');
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;

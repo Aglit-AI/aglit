@@ -1,3 +1,5 @@
+import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
+import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
 import {runCustomerPublicQualification} from './customer-public-qualification-driver';
@@ -143,8 +145,8 @@ async function startController() {
     const proof=await restoreManagedWindowsEmployee(restoreSelector);
     process.stdout.write(JSON.stringify(proof)+'\n');app.releaseSingleInstanceLock();app.exit(0);return;
   }
-  const standby=await prepareHostGenerationStandby(app,app.getPath('userData'));
-  if(!standby&&customerWindowsStoreMode()===undefined&&await launchCurrentHostGeneration(app,app.getPath('userData'),releaseSelector)){app.exit(0);return;}
+  const standby=isCustomerMacStoreRuntime()?undefined:await prepareHostGenerationStandby(app,app.getPath('userData'));
+  if(!standby&&!isCustomerMacStoreRuntime()&&customerWindowsStoreMode()===undefined&&await launchCurrentHostGeneration(app,app.getPath('userData'),releaseSelector)){app.exit(0);return;}
   if(releaseSelector){
     if(process.platform!=='win32')throw Error('Supported Windows release owner required');
     const client=await prepareWindowsReleaseCheckClient(app.getPath('userData'),process.resourcesPath,releaseSelector);
@@ -153,9 +155,12 @@ async function startController() {
     try{const proof=await client.wait();process.stdout.write(JSON.stringify(proof)+'\n');app.exit(0);}catch{app.exit(1);}return;
   }
   if (!standby&&!app.requestSingleInstanceLock()) { app.exit(0); return; }
-  const assertRuntime = () => { if (!isCustomerHostRuntime()) throw new Error('Native controller ownership changed'); };
+  let macStoreRuntime:Readonly<AdmittedMacStoreRuntime>|undefined;
+  const assertRuntime = () => { if (!isCustomerHostRuntime()||(isCustomerMacStoreRuntime()&&!macStoreRuntime)) throw new Error('Native controller ownership changed'); };
   startupPhase = 'native-ready';
-  await app.whenReady(); assertRuntime();
+  await app.whenReady();
+  if(isCustomerMacStoreRuntime()){const entry=JSON.parse(fs.readFileSync(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8'));macStoreRuntime=await admitCustomerMacStoreRuntime(process.resourcesPath,entry.sourceCommit,app.getVersion());}
+  assertRuntime();
   const assets = new Map<string, { path: string; type: string }>([
     ['/setup/local-employee', { path: 'index.html', type: 'text/html; charset=utf-8' }],
     ['/setup.js', { path: 'setup.js', type: 'application/javascript; charset=utf-8' }],
@@ -311,6 +316,7 @@ async function startController() {
     currentConnection:()=>selectedProduct()??null,connection:async()=>{const selected=selectedProduct();return selected&&selected.isLive?.()!==false&&(computers||process.platform!=='darwin'||controller.getStatus().state==='ready')?selected:null;},
     state:()=>computers?(selectedProduct()?.isLive?.()?'ready':selectedProduct()?'unavailable':'setup'):managedRecovery&&!managedRecovery.wanted()||managedWindowsRecovery&&!managedWindowsRecovery.wanted()?'disconnected':product?(product.isLive?.()===false||process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   const storeBilling = mountCustomerWindowsStoreBilling({ window: () => window.isDestroyed() ? null : window, assertOwner: assertHostOwner });
+  const macStoreBilling = isCustomerMacStoreRuntime() ? mountCustomerMacStoreBilling({window:()=>window.isDestroyed()?null:window,assertOwner:assertHostOwner}) : undefined;
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(selectedProduct()&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
@@ -391,7 +397,7 @@ async function startController() {
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
-    setup = mountCustomerSetup({ storage, accounts, qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
+    setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}), qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
@@ -458,6 +464,7 @@ async function startController() {
   };
   const cleanup = () => closing ??= (async () => {
     storeBilling.dispose();
+    macStoreBilling?.dispose();
     await physicalPipelines?.dispose();
     await vmControl.dispose();
     releaseUpdates?.dispose();
@@ -477,7 +484,7 @@ async function startController() {
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
     await downloadObserver.cleanup();
-    setup?.dispose(); accounts?.dispose();
+    await setup?.dispose(); accounts?.dispose();
   })().catch(error => { closing = undefined; throw error; });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
     .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
@@ -547,7 +554,7 @@ async function startController() {
     startupPhase = 'native-update-owner';
     // Adopted hosts use the warm generation protocol exclusively; never publish
     // the legacy stop-first prepare-update capability as a fallback.
-    if(!adopted&&!isCustomerVendorPackage(process.resourcesPath)&&process.platform==='darwin'&&setup&&'prepareFactoryHostUpdate' in setup){
+    if(!isCustomerMacStoreRuntime()&&!adopted&&!isCustomerVendorPackage(process.resourcesPath)&&process.platform==='darwin'&&setup&&'prepareFactoryHostUpdate' in setup){
       const currentSetup=setup;
       updateCustody=await mountCustomerHostUpdateCustody({profile:app.getPath('userData'),appData:app.getPath('appData'),resourcesPath:process.resourcesPath,adopted:false,
         factoryCustomer:{inspect:()=>currentSetup.inspectFactoryHostUpdate()},assertRuntime,
@@ -592,7 +599,7 @@ async function startController() {
     }
     const releaseSource = JSON.parse(fs.readFileSync(path.join(process.resourcesPath, 'customer-host-entry.json'), 'utf8')).sourceCommit;
     if (typeof releaseSource !== 'string' || !/^[a-f0-9]{40}$/.test(releaseSource)) throw Error('Installed customer controller required');
-    if((process.platform==='darwin'||process.platform==='win32')&&customerWindowsStoreMode()===undefined)releaseUpdates=startHostReleasePolling({
+    if(!isCustomerMacStoreRuntime()&&(process.platform==='darwin'||process.platform==='win32')&&customerWindowsStoreMode()===undefined)releaseUpdates=startHostReleasePolling({
       profile:app.getPath('userData'),version:app.getVersion(),sourceCommit:releaseSource,platform:process.platform==='darwin'?'mac':'win',assertOwner:assertHostOwner,
       apply:async update=>{
         if(!adopted&&(!setup||(process.platform==='darwin'?!('inspectFactoryHostUpdate' in setup):process.platform==='win32'?!('inspectCurrentCustomerUpdate' in setup):true)))return 'unsupported';

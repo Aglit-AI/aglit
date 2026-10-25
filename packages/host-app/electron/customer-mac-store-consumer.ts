@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {execFile,type ChildProcess} from 'node:child_process';
+import {promisify} from 'node:util';
+import type {FileStorageManager} from '../../host-setup-shared/src/contracts/customer-host-record-storage';
+import type {ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
+import {customerVmResourceLimits,parseCustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import recordSchema from '../../host-setup-shared/src/contracts/customer-mac-store-guest.schema.json';
+import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.schema.json';
+import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
+import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
+import {isAdmittedCustomerMacStoreRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
+import {acquireCustomerMacStoreImage,verifiedCustomerMacStoreImageBytes} from './customer-mac-store-image';
+import {customerMacVendorImage,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from './customer-mac-vendor-contract';
+import type {LocalMacGuestOptions} from './local-mac-guest';
+const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
+const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');
+const denied=()=>Error('Original sandboxed mini computer required');
+export interface MacStoreGuestRecord {
+  kind:'customer-mac-store-guest-v1';owner:Readonly<CustomerLocalOsPrincipal>;nativeVmId:string;vmId:string;
+  state:'downloading'|'importing'|'bootstrapping'|'enrolled'|'interrupted';configurationSha256:string|null;
+  bootstrapStarted:boolean;bootstrapReceipt:Record<string,unknown>|null;identitySha256:string|null;knownHostsSha256:string|null;manuallyStopped:boolean;
+}
+// The only external schema reference is resolved to its actual imported source
+// contract, never a permissive object rule or a caller-provided schema.
+const receiptRule=recordSchema.properties.bootstrapReceipt.anyOf[0];
+if(receiptRule.$ref!=='../../../../scripts/vm/mac/customer-vendor-consumer.schema.json#/$defs/receipt')throw denied();
+const closedRecord={...recordSchema,properties:{...recordSchema.properties,bootstrapReceipt:{anyOf:[bootstrapSchema.$defs.receipt,{const:null}]}}};
+export function parseMacStoreGuestRecord(value:unknown):Readonly<MacStoreGuestRecord> {
+  validateCustomerMacFactorySourceValue(value,closedRecord);const v=value as MacStoreGuestRecord;
+  parseCustomerLocalOsPrincipal(v.owner);
+  if(v.vmId!=='aglit-'+v.nativeVmId||v.state==='enrolled'&&(!v.configurationSha256||!v.bootstrapStarted||!v.bootstrapReceipt||!v.identitySha256||!v.knownHostsSha256)||
+    v.bootstrapReceipt&&(v.bootstrapReceipt.vmId!==v.vmId||v.bootstrapReceipt.installationId!==v.owner.installationId||v.bootstrapReceipt.hostBinding!==v.owner.hostBinding||v.bootstrapReceipt.imageDigest!==customerMacVendorImage.digest))throw denied();
+  return Object.freeze({...v,owner:Object.freeze({...v.owner}),...(v.bootstrapReceipt?{bootstrapReceipt:Object.freeze({...v.bootstrapReceipt})}:{})});
+}
+export interface MacStoreConsumerDependencies {
+  storage:Pick<FileStorageManager,'get'|'put'>;admission:Readonly<AdmittedMacStoreRuntime>;signal:AbortSignal;
+  owner():Promise<Readonly<CustomerLocalOsPrincipal>>;assertRuntime():void;
+  progress(value:{vmId:string;phase:string;downloadedBytes?:number}):void;
+}
+/** Owns only a new public image in its native sandbox container. Guest account
+ * enrollment is a separate one-shot step; it never stands in for app/native QA. */
+export class CustomerMacStoreConsumer {
+  private readonly root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  private readonly children=new Set<ChildProcess>();
+  private cancellation=new AbortController();private closed=false;private busy=false;
+  private vm?:CustomerMacStoreVm;private vmRecord?:Readonly<MacStoreGuestRecord>;
+  private originalJson:string|null=null;private pending?:Promise<unknown>;
+  constructor(private readonly deps:MacStoreConsumerDependencies){if(!isAdmittedCustomerMacStoreRuntime(deps.admission))throw denied()}
+  private signal(){return AbortSignal.any([this.deps.signal,this.cancellation.signal])}
+  private directory(record:Readonly<MacStoreGuestRecord>){return path.join(this.root,record.nativeVmId)}
+  private async scope(record?:Readonly<MacStoreGuestRecord>,session?:Readonly<CustomerLocalOsPrincipal>,readOnly=false){
+    this.deps.assertRuntime();const current=parseCustomerLocalOsPrincipal(await this.deps.owner());
+    if(this.closed||this.deps.signal.aborted||!readOnly&&this.cancellation.signal.aborted||record&&!sameLocalOsIdentity(current,record.owner)||session&&!sameLocalOsSession(current,session))throw denied();return current;
+  }
+  private async privateDirectory(file:string,create=false){
+    if(create)await fs.promises.mkdir(file,{recursive:true,mode:0o700});const v=await fs.promises.lstat(file);
+    if(!v.isDirectory()||v.isSymbolicLink()||v.uid!==process.getuid?.()||(v.mode&0o077)||await fs.promises.realpath(file)!==file)throw denied();
+  }
+  private held(file:string,maximum:number):Buffer {
+    const before=fs.lstatSync(file),stamp=(v:fs.Stats)=>[v.dev,v.ino,v.size,v.uid,v.mode,v.nlink,v.mtimeMs,v.ctimeMs].join(':');
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid?.()||(before.mode&0o077)||before.size>maximum||fs.realpathSync(file)!==file)throw denied();
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    try{if(stamp(fs.fstatSync(fd))!==stamp(before))throw denied();const b=fs.readFileSync(fd);if(b.length!==before.size||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before))throw denied();return b}finally{fs.closeSync(fd)}
+  }
+  private owned=(child:ChildProcess)=>{this.children.add(child);child.once('close',()=>this.children.delete(child))};
+  private async readCurrent(bind=false):Promise<Readonly<MacStoreGuestRecord>|undefined>{
+    const owner=await this.scope(undefined,undefined,!bind),value=await this.deps.storage.get<unknown>(namespace,'current');if(bind)this.originalJson=value==null?null:JSON.stringify(value);
+    if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner))throw denied();return record;
+  }
+  async current():Promise<Readonly<MacStoreGuestRecord>|undefined>{return this.readCurrent()}
+  private async save(record:MacStoreGuestRecord){
+    const validated=parseMacStoreGuestRecord(record);await this.scope(validated);
+    const previous=await this.deps.storage.get<unknown>(namespace,'current');if((previous==null?null:JSON.stringify(previous))!==this.originalJson)throw denied();
+    await this.deps.storage.put(namespace,'current',validated);this.originalJson=JSON.stringify(validated);
+  }
+  private configuration(record:Readonly<MacStoreGuestRecord>):Record<string,unknown>{
+    const bytes=this.held(path.join(this.directory(record),'configuration.json'),16384),value=parseFactoryJson(bytes.toString('utf8')) as Record<string,unknown>;
+    if(!record.configurationSha256||digest(bytes)!==record.configurationSha256||value.vmId!==record.nativeVmId||value.bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256||typeof value.macAddress!=='string'||!/^02(:[a-f0-9]{2}){5}$/.test(value.macAddress))throw denied();return value;
+  }
+  async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
+    if(this.busy||this.closed||this.vm)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
+    if(this.cancellation.signal.aborted){if(this.children.size)throw denied();this.cancellation=new AbortController()}
+    this.busy=true;
+    const operation=(async()=>{
+      let record=await this.readCurrent(true);const owner=await this.scope();
+      if(record&&(record.bootstrapStarted||record.bootstrapReceipt||record.state==='enrolled'))throw Error('Your existing mini computer is preserved; continue its original setup');
+      if(!record){
+        await this.privateDirectory(this.root,true);const id=randomUUID();await fs.promises.mkdir(path.join(this.root,id),{mode:0o700});
+        record={kind:'customer-mac-store-guest-v1',owner,nativeVmId:id,vmId:'aglit-'+id,state:'downloading',configurationSha256:null,bootstrapStarted:false,bootstrapReceipt:null,identitySha256:null,knownHostsSha256:null,manuallyStopped:false};await this.save(record);
+      }
+      const next:MacStoreGuestRecord={...record,owner};await this.privateDirectory(this.directory(next));
+      const live=async()=>{await this.scope(next,owner)};
+      try{
+        if(!next.configurationSha256){
+          const closed=path.join(this.directory(next),'image-import-closed.json'),attempt=path.join(this.directory(next),'image-import-attempt.json');
+          if(fs.existsSync(attempt)){
+            if(!fs.existsSync(closed))throw Error('The original image import remains uncertain; your files are preserved');
+            const completed=completedCustomerMacStoreImage(this.deps.admission,next.nativeVmId);
+            if(completed)next.configurationSha256=completed.configurationSha256
+            else await recoverCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{signal:this.signal(),assertIdle:async()=>{await live();if(this.vm)throw denied()},onOwnedChild:this.owned});
+          }
+          if(!next.configurationSha256){
+            const preparedCompressedBytes=await verifiedCustomerMacStoreImageBytes(this.directory(next));
+            await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',preparedCompressedBytes,signal:this.signal(),onOwnedChild:this.owned});
+            next.state='downloading';await this.save(next);
+            await acquireCustomerMacStoreImage({directory:this.directory(next),signal:this.signal(),assertLive:live,
+              progress:downloadedBytes=>this.deps.progress({vmId:next.vmId,phase:'Downloading macOS…',downloadedBytes}),
+              importImage:async()=>{next.state='importing';await this.save(next);const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+          }
+        }
+        this.configuration(next);
+        const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
+        const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
+        if(!fs.existsSync(zip))await fs.promises.writeFile(zip,fs.readFileSync(this.deps.admission.bootstrapArchive),{flag:'wx',mode:0o600});
+        if(digest(this.held(zip,1048832))!==this.deps.admission.bootstrapArchiveSha256)throw denied();
+        next.state='bootstrapping';await this.save(next);await this.start(next);await this.enroll(next,owner);
+        return{vmId:next.vmId,restoreId:next.nativeVmId};
+      }catch(error){next.state='interrupted';await this.save(next);throw error}
+    })();this.pending=operation;
+    try{return await operation}finally{this.busy=false;this.pending=undefined}
+  }
+  async start(record:Readonly<MacStoreGuestRecord>):Promise<void>{
+    if(this.cancellation.signal.aborted){if(this.closed||this.busy||this.vm||this.children.size)throw denied();this.cancellation=new AbortController()}
+    await this.scope(record);this.configuration(record);
+    if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
+    if(!record.configurationSha256)throw denied();
+    await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',signal:this.signal(),onOwnedChild:this.owned});
+    const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
+    void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
+    await vm.ready;await this.scope(record);await vm.assertLive();
+  }
+  private async enroll(record:MacStoreGuestRecord,owner:Readonly<CustomerLocalOsPrincipal>){
+    if(record.bootstrapStarted||!this.vm)throw denied();const vm=this.vm,live=async()=>{await this.scope(record,owner);await vm.assertLive()};
+    const options=()=>({signal:this.signal(),deadline:performance.now()+30000,onOwnedChild:this.owned});
+    await live();const identity=await vm.identify(options());await vm.probeAdmin(options());
+    const directory=this.directory(record),key=path.join(directory,'identity');
+    if(!fs.existsSync(key)){await execute('/usr/bin/ssh-keygen',['-q','-t','ed25519','-N','','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'});await fs.promises.chmod(key,0o600)}
+    this.held(key,16384);
+    const publicKey=(await execute('/usr/bin/ssh-keygen',['-y','-f',key],{timeout:10000,maxBuffer:4096,encoding:'utf8'})).stdout.trim();
+    const configured=this.configuration(record),request={kind:'aglit-customer-vendor-bootstrap-input-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:record.vmId,imageDigest:customerMacVendorImage.digest,expectedMac:configured.macAddress,expectedSerial:identity.serial,hostPublicKey:publicKey,password:randomBytes(32).toString('base64url')};
+    validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
+    const bytes=Buffer.from(JSON.stringify(request));let raw:string;
+    try{raw=await vm.bootstrap(bytes,{signal:this.signal(),deadline:performance.now()+180000,onOwnedChild:this.owned})}finally{bytes.fill(0);request.password=''}
+    const receipt=parseFactoryJson(raw) as Record<string,unknown>;validateCustomerMacFactorySourceValue(receipt,bootstrapSchema.$defs.receipt);
+    for(const key of ['installationId','hostBinding','vmId','imageDigest','expectedMac','expectedSerial','hostPublicKey'] as const)if(receipt[key]!==request[key])throw denied();
+    if(receipt.actualMac!==request.expectedMac||receipt.actualSerial!==identity.serial||receipt.actualGuestUuid!==identity.uuid)throw denied();
+    await live();await fs.promises.writeFile(path.join(directory,'known_hosts'),`aglit-guest-${record.vmId} ${receipt.sshHostPublicKey}\n`,{flag:'wx',mode:0o600});
+    record.bootstrapReceipt=receipt;record.identitySha256=digest(this.held(key,16384));record.knownHostsSha256=digest(this.held(path.join(directory,'known_hosts'),16384));record.state='enrolled';await this.save(record);
+  }
+  async assertLive(record:Readonly<MacStoreGuestRecord>,session?:Readonly<CustomerLocalOsPrincipal>){
+    await this.scope(record,session);this.configuration(record);if(this.vmRecord?.nativeVmId!==record.nativeVmId||!this.vm)throw denied();await this.vm.assertLive();
+    if(record.state==='enrolled'&&(digest(this.held(path.join(this.directory(record),'identity'),16384))!==record.identitySha256||digest(this.held(path.join(this.directory(record),'known_hosts'),16384))!==record.knownHostsSha256))throw denied();
+  }
+  options(record:Readonly<MacStoreGuestRecord>):LocalMacGuestOptions {if(record.state!=='enrolled')throw denied();return{vmId:record.vmId,sshUser:'admin',sshIdentityFile:path.join(this.directory(record),'identity'),sshKnownHostsFile:path.join(this.directory(record),'known_hosts'),guestApiPort:49117}}
+  provenance(record:Readonly<MacStoreGuestRecord>):Readonly<CustomerMacVendorProvenance>{return parseCustomerVendorProvenance({kind:'customer-mac-vendor-provenance-v1',imageDigest:customerMacVendorImage.digest,vmId:record.vmId,restoreId:record.nativeVmId,configurationSha256:record.configurationSha256,bootstrapReceiptSha256:digest(JSON.stringify(record.bootstrapReceipt)),guestUuid:record.bootstrapReceipt?.actualGuestUuid})}
+  async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){await this.assertLive(record);return this.vm!.privateAddress({signal,deadline:performance.now()+30000,onOwnedChild:this.owned})}
+  async readResources(){const record=await this.current();if(!record||!record.configurationSha256)throw Error('Create your mini computer first');const c=this.configuration(record);
+    const limits={...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};
+    return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
+      limits,stopped:!this.vm,editable:false,revision:1,changeUnavailableReason:'native-restart-recovery-unavailable' as const};}
+  async openSetup(){const record=await this.current();if(!record)throw denied();await this.start(record);this.vm!.show();return{vmId:record.vmId}}
+  async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record);if(!this.vm)return;const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
+  async cancelOwnedSetup(){this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
+  async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){await this.vm.suspend();await this.vm.closed}if(this.children.size)throw denied()}
+}

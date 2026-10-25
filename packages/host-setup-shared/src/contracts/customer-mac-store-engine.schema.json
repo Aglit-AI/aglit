@@ -577,6 +577,67 @@
           }
         }
       }
+    },
+    "guestAddressCommand": {
+      "const": {
+        "name": "/usr/sbin/ipconfig",
+        "args": [
+          "getifaddr",
+          "en0"
+        ]
+      }
+    },
+    "imageCapacityRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "vmId",
+        "vmDirectory"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-image-capacity-request-v1"
+        },
+        "vmId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "vmDirectory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "imageCapacityResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "pid",
+        "importantUsageBytes",
+        "requiredBytes"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-image-capacity-v1"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647
+        },
+        "importantUsageBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requiredBytes": {
+          "const": 86392647081
+        }
+      }
     }
   }
 }

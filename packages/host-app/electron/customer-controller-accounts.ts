@@ -1,3 +1,4 @@
+import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,6 +49,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       };
       await live();
       const account = this.listExisting(principal.installationId).find(value => value.provider === 'codex');
+      if(!account&&isCustomerMacStoreRuntime())throw new Error('Sign in to Codex inside your mini computer');
       const credential = account ? this.credential(principal.installationId, account.id, 'codex') :
         await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
       try { return await readCodexAccountModels(credential, signal, live); }
@@ -96,6 +98,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       const accounts = ensure(), previous = accounts.list(owner.installationId).find(v => v.provider === provider);
       if (previous) { await live(); return previous; }
       if (provider !== 'codex') throw new Error('Connect the provider with OAuth before continuing');
+      if(isCustomerMacStoreRuntime())throw new Error('Sign in to Codex inside your mini computer');
       pending = true; let credential: Buffer | undefined;
       try {
         const input = { home: app.getPath('home'), assertOwner: live, signal };
@@ -113,6 +116,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
         await assertScope(owner);
       };
       await live();
+      if(isCustomerMacStoreRuntime())throw new Error('Sign in to Codex inside your mini computer');
       if (pending) throw new Error('Account import unavailable');
       pending = true; let credential: Buffer | undefined;
       try {
