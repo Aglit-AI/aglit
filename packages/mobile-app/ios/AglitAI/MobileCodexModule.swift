@@ -16,15 +16,16 @@ private func receiveCodex(_ text: UnsafePointer<CChar>?, _ generation: UInt64) {
 
 /** In-process capability for the native app. Never registered with a controlled WebView. */
 @objc(MobileCodexModule)
-class MobileCodexModule: RCTEventEmitter {
+class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
     private static weak var owner: MobileCodexModule?
     private var generation: UInt64 = 0
     private let worker = DispatchQueue(label: "app.aglit.mobile-codex", qos: .userInitiated)
     private var observing = false
     private weak var signInBrowser: SFSafariViewController?
+    private var signInAttempt: (state: String, generation: UInt64)?
 
     @objc override static func requiresMainQueueSetup() -> Bool { true }
-    override func supportedEvents() -> [String]! { ["MobileCodexMessage"] }
+    override func supportedEvents() -> [String]! { ["MobileCodexMessage", "MobileCodexSignInDismissed"] }
     override func startObserving() { observing = true }
     override func stopObserving() { observing = false }
     override func constantsToExport() -> [AnyHashable: Any]! {
@@ -85,11 +86,14 @@ class MobileCodexModule: RCTEventEmitter {
         DispatchQueue.main.async {
             guard let url = URL(string: address), url.scheme == "https", url.host == "auth.openai.com",
                   url.path == "/oauth/authorize", url.user == nil, url.password == nil, url.port == nil,
-                  let presenter = RCTPresentedViewController(), self.signInBrowser == nil else {
+                  let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value,
+                  !state.isEmpty, let presenter = RCTPresentedViewController(), self.signInBrowser == nil else {
                 reject("CODEX_BROWSER", "Unable to open ChatGPT sign-in", nil); return
             }
             let browser = SFSafariViewController(url: url)
             self.signInBrowser = browser
+            self.signInAttempt = (state, self.generation)
+            browser.delegate = self
             presenter.present(browser, animated: true) { resolve(nil) }
         }
     }
@@ -115,10 +119,22 @@ class MobileCodexModule: RCTEventEmitter {
         }.resume()
     }
 
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        guard controller === signInBrowser else { return }
+        let attempt = signInAttempt
+        controller.delegate = nil
+        signInBrowser = nil; signInAttempt = nil
+        controller.dismiss(animated: true)
+        guard observing, let attempt, attempt.generation == generation else { return }
+        sendEvent(withName: "MobileCodexSignInDismissed", body: ["state": attempt.state])
+    }
+
     @objc func closeSignIn() {
         DispatchQueue.main.async {
-            self.signInBrowser?.dismiss(animated: true)
-            self.signInBrowser = nil
+            let browser = self.signInBrowser
+            browser?.delegate = nil
+            self.signInBrowser = nil; self.signInAttempt = nil
+            browser?.dismiss(animated: true)
         }
     }
 

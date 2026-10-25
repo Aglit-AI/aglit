@@ -168,8 +168,17 @@ export class MobileCodexAdapter {
     }
     const epoch = connection.generation;
     let loginId: string | null = null;
+    let signInState: string | null = null;
+    let settled = false;
+    let loginSucceeded = false;
     let finish: (error?: Error) => void = () => {};
-    const completed = new Promise<void>((resolve, reject) => { finish = error => error ? reject(error) : resolve(); });
+    const completed = new Promise<void>((resolve, reject) => {
+      finish = error => {
+        if (settled) return;
+        settled = true; loginSucceeded = !error;
+        if (error) reject(error); else resolve();
+      };
+    });
     void completed.catch(() => {});
     // Register before starting login; never miss a fast login completion.
     const unsubscribe = connection.subscribe(message => {
@@ -179,9 +188,13 @@ export class MobileCodexAdapter {
       if (message.method === 'bridge/failed') finish(new Error('Codex disconnected during sign-in'));
     });
     const abort = () => {
+      if (settled) return;
       if (loginId && epoch === connection.generation) void connection.request('account/login/cancel', { loginId }).catch(() => {});
       finish(new Error('Sign-in cancelled'));
     };
+    const dismissal = new NativeEventEmitter(native as never).addListener('MobileCodexSignInDismissed', (event: { state?: string }) => {
+      if (epoch === connection.generation && signInState && event.state === signInState) abort();
+    });
     const timer = setTimeout(abort, 300000);
     signal.addEventListener('abort', abort, { once: true });
     try {
@@ -193,6 +206,7 @@ export class MobileCodexAdapter {
       if (authURL.origin !== 'https://auth.openai.com' || authURL.pathname !== '/oauth/authorize' ||
           redirect.protocol !== 'http:' || redirect.hostname !== 'localhost' || redirect.pathname !== '/auth/callback' ||
           !['1455', '1457'].includes(redirect.port) || !authURL.searchParams.get('state')) throw new Error('Invalid ChatGPT sign-in URL');
+      signInState = authURL.searchParams.get('state');
       pendingAuthURL = authURL;
       if (signal.aborted) { abort(); await completed; }
       onChallenge({ url: result.authUrl });
@@ -201,11 +215,11 @@ export class MobileCodexAdapter {
       // A completed real harness turn establishes model access, not merely a saved login.
       await this.verifyModel(model, signal);
     } finally {
-      clearTimeout(timer); signal.removeEventListener('abort', abort); unsubscribe();
+      clearTimeout(timer); signal.removeEventListener('abort', abort); unsubscribe(); dismissal.remove();
       if (epoch === connection.generation) { pendingAuthURL = null; native?.closeSignIn(); }
       onChallenge(null); this.clear();
       // A failed UI handoff must cancel the native polling login as well.
-      if (loginId && epoch === connection.generation) void connection.request('account/login/cancel', { loginId }).catch(() => {});
+      if (!loginSucceeded && loginId && epoch === connection.generation) void connection.request('account/login/cancel', { loginId }).catch(() => {});
     }
   }
 
