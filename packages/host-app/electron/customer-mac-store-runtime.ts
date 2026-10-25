@@ -6,7 +6,7 @@ import os from 'node:os';
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import vendorSchema from '../../../scripts/vm/mac/customer-vendor-bootstrap.schema.json';
 import guestArchive from '../../host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs';
-import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,type CustomerTartBootstrapOptions} from './customer-tart-bootstrap-client';
+import {runCustomerTartBootstrap,runCustomerMacStoreVendorBootstrap,runCustomerMacStoreIdentity,runCustomerMacStoreAdminProbe,type CustomerTartBootstrapOptions} from './customer-tart-bootstrap-client';
 import {createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import {macStoreEngineCodePrefix,parseMacStoreEnginePackage,parseMacStoreEngineEvent} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
@@ -120,6 +120,16 @@ export class CustomerMacStoreVm {
    * retains its original once-request/no-replay boundary and response parser. */
   async enroll(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
     return runCustomerTartBootstrap(this.connectionOptions(input,options));
+  }
+  async identify(options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<Readonly<{uuid:string;serial:string}>> {
+    const raw=await runCustomerMacStoreIdentity(this.connectionOptions(Buffer.alloc(0),options));
+    const uuid=/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12})"/.exec(raw)?.[1];
+    const serial=/"IOPlatformSerialNumber"\s*=\s*"([A-Za-z0-9]{8,32})"/.exec(raw)?.[1];
+    if(!uuid||!serial)throw denied();
+    return Object.freeze({uuid:uuid.toUpperCase(),serial});
+  }
+  async probeAdmin(options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<void> {
+    await runCustomerMacStoreAdminProbe(this.connectionOptions(Buffer.alloc(0),options));
   }
   async bootstrap(input:Buffer,options:Readonly<{signal:AbortSignal;deadline:number;onOwnedChild?:(child:import('node:child_process').ChildProcess)=>void}>):Promise<string> {
     return runCustomerMacStoreVendorBootstrap(this.connectionOptions(input,options),{archiveBytes:this.admission.bootstrapArchiveBytes,

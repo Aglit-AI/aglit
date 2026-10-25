@@ -57,6 +57,18 @@ export async function runCustomerMacStoreVendorBootstrap(options:CustomerTartBoo
   validateCustomerMacFactorySourceValue(parseFactoryJson(options.input.toString('utf8')),vendorRequestSchema);
   return runBootstrap(options,guestArchive.guestBootstrapCommand(archive));
 }
+/** Fixed read-only stock-guest observations; no caller-selected program/argv. */
+export async function runCustomerMacStoreIdentity(options:CustomerTartBootstrapOptions):Promise<string> {
+  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  return runBootstrap(options,{name:'/usr/sbin/ioreg',args:['-rd1','-c','IOPlatformExpertDevice']});
+}
+export async function runCustomerMacStoreAdminProbe(options:CustomerTartBootstrapOptions):Promise<void> {
+  if(process.platform!=='darwin'||(process as NodeJS.Process&{readonly mas?:boolean}).mas!==true||!options.macStoreRelay||options.input.length!==0)throw failed();
+  const uid=await runBootstrap(options,{name:'/usr/bin/id',args:['-u']});
+  if(uid!=='501')throw failed();
+  const elevated=await runBootstrap(options,{name:'/usr/bin/sudo',args:['-n','/usr/bin/true']});
+  if(elevated!=='')throw failed();
+}
 async function runBootstrap(options:CustomerTartBootstrapOptions,command:Readonly<{name:string;args:readonly string[]}>):Promise<string> {
   // Capture the existing fixed observations even when an ordinary caller has
   // no logger. Preserve its callback, deadline, native admission and replay
