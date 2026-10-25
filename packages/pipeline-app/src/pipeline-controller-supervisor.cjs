@@ -15,7 +15,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  let active,resident,transition=Promise.resolve(),stopped=false,phase='idle',inFlight=0,pendingClose,parentDrain,pendingRetirement,retainedOwners=false;
  const error=()=>Error('Pipeline controller unavailable during verified handoff; inspect durable execution evidence');
  const selection=createControllerSelection(selectionFile);
- const persist=value=>selection.write(value);
+ const persist=(value,expected)=>selection.write(value,expected);
 
  async function open(candidate,handoff,activation){
   const custody=holdGenerationFiles?await holdGenerationFiles(candidate):undefined;
@@ -59,10 +59,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    throw Object.assign(Error('Unactivated controller candidate closed without admission'),{controllerCandidateClosed:true,cause:error});
   }
  }
- async function activateConfirmed(candidate,next,receipt,existing){
+ async function activateConfirmed(candidate,next,receipt,existing,recovery){
   const binding=existing||{version:1,id:randomUUID(),manifestSha256:next.verified.manifestSha256,previousStateSha256:next.revision.stateSha256};
   if(binding.manifestSha256!==next.verified.manifestSha256)throw Error('Activation belongs to another immutable generation');
-  try{await persist({version:1,phase:'prepared',candidate,handoff:receipt||null,activation:binding,stateSha256:binding.previousStateSha256});}
+  try{
+   recovery?.record(next,binding);recovery?.assertCurrent();
+   await persist({version:1,phase:'prepared',candidate,handoff:receipt||null,activation:binding,stateSha256:binding.previousStateSha256},recovery?.selectionBytes);
+  }
   catch(cause){
    if(!existing){
     const aborted=await next.peer.call('abortUnactivated');
@@ -83,7 +86,15 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
   await persist({version:1,phase:'ready',candidate,activation:binding,stateSha256:actual.stateSha256,occurrence:actual.occurrence});
   return next.revision;
  }
- async function reconcilePrepared(selected){
+ async function reconcilePrepared(selected,replacement){
+  if(process.platform==='darwin'&&replacement&&!resident&&phase==='idle'&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
+   const recovery=require('./pipeline-controller-activation-recovery.cjs').prepareReplacement(stateRoot,selected,replacement);
+   if(recovery){
+    const next=await open(replacement);
+    const revision=await activateConfirmed(replacement,next,undefined,undefined,recovery);
+    active=next;phase='active';return revision;
+   }
+  }
   const binding=selected.activation;
   if(!binding||binding.version!==1||binding.previousStateSha256!==selected.stateSha256)throw Error('Prepared activation binding unavailable');
   let next;
@@ -106,13 +117,13 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
  async function adopt(candidate){
   return serialize(async()=>{
    if(stopped)throw error();
-   if(!active&&selection.exists()){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);}
+   if(!active&&selection.exists()){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);}
    if(resident&&!active&&!resident.hasExited())throw error();
    const candidateManifest=require('./pipeline-controller-manifest.cjs').validateManifest(candidate.manifest);
    const candidateSha=require('node:crypto').createHash('sha256').update(JSON.stringify(candidateManifest)).digest('hex');
    if(active?.verified.manifestSha256===candidateSha)return active.revision;
    let receipt,previous;
-   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
+   if(!active&&fs.existsSync(selectionFile)){const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);if(['closed','installing'].includes(selected.phase)){receipt=selected.handoff;previous=selected.previous||selected.candidate;}}
    if(active){
     if(inFlight)throw Error('Waiting for bounded API operations to settle');
     phase='draining';
@@ -146,7 +157,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
 
  const readSelection=()=>selection.read();
 
- async function restore(){
+ async function restore(candidate){
   return serialize(async()=>{
    if(stopped||active&&!active.hasExited())throw error();
    // Actual child close permits reopening the SAME selected worker, not a
@@ -154,7 +165,7 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // custody and reattaches every durable owner through the canonical parent.
    // Preserve unknown drains and in-flight requests rather than replaying them.
    if(active&&(phase!=='active'||inFlight))throw error();
-   const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected);
+   const selected=readSelection();if(selected.phase==='prepared')return reconcilePrepared(selected,candidate);
    if(active){
     if(selected.phase!=='ready'||selected.candidate?.root!==active.verified.root||JSON.stringify(selected.candidate?.manifest)!==JSON.stringify(active.verified.manifest))throw error();
     const old=active;old.peer.close();await old.custody?.close();

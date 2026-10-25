@@ -14,7 +14,7 @@ function createAutomaticControllerAdoption({supervisor,sourcePreparer,initialCan
   }
   const initial=supervisor.inspect();
   if(!initial.ready&&['idle','activating','interrupted'].includes(initial.phase)){
-   try{if(initial.phase==='interrupted'||(sourcePreparer||initial.phase==='activating')&&supervisor.hasSelection())await supervisor.restore();else if(initialCandidate)await supervisor.adopt(await initialCandidate());else await supervisor.restore();}catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
+   try{if(initial.phase==='interrupted'||(sourcePreparer||initial.phase==='activating')&&supervisor.hasSelection()){let candidate;if(initialCandidate){try{candidate=await initialCandidate();}catch{/* The selected generation retains its independent custody authority. */}}await supervisor.restore(candidate);}else if(initialCandidate)await supervisor.adopt(await initialCandidate());else await supervisor.restore();}catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
   }
   if(sourcePreparer&&supervisor.inspect().phase!=='installing'){
    try{
