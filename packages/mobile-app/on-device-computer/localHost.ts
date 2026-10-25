@@ -8,6 +8,7 @@ import { bindNativeCodexAccount, mobileComputerInstructions } from './provider';
 import { validateNativeInput } from './schemaValidation';
 import { createMobileNativeStreamRuntime } from './nativeStreamRuntime';
 import { createMobileForegroundPublisher, type MobileStreamInput } from './mobileLiveStream';
+import { snapshotMobileDesktopView } from './mobileCapture';
 
 export type DesktopSurface = { tag: number; width: number; height: number; input(input: MobileStreamInput, signal: AbortSignal): Promise<boolean> };
 
@@ -61,20 +62,45 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
     },
     publish: event => store.publishLiveStream(event.sessionId, event.event),
   });
-  let alive = true;
+  let alive = true, previewRevision = 0, previewInFlight = false;
+  let queuedPreview: { sessionId: string; surface: DesktopSurface; revision: number } | null = null;
+  async function capturePreview() {
+    if (!alive || previewInFlight || !queuedPreview) return;
+    const request = queuedPreview; queuedPreview = null; previewInFlight = true;
+    try {
+      const image = await snapshotMobileDesktopView(request.surface.tag);
+      if (!alive || previewRevision !== request.revision || surface !== request.surface) return;
+      store.conversation(request.sessionId);
+      streams.publishDesktopFrame(request.sessionId, image);
+    } catch (error) {
+      if (alive && previewRevision === request.revision && surface === request.surface) {
+        report?.({ operationId: 'desktopPreviewFrame', status: 503, error: error instanceof Error ? error.message : 'Unable to capture the mini desktop' });
+      }
+    } finally {
+      previewInFlight = false;
+      if (alive && queuedPreview) void capturePreview();
+    }
+  }
   // Subscribe on this host rather than the cached runner factory: reopening a
   // computer must announce into its current stream registry, not an invalidated one.
   const unsubscribeBrowserStreams = store.subscribe(event => {
-    if (!alive || event.type !== 'tool_start' || !runtime.state().configured) return;
+    if (!alive || !['tool_start', 'tool_complete'].includes(event.type) || !runtime.state().configured) return;
     const record = event.data;
     if (!record || typeof record !== 'object' || Array.isArray(record)) return;
     const tool = record as Record<string, unknown>, args = tool.arguments;
     if (tool.toolName !== 'mini_computer.local_tool' || !args || typeof args !== 'object' || Array.isArray(args)) return;
     const action = (args as Record<string, unknown>).action;
     if (typeof action !== 'string' || !browserActions.has(action)) return;
+    // A newer browser action supersedes any pending older pixels. Keep at most
+    // one native snapshot in flight and one latest completion waiting behind it.
+    const revision = ++previewRevision; queuedPreview = null;
     try {
       store.conversation(event.sessionId); // A real chat, never a stream-only alias or webpage selector.
       streams.ensureDesktop(event.sessionId);
+      if (event.type === 'tool_complete' && surface) {
+        queuedPreview = { sessionId: event.sessionId, surface, revision };
+        void capturePreview();
+      }
     } catch (error) {
       report?.({ operationId: 'ensureDesktopLiveStream', status: 503, error: error instanceof Error ? error.message : 'Unable to announce the mini desktop' });
     }
@@ -90,7 +116,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         const reply = await streams.request(input);
         report?.({ operationId: input.operationId, status: reply.status, ...(reply.status >= 400 ? { error: (reply.body as { error?: string }).error } : {}) });
         if (reply.status >= 400) console.warn('[mobile-stream]', input.operationId, (reply.body as {error?:string}).error);
-        return { status: reply.status, headers: { 'content-type': 'application/json' }, bodyBase64: nativeRuntimeBase64(JSON.stringify(reply.body)) };
+        return { status: reply.status, headers: reply.headers ?? { 'content-type': 'application/json' }, bodyBase64: reply.bodyBase64 ?? nativeRuntimeBase64(JSON.stringify(reply.body)) };
       }
       const result = await base.request(input);
       const body = input.body as { params?: { name?: unknown; arguments?: { action?: unknown } } } | undefined;
@@ -100,7 +126,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
         ...(typeof action === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(action) ? { action } : {}) });
       return result;
     },
-    invalidate() { if (!alive) return; alive = false; unsubscribeBrowserStreams(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; },
+    invalidate() { if (!alive) return; alive = false; previewRevision++; queuedPreview = null; unsubscribeBrowserStreams(); base.invalidate(); void streams.invalidate().catch(() => {}); surface = null; },
   };
   return { computer: runtime, bridge, releaseViewers: () => streams.releaseViewers(), setDesktopSurface(value: DesktopSurface) { if (alive) { if (surface?.tag === value.tag && surface.width === value.width && surface.height === value.height) surface.input = value.input; else surface = value; } } };
 }

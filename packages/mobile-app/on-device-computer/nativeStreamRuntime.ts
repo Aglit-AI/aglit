@@ -1,4 +1,4 @@
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
 import { parseSessionAssetReference } from '../../types/src/session-asset-reference';
 import { RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types/generated/runtime-api-types';
 import type { PrivateNativeRuntimeRequest } from '../../host-setup-shared/src/contracts/private-native-runtime';
@@ -7,7 +7,8 @@ import type { createMobileForegroundPublisher, MobileIceCandidate, MobilePublish
 type Publisher = Pick<Awaited<ReturnType<typeof createMobileForegroundPublisher>>, 'acceptOffer' | 'addIceCandidate' | 'stop'>;
 type PublisherCallbacks = Pick<MobilePublisherOptions, 'target' | 'onIceCandidate' | 'onStopped'>;
 type Schema = Record<string, unknown>;
-export type NativeStreamReply = { status: number; body: unknown };
+export type NativeStreamReply = { status: number; body: unknown; headers?: Record<string, string>; bodyBase64?: string };
+export type NativeDesktopSnapshot = { base64: string; mimeType: 'image/jpeg'; width: number; height: number };
 export type NativeStreamRuntimeOptions = {
   agentId: string;
   deviceId: string;
@@ -28,6 +29,47 @@ type Peer = {
   offer?: string; answering?: Promise<void>; answer?: string;
   expiry?: ReturnType<typeof setTimeout>;
 };
+
+const FRAME_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$/i;
+const MAX_FRAME_BASE64_CHARS = 600_000;
+const MAX_ASSET_BASE64_CHARS = 4 * 1024 * 1024; // At most 8 MiB for UTF-16 payload strings.
+const MAX_FRAME_ASSETS = 32;
+
+/** Validate the native JPEG envelope and SOF dimensions without retaining a
+ * second decoded image. This accepts only actual bounded JPEG bytes. */
+function validateDesktopSnapshot(value: NativeDesktopSnapshot) {
+  if (!object(value) || Object.keys(value).sort().join(',') !== 'base64,height,mimeType,width' || value.mimeType !== 'image/jpeg' ||
+      !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height) || value.width < 2 || value.height < 2 || value.width > 1024 || value.height > 1024 ||
+      typeof value.base64 !== 'string' || value.base64.length < 16 || value.base64.length > MAX_FRAME_BASE64_CHARS ||
+      value.base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value.base64)) failure(400, 'Invalid native desktop JPEG');
+  const data = value.base64, alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+  const size = data.length / 4 * 3 - padding;
+  if ((padding === 2 && (alphabet.indexOf(data[data.length - 3]) & 15) !== 0) ||
+      (padding === 1 && (alphabet.indexOf(data[data.length - 2]) & 3) !== 0)) failure(400, 'Invalid native JPEG encoding');
+  const byte = (offset: number) => {
+    const group = Math.floor(offset / 3) * 4, index = offset % 3;
+    const a = alphabet.indexOf(data[group + index]), b = alphabet.indexOf(data[group + index + 1]);
+    return index === 0 ? (a << 2) | (b >> 4) : index === 1 ? ((a & 15) << 4) | (b >> 2) : ((a & 3) << 6) | b;
+  };
+  if (byte(0) !== 0xff || byte(1) !== 0xd8 || byte(size - 2) !== 0xff || byte(size - 1) !== 0xd9) failure(400, 'Native snapshot is not a complete JPEG');
+  let offset = 2;
+  while (offset + 8 < Math.min(size, 65536)) {
+    if (byte(offset++) !== 0xff) break;
+    while (byte(offset) === 0xff && offset < size) offset++;
+    const marker = byte(offset++);
+    if (marker === 0xda || marker === 0xd9) break;
+    const length = (byte(offset) << 8) | byte(offset + 1);
+    if (length < 2 || offset + length > size) break;
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
+      if (length < 8 || ((byte(offset + 3) << 8) | byte(offset + 4)) !== value.height ||
+          ((byte(offset + 5) << 8) | byte(offset + 6)) !== value.width) failure(400, 'Native JPEG dimensions do not match');
+      return;
+    }
+    offset += length;
+  }
+  failure(400, 'Native JPEG frame header is unavailable');
+}
 
 const operations = new Set([
   'startDesktopLiveStream', 'stopDesktopLiveStream', 'getSessionLiveStreams', 'getLiveStreamState', 'readSessionAsset',
@@ -66,6 +108,8 @@ function ice(value: unknown): MobileIceCandidate {
 export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOptions) {
   const peers = new Map<string, Peer>();
   const desktop = new Map<string, LiveStream>();
+  const assets = new Map<string, { sessionId: string; base64: string }>();
+  let assetCharacters = 0;
   let invalidated = false;
   let clock = 0;
   const timestamp = () => (clock = Math.max(Date.now(), clock + 1));
@@ -79,7 +123,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       displayName: state.name, desktopPlatform: state.platform, displayId: 1,
       displayBounds: { x: 0, y: 0, width: state.width, height: state.height },
       timestamp: now, createdAt: previous?.createdAt ?? now, updatedAt: now,
-      sessionId, agentId: options.agentId, status, type: 'desktop', frames: [],
+      sessionId, agentId: options.agentId, status, type: 'desktop', frames: previous?.frames ?? [],
     };
     desktop.set(sessionId, stream);
     options.publish({ type: 'live_stream_event', sessionId, agentId: options.agentId, event: stream });
@@ -139,9 +183,12 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
           (key === 'agentId' && routing.get(key) !== options.agentId) ||
           (key === 'deviceId' && routing.get(key) !== options.deviceId)) failure(403, 'Foreign or unknown asset routing');
       }
-      if (asset.assetPath.join('/') !== 'live-streams/state.json' || Object.keys(asset.query).length ||
+      const stateAsset = asset.assetPath.join('/') === 'live-streams/state.json';
+      const frameAsset = asset.assetPath.length === 3 && asset.assetPath[0] === 'live-streams' && asset.assetPath[1] === 'mobile' && FRAME_ID.test(asset.assetPath[2]);
+      if ((!stateAsset && !frameAsset) || Object.keys(asset.query).length ||
         (asset.agentId !== undefined && asset.agentId !== options.agentId) ||
-        (body.sessionId !== undefined && body.sessionId !== asset.sessionId)) failure(403, 'Only the owned live stream state asset is available');
+        (body.sessionId !== undefined && body.sessionId !== asset.sessionId) ||
+        (frameAsset && (!asset.reference.startsWith('/session-assets/sessions/') || routing.get('agentId') !== options.agentId || routing.get('deviceId') !== options.deviceId))) failure(403, 'Only owned native live stream assets are available');
       id = asset.sessionId;
     }
     if (!identifier(id)) failure(400, 'Explicit owned chat or stream-only binding required');
@@ -228,6 +275,33 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
           existing.displayBounds.width === state.width && existing.displayBounds.height === state.height) return existing;
       return snapshot(sessionId);
     },
+    /** Bytes are stored before their canonical path is announced. No filesystem
+     * path or external URL is accepted; assets live only in this native host. */
+    publishDesktopFrame(sessionId: string, image: NativeDesktopSnapshot) {
+      if (invalidated) failure(410, 'Mobile stream runtime was invalidated');
+      if (!identifier(sessionId)) failure(400, 'Explicit owned chat binding required');
+      options.assertSession(sessionId);
+      if (desktop.get(sessionId)?.status !== 'running') failure(410, 'Native desktop preview is no longer active');
+      validateDesktopSnapshot(image);
+      const stream = this.ensureDesktop(sessionId), filename = options.uuid() + '.jpg';
+      if (!FRAME_ID.test(filename) || assets.has(filename)) failure(500, 'Invalid native frame identifier');
+      while (assets.size >= MAX_FRAME_ASSETS || assetCharacters + image.base64.length > MAX_ASSET_BASE64_CHARS) {
+        const oldest = assets.entries().next().value;
+        if (!oldest) failure(503, 'Native frame storage is unavailable');
+        assetCharacters -= oldest[1].base64.length; assets.delete(oldest[0]);
+      }
+      assets.set(filename, { sessionId, base64: image.base64 }); assetCharacters += image.base64.length;
+      const routing = new URLSearchParams({ agentId: options.agentId, deviceId: options.deviceId });
+      const frame: VisualFrame = { type: 'visual',
+        path: `/session-assets/sessions/${encodeURIComponent(sessionId)}/live-streams/mobile/${filename}?${routing}`,
+        timestamp: timestamp(), captureWidth: image.width, captureHeight: image.height,
+        viewportWidth: stream.displayBounds!.width, viewportHeight: stream.displayBounds!.height,
+        displayBounds: stream.displayBounds, devicePixelRatio: Math.min(image.width / stream.displayBounds!.width, image.height / stream.displayBounds!.height),
+      };
+      const updated: LiveStream = { ...stream, frames: [frame], timestamp: frame.timestamp, updatedAt: frame.timestamp };
+      desktop.set(sessionId, updated);
+      options.publish({ type: 'live_stream_event', sessionId, agentId: options.agentId, event: updated });
+    },
     handles(operationId: string) { return operations.has(operationId); },
     async request(input: PrivateNativeRuntimeRequest): Promise<NativeStreamReply> {
       try {
@@ -251,8 +325,16 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
             if (input.query.includeSnapshots !== undefined && !['true', 'false'].includes(String(input.query.includeSnapshots))) failure(400, 'Boolean snapshot query required');
             return ok({ events: [], snapshots: input.query.includeSnapshots !== 'false' && desktop.has(sessionId) ? { 'display-1': desktop.get(sessionId) } : {} });
           }
-          case 'getLiveStreamState':
-          case 'readSessionAsset': return ok(desktop.has(sessionId) ? { 'display-1': desktop.get(sessionId) } : {});
+          case 'getLiveStreamState': return ok(desktop.has(sessionId) ? { 'display-1': desktop.get(sessionId) } : {});
+          case 'readSessionAsset': {
+            const asset = parseSessionAssetReference(body.reference);
+            if (asset.assetPath.join('/') === 'live-streams/state.json') return ok(desktop.has(sessionId) ? { 'display-1': desktop.get(sessionId) } : {});
+            const stored = assets.get(asset.assetPath[2]);
+            if (!stored || stored.sessionId !== sessionId) failure(404, 'Native preview frame expired or unavailable');
+            return { status: 200, body: null, bodyBase64: stored.base64, headers: {
+              'content-type': 'image/jpeg', 'cache-control': 'private, no-store',
+            } };
+          }
           case 'createRemoteDesktopWebRtcSession':
           case 'connectRemoteDesktopWebRtcHost': return ok(await create(sessionId, body));
           case 'deleteRemoteDesktopWebRtcSession': {
@@ -288,7 +370,7 @@ export function createMobileNativeStreamRuntime(options: NativeStreamRuntimeOpti
       if (invalidated) return;
       invalidated = true;
       await Promise.allSettled([...peers.values()].map(peer => close(peer, 'Mobile runtime invalidated')));
-      desktop.clear();
+      desktop.clear(); assets.clear(); assetCharacters = 0;
     },
   };
 }
