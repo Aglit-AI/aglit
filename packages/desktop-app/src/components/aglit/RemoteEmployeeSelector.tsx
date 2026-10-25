@@ -1,4 +1,5 @@
 import { MobileComputerEmployees } from './MobileComputerEmployees';
+import { mobileNativeRuntimeDeviceId } from '../../api/private-native-runtime';
 import { type AglitWorkspace, isDefaultWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
@@ -314,6 +315,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
       : flattenedWorkspaceOptions;
   const employeeSections = Array.from(
     visibleFlattenedWorkspaceOptions
+      .filter(option => option.device.deviceId !== mobileNativeRuntimeDeviceId())
       .reduce((sections, option) => {
         const team = option.device.employeeTeam;
         const key = team?.id ?? 'other';
@@ -558,6 +560,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1 max-sm:flex-1 max-sm:px-2 max-sm:pb-[env(safe-area-inset-bottom)]">
               <HostComputerOptions onClose={() => setIsOpen(false)} />
+              <MobileComputerEmployees onClose={() => setIsOpen(false)} />
               {employeeSections.map(section => (
                 <section key={section.label} aria-label={section.label} className="space-y-1">
                   <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">
@@ -737,7 +740,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 </section>
               ))}
             </div>
-            <MobileComputerEmployees onClose={() => setIsOpen(false)} />
             <div className="border-t border-neutral-200 px-2 pb-1.5 pt-2">
               <NewHireAction onClose={() => setIsOpen(false)} />
             </div>

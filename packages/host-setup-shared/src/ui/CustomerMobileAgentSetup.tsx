@@ -59,8 +59,18 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
   }
   const currentGeneration = generation.current;
   const busyNow = Boolean(pending);
-  return <main className="h-full min-h-0 overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(2rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(2rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
-    <div className={`mx-auto w-full ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 text-center`}>
+  function back() {
+    if (step === 'name' && !busyNow) { setStep('provider'); return; }
+    const current = ++generation.current; busy.current = true; setPending('Going back…'); setError(null);
+    void adapter.cancel().then(() => { if (generation.current === current) callbacks.current.onCancel?.(); })
+      .catch(failure => { if (generation.current === current) setError(customerSetupFailureDetails(failure)); })
+      .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
+  }
+  return <main className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain bg-white px-6 text-neutral-950" style={{ height: 'var(--aglit-native-webview-height, 100dvh)', WebkitOverflowScrolling: 'touch', paddingTop: 'max(0.5rem, var(--aglit-native-safe-area-top, 0px))', paddingBottom: 'max(1.5rem, var(--aglit-native-safe-area-bottom, 0px))' }}>
+    <nav className="mx-auto w-full max-w-xl shrink-0 text-left">
+      <button type="button" className="inline-flex min-h-11 items-center gap-2 text-sm text-neutral-700 hover:text-neutral-950" disabled={pending === 'Going back…'} onClick={back}><span aria-hidden="true" className="text-2xl">‹</span> Back</button>
+    </nav>
+    <div className={`mx-auto my-auto w-full shrink-0 ${step === 'provider' ? 'max-w-xl' : 'max-w-[420px]'} space-y-8 py-6 text-center`}>
       <header className="space-y-4 text-center">
         {busyNow && <CustomerProgressRing />}
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{step === 'provider' ? 'Choose an AI provider' : 'Name your AI'}</h1>
@@ -95,17 +105,10 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
             const value = await adapter.getState({ provider: selectedProvider }); if (generation.current === currentGeneration) apply(value);
           })}>Continue</button>
         </fieldset>
-        <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busyNow} onClick={() => setStep('provider')}>Back</button>
       </section>}
       {error && <div role="alert" className="text-sm text-red-700"><p>{error.message}</p><p className="mt-2 select-text text-xs font-normal text-neutral-500">Error code: <code>{error.code}</code></p></div>}
       {!state && !busyNow && <button type="button" className={customerSetupPrimaryButton} onClick={() => setReload(value => value + 1)}>Try again</button>}
       {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
-      <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={pending === 'Canceling setup…'} onClick={() => {
-        const current = ++generation.current; busy.current = true; setPending('Canceling setup…'); setError(null);
-        void adapter.cancel().then(() => { if (generation.current === current) callbacks.current.onCancel?.(); })
-          .catch(failure => { if (generation.current === current) setError(customerSetupFailureDetails(failure)); })
-          .finally(() => { if (generation.current === current) { busy.current = false; setPending(null); } });
-      }}>Cancel setup</button>
     </div>
   </main>;
   function availableModel(value: MobileAgentSetupState, selected: string | null) {

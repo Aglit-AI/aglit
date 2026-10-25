@@ -323,6 +323,29 @@ composition with an explicitly supplied QA account. It exercises the shared Host
 setup, native provider adapter and product runtime bridge. This composition does
 not establish that the production Aglit login, device-catalog bootstrap or
 subscription gate passes; those gates remain separate acceptance checks.
-Phone-only Safari credential entry and the new multi-computer flow are pending
-fresh completion. Earlier Chrome-assisted consent is not counted as phone-only
-OAuth proof.
+The user subsequently completed ChatGPT OAuth in the native phone sheet for the
+authorized account. The embedded Codex harness then created a blue website,
+opened its workspace preview, edited the heading in a follow-up, ran `ls`, and
+returned browser and terminal thumbnails in the existing shared chat. Earlier
+Chrome-assisted consent is not counted as phone-only OAuth proof.
+
+The native desktop now expands from the shared wide preview and returns to the
+same mounted chat through the labeled Collapse button. Its dock contains the
+three apps and clock; the duplicate home back, dock exit and settings controls
+are removed. A second Lucas computer was created through New employee and its
+Files app contained only the initial Documents, Downloads and README.md entries.
+Switching back to the original workspace remains an outstanding acceptance check.
+
+The shared Host provider catalog and setup fields are reused. The iOS build links
+the desktop-pinned CLIProxyAPI SDK for Claude, Grok and Muse through a native
+adapter, while Codex retains its embedded harness and ChatGPT OAuth path. Only
+Codex has completed OAuth/inference/tool acceptance. Other provider account
+logins and Android native-provider acceptance remain unverified.
+
+Mike's original `tahoe-base` VM also passed a bounded source-development check at
+`fd9641d146`: its existing TypeScript 5.9.3 compiler transpiled 87 changed mobile
+and shared modules without syntax diagnostics. The isolated guest worktree is
+`/Users/admin/Projects/task-worktrees/mobile-mini-computer-dev`; the original
+checkout and VM identity were preserved. This is source-development evidence,
+not native mobile build proof: the guest lacks Xcode/mobile SDKs, has 4 GiB RAM,
+and its physical host had 16 GiB free after the fetch.
