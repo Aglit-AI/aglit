@@ -23,15 +23,15 @@ function noSourceUsers(){
     if(Number(match[1])!==process.pid&&Number(match[1])!==ps.pid&&match[2].includes(root))need(false);
   }
   const list=command('/usr/sbin/lsof',['-nP','-a','-u',String(process.getuid()),'-d','cwd','-Fpn']);
-  need(list.status===0&&!list.stderr);let pid,cwdDescriptor=false,ownDirectorySeen=false;
+  need(list.status===0&&!list.stderr);let pid,record='pid',ownDirectorySeen=false;const seenPids=new Set();
   for(const line of list.stdout.trim().split('\n')){
     if(!line)continue;
-    if(/^p\d+$/.test(line)){need(!cwdDescriptor);pid=Number(line.slice(1));}
-    else if(line==='fcwd'){need(Number.isSafeInteger(pid)&&!cwdDescriptor);cwdDescriptor=true;}
-    else if(line.startsWith('n')){need(Number.isSafeInteger(pid)&&cwdDescriptor);cwdDescriptor=false;const directory=line.slice(1),scoped=directory===root||directory.startsWith(root+path.sep);if(pid===process.pid&&scoped)ownDirectorySeen=true;if(pid!==process.pid&&pid!==list.pid&&scoped)need(false);}
+    if(/^p\d+$/.test(line)){need(record==='pid');pid=Number(line.slice(1));need(Number.isSafeInteger(pid)&&pid>0&&!seenPids.has(pid));seenPids.add(pid);record='cwd';}
+    else if(line==='fcwd'){need(record==='cwd');record='path';}
+    else if(line.startsWith('n')){need(record==='path');const directory=line.slice(1);need(path.isAbsolute(directory));const scoped=directory===root||directory.startsWith(root+path.sep);if(pid===process.pid&&scoped)ownDirectorySeen=true;if(pid!==process.pid&&pid!==list.pid&&scoped)need(false);record='pid';}
     else need(false);
   }
-  need(ownDirectorySeen&&!cwdDescriptor);
+  need(ownDirectorySeen&&record==='pid');
 }
 async function main(){
   const [mode,operationId,intentSha256,attemptId,sourceCommit,...extra]=process.argv.slice(2);
