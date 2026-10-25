@@ -67,6 +67,16 @@ selector reaches that collector as `AGLIT_PACKAGE_CD_EMPLOYEE_ID`; it grants no
 guest SDK or generic VM command. Agent workflows still require the registered
 device task runtime; existing frozen command runs remain unchanged.
 
+## Finite operator retries
+
+An explicitly authorized CLI fallback using `--target <id> --retry <id>`
+dispatches one admitted native attempt. After its durable `closed` outcome,
+the coordinator stops admitting workers and drains the existing reservation;
+it does not keep forcing builds of the same source on later polling cycles.
+Busy admission may still wait. Held or interrupted native custody still needs
+its original reconciliation and is never cleared to finish the command.
+Normal continuous deployment, progression gates and other owners are unchanged.
+
 ## Dashboard reads
 
 Package CD retains the manifest package name in each target's local release state.
