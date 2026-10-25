@@ -6,7 +6,7 @@ Wrangler output, source identity, native worker record and selector.
 The existing operator may inspect a **partial** activation with:
 
 ```
-node infra/scripts/reconcile-production.cjs inspect OPERATION_ID INTENT_SHA256 ORIGINAL_ATTEMPT_ID CURRENT_SOURCE_SHA
+node packages/public-api/infra/scripts/reconcile-production.cjs inspect OPERATION_ID INTENT_SHA256 ORIGINAL_ATTEMPT_ID CURRENT_SOURCE_SHA
 ```
 
 Run from the registered original Agle public API checkout, using its existing
