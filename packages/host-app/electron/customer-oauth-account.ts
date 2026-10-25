@@ -36,6 +36,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
   // Refreshing restores only the existing protected library credential.
   const credential = deps.mode === 'refresh' && account
     ? deps.vault.credential(deps.ownerId, account.id, deps.provider) : undefined;
+  const deviceLogin = deps.provider === 'codex' && deps.mode === 'connect' && isCustomerMacStoreRuntime();
   let replaced = false;
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
   try {
@@ -45,7 +46,7 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (deps.mode === 'refresh' && account)
       account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider, []);
     fs.mkdirSync(deps.profileRoot, { mode: 0o700, recursive: true });
-    library = await startOAuthProxyLibrary({ ...deps, credential,
+    library = await startOAuthProxyLibrary({ ...deps, credential, ...(deviceLogin ? {codexLoginMode:'device' as const} : {}),
       async persistCredential(bytes) {
         await deps.assertOwner();
         if(deps.provider==='codex'){const projected=projectCustomerCodexOAuthCredential(bytes);projected.fill(0)}
@@ -61,8 +62,9 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (deps.mode === 'connect') {
       const login = await library.beginLogin();
       await deps.assertOwner(); deps.signal.throwIfAborted();
+      const loginStartedAt = Date.now();
       await deps.openOAuthUrl(login.url, login.userCode);
-      const deadline = Date.now() + 10 * 60 * 1000;
+      const deadline = (deviceLogin ? loginStartedAt : Date.now()) + (deviceLogin ? 15 : 10) * 60 * 1000;
       for (;;) {
         await deps.assertOwner(); deps.signal.throwIfAborted();
         const status = await library.loginStatus();
@@ -81,6 +83,9 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     if (account) account = deps.vault.updateOAuthLibraryModels(deps.ownerId, account.id, deps.provider,
       view.status === 'connected' ? view.models.map(model => model.id) : []);
     return { ...view, provider: deps.provider, ...(account ? { accountId: account.id } : {}) };
+  } catch (error) {
+    if (deviceLogin) throw new Error(deps.signal.aborted ? 'Provider sign-in cancelled' : 'Provider sign-in did not complete');
+    throw error;
   } finally {
     credential?.fill(0);
     await library?.close();
