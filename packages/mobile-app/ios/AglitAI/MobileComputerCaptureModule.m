@@ -25,6 +25,8 @@
 }
 @property(nonatomic, strong) RTCVideoSource *source;
 @property(nonatomic, strong) RTCVideoCapturer *capturer;
+@property(nonatomic, weak) WebRTCModule *eventModule;
+@property(nonatomic) BOOL suppressEndedEvent;
 @property(nonatomic, strong) RPScreenRecorder *recorder;
 @property(nonatomic, copy) NSString *streamId;
 @property(nonatomic, strong) dispatch_source_t timer;
@@ -333,7 +335,12 @@
   self.starting = nil;
   if (started) started(error ?: [NSError errorWithDomain:@"AglitCapture" code:2 userInfo:@{
     NSLocalizedDescriptionKey: @"App capture stopped before starting." }]);
-  [self.eventsDelegate capturerDidEnd:self.capturer];
+  id<CapturerEventsDelegate> events = self.eventsDelegate;
+  WebRTCModule *module = self.eventModule;
+  // A queued finish can outlive React's JS event target during bridge teardown.
+  // Keep the weak callable target alive until the normal emitter has returned.
+  __attribute__((objc_precise_lifetime)) id callable = module.callableJSModules;
+  if (!self.suppressEndedEvent && callable && (!module.bridge || module.bridge.isValid)) [events capturerDidEnd:self.capturer];
   if (self.captureStarted && self.recorder.isRecording) {
     [self.recorder stopCaptureWithHandler:^(NSError *stopError) {
       dispatch_async(dispatch_get_main_queue(), ^{ [self releaseLease:error ?: stopError]; });
@@ -409,6 +416,7 @@ RCT_EXPORT_METHOD(startViewCapture:(nonnull NSNumber *)viewTag resolver:(RCTProm
   NSString *trackId = NSUUID.UUID.UUIDString;
   NSString *streamId = NSUUID.UUID.UUIDString;
   AglitAppCaptureController *controller = [AglitAppCaptureController new];
+  controller.eventModule = module;
   controller.streamId = streamId;
   controller.diagnostic = diagnostic;
   controller.captureView = view;
@@ -465,10 +473,17 @@ RCT_EXPORT_METHOD(stop:(NSString *)streamId resolver:(RCTPromiseResolveBlock)res
 #endif
   resolve(nil);
 }
-- (void)backgrounded:(NSNotification *)notification { [self invalidate]; }
+- (void)backgrounded:(NSNotification *)notification {
+#if __has_include(<react-native-webrtc/WebRTCModule.h>)
+  // A live bridge still needs its normal track-ended notification on background.
+  [self.active finish:nil];
+#endif
+}
 - (void)invalidate {
 #if __has_include(<react-native-webrtc/WebRTCModule.h>)
   dispatch_async(dispatch_get_main_queue(), ^{
+    // React owns this invalidation: there is no live JS recipient to notify.
+    self.active.suppressEndedEvent = YES;
     [self.active finish:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
   });
