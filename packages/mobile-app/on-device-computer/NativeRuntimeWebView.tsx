@@ -261,6 +261,11 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, onOp
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
     onOpenWindow={event => { if (['https://aglit.ai/download', 'https://aglit.ai/'].includes(event.nativeEvent.targetUrl)) void Linking.openURL(event.nativeEvent.targetUrl); }}
+    // Shared chat panels own scrolling and keyboard layout, as in the
+    // authenticated mobile WebView. Keep native page panning out of that layout.
+    bounces={false} scrollEnabled={Platform.OS !== 'ios'} keyboardDisplayRequiresUserAction={false}
+    hideKeyboardAccessoryView scalesPageToFit={false}
+    contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
