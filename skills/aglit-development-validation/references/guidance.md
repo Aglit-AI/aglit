@@ -25,6 +25,11 @@ including after save/reopen. Persist the real session ID before starting inferen
 so a bounded diagnostic can target that request. Keep application-update deadlines
 separate from ordinary reconnect deadlines.
 
+Force a viewer renewal while a real chat stream is active. A replacement relay can
+report the same verified identity and healthy endpoints while still terminating
+that stream. Reauthorize the held native relay in place through fresh guest custody;
+verify transport continuity, not only before/after health or identity equality.
+
 A guest-model admission failure after an audited reply can mean the native provider
 continued requesting inference after the task was completed. End the idle native
 turn on its original successful owned reply receipt; preserve concurrent tools and
