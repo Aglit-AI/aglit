@@ -177,3 +177,9 @@ plan from the current native configuration before comparing its saved signature.
 The same canonical plan loader is used during admission. Raw target defaults
 can omit command metadata; they are not a substitute for that plan. Original
 state bytes, retained files, Git bindings and admitted source checks still hold.
+
+The Mac desktop new-source checkout includes the canonical native release inputs
+in addition to workspace dependency packages. The existing release-input reader
+uses manifests from the selected Git revision, including shared public-API worker
+sources imported by the desktop compiler. Input materialization does not alter
+bundler privacy substitutions, artifact admission, or release checks.
