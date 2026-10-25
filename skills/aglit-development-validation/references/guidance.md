@@ -183,6 +183,22 @@ is already true, read only the original guest's completed receipt and validate
 every owner/VM/image/MAC/serial/key/UUID binding; never generate a replacement key
 or replay bootstrap. An absent receipt remains a preserved recovery hold.
 
+Customer guest installation uses the bootstrap SSH phase. Compare that exact
+phase across controller, native authority and installer; changing its timeout
+without updating the strict authority rejects the enrolled transport before any
+guest installation. The signed October 25 run reproduced control timeout 8
+versus bootstrap timeout 0, then installed successfully with the matching phase.
+Retain strict host-key, identity and forwarding checks.
+
+On macOS 27 the legacy per-user TCC database is absent because Apple moved it
+into protected storage. Do not synthesize it, reset broad permissions or hardcode
+protected container IDs. Customer capture bootstrap skips its obsolete duplicate
+user-database pass while retaining the original system grant writer and exact
+client/signature checks. Apply the same customer capture-store selection to
+consent verification and watches. A successful grant receipt alone is insufficient:
+exercise the actual signed capture helper, Accessibility trust, visible product
+control and any audio stream separately. Preserve older macOS behavior.
+
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the
 tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
