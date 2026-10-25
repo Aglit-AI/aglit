@@ -108,6 +108,10 @@ module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVer
   mac:{target:[{target:mode==='development'?'mas-dev':'mas',arch:['arm64']}],category:'public.app-category.productivity',icon:path.join(repo,'assets/icons/icon.icns'),minimumSystemVersion:'14.0',bundleVersion:buildNumber,bundleShortVersion:entry.version,
     extendInfo:{CFBundleName:'Aglit',CFBundleDisplayName:'Aglit',CFBundleDevelopmentRegion:'en',ElectronTeamID:team,LSUIElement:false}},
   mas:{...signing,type:'distribution'},masDev:{...signing,type:'development',timestamp:'none'},
+  beforeBuild:async options=>{
+    if(options.appDir!==controller.app||options.electronVersion!=='43.4.1'||options.platform?.nodeName!=='darwin'||options.arch!=='arm64')throw Error('Admitted thin MAS controller build required');
+    assertInputs();return false; // Native resources and the dependency-free controller are already source-admitted.
+  },
   beforePack:async context=>{assertInputs();if(context.packager.appInfo.version!==entry.version||context.packager.appInfo.productName!=='Aglit'||context.packager.appInfo.buildVersion!==buildNumber)throw Error('MAS app metadata differs');await icon.verifyResolved(context.packager);},
   afterPack:async context=>{
     const root=resources(context);for(const resource of [...runtime.resources,...publicInputs,...oauthResources])fs.chmodSync(path.join(root,resource.to),resource.to==='store-vm-engine'||resource.to==='cli-proxy-api/cli-proxy-api'?0o755:0o644);
