@@ -4,7 +4,7 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
-const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
+const {parsePackageCdRecoveryStatus,parsePipelineExecution}=require('../src/package-cd-report.cjs');
 const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
 const {legacySpawnFailure,admitLegacySpawnFailure}=require('./package-cd-spawn-failure.cjs');
 
@@ -68,6 +68,28 @@ function targetForSignature(config,target,signature) {
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
   return previous;
 }
+// A disabled gate can pause an already failed Host command without erasing its
+// failure. This classification grants no succession: all native predecessor,
+// original state/signature, recovery and new-source checks still run below.
+function pausedClosedCommandFailure(config,target,state) {
+  if(!state||typeof state!=='object'||Array.isArray(state)||!config||!target||process.platform!=='darwin'||target.package!=='packages/host-app'||target.platform&&target.platform!=='darwin'||
+      state.id!==target.id||state.package!==target.package||state.phase!=='paused'||state.failureCommandClosed!==true||
+      state.nativeClosureUnconfirmed!==undefined&&state.nativeClosureUnconfirmed!==false||
+      typeof state.error!=='string'||!state.error||!instant(state.failedAt)||!instant(state.startedAt)||
+      !commit.test(state.sha||'')||typeof state.stage!=='string'||state.stage==='build')return false;
+  try {
+    const execution=parsePipelineExecution(state.execution),latest=execution.attempts.at(-1);
+    return execution.run.sourceCommit===state.sha&&execution.run.pipelineId===(config.report?.runner||'agle')+':'+target.id&&
+      execution.run.status==='paused'&&execution.attemptsTruncated===false&&
+      latest?.stepId===state.stage&&latest.status==='blocked'&&latest.signal===null&&
+      Number.isInteger(latest.exitCode)&&latest.exitCode>0&&latest.exitCode<=255&&
+      instant(latest.startedAt)&&instant(latest.completedAt)&&
+      Date.parse(state.startedAt)<=Date.parse(latest.startedAt)&&Date.parse(latest.completedAt)<=Date.parse(state.failedAt)&&
+      execution.attempts.slice(0,-1).every(attempt=>['succeeded','blocked'].includes(attempt.status)&&
+        instant(attempt.completedAt)&&Date.parse(attempt.completedAt)<=Date.parse(latest.startedAt));
+  } catch { return false; }
+}
+
 function recoveryClosed(state, assertRecoveryClosed) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
@@ -132,7 +154,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
   const historicalSpawn=process.platform==='darwin'&&legacySpawnFailure(state);
   const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
-  if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
+  if (!(['build-failed','attention','waiting'].includes(state.phase)||pausedClosedCommandFailure(config,previousTarget,state)) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
       state.failureCommandClosed!==true&&!historicalHost&&!historicalSpawn&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
@@ -260,4 +282,4 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   return {nextSource,stateFile,stateSha256:original.sha256,signature,previousSignature:state.signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
     archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,...(sourceCustody?{preparedSourceCommit,sourceCustody}:{}),assertUnchanged};
 }
-module.exports={preserveClosedCommandFailure,targetForSignature};
+module.exports={preserveClosedCommandFailure,targetForSignature,pausedClosedCommandFailure};
