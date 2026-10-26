@@ -804,7 +804,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         finally:
             core.CFRelease(value)
     capture_prompts = {f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.' for name in names}
-    network_prompt = 'Allow “node” to find devices on local networks?'
+    network_prompts = {f'Allow “{name}” to find devices on local networks?' for name in ('node', 'Aglit AI')}
     center = Path('/System/Library/CoreServices/Setup Assistant.app' if settle_first_login else '/System/Library/CoreServices/UserNotificationCenter.app')
     process_name = 'Setup Assistant' if settle_first_login else 'UserNotificationCenter'
     bundle_id = 'com.apple.SetupAssistant' if settle_first_login else 'com.apple.UserNotificationCenter'
@@ -942,7 +942,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                       'Sign in to use iCloud, the App Store, and other Apple services.' in texts and
                                       len(by_label.get('Other Sign-In Options', [])) == 1 and len(continues) == 1):
                                     matches.append(('apple-account-options', by_label['Other Sign-In Options'][0]))
-                            elif not settle_first_login and (texts & capture_prompts or network_prompt in texts) and len(buttons) == 1:
+                            elif not settle_first_login and (texts & capture_prompts or texts & network_prompts) and len(buttons) == 1:
                                 matches.append(buttons[0])
                         finally:
                             for element, _ in pending:
@@ -1067,7 +1067,7 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
     if customer_owner.exists() or customer_owner.is_symlink():
         # A native Codex request can also start its responsible customer Node's
         # first capture. Resolve those exact prompts in the same owned watch.
-        names = list(dict.fromkeys([*names, 'Aglit Screen Capture Helper', 'node']))
+        names = list(dict.fromkeys([*names, 'Aglit AI', 'Aglit Screen Capture Helper', 'node']))
         return resolve_customer_native_prompts(names, probe_only)
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
                for name in names]
