@@ -59,17 +59,22 @@ Fingerprints cover native source/build scripts plus exact compiler and SDK
 versions, rather than app Git SHA or JavaScript. App-only merges reuse a validated
 cohort. Every reuse rechecks artifact SHA256 and Mach-O architecture/platform.
 
-At most two completed cohorts are retained. Independent Xcode consumers are
+At most three total cohorts are admitted, including at most two completed
+cohorts. This permits a new native input fix while retaining an earlier failed
+cohort plus a completed fallback. Independent Xcode consumers are
 protected by occurrence-bound pins; the helper never assumes a global exclusive
 build lease. It retires only an owner-marked completed cohort whose consumer pins
 are all proven absent/replaced or explicitly released. Unknown pins and live
 consumers are preserved. If the capacity bound cannot be met safely, the new build
 fails closed until those consumers finish.
 
-Incomplete cohorts are always preserved, including a previous incomplete attempt
-with the same fingerprint. A dead build helper alone does not prove its compiler
-or separate process groups closed. Inspect their native closure before explicit
-owner-authorized retirement; the helper does not infer closure or auto-delete
+Incomplete cohorts are always preserved. A different native fingerprint can
+proceed while the three-cohort bound permits; the same incomplete fingerprint
+requires explicit reconciliation before retry. A dead build helper alone does not prove its compiler
+or separate process groups closed. Each builder records its PID/process group, native birth observation, return
+status and observed process-group absence beside its log. These are bounded
+recovery evidence, not proof that unknown separate descendant groups closed.
+Inspect their native closure before explicit owner-authorized retirement; the helper does not infer closure or auto-delete
 incomplete work. Within a first live attempt, admitted substeps and compiler
 caches stay in one cohort. Unknown directories fail closed and are preserved.
 Caches and logs retire with their admitted completed cohorts. Corrupt completed

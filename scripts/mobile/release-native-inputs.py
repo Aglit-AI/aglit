@@ -37,9 +37,30 @@ def stop_signal(_number, _frame):
 
 def run_builder(command, log, env):
     print('Building ' + log.stem, file=sys.stderr, flush=True)
+    receipt = log.with_suffix('.process.json')
+    def record(child, status=None):
+        try:
+            native = occurrence(child.pid)
+        except RuntimeError:
+            native = 'unknown'
+        try:
+            os.killpg(child.pid, 0)
+            absent = False
+        except ProcessLookupError:
+            absent = True
+        except PermissionError:
+            absent = 'unknown'
+        saved = {'owner': OWNER, 'pid': child.pid, 'pgid': child.pid,
+                 'observedOccurrence': native, 'returncode': status,
+                 'observedGroupAbsent': absent,
+                 'scope': 'builder process group only; separate descendant groups require native closure inventory'}
+        temporary = receipt.with_suffix('.partial')
+        temporary.write_text(json.dumps(saved) + '\n')
+        temporary.replace(receipt)
     with log.open('w') as stream:
         child = subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         try:
+            record(child)
             status = child.wait(timeout=3600)
         except BaseException:
             try:
@@ -51,7 +72,9 @@ def run_builder(command, log, env):
             except subprocess.TimeoutExpired:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
+            record(child, child.returncode)
             raise
+        record(child, status)
     if status:
         raise RuntimeError('Native builder failed; inspect ' + str(log))
 
@@ -200,22 +223,24 @@ def consumer_pin(path, native):
 
 
 def prune(cohorts, current):
-    completed = []
+    completed, incomplete = [], []
     for path in cohorts.iterdir():
         if path == current:
             continue
         if not owned_cohort(path):
             raise RuntimeError('Unknown native cache cohort preserved: ' + str(path))
-        if not (path / 'manifest.json').is_file():
-            raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(path))
-        completed.append(path)
+        if (path / 'manifest.json').is_file():
+            completed.append(path)
+        else:
+            incomplete.append(path)  # never infer orphan compiler closure from helper exit
     completed.sort(key=lambda path: (path / 'manifest.json').stat().st_mtime, reverse=True)
-    # Keep at most one prior cohort. Independent app archives may still consume
-    # any older one; never remove a live/unknown native occurrence to make room.
-    while len(completed) > 1:
+    # Two completed cohorts plus at most one protected failed cohort fit the
+    # normal budget. During recovery, two failed cohorts plus this attempt also
+    # fit. Further failures require explicit owner/native-closure reconciliation.
+    while len(completed) > 1 or len(completed) + len(incomplete) + 1 > 3:
         candidate = next((path for path in reversed(completed) if not pinned(path)), None)
         if candidate is None:
-            raise RuntimeError('Native cohort capacity is pinned by active consumers; retry after their archive closes')
+            raise RuntimeError('Native cohort capacity protected by consumers/incomplete builds; verify native closure before explicit retirement')
         shutil.rmtree(candidate)
         completed.remove(candidate)
 
