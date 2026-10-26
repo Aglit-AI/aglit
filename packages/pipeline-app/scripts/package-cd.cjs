@@ -137,7 +137,7 @@ function applyPackagePipeline(target,directory,sourceCommit,config){
 }
 function admittedReportTarget(config,target,state){
   if(!/^[a-f0-9]{40}$/.test(state.sha||'')||typeof state.signature!=='string')return target;
-  if(git(target.directory,['rev-parse','HEAD'])!==state.sha)throw Error('Original report source changed');
+  if(git(target.directory,['rev-parse',state.sha+'^{commit}'])!==state.sha)throw Error('Original report source changed');
   const selected={...target};applyPackagePipeline(selected,target.directory,state.sha,config);
   if(releaseSignature(config,selected)!==state.signature)throw Error('Original report pipeline admission differs');
   return selected;
