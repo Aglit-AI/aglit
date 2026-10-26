@@ -37,6 +37,15 @@ stages:
               runner:
                 platform: darwin
                 employeeId: employee-6274c588cc041450
+        - id: mac-app-store
+          name: Mac App Store Upload
+          command: deploy:mac-app-store
+          enabledByDefault: false
+          runner:
+            platform: darwin
+          metadata:
+            - label: App Store Connect (manual review and release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
         - id: default
           name: Production
           command: deploy

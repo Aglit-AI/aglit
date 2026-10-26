@@ -46,6 +46,10 @@
     },
     "setupSource": {
       "const": "official-vendor-image"
+    },
+    "macAppStore": {
+      "$ref": "#/$defs/input",
+      "description": "Optional pinned private Mac App Store distribution/upload descriptor. Separate from downloaded Host publication."
     }
   },
   "$defs": {

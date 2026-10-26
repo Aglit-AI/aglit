@@ -93,7 +93,8 @@ async function main(){
   if(!['--channel','--windows-signing-policy'].includes(key)||Object.hasOwn(options,key)||!value)throw Error('Use optional --channel canary|stable and --windows-signing-policy.');
   options[key]=value;
  }
- if(!platform||!['build','deploy','verify-canary','verify-production'].includes(args[0]))throw Error('Use build, deploy, verify-canary or verify-production on native Mac ARM64 or Windows x64.');
+ if(!platform||!['build','deploy','verify-canary','verify-production','mac-app-store'].includes(args[0]))throw Error('Use build, deploy, verify-canary, verify-production or mac-app-store on the original native runner.');
+ if(args[0]==='mac-app-store'&&(platform!=='mac'||Object.keys(options).length))throw Error('Mac App Store upload accepts no overrides and requires the original Mac runner.');
  const verificationChannel=args[0]==='verify-canary'?'canary':args[0]==='verify-production'?'stable':null;
  const channel=options['--channel']??verificationChannel??'stable';
  if(!['canary','stable'].includes(channel)||verificationChannel&&channel!==verificationChannel)throw Error('Use the required canary or stable verification channel.');
@@ -136,6 +137,12 @@ async function main(){
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
  await verifyNativeReceipt(built);
+ if(args[0]==='mac-app-store'){
+  const nativeAdmission=await require('./cd-native-inputs.cjs').admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
+  try{receiptFiles.unchanged(state,originalReceipt);await require('./package-mac-store.cjs').publishMacAppStore({source,nativeAdmission});receiptFiles.unchanged(state,originalReceipt);}
+  finally{await nativeAdmission?.close();}
+  return;
+ }
  let acceptance;
  try{
  if(policy==='unsigned-build-only'){

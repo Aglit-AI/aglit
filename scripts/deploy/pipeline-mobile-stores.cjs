@@ -32,6 +32,17 @@ function jwt(header,payload,key,algorithm){
  const value=encode(header)+'.'+encode(payload);
  return value+'.'+crypto.sign(algorithm,Buffer.from(value),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
 }
+// Shared Apple authentication/transport for native store uploads and observers.
+// The caller supplies the original key-file bytes; tokens never enter argv/logs.
+function createAppleApiClient({issuerId,keyId,privateKey}){
+ if(typeof issuerId!=='string'||! /^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/.test(issuerId)||typeof keyId!=='string'||! /^[A-Z0-9]{10}$/.test(keyId))throw Error('Existing Apple API-key identity required');
+ return async route=>{
+  const url=new URL(route,'https://api.appstoreconnect.apple.com/v1/');
+  if(url.origin!=='https://api.appstoreconnect.apple.com'||!url.pathname.startsWith('/v1/')||url.username||url.password||url.hash)throw Error('Fixed Apple API origin required');
+  const now=Math.floor(Date.now()/1000),token=jwt({alg:'ES256',kid:keyId,typ:'JWT'},{iss:issuerId,iat:now,exp:now+300,aud:'appstoreconnect-v1'},privateKey,'sha256');
+  return json(url.href,token,{method:'GET',redirect:'error',cache:'no-store'});
+ };
+}
 function createAppleReadClient(repo){
  const env=credentials(repo);
  if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814'||!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
@@ -140,7 +151,7 @@ async function observeCandidate(config,candidate){
   return {...empty('google-play'),state:playStates[rawState]||'unknown',version:typeof release.releaseName==='string'?release.releaseName.slice(0,64):null,build:candidate.build,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
  }catch{throw Error('Exact store candidate status is unavailable; preserve the existing release and check the store console');}
 }
-module.exports={observe,observeStore,createAppleReadClient,observeCandidate};
+module.exports={observe,observeStore,createAppleReadClient,observeCandidate,createAppleApiClient};
 if(require.main===module){
  const repo=process.argv[2];
  if(!repo||!path.isAbsolute(repo)){console.error('Absolute configured repository required');process.exitCode=1;}

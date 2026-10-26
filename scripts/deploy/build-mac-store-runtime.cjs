@@ -17,6 +17,7 @@ const entrySchemaPath='scripts/deploy/customer-controller-mac-store-entry.schema
 const {validate}=require('./package-customer-mac.cjs');
 const sourcePaths=[
   'scripts/deploy/build-mac-store-runtime.cjs','scripts/deploy/macos-app-display-name.cjs',entrySchemaPath,
+  'scripts/deploy/mac-app-store-artifact.cjs',
   'scripts/deploy/package-customer-mac.cjs','scripts/deploy/customer-host-entry.schema.json',
   'scripts/deploy/customer-installer-manifest.schema.json','scripts/deploy/customer-controller-entry.schema.json',
   'packages/host-app/electron-builder.mac-store.config.cjs',
