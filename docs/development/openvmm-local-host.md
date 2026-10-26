@@ -385,3 +385,29 @@ capture sequence and allows twenty minutes for the real tool turn. Its deadline
 still is not proof of native job completion. Seal a guest build against its exact
 clean committed source before editing the next Host inspection; preserve any owned
 future inspection edit separately rather than mixing source revisions.
+
+
+## Current qualification (2026-10-26)
+
+The retained guest build is `6e314ea77e7cb2594acd24cc7f97d5b3e915b28e`.
+The latest full tool turn read and captured Example Domain, entered and captured
+Notepad text, switched the exact Chrome tab and Notepad window through the native
+harness, discarded its temporary document, printed the terminal marker and
+delivered repeated replies without provider retries. One physical Host window
+remained. The original VM UUID, account SID, Secure Boot and TPM key were retained.
+The long hold and subsequent reopen observation are still running. An extra late
+browser capture after focus returned `Debugger unattached`; that capture path
+remains unqualified.
+
+Cold reopen still repeats full application admission and takes several minutes.
+Moving its hash loop into C# did not improve the real measurement and was reverted.
+Guest hibernation is unavailable in this firmware. OpenVMM snapshots require
+file-backed RAM and qualification of the complete device graph on the same host.
+
+The source-only `--inspect-openvmm-control` flag requires bounded original-VM
+resume and sends only the native engine's read-only help command. It has compiled
+but still needs a running-engine check; its diagnostic receipt grants no access.
+
+OpenVMM is still a development backend. The shipping Windows Store package retains
+`requireAdministrator` and `allowElevation`; neither Store unelevated operation
+nor a physical Windows Home host has been qualified.
