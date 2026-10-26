@@ -64,15 +64,22 @@ sealed class RelayWindow : Form {
                 local.NoDelay=true;local.Connect(IPAddress.Loopback,22);
                 Interlocked.Increment(ref connections);Report("VSocket ready. SSH connections opened: "+connections);
                 using(var stream=new NetworkStream(incoming,false)) {
-                    var toGuest=stream.CopyToAsync(local.GetStream(),65536);
-                    var toHost=local.GetStream().CopyToAsync(stream,65536);
-                    Task.WaitAny(toGuest,toHost);
-                    try{incoming.Shutdown(SocketShutdown.Both);}catch(SocketException){}
-                    try{local.Client.Shutdown(SocketShutdown.Both);}catch(SocketException){}
-                    incoming.Close();local.Close();Task.WaitAll(new[]{toGuest,toHost},2000);
+                    var destination=local.GetStream();
+                    // Preserve SSH's half-close: the other direction can still
+                    // carry its final response after one input reaches EOF.
+                    var toGuest=Task.Run(()=>Copy(stream,destination,local.Client));
+                    Copy(destination,stream,incoming);
+                    toGuest.Wait();
                 }
             } catch(Exception error){Report("SSH relay: "+error.GetType().Name);}
         }
+    }
+    static void Copy(Stream source,Stream destination,Socket destinationSocket) {
+        try {
+            var bytes=new byte[65536];int count;
+            while((count=source.Read(bytes,0,bytes.Length))>0)destination.Write(bytes,0,count);
+            destinationSocket.Shutdown(SocketShutdown.Send);
+        }catch(IOException){}catch(SocketException){}
     }
 }
 
