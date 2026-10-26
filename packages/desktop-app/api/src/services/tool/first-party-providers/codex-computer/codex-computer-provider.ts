@@ -12,7 +12,7 @@ import { getCodexNativeControlService, nativeControlContext } from '../../../pro
 import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { nativeTabId } from '../../../core/browser/codex-browser-extension-service';
+import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 
 const activeProviders = new Set<CodexComputerProvider>();
@@ -143,7 +143,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
                 this.scopes.add(`p1_codex_computer/${context.agentId}/${context.sessionId}`);
                 const initialized=await this.service.execute(context.agentId!,context.sessionId!,
                   'await cua.getState();','Initialize the native window management client',context.abortSignal);
-                if(initialized.result.isError)throw Error('Native Chrome activation client unavailable');
+                if(initialized.result.isError||nativeRecord(initialized.result._meta).nativeApprovalDenied!==undefined)
+                  throw Error('Native Chrome activation client unavailable');
                 await authorizeChrome();context.abortSignal?.throwIfAborted();
                 const activated=await this.service.execute(context.agentId!,context.sessionId!,`await (async()=>{
                   if(cua.computer.target!=="windows")throw Error("Original Windows window client required");
@@ -154,7 +155,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
                   if(window.id!==${original.id})throw Error("Original Chrome window changed");
                   await cua.computer.activate_window({window});
                 })()`,'Activate only the original native Chrome window',context.abortSignal);
-                if(activated.result.isError)throw Error('Native Chrome window activation unavailable');
+                if(activated.result.isError||nativeRecord(activated.result._meta).nativeApprovalDenied!==undefined)
+                  throw Error('Native Chrome window activation unavailable');
               },authorizeChrome,context.abortSignal);
           }:undefined);
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
