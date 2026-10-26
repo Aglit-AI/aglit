@@ -35,6 +35,7 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
   if(!validate(descriptor))fail();
   const upstream=hostRequire('./scripts/windows-openvmm-pins.cjs');
   if(descriptor.engineSourceCommit!==upstream.engineSourceCommit)fail();
+  if(descriptor.files.notices.bytes!==upstream.notices.bytes||descriptor.files.notices.sha256!==upstream.notices.sha256)fail();
   for(const [name,pin] of Object.entries(upstream.files))if(descriptor.files[name].sha256!==pin.sha256)fail();
   const resources=Object.values(descriptor.files),resourceProofs=custody.admitWindowsArtifactFiles(resources.map(row=>path.join(path.dirname(enginePin.path),row.path)));
   for(let i=0;i<resources.length;i++)if(resourceProofs[i].sha256!==resources[i].sha256||resourceProofs[i].bytes!==resources[i].bytes)fail();

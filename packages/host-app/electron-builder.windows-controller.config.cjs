@@ -93,7 +93,7 @@ if(storeMode){
  }
  billingResources.push(['store-billing/AglitStoreBilling.exe',file,bytes]);
 }
-const openVmmResources=[];
+const openVmmResources=[],pinnedVendorResourceBytes=new Map();
 if(!managed){
  for(const name of ['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/host-app/schema/windows-openvmm-assets.schema.json']){
   const bytes=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
@@ -111,10 +111,13 @@ if(!managed){
  const installed=require('./scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)});
  const installedPath=path.join(nativeOutput,'windows-openvmm-assets.json');
  openVmmResources.push(['windows-openvmm-assets.json',installedPath,read(installedPath,16384)]);
- for(const row of Object.values(installed.files)){
+ for(const [name,row] of Object.entries(installed.files)){
   const from=path.join(nativeOutput,row.path),bytes=read(from,128*1024**2);
   if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Actual native OpenVMM output changed');
   openVmmResources.push([row.path,from,bytes]);
+  // Only these exact byte-proven upstream resources may retain public vendor
+  // contacts/build metadata. First-party helpers and all descriptors are scanned.
+  if(['engine','firmware','diskTool','stateTool','sshArchive','ssh','sftp','keygen','crypto','notices'].includes(name))pinnedVendorResourceBytes.set(row.path,bytes);
  }
 }
 const publicResources=[...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
@@ -138,7 +141,7 @@ const prepareElevateHelper=async context=>{
   preparedElevateHelpers.set(root,{bytes:verifyElevateHelper(root,previous?.bytes),helper,preparation,appOutDir:context.appOutDir});
  }
 };
-const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),resourceLimit(name));if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
+const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),resourceLimit(name));if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);if(!pinnedVendorResourceBytes.get(name)?.equals(copied))assertPublicHostBytes(copied);}
  if(!managed){
   const expected=openVmmResources.filter(([name])=>name.startsWith('windows-openvmm/')).map(([name])=>name.slice('windows-openvmm/'.length)).sort();
   const nativeRoot=path.join(root,'windows-openvmm'),actual=fs.readdirSync(nativeRoot).flatMap(name=>name==='openssh'?fs.readdirSync(path.join(nativeRoot,name)).map(child=>name+'/'+child):[name]).sort();

@@ -22,10 +22,12 @@ function buildWindowsOpenVmmAssets(options){
   if(!bytes.equals(frozen))throw Error('Frozen native OpenVMM helper source required');return{key,file,name,sha256:hash(bytes)};
  });
  const noticeBytes=read(notices,4*1024**2),zip=new (require('adm-zip'))(inputs.find(row=>row.key==='sshArchive').bytes);
+ if(noticeBytes.length!==pins.notices.bytes||hash(noticeBytes)!==pins.notices.sha256)throw Error('Reviewed upstream OpenVMM distribution notices required');
  const zipEntry=name=>{const entries=zip.getEntries().filter(row=>row.entryName==='OpenSSH-Win64/'+name);if(entries.length!==1||entries[0].isDirectory||entries[0].header.size<1||entries[0].header.size>32*1024**2)throw Error('Fixed Microsoft OpenSSH archive entry required');return entries[0].getData();};
  const clients=['ssh.exe','sftp.exe','ssh-keygen.exe','libcrypto.dll'].map((name,i)=>({key:['ssh','sftp','keygen','crypto'][i],name:'openssh/'+name,bytes:zipEntry(name)}));
  const sshNotices=Buffer.concat([Buffer.from('\n\nMicrosoft OpenSSH distribution\n\n'),zipEntry('LICENSE.txt'),Buffer.from('\n'),zipEntry('NOTICE.txt')]);
  const combinedNotices=noticeBytes.subarray(-sshNotices.length).equals(sshNotices)?noticeBytes:Buffer.concat([noticeBytes,sshNotices]);
+ if(combinedNotices.length!==pins.notices.bytes||hash(combinedNotices)!==pins.notices.sha256)throw Error('Reviewed complete upstream distribution notices required');
  // Windows servicing keeps its compiler as a hard link. This is a fixed OS
  // build tool, not a packaged input; every copied resource still requires one link.
  const compiler=path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');read(compiler,32*1024**2,false);

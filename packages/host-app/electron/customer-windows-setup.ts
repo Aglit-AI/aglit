@@ -164,6 +164,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   })().finally(() => { stopping = undefined; });
   return {
     vmControls,
+    vmEngine,
     assertSelectionIdle() { if (operation) throw Error('Finish the current computer action first'); },
     progress: () => activationPhase,
     async getState():Promise<CustomerWindowsSetupState> {
