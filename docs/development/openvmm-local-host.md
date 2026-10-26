@@ -302,3 +302,11 @@ API. Browser and desktop permissions are freshly checked around the operation.
 The new helper types and TypeScript compile; the changed adapter still needs an
 installed-build foreground-switch check. No Windows input queue or global
 foreground policy is changed.
+
+
+The combined native enrollment assertion now retains the former separate OS/TPM
+and private-enrollment checks' total 60-second budget. The observed startup
+command expired at the shorter combined deadline even though the same installed
+app later became ready. The response still must freshly match every original
+identity and private enrollment field; there is no cached proof or retry of
+installation side effects. A new cold-start check remains required.

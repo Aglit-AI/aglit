@@ -545,7 +545,9 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
   if(this.deps.custody.runGuestProgram){
-   if(await this.run(guestEnrollmentAssertion,v.enrollment)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
+   // The combined live OS/TPM and private-enrollment observations retain the
+   // former two 30-second checks' total budget. No identity proof is cached.
+   if(await this.run(guestEnrollmentAssertion,v.enrollment,undefined,60000)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
   }
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
   if(result.guestSid!==v.enrollment.guestSid||result.guestHardwareId!==v.enrollment.guestHardwareId)throw new Error('Native enrolled Windows guest changed');
