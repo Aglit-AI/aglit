@@ -379,6 +379,8 @@ Existing source records are migrated once from their original unpackaged encrypt
 The current Hyper-V controller still requires an elevated native token; separating VM operations into a narrow on-demand helper is pending implementation and qualification. Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --bounded --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path reconnects to the installed guest API and compiles this checkout’s local console frontend, including canonical chat and audit routes. It does not rebuild or reinstall the guest Desktop package. Source reconnects must not fall through to the mutable public console site. Each bounded run stops its own VM on normal exit.
 
 
+For a short desktop-video diagnosis without a model run, use `--inspect-desktop-ui` with a bounded resume of at least ten minutes. It observes advancing frames for up to 90 seconds after connection and captures the real Host UI and closed WebRTC stages. It does not install Desktop or change accounts.
+
 For a bounded check of an existing configured Windows computer, append
 `--inspect-product` and use a duration of at least `600000`. The workflow keeps
 the enrolled account, connects through the real Host preload and guest SDK,

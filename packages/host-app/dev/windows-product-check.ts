@@ -23,6 +23,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
  if(app.isPackaged||process.platform!=='win32'||!process.argv.includes('--background')||window.webContents.getURL()!==entry)throw Error('Bounded native product inspection required');
  const replyOnly=process.argv.includes('--inspect-chat-reply'),toolReply=process.argv.includes('--inspect-tool-reply');
  const stability=process.argv.includes('--inspect-connection-stability');
+ const desktopUiOnly=process.argv.includes('--inspect-desktop-ui');
  if(replyOnly&&toolReply)throw Error('Choose one native product inspection');
  const id=randomUUID(),file=path.join(profile,'development-product-'+id+'.json');
  const evidence:Record<string,unknown>={kind:replyOnly?'aglit-windows-development-chat-reply-v1':toolReply?'aglit-windows-development-tool-reply-v1':'aglit-windows-development-product-v1',phase:'accounts',startedAt:new Date().toISOString()};
@@ -95,6 +96,21 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.connectedUi=await native('({path:location.pathname,title:document.title,headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');
   evidence.connectedScreenshot=await capture('-connected');save();
   if(inspectNativeTabs){evidence.phase='native-tabs';save();evidence.nativeTabs=await inspectNativeTabs();evidence.phase='chat';save();}
+  if(desktopUiOnly){
+   evidence.phase='desktop-ui';save();
+   const video='[...document.querySelectorAll("video")].filter(item=>item.getClientRects().length).map(item=>({width:item.videoWidth,height:item.videoHeight,frames:item.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
+   const until=Date.now()+90000;let advancing=false;
+   while(Date.now()<until){
+    const before=await native(video) as Array<{frames:number|null}>;
+    await new Promise(resolve=>setTimeout(resolve,1500));
+    const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
+    evidence.videoBefore=before;evidence.videoAfter=after;
+    if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){advancing=true;break;}
+   }
+   evidence.renderer=await native('({path:location.pathname,text:document.body.innerText.slice(-12000),videos:document.querySelectorAll("video").length,frames:document.querySelectorAll("iframe").length,viewerSteps:(window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps??[]).slice(-20).map(item=>({step:item.step,peer:item.peerConnectionState,ice:item.peerIceConnectionState,httpStatus:item.httpStatus,errorCode:item.errorCode}))})');
+   evidence.screenshot=await capture();evidence.acceptance={connection:true,desktopStream:advancing,hostScreenshot:(evidence.screenshot as {captured:boolean}).captured};
+   evidence.phase=advancing?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();return;
+  }
   const agents=await request('listAgents');
   if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
   const initialized=await request('initSession',{}, {},{agentId,userInitiated:true,focus:false});
