@@ -225,6 +225,12 @@ module.exports = async function afterPack(context) {
   }
   assertDesktopPackageContents({ resourcesPath, platform: context.electronPlatformName, arch: context.arch });
   log('Verified removed provider, duplicate and foreign native payloads are absent.');
+  if (macAppPath) {
+    require('./utils/packaged-runtime-module-closure.cjs').assertPackagedRuntimeModuleClosure(
+      path.join(resourcesPath, 'app.asar.unpacked')
+    );
+    log('Verified sealed SDK transitive imports and WebSocket runtime with packaged Node.');
+  }
   const { verifySharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
   verifySharedChromeResources(context, resourcesPath);
   log('Verified exact shared Chrome extension resources before signing.');
