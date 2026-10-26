@@ -1,6 +1,8 @@
+const subscriptionCopy = require('../../host-setup-shared/src/ui/subscription-copy.json');
 const PREVIOUS_APP_PURPOSE_REVIEW_NOTE =
   'Aglit is not monetizing access. The app lets people turn their own computers into devices they can remotely control.';
 const RETIRED_PURPOSE_NOTES = [
+  'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
   'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: two weeks free for eligible new subscribers, then US$4.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
   'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$7.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
   `${PREVIOUS_APP_PURPOSE_REVIEW_NOTE} We plan to soon open this up to anyone, allowing them to turn their own computer into a remote employee for free. Monetization will be added at a later time.`,
@@ -9,7 +11,7 @@ const RETIRED_PURPOSE_NOTES = [
   'Aglit is currently free and does not monetize access. We plan to soon open it up to anyone so they can turn their own computer into a remote employee for free. Monetization will be added at a later time.',
 ];
 const APP_PURPOSE_REVIEW_NOTE =
-  'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.';
+  `${subscriptionCopy.description} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription includes one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. ${subscriptionCopy.teamAccess} The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.`;
 
 function mergeAppReviewNotes(existingNotes, additionalNotes = '') {
   const existing = typeof existingNotes === 'string' ? existingNotes.trim() : '';
