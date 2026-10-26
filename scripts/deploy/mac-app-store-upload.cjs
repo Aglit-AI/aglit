@@ -31,25 +31,42 @@ function altoolArguments(candidate,credential,validate=false){
  return ['altool',...(validate?['--validate-app','--file',candidate.file,'-t','macos']:['--upload-package',candidate.file,'--platform','macos','--apple-id',appId,'--bundle-version',candidate.build,'--bundle-short-version-string',candidate.version]),'--apiKey',credential.keyId,'--apiIssuer',credential.issuerId,'--output-format','json'];
 }
 function runAltool(candidate,credential,validate=false){
+ need(process.platform==='darwin');
  const args=altoolArguments(candidate,credential,validate);
  return new Promise((resolve,reject)=>{
-  const child=spawn('/usr/bin/xcrun',args,{stdio:['ignore','pipe','pipe'],env:{...process.env,API_PRIVATE_KEYS_DIR:path.dirname(credential.keyPath)}});
-  let bytes=0,stdout='',stderr='',stopped=false,killTimer,closeDeadline,settled=false;
+  // Upload is outside the build lease. Own its complete native group and reuse
+  // the canonical orphan watchdog; neither a signal nor leader exit is closure.
+  const child=spawn('/usr/bin/xcrun',args,{detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,API_PRIVATE_KEYS_DIR:path.dirname(credential.keyPath)}});
+  let bytes=0,stdout='',stderr='',stopped=false,killTimer,noticeTimer,watchdog,watchdogClosed=true,closed=false,groupClosed=!child.pid,settled=false,status,signal;
   const signals=['SIGINT','SIGTERM'];
-  const cleanup=()=>{clearTimeout(timer);clearTimeout(killTimer);clearTimeout(closeDeadline);for(const signal of signals)process.off(signal,stop);child.off('error',stop);for(const [stream,handler]of consumers)stream.off('data',handler);};
+  const alive=()=>{if(groupClosed)return false;try{process.kill(-child.pid,0);return true;}catch(error){if(error.code==='ESRCH'){groupClosed=true;return false;}return true;}};
+  const signalGroup=name=>{if(!alive())return;try{process.kill(-child.pid,name);}catch{/* Keep custody until native absence is confirmed. */}};
   const failure=()=>Error('Apple native validation/upload did not confirm success; preserve its original intent');
-  const stop=()=>{if(stopped)return;stopped=true;try{child.kill('SIGTERM');}catch{/* Close remains authoritative. */}
-   if(child.pid){killTimer=setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},5000);
-    closeDeadline=setTimeout(()=>{if(settled)return;settled=true;cleanup();child.stdout.destroy();child.stderr.destroy();child.unref();reject(Object.assign(failure(),{nativeClosureUnconfirmed:true}));},10000);}
+  const stop=()=>{if(stopped)return;stopped=true;signalGroup('SIGTERM');killTimer=setTimeout(()=>signalGroup('SIGKILL'),5000);
+   noticeTimer=setTimeout(()=>{if(alive())console.error('Apple native command closure is unconfirmed; its original owner is retained for native inspection.');},10000);
   };
-  const timer=setTimeout(stop,20*60*1000);for(const signal of signals)process.once(signal,stop);
+  const cleanup=()=>{clearTimeout(timer);clearTimeout(killTimer);clearTimeout(noticeTimer);clearInterval(poll);for(const name of signals)process.off(name,stop);child.off('error',stop);for(const [stream,handler]of consumers)stream.off('data',handler);};
+  const finish=()=>{
+   if(settled||!closed)return;
+   if(alive()){stop();return;}
+   // A live watchdog is also owned work. Let its normal group-absent poll close
+   // it, then join its close event before this command can finish.
+   if(!watchdogClosed)return;
+   settled=true;cleanup();
+   if(stopped||signal||!altoolSucceeded(status,stdout,stderr))reject(failure());else resolve();
+  };
+  const timer=setTimeout(stop,20*60*1000),poll=setInterval(finish,100);for(const name of signals)process.once(name,stop);
   const consumers=[[child.stdout,'stdout'],[child.stderr,'stderr']].map(([stream,name])=>{const consume=chunk=>{bytes+=chunk.length;if(bytes>1048576)stop();else if(!stopped){if(name==='stdout')stdout+=chunk.toString('utf8');else stderr+=chunk.toString('utf8');}};stream.on('data',consume);return [stream,consume];});
   child.once('error',stop);
-  child.once('close',(status,signal)=>{cleanup();if(settled)return;settled=true;
-   // Some altool releases exit zero with an error object. Never print provider output.
-   if(stopped||signal||!altoolSucceeded(status,stdout,stderr))reject(failure());
-   else resolve();
-  });
+  child.once('close',(code,reason)=>{closed=true;status=code;signal=reason;finish();});
+  if(child.pid){
+   try{
+    watchdogClosed=false;
+    watchdog=spawn(process.execPath,[path.join(__dirname,'../dev/process-owner-watchdog.js'),String(process.pid),String(child.pid)],{stdio:'ignore',detached:true});
+    watchdog.once('error',stop);
+    watchdog.once('close',(code,reason)=>{watchdogClosed=true;watchdog.off('error',stop);if(code!==0||reason)stop();finish();});
+   }catch{watchdogClosed=true;stop();}
+  }
  });
 }
 function altoolSucceeded(status,stdout,stderr){
