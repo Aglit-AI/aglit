@@ -44,10 +44,11 @@ export const attachRemoteDesktopHostRendererRecovery = (options: {
   let closed = false;
   let pending: Promise<void> | null = null;
   let loading = false;
+  const originalContents = (): boolean => !win.isDestroyed() && !contents.isDestroyed() &&
+    win.webContents === contents;
   const originalDocument = (): boolean => {
     try {
-      return !win.isDestroyed() && !contents.isDestroyed() && win.webContents === contents &&
-        contents.getURL() === options.documentUrl;
+      return originalContents() && contents.getURL() === options.documentUrl;
     } catch { return false; }
   };
   const current = (): boolean => !closed && originalDocument() && options.isCurrent();
@@ -64,7 +65,7 @@ export const attachRemoteDesktopHostRendererRecovery = (options: {
     pending = reload;
   };
   const close = async (): Promise<void> => {
-    const stopOriginalLoad = !closed && loading && originalDocument();
+    const stopOriginalLoad = !closed && loading && originalContents();
     closed = true;
     contents.removeListener('render-process-gone', onGone);
     win.removeListener('closed', onClosed);
