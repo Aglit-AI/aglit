@@ -414,3 +414,12 @@ and loss of the native pipe or enrollment still closes it. Managed VBox's signed
 renewal remains a separate prerequisite. Verify streaming past 15 minutes with
 the same session before claiming this renewal works; the bounded development
 stability check observes 18 minutes and retains independent tool failures.
+
+The PowerShell Direct bridge uses the public asynchronous `Pipeline` input/output
+streams, with at most 128 queued input frames and 256 pending output frames.
+Consumed input leaves the FIFO; neither cumulative polling count nor cumulative
+traffic is a session lifetime limit. Each frame remains bounded to 65,536
+characters and a saturated queue fails closed. Pipe EOF closes input, joins the
+pipeline and disposes its owned runspace before the original native VM session
+is released. Runtime qualification must still exercise real guest traffic and
+cleanup; parsing this program does not prove PowerShell Direct behavior.

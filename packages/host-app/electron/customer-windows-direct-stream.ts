@@ -37,13 +37,7 @@ end{
  }finally{if(!$child.HasExited){$child.Kill();$child.WaitForExit(5000)|Out-Null};$child.Dispose()}}
 }
 `.replace('__ADMISSION__',()=>admission).replace('__DIRECT_SAFE_GUARDS__',()=>[...admission.matchAll(/throw '([A-Za-z0-9 .;:_/-]{1,160})'/g)].map(match=>"'"+match[1]+"'").join(','));}
-export function windowsDirectPipeline(remote:string,scope:string,remoteFile?:string):string {return String.raw` Add-Type -TypeDefinition @'
-using System;
-using System.Management.Automation;
-public static class AglitDirectPipeline {
- public static IAsyncResult Begin(PowerShell shell,PSDataCollection<PSObject> input,PSDataCollection<PSObject> output){return shell.BeginInvoke<PSObject,PSObject>(input,output);}
-}
-'@
+export function windowsDirectPipeline(remote:string,scope:string,remoteFile?:string):string {return String.raw`
  function ForwardNativeLine([string]$line){
   if($line -match '"kind"\s*:\s*"aglit-native-stream-progress-v1"'){
    $v=$line|ConvertFrom-Json
@@ -53,16 +47,21 @@ public static class AglitDirectPipeline {
   }
   [Console]::Out.WriteLine($line)
  }
- $ps=[PowerShell]::Create()
- [void]$ps.AddCommand('Invoke-Command').AddParameter('Session',$session).AddParameter('ScriptBlock',__REMOTE_SCRIPT__)
- $incoming=[Management.Automation.PSDataCollection[Management.Automation.PSObject]]::new();$outgoing=[Management.Automation.PSDataCollection[Management.Automation.PSObject]]::new()
+ # Pipeline.Input is a consuming FIFO. A PSDataCollection input retains
+ # enumerated slots, so a lifetime counter eventually closes healthy sessions.
+ $relayRunspace=[Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+ $relayRunspace.Open();$ps=$relayRunspace.CreatePipeline()
+ try{
+ $command=[Management.Automation.Runspaces.Command]::new('Invoke-Command')
+ [void]$command.Parameters.Add('Session',$session);[void]$command.Parameters.Add('ScriptBlock',__REMOTE_SCRIPT__)
+ [void]$ps.Commands.Add($command)
+ $incoming=$ps.Input;$outgoing=$ps.Output
 __SCOPE__
- $incoming.Add([Management.Automation.PSObject]::AsPSObject($scope))
- $operation=[AglitDirectPipeline]::Begin($ps,$incoming,$outgoing);$next=$reader.ReadLineAsync();$eof=$false;$deadline=[DateTime]::UtcNow.AddMinutes(15);$inputBytes=[Text.Encoding]::UTF8.GetByteCount($scope);$nextPoll=[DateTime]::UtcNow
- while(!$operation.IsCompleted){
-  if([DateTime]::UtcNow -gt $deadline -or $incoming.Count -gt 32768 -or $inputBytes -gt 67108864 -or $outgoing.Count -gt 256){throw 'Original guest relay budget exceeded'}
-  # PSDataCollection retains consumed input. Count is a lifetime budget, not queue depth.
-  if(!$eof -and $next.IsCompleted){$line=$next.GetAwaiter().GetResult();if($null -eq $line){$eof=$true;$incoming.Complete()}else{
+ [void]$incoming.Write($scope)
+ $ps.InvokeAsync();$next=$reader.ReadLineAsync();$eof=$false;$deadline=[DateTime]::UtcNow.AddMinutes(15);$nextPoll=[DateTime]::UtcNow
+ while($ps.PipelineStateInfo.State -notin @('Completed','Failed','Stopped')){
+  if([DateTime]::UtcNow -gt $deadline -or $incoming.Count -ge 128 -or $outgoing.Count -gt 256){throw 'Original guest relay budget exceeded'}
+  if(!$eof -and $next.IsCompleted){$line=$next.GetAwaiter().GetResult();if($null -eq $line){$eof=$true;$incoming.Close()}else{
    if($line.Length -gt 65536){throw 'Bounded guest frame required'}
    # Only a fixed control frame from the admitted native host renews this
    # transport. Guest enrollment and the host's fresh SDK proof remain required.
@@ -70,12 +69,15 @@ __SCOPE__
     $renewal=$line|ConvertFrom-Json
     if((@($renewal.PSObject.Properties.Name|Sort-Object)-join ',') -ceq 'channel,kind' -and $renewal.kind -ceq 'renew-lease' -and $renewal.channel -cmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'){$deadline=[DateTime]::UtcNow.AddMinutes(15)}
    }
-   $inputBytes+=[Text.Encoding]::UTF8.GetByteCount($line);if($inputBytes -gt 67108864){throw 'Bounded original guest stream required'};$incoming.Add([Management.Automation.PSObject]::AsPSObject($line));$next=$reader.ReadLineAsync()
+   [void]$incoming.Write($line);$next=$reader.ReadLineAsync()
   }}
-  if(!$eof -and [DateTime]::UtcNow -ge $nextPoll){$incoming.Add([Management.Automation.PSObject]::AsPSObject('__AGLIT_NATIVE_POLL__'));$inputBytes+=21;$nextPoll=[DateTime]::UtcNow.AddMilliseconds(100)}
-  foreach($out in $outgoing.ReadAll()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush();Start-Sleep -Milliseconds 50
+  if(!$eof -and [DateTime]::UtcNow -ge $nextPoll){if($incoming.Count -ge 128){throw 'Native guest input queue saturated'};[void]$incoming.Write('__AGLIT_NATIVE_POLL__');$nextPoll=[DateTime]::UtcNow.AddMilliseconds(100)}
+  foreach($out in $outgoing.NonBlockingRead()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush();Start-Sleep -Milliseconds 50
  }
- try{$ps.EndInvoke($operation)|Out-Null}finally{foreach($out in $outgoing.ReadAll()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush()}
- foreach($out in $outgoing.ReadAll()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush()
- if($ps.HadErrors){throw 'Original guest relay failed'}
+ foreach($out in $outgoing.NonBlockingRead()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush()
+ if($ps.HadErrors -or $ps.PipelineStateInfo.State -ne 'Completed'){throw 'Original guest relay failed'}
+ }finally{
+  try{if($ps.Input.IsOpen){$ps.Input.Close()};if($ps.PipelineStateInfo.State -notin @('Completed','Failed','Stopped')){$ps.Stop()}}
+  finally{$ps.Dispose();$ps=$null;$relayRunspace.Dispose()}
+ }
 `.replace('__REMOTE_SCRIPT__',()=>remoteFile?"[ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $PSScriptRoot '"+remoteFile+"')))":"[ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(remote).toString('base64')+"')))").replace('__SCOPE__',()=>scope);}
