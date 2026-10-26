@@ -152,7 +152,7 @@ const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copie
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 // pnpm's hoisted layout keeps Electron above this workspace. Bind the exact
 // installed version to the frozen Host importer rather than a package range.
-const electronVersion=own('electron/package.json').version,electronPin=own('yaml').parse(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2)).importers?.['packages/host-app']?.devDependencies?.electron?.version;
+const electronVersion=own('electron/package.json').version,electronPin=own('yaml').parse(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2).toString('utf8')).importers?.['packages/host-app']?.devDependencies?.electron?.version;
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion)||electronVersion!==electronPin)throw Error('Frozen installed Host Electron version required');
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,electronVersion,
  // Copy managed archives without compression's per-worker memory allocation.
