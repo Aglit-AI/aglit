@@ -21,8 +21,10 @@ inputs:
   - ../../scripts/dev/low-resource-run.js
   - ../../scripts/dev/process-owner-watchdog.js
   - ../../scripts/music/generate-contract.cjs
+  - ../../scripts/mobile
   - ../../scripts/sync
   - ../desktop-app/shared
+  - ../host-setup-shared
 stages:
   - parallel:
       ios:
