@@ -31,7 +31,7 @@ const configurationReceipt=data.agentId===null?readConfiguredAgent():null;
 if(configurationReceipt!==null)data.agentId=JSON.parse(configurationReceipt).agentId;
 const configurationCustody=()=>{if(configurationReceipt!==null)need(readConfiguredAgent()===configurationReceipt)};
 const selection=json('mac-model-selection.json');for(const k of ['installationId','vmId','enrollmentRevision','hostBinding','guestUid'])need(selection[k]===owner[k]);
-need((data.provider==='codex'?selection.provider==='codex':['codex','grok','gemini','claude'].includes(selection.provider))&&typeof selection.model==='string'&&selection.model.length>0);
+need((data.provider==='codex'?selection.provider==='codex':['codex','grok','claude'].includes(selection.provider))&&typeof selection.model==='string'&&selection.model.length>0);
 const readSdk=()=>{const bytes=read('ipc/sdk-ipc.json');try{const sdk=JSON.parse(bytes),origin=new URL(sdk.httpBaseUrl);need(origin.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(origin.hostname)&&Number(origin.port)===49117&&origin.pathname==='/'&&!origin.username&&!origin.password&&!origin.search&&!origin.hash&&typeof sdk.token==='string'&&sdk.token.length>0&&sdk.token.length<=8192);return{bytes,sdk,origin}}catch(error){bytes.fill(0);throw error}};
 const boot=()=>cp.execFileSync('/usr/sbin/sysctl',['-n','kern.bootsessionuuid'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim().toLowerCase();
 const bootSessionUuid=boot();need(/^[a-f0-9-]{36}$/.test(bootSessionUuid));

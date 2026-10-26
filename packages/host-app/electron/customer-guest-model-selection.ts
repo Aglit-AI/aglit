@@ -12,7 +12,7 @@ const rs=fs.lstatSync(root),parent=fs.lstatSync(path.dirname(root));if(!rs.isDir
 const owner=readJson(path.join(root,'native-local-owner.json'));
 if(owner.kind!=='customer-local-guest-owner-v1'||Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId'||owner.guestUid!==process.getuid()||!/^VirtualMac[0-9,]+$/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim())||['installationId','hostBinding','vmId','enrollmentRevision'].some(k=>owner[k]!==data[k]))throw Error();
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(x);
-if(!['codex','grok','gemini','claude','muse','antigravity'].includes(data.provider)||!uuid(data.accountId)||(data.browserAccountId&&!uuid(data.browserAccountId))||typeof data.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(data.model))throw Error();
+if(!['codex','grok','claude','muse','antigravity'].includes(data.provider)||!uuid(data.accountId)||(data.browserAccountId&&!uuid(data.browserAccountId))||typeof data.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(data.model))throw Error();
 const bundle=path.join(path.dirname(root),'Aglit AI.app');cp.execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',bundle],{stdio:'ignore',timeout:30000});
 const admission=path.join(bundle,'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js');
 const code=fs.lstatSync(admission);if(!code.isFile()||code.isSymbolicLink()||fs.realpathSync(admission)!==admission)throw Error();
@@ -20,7 +20,7 @@ require(admission).parseCustomerMacModelSelection({kind:'customer-mac-model-sele
 for(const [provider,accountId]of [[data.provider,data.accountId],...(data.browserAccountId?[['codex',data.browserAccountId]]:[])]){
 const receipt=readJson(path.join(root,'provider-account-copies',provider+'.json'));
 if(Object.keys(receipt).sort().join(',')!=='accountId,hostBinding,installationId,provider,sha,state,version,vmId'||receipt.version!==1||receipt.state!=='ready'||receipt.provider!==provider||receipt.accountId!==accountId||['installationId','hostBinding','vmId'].some(k=>receipt[k]!==owner[k]))throw Error();
-const auth=path.join(process.env.HOME,'.'+provider,provider==='claude'?'.credentials.json':provider==='gemini'?'oauth_creds.json':'auth.json'),b=privateRead(auth,1048576);
+const auth=path.join(process.env.HOME,'.'+provider,provider==='claude'?'.credentials.json':'auth.json'),b=privateRead(auth,1048576);
 try{if(crypto.createHash('sha256').update(b).digest('hex')!==receipt.sha)throw Error();
 if(provider==='claude'&&JSON.parse(b.toString('utf8')).kind!=='aglit-oauth-library-credential-v1'){const dir=path.join(root,'claude');try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==owner.guestUid||(st.mode&63)||fs.realpathSync(dir)!==dir)throw Error();const target=path.join(dir,'.credentials.json');try{const old=privateRead(target,1048576);try{if(!old.equals(b))throw Error()}finally{old.fill(0)}}catch(e){if(e.code!=='ENOENT')throw e;fs.writeFileSync(target,b,{flag:'wx',mode:384})}}
 }finally{b.fill(0)}}
@@ -39,7 +39,7 @@ if(!ready||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
  * The host launches no provider/browser inference process and exposes no proxy. */
 export async function startCustomerGuestModelSelection(deps: {
   enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
-  assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
+  assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
   selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string;
 }) {
   await deps.assertLive(); await deps.assertOwner();

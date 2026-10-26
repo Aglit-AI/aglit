@@ -32,7 +32,7 @@ import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 import { runtimeReleasePublicKey } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
-const { loadHeldCustomerGuestWorker, holdCustomerGuestWorkerFile } = require('./customer-guest-worker-loader.cjs');
+const { loadHeldCustomerGuestWorker } = require('./customer-guest-worker-loader.cjs');
 const { holdDevelopmentCustomerWorker } = require('./customer-development-worker.cjs');
 const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
@@ -2547,7 +2547,7 @@ export class RuntimeGenerationSupervisor {
       assertCurrent();
       if (!info || info.dirty !== false || info.gitCommit !== expected.sourceCommit || info.version !== expected.version ||
         info.fingerprint !== expected.fingerprint || !Array.isArray(info.files)) throw new Error('Public native worker identity differs');
-      const files = ['electron/customer-mac-guest-worker.js', 'electron/customer-gemini-worker.js'].map(relative => {
+      const files = ['electron/customer-mac-guest-worker.js'].map(relative => {
         const rows = info.files.filter((file: { path?: unknown }) => file?.path === relative), row = rows[0];
         if (rows.length !== 1 || !/^[a-f0-9]{64}$/.test(row.sha256) || !Number.isSafeInteger(row.bytes) ||
           row.bytes < 1 || row.bytes > 64 * 1024 * 1024) throw new Error('Closed public native worker record required');
@@ -2563,12 +2563,10 @@ export class RuntimeGenerationSupervisor {
     if (!generation || (generation.status !== 'ready' && !(generation.developmentEntryPath && generation.initialSetup?.state === 'pending' && generation.lastHealth?.localGuestSafe === true)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
     if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
     const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
-    const childRelative = 'electron/customer-gemini-worker.js';
     const nativeRoot = resolveRuntimeRootForAppPath(this.appPath);
     let root: string;
     let source: string | undefined;
     let record: { sha256: string; bytes: number } | undefined;
-    let childRecord: { sha256: string; bytes: number } | undefined;
     let rootCustody: { assertCurrent(): void; close(): void } | undefined;
     let assertRootCurrent: () => void;
     let developmentWorkerRoot: string | undefined;
@@ -2576,7 +2574,6 @@ export class RuntimeGenerationSupervisor {
       const development = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
       rootCustody = development; root = development.root; developmentWorkerRoot = root; source = development.source;
       record = development.files.find((file: { path: string }) => file.path === relative);
-      childRecord = development.files.find((file: { path: string }) => file.path === childRelative);
       assertRootCurrent = () => development.assertCurrent();
     } else if (generation.runtimeReleasePath) {
       const verified = verifyRuntimeDirectory(generation.runtimeReleasePath, runtimeReleasePublicKey,
@@ -2584,14 +2581,12 @@ export class RuntimeGenerationSupervisor {
       root = verified.root;
       source = verified.manifest.source;
       record = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${relative}`);
-      childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
       rootCustody = await holdRuntimeCustody(root, PathManager.getUserDataPath());
       assertRootCurrent = () => rootCustody!.assertCurrent();
     } else if (generation.appPath !== this.appPath && generation.publicUpdateBuild && process.platform === 'darwin') {
       const native = await this.holdCustomerPublicNativeWorker(generation);
       rootCustody = native; root = native.root; source = native.source;
       record = native.files.find(file => file.path === relative);
-      childRecord = native.files.find(file => file.path === childRelative);
       assertRootCurrent = () => native.assertCurrent();
     } else {
       // The first worker is admitted by the immutable manifest of this executing
@@ -2602,7 +2597,6 @@ export class RuntimeGenerationSupervisor {
       root = nativeRoot;
       source = baseline.gitCommit ?? undefined;
       record = baseline.files?.find(file => file.path === relative);
-      childRecord = baseline.files?.find(file => file.path === childRelative);
       const nativeStat = fs.lstatSync(root);
       if (!nativeStat.isDirectory() || nativeStat.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root custody denied');
       assertRootCurrent = () => {
@@ -2610,28 +2604,25 @@ export class RuntimeGenerationSupervisor {
         if (current.dev !== nativeStat.dev || current.ino !== nativeStat.ino || current.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root changed');
       };
     }
-    let heldChild: { file: string; assertCurrent(): void; close(): void } | undefined;
     let held: { workerExports: Record<string, unknown>; assertCurrent(): void; close(): void } | undefined;
     try {
       if (this.isClosing || this.isStandby || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
-      if (!source || !/^[a-f0-9]{40}$/.test(source) || !record || !childRecord) throw new Error('Selected release has no admitted customer worker');
+      if (!source || !/^[a-f0-9]{40}$/.test(source) || !record) throw new Error('Selected release has no admitted customer worker');
       const workerRoot = developmentWorkerRoot ?? path.join(root, 'dist-electron/desktop-app');
-      heldChild = holdCustomerGuestWorkerFile({ file: path.join(workerRoot, childRelative), record: childRecord, assertRootCurrent });
       held = loadHeldCustomerGuestWorker({ file: path.join(workerRoot, relative), record, assertRootCurrent });
       const exportName = process.platform === 'darwin' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker';
       if (typeof held!.workerExports[exportName] !== 'function') throw new Error('Customer runtime worker ABI missing');
       if (this.isClosing || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
       const heldWorker = held!;
-      const childWorker = heldChild!;
       const leaseKey = {};
       const leases = this.getCustomerWorkerLeases();
       leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
       let released = false;
-      return Object.freeze({ generationId: generation.id, source, geminiWorkerPath: childWorker.file, workerExports: Object.freeze({ ...heldWorker.workerExports }),
-        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); childWorker.assertCurrent(); },
-        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); childWorker.close(); rootCustody?.close(); } },
+      return Object.freeze({ generationId: generation.id, source, workerExports: Object.freeze({ ...heldWorker.workerExports }),
+        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
+        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); rootCustody?.close(); } },
       });
-    } catch (error) { held?.close(); heldChild?.close(); rootCustody?.close(); throw error; }
+    } catch (error) { held?.close(); rootCustody?.close(); throw error; }
   }
 
   private getGenerationConnections(): Map<string, number> {

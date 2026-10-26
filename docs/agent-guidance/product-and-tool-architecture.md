@@ -290,7 +290,7 @@ reports the same generation. Loopback-only health cannot prove the employee page
 is reachable. A failed alias check is unhealthy; a missing or timed-out check is
 unknown. Never infer process count or current PID from an old inventory sample.
 
-Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings.
+Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings. Desktop local setup and native guest selection must also reject the retired provider. The Gemini SDK/content worker is not bundled; historical vault entries remain intact, list no executable models, and cannot return credentials. Antigravity uses the separate OAuth library path. Removing the child worker changes native broker/worker composition; qualify the full native release together rather than assuming a runtime-only update is sufficient.
 
 Native host installer builds use immutable job-owned scratch outputs. A fresh
 exact-master producer admission can queue a distinct source beside an earlier

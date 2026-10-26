@@ -43,8 +43,8 @@ export const publicLocalModelAccountReference = (account: LocalModelAccountRefer
   ) {
     throw new Error('Invalid protected account reference');
   }
-  return { id: account.id, provider: account.provider, models: [...account.models],
-    label: account.provider === 'codex' ? 'Codex account' : account.provider === 'claude' ? 'Claude Code account' : account.provider === 'gemini' ? 'Gemini account' : 'Grok account' };
+  return { id: account.id, provider: account.provider, models: account.provider === 'gemini' ? [] : [...account.models],
+    label: account.provider === 'codex' ? 'Codex account' : account.provider === 'claude' ? 'Claude Code account' : account.provider === 'gemini' ? 'Retired Gemini account' : 'Grok account' };
 };
 
 export function createLocalModelAccountsRouter({
@@ -88,9 +88,12 @@ export function createLocalModelAccountsRouter({
       return response.status(400).json({ error: 'Invalid enrollment' });
     }
     const fields = body as Record<string, unknown>;
+    if (fields.provider === 'gemini') {
+      return response.status(410).json({ error: 'Gemini CLI is retired' });
+    }
     if (
       Object.keys(fields).length !== 2 ||
-      (fields.provider !== 'codex' && fields.provider !== 'grok' && fields.provider !== 'gemini' && fields.provider !== 'claude') ||
+      (fields.provider !== 'codex' && fields.provider !== 'grok' && fields.provider !== 'claude') ||
       typeof fields.loginSessionId !== 'string' ||
       !uuidPattern.test(fields.loginSessionId)
     ) {
