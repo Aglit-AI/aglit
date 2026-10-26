@@ -348,7 +348,8 @@ async function writeReport(config) {
 }
 async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
-  if (!config.report) return { ...observation, revision: 0, enabled: true };
+  const initial=target.pipelinePlan?.stages.find(value=>value.id===stage)?.enabledByDefault!==false;
+  if (!config.report) return { ...observation, revision: 0, enabled: initial };
   try {
     if(config.report.runner){
       if(!Object.hasOwn(packageCdRunner.targets,target.id)||!packageCdRunner.stages.includes(stage))throw Error('Invalid gate scope');
@@ -365,6 +366,7 @@ async function readGate(config, target, stage) {
     const result = await response.json();
     if (result.success !== true || !Object.hasOwn(result.result?.values || {}, gateKey)) throw Error('Gate unavailable');
     const gate = parsePackageCdGate(result.result.values[gateKey]);
+    if(gate.revision===0)gate.enabled=initial;
     return { ...observation, revision: gate.revision, enabled: gate.enabled };
   } catch { return observation; }
 }

@@ -285,7 +285,7 @@ function createDevicePipelineService(options = {}) {
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
         ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
-        runIds:previous?.runIds || [],gates:previous?.gates || {}};
+        runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates}};
       if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
@@ -581,7 +581,7 @@ function createDevicePipelineService(options = {}) {
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
-      if(value.gates[node.key]===false){command.waitReason='Stage paused';continue;}
+      if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason='Stage paused';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){

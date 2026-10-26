@@ -22,11 +22,12 @@ function parsePipelineConfig(value) {
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {
-    object(item, workflow ? ['id','name','command','agent','runner','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry'], workflow ? 'workflow' : 'stage');
+    object(item, workflow ? ['id','name','command','agent','runner','retry'] : ['id','name','command','runner','url','text','metadata','workflows','retry','enabledByDefault'], workflow ? 'workflow' : 'stage');
     if (!id.test(item.id || '') || (workflow ? Number(Object.hasOwn(item,'command')) + Number(Object.hasOwn(item,'agent')) !== 1 : !Object.hasOwn(item,'command'))) throw Error('Pipeline commands require an id and exactly one execution kind');
     if (item.command !== undefined && !script.test(item.command)) throw Error('Invalid pipeline package script');
     if (item.agent !== undefined && (typeof item.agent !== 'string' || !item.agent.trim() || item.agent.length > 16000 || item.agent.includes('\0'))) throw Error('Invalid pipeline agent instruction');
     if (item.retry !== undefined && !['manual','automatic'].includes(item.retry)) throw Error('Invalid pipeline retry policy');
+    if (item.enabledByDefault !== undefined && typeof item.enabledByDefault !== 'boolean') throw Error('Invalid pipeline initial gate');
     const key = scope + '/' + item.id;
     if (keys.has(key) || ++commands > 128) throw Error('Duplicate or oversized pipeline command plan');
     keys.add(key);
@@ -94,7 +95,7 @@ function compilePipelineConfig(input) {
         employeeId = item.runner ? item.runner.employeeId : employeeId;
         const key = (scope ? scope + '/' : '') + item.id;
         nodes.push({key, branch:scope, stageId:item.id, command:item.command,
-          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:[...tail], ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
+          name:item.name ?? item.id, retry:item.retry ?? 'manual', needs:[...tail], ...(item.enabledByDefault === false ? {enabledByDefault:false} : {}), ...(platform ? {platform} : {}), ...(employeeId ? {employeeId} : {})});
         tail = [key];
         for (const workflow of item.workflows ?? []) {
           const workflowKey = (scope ? scope + '/' : '') + workflow.id;
