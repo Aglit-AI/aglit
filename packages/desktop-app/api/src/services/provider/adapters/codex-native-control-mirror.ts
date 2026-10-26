@@ -54,10 +54,10 @@ export function getCodexNativeControlService(): CodexNativeControlService {
         ...context, ...projection, result: projection.result as unknown as CallToolResult,
       });
     },
-    async focusChromeTab(tabId) {
-      return focusCodexChromeTab(tabId);
+    async focusChromeTab(tabId, assertCurrent) {
+      return focusCodexChromeTab(tabId,assertCurrent);
     },
-    async focusAppWindow(windowId, appId) {
+    async focusAppWindow(windowId, appId, assertCurrent) {
       const { DesktopService } = await import('../../core/desktop-automation-service');
       const desktop = container.resolve(DesktopService);
       const numericId = Number(windowId);
@@ -67,11 +67,13 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       if(process.platform==='win32'){
         const target=await resolveNativeWindowsApp(numericId,appId);
         if(!target)throw Object.assign(new Error('Original native Windows app is unavailable.'),{code:'native_target_unavailable'});
+        await assertCurrent?.();
         if(!await desktop.focusWindow(target.executablePath,numericId,target.processName,target.pid))throw Error('Original native Windows window focus failed.');
         return;
       }
       const window = (await desktop.getWindows(appId)).find(window => window.id === numericId && window.appId === appId);
       if (!window) throw Object.assign(new Error('Native app window is closed or unavailable.'), { code: 'native_target_unavailable' });
+      await assertCurrent?.();
       if (!await desktop.focusWindow(appId, numericId, window.ownerName)) {
         throw new Error('Native app window is no longer available for focus.');
       }

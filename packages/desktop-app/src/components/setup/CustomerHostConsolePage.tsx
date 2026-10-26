@@ -13,12 +13,14 @@ import {NativeRuntimeAgentContext} from './CustomerHostAgentContext';
 import {runtimeAPI} from '../../api/runtime-api';
 import type {ApiAgent} from '../../types/api';
 import {clearRemoteRuntimeWindowState} from '../../config/remote-runtime';
+import {resolveInitialLocalView} from '../../config/app-startup-paths';
 
 const Product=lazy(()=>import('../../App'));
 /** Public metadata-free entry. Local state is supplied only by the native bridge;
  * neither a URL nor this component authenticates any cloud/runtime request. */
 export function NativeRuntimeConsolePage(){
  const setup=getCustomerLocalSetupBridge();const host=privateNativeRuntimeBridge();
+ const initialView=resolveInitialLocalView(window.location.pathname);
  const agentSettingsOpen=useAgentConfigStore(state=>state.isOpen);
  const agentSettingsTarget=useAgentConfigStore(state=>state.target);
  const closeAgentSettings=useAgentConfigStore(state=>state.close);
@@ -74,7 +76,7 @@ export function NativeRuntimeConsolePage(){
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery disconnected={connectionState==='disconnected'} connecting={connecting} connectFailed={connectFailed} onConnect={host?.connect?connect:undefined}/>;
  return <QueryClientProvider client={queryClient}><NativeRuntimeAgentContext.Provider value={nativeAgent}>
-   <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
+   <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView={initialView==='local-employee-setup'?'new-chat':initialView??'new-chat'}/></Suspense>
  </NativeRuntimeAgentContext.Provider></QueryClientProvider>;
 }
 

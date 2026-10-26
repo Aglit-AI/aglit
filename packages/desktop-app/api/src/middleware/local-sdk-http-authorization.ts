@@ -85,7 +85,7 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
         return;
       }
       try {
-        console.warn('[LocalSDK] Native console scope denied', {
+        console.error('[LocalSDK] Native console scope denied', {
           operationId: matched.operationId, reason: customerGuestConsoleDenialReason(error),
         });
       } catch { /* Diagnostic delivery cannot change the denial. */ }

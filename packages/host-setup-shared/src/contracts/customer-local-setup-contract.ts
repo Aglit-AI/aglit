@@ -15,12 +15,12 @@ export const customerLocalProviders = ['codex'] as const;
 export const customerMacLocalProviders = ['codex', 'grok', 'muse', 'antigravity', 'claude'] as const;
 export type CustomerLocalProvider = typeof customerMacLocalProviders[number];
 
-/** Login only. Native code chooses and verifies the official command. */
+/** A new provider session is created only through explicit native OAuth. */
 export const customerLocalProviderConnectionSchema = {
   type: 'object', additionalProperties: false, required: ['provider', 'source'],
-  properties: { provider: { enum: customerLocalProviders }, source: { const: 'new-login' } },
+  properties: { provider: { enum: customerLocalProviders }, source: { enum: ['new-login'] } },
 } as const;
-export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: 'new-login' };
+export type CustomerLocalProviderConnection = { provider: typeof customerLocalProviders[number]; source: typeof customerLocalProviderConnectionSchema.properties.source.enum[number] };
 
 export const customerLocalDraftSchema = {
   type: 'object', additionalProperties: false,
@@ -40,6 +40,37 @@ export interface CustomerLocalDraft {
   primaryProvider: CustomerLocalProvider | null;
   model: string | null;
   systemPrompt: string;
+}
+
+/** Main-owned completion only; never a renderer claim or runtime authorization. */
+export const customerLocalNativeSetupCompleteSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['kind', 'uid', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision', 'agentId'],
+  properties: {
+    kind: { const: 'customer-local-native-setup-complete-v1' },
+    uid: { type: 'integer', minimum: 1 },
+    installationId: { type: 'string', format: 'uuid' },
+    hostBinding: { type: 'string', pattern: '^customer-mac:[a-f0-9]{64}$' },
+    vmId: { type: 'string', pattern: '^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
+    enrollmentRevision: { type: 'string', format: 'uuid' }, agentId: { type: 'string', format: 'uuid' },
+  },
+} as const;
+export type CustomerLocalNativeSetupComplete = Readonly<{
+  kind: 'customer-local-native-setup-complete-v1'; uid: number; installationId: string;
+  hostBinding: string; vmId: string; enrollmentRevision: string; agentId: string;
+}>;
+export function parseCustomerLocalNativeSetupComplete(value: unknown): CustomerLocalNativeSetupComplete {
+  const v = value as CustomerLocalNativeSetupComplete;
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  if (!v || typeof v !== 'object' || Array.isArray(v) ||
+      Object.keys(v).sort().join(',') !== 'agentId,enrollmentRevision,hostBinding,installationId,kind,uid,vmId' ||
+      v.kind !== 'customer-local-native-setup-complete-v1' || !Number.isSafeInteger(v.uid) || v.uid < 1 ||
+      [v.installationId, v.enrollmentRevision, v.agentId, v.hostBinding, v.vmId].some(item => typeof item !== 'string') ||
+      !uuid.test(v.installationId) || !uuid.test(v.enrollmentRevision) || !uuid.test(v.agentId) ||
+      !/^customer-mac:[a-f0-9]{64}$/.test(v.hostBinding) || !v.vmId.startsWith('aglit-') || !uuid.test(v.vmId.slice(6)))
+    throw Error('Mini computer enrollment receipt does not match its original identity');
+  return Object.freeze({ kind: v.kind, uid: v.uid, installationId: v.installationId,
+    hostBinding: v.hostBinding, vmId: v.vmId, enrollmentRevision: v.enrollmentRevision, agentId: v.agentId });
 }
 export interface CustomerLocalDetection {
   provider: CustomerLocalProvider;
@@ -131,6 +162,8 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
 }
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
+  /** Main derives these documents from the selected original image and engine. */
+  setupTerms?:import('./customer-computer-setup').ComputerSetupTerms;
   resourceOffer?: ComputerSetupResourceOffer;
   configurationAvailable: boolean;
   /** A historical draft is displayed as Codex recovery choices until explicitly saved. */
@@ -145,11 +178,15 @@ export interface CustomerLocalSetupState {
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {
+    /** Main-owned presentation only; actual resume still validates native enrollment and health. */
+    setupComplete?: boolean;
     /** Explicit native stop intent, exposed only after the original VM is confirmed stopped. */
     manuallyStopped?: boolean;
     state: 'new' | 'creating' | 'setup' | 'enrolled';
     creationRetryAvailable?: boolean;
     vmId?: string;
+    imageDigest?:string;
+    tartVersion?:string;
     phase?: string;
     pauseReason?: 'host-memory';
     downloadedBytes?: number;
@@ -161,6 +198,7 @@ export interface CustomerLocalSetupState {
     selectionLocked?: boolean;
     /** Native copy progress only. A host sign-in cannot replace this guest login. */
     codexAccountCopy?: 'not-copied' | 'copying' | 'ready';
+    providerAccountCopies?: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>>;
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {

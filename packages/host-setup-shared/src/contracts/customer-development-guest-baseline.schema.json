@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local Apple Development Mac Store guest baseline",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "platform",
+    "arch",
+    "sourceCommit",
+    "version",
+    "bytes",
+    "sha256",
+    "publisherTeamId",
+    "bundleId",
+    "baselineFingerprint",
+    "developmentProfileId",
+    "archiveResource"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-local-development-guest-baseline-v1"
+    },
+    "platform": {
+      "const": "darwin"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 65536,
+      "maximum": 2147483648
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "publisherTeamId": {
+      "const": "8DVJD3J343"
+    },
+    "bundleId": {
+      "const": "ai.aglit.desktop"
+    },
+    "baselineFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "developmentProfileId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "archiveResource": {
+      "const": "customer-development-guest-runtime.zip"
+    }
+  }
+}

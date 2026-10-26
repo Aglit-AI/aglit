@@ -1,3 +1,4 @@
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { createNativePipelinesRouter } from './native-pipelines-router';
 import { createAgentDeviceSettingsHandlers } from './agent-device-settings-handlers';
 import { createRemotePipelinesRouter } from './remote-pipelines-router';
@@ -1255,10 +1256,14 @@ const createSurfaceApiRouter = (): Router => {
     }
     const startedAtMs = Date.now();
 
+    const nativeScope = customerGuestConsoleReceipt(req);
     const conversation = await container.resolve(ChatHistoryService).getConversationById(
       sessionId,
       agentId,
       {
+        allowOwnedEmptySession: nativeScope?.canReadSession(
+          sessionId, agentId ?? nativeScope.agentId
+        ) === true,
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
         includeFullToolData: getBooleanQueryValue(req.query, 'includeFullToolData') ?? false,

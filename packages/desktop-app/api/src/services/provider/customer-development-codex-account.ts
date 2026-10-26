@@ -25,7 +25,10 @@ export function usesCustomerDevelopmentCodexAccount(): boolean {
     const after = fs.fstatSync(fd);
     if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs)
       throw Error('Original development model selection changed');
-    return selection.provider === 'codex';
+    // The physically signed customer source container exercises the native
+    // broker and its held worker admission. This only disables direct account
+    // seeding; the flag itself grants no broker/session authorization.
+    return selection.provider === 'codex' && process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER !== '1';
   } finally { fs.closeSync(fd); }
 }
 

@@ -28,6 +28,7 @@ interface ElectronAPI {
     error?: string;
   }>;
   setDisplayMediaTargetForStream?: (args: {
+    webrtcSessionId?: string;
     streamId?: string;
     streamType?: 'desktop' | 'app' | 'browser';
     appId?: string;
@@ -38,12 +39,14 @@ interface ElectronAPI {
     captureSpeakerAudio?: boolean;
   }) => Promise<{
     success: boolean;
+    captureConsentRequestId?: string;
     displayBounds?: { x?: number; y?: number; width: number; height: number };
     captureWidth?: number;
     captureHeight?: number;
     scaleFactor?: number;
     error?: string;
   }>;
+  completeDisplayMediaCapture?: (args: { requestId: string }) => Promise<{ success: boolean }>;
   chat: (args: {
     provider: 'openai' | 'anthropic' | 'ollama';
     messages: { role: 'user' | 'assistant' | 'system'; content: string }[];

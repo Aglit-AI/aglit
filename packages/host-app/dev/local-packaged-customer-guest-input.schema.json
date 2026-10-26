@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local signed customer guest development build",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "sourceCommit", "publicBaselineArchive", "publicBaselineDescriptor", "outputId"],
+  "properties": {
+    "kind": {"const": "aglit-local-packaged-customer-guest-build-v1"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "publicBaselineArchive": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "publicBaselineDescriptor": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "outputId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}
+  }
+}

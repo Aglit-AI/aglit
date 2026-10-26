@@ -13,6 +13,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
+import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
 
@@ -131,6 +132,15 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
           throw new Error('Invalid native focus stream.');
         }
+        const native=context.metadata?.nativeConsoleAuthority as CustomerGuestConsolePrincipal|undefined;
+        const assertFocusOwner=process.platform==='darwin'&&process.env.AGLIT_LOCAL_GUEST==='1'&&context.source==='user'?async()=>{
+          if(context.abortSignal?.aborted)throw Error('Native focus cancelled.');
+          await this.authorize(name,context);
+          if(!native||native.agentId!==context.agentId||!native.canReadSession(context.sessionId!,context.agentId!))
+            throw Error('Original native Console focus authority required.');
+          await native.assertCurrent();
+        }:undefined;
+        await assertFocusOwner?.();
         const activateOriginalWindow=async(original:{id:number;pid:number},authorizeWindow:()=>Promise<void>)=>{
           this.scopes.add(`p1_codex_computer/${context.agentId}/${context.sessionId}`);
           await authorizeWindow();context.abortSignal?.throwIfAborted();
@@ -161,7 +171,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
             return focusWindowsCodexChromeTab(target,
               (code,title)=>service.execute(context.agentId!,context.sessionId!,code,title,context.abortSignal),
               original=>activateOriginalWindow(original,authorizeChrome),authorizeChrome,context.abortSignal);
-          }:undefined,
+          }:undefined,assertFocusOwner,
           process.platform==='win32'?async target=>{
             const authorizeApp=()=>this.authorize('p1_codex_computer',context);
             await authorizeApp();context.abortSignal?.throwIfAborted();
