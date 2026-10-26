@@ -4,7 +4,7 @@ import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type Admitte
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
-import {customerHostStartupAction} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
+import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
@@ -650,7 +650,7 @@ export function mountCustomerSetup(deps: {
             await assertComputer(id);
             const value=await deps.storage.get(completionNamespace,'setup-complete:'+id);
             await assertComputer(id);
-            if(value==null)return current.configuration?{state:'uncertain' as const}:{state:'new' as const};
+            if(value==null)return customerHostUnfinishedSetupCheckpoint(current.configuration);
             const receipt=parseCustomerLocalNativeSetupComplete(value);
             if(receipt.uid!==scope.uid||receipt.installationId!==scope.installationId||receipt.hostBinding!==scope.hostBinding||receipt.vmId!==id)
               throw Error('Mini computer enrollment receipt does not match its original identity');

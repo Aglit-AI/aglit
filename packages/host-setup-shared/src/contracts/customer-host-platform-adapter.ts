@@ -1,6 +1,6 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
-import {customerHostStartupAction,type CustomerHostStartupCheckpoint} from './customer-host-vm-lifecycle';
+import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint,type CustomerHostStartupCheckpoint} from './customer-host-vm-lifecycle';
 import type { CustomerHostVmLifecycleAdapter } from './customer-host-vm-lifecycle';
 import type { CustomerHostEnvironment } from './customer-host-environment';
 
@@ -136,7 +136,7 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   const configuration=setup.vm.configuration;
   const checkpoint:CustomerHostStartupCheckpoint=adapter.getStartupCheckpoint?await adapter.getStartupCheckpoint(computerId,signal):configuration?.agentId&&['installed','ready'].includes(configuration.state)
     ?{state:'configured',agentId:configuration.agentId}
-    :configuration||setup.vm.setupComplete?{state:'uncertain'}:{state:'new'};
+    :customerHostUnfinishedSetupCheckpoint(configuration,setup.vm.setupComplete);
   signal.throwIfAborted();
   if(customerHostStartupAction(checkpoint)==='resume'){
     if(!ready(setup)&&!canOpenCustomerHostProduct(setup)){

@@ -33,6 +33,12 @@ export type CustomerHostStartupCheckpoint =
 export class CustomerHostStartupRecoveryError extends Error {
   constructor(){super('The original mini computer setup checkpoint needs recovery; its apps, accounts and history were preserved');}
 }
+/** A failed, unfinished attempt can continue on its original enrolled computer.
+ * Completed or ambiguous records still require their original agent receipt. */
+export function customerHostUnfinishedSetupCheckpoint(configuration?:{readonly state:string;readonly agentId?:string},setupComplete=false):CustomerHostStartupCheckpoint {
+  return !setupComplete && (!configuration || configuration.state==='error'&&configuration.agentId===undefined)
+    ?{state:'new'}:{state:'uncertain'};
+}
 export function customerHostStartupAction(checkpoint:CustomerHostStartupCheckpoint):'setup'|'resume' {
   if(!checkpoint||typeof checkpoint!=='object'||Array.isArray(checkpoint))throw new CustomerHostStartupRecoveryError();
   if(checkpoint.state==='new'&&Object.keys(checkpoint).join(',')==='state')return 'setup';
