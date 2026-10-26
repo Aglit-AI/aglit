@@ -150,10 +150,17 @@ async function notarizeArtifact(appPath) {
         continue;
       }
 
-      const category = isTimeoutError(error) ? 'timeout' :
+      const agreementRequired =
+        /\bHTTP(?:\s+status(?:\s+code)?)?\s*:?\s*403\b/i.test(message) &&
+        /\brequired agreement (?:is missing|has expired)\b/i.test(message);
+      const category = agreementRequired ? 'apple-developer-agreement-required' :
+        isTimeoutError(error) ? 'timeout' :
         /Invalid|code signing/i.test(message) ? 'signing-rejected' : 'submission-failed';
-      err(`Notarization failed (${category})`);
-      throw new Error(`Notarization failed (${category})`);
+      const failure = `Notarization failed (${category})` + (agreementRequired
+        ? ': Resolve the required Apple Developer agreement for the configured notary team, verify notarytool history with the same keychain profile, then retry.'
+        : '');
+      err(failure);
+      throw new Error(failure);
     }
   }
 
