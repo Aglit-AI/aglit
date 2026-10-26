@@ -74,11 +74,13 @@ function readAndroidRebootClosure(config,target,state,original){
 }
 function inspectClosedAndroidRebootAttempt(config,previous,events){
  if(previous.id!==c.attemptId)return undefined;
+ // node:sqlite returns null-prototype rows; compare their own stored fields.
+ previous={...previous};if(Array.isArray(events))events=events.map(event=>({...event}));
  const intent=files.read(path.join(config.stateDirectory,'package-dispatch/reconciliations',c.attemptId+'-reboot-v1/intent.json'));requireBound(intent);
  const data=JSON.parse(intent.bytes),bytes=Buffer.from(data.projectedStateBase64||'','base64'),state=JSON.parse(bytes);
  const proof=readAndroidRebootWitness(config,{id:c.target,package:'packages/mobile-app'},state,{bytes,sha256:files.hash(bytes)});requireBound(proof);
  requireBound(Array.isArray(events)&&events.length===proof.originalEvents.length+1&&same(events.slice(0,-1),proof.originalEvents));
- const event=events.at(-1);requireBound(event.owner===c.owner&&event.attempt_id===c.attemptId&&event.source_commit===c.source&&event.kind==='worker-native-reconciled:'+proof.receiptSha256&&Number.isFinite(Date.parse(event.at))&&Date.parse(event.at)>=Date.parse(c.boundary)&&Date.parse(event.at)<=Date.now());
+ const event=events.at(-1);requireBound(keys(event,'id,owner,attempt_id,kind,source_commit,at')&&Number.isSafeInteger(event.id)&&event.id>proof.originalEvents.at(-1).id&&event.owner===c.owner&&event.attempt_id===c.attemptId&&event.source_commit===c.source&&event.kind==='worker-native-reconciled:'+proof.receiptSha256&&Number.isFinite(Date.parse(event.at))&&Date.parse(event.at)>=Date.parse(c.boundary)&&Date.parse(event.at)<=Date.now());
  requireBound(same(previous,{...proof.originalAttempt,status:'closed',finished_at:c.boundary}));
  const qualified={...previous,native_command_closure_sha256:proof.receiptSha256};proof.verify(qualified);
  return Object.freeze({receiptSha256:proof.receiptSha256,assertUnchanged:()=>proof.verify(qualified)});
