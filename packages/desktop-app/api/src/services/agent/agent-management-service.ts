@@ -1802,10 +1802,11 @@ export class AgentManagementService {
       return null;
     }
 
-    // Windows native focus performs fresh browser/desktop identity observations
-    // around harness activation. The ordinary 45-second recovery cancels that
-    // sequence before verification; retain a finite budget and normal cancellation.
-    if (process.platform === 'win32' && toolArgs?.action === 'focus' &&
+    // Cold Windows native control and focus perform fresh identity observations
+    // before the harness action. The ordinary 45-second recovery can cancel the
+    // first browser call and discard its REPL bindings before it finishes.
+    // Retain a finite budget, explicit hard limits and normal cancellation.
+    if (process.platform === 'win32' && ['execute','capture','focus'].includes(toolArgs?.action) &&
       (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer')) {
       return 180_000;
     }

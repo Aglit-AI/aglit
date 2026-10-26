@@ -359,3 +359,15 @@ own native window, leaving the existing development window. The shared Windows
 handler now reuses that same admitted Host window, navigating to the fixed local
 Console entry only when its original published connection is live. The changes
 compile; the next running Host must verify the single-window behavior.
+
+The running `d13ee12dee16` Host exercised `open-devices` both during setup and
+with the original live connection. Both calls succeeded with the same single
+physical window. Its guest copy receipt identifies `437462266db8`, with the SDK
+present and the native API listening. The next model turn exposed the same
+45-second recovery boundary on a cold browser execute before focus, followed by
+a lost REPL variable and an unattached debugger error. The bounded 180-second
+Windows recovery budget therefore covers native execute/capture as well as focus;
+explicit hard limits and cancellation retain precedence. A bounded CPU sample
+found a transient PowerShell process and background scanning, not a proven
+persistent development-helper loop. No background process or security setting
+was changed. This broader recovery fix still needs an installed-build check.
