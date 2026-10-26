@@ -219,3 +219,20 @@ with its exact nonce and no retries (session `8407dffa-6fb3-410e-bcaf-89d55f0eef
 This does not qualify browser/native tools or desktop streaming. The full operator
 check continues collecting tool evidence when initial video is unavailable, while
 its final acceptance still requires real advancing video.
+
+
+The full installed-build run completed real Chrome page title/capture, Notepad
+input/capture/focus, terminal marker output and three retry-free Codex replies.
+Chrome foreground activation remained denied. Session
+`5023e4cf-9840-40bf-b3f4-e8c8b2ba22da` records those results; desktop ICE exchanged
+offers/answers but stayed in checking with no video.
+
+Local guest desktop sessions intentionally receive no STUN/TURN servers. For the
+source-only OpenVMM Host, `scripts/dev.cjs` disables Chromium
+`WebRtcHideLocalIpsWithMdns` so this authenticated local peer can receive a literal
+host address across Consomme NAT. The focused check
+`e112d634-6791-4913-8fad-88f2d980f3ee` then reached connected ICE and advanced from
+2 to 4 real 1024x768 frames. A separately inspected received PNG showed the actual
+Windows desktop and Codex window. No firewall rules were changed. This remains a
+source-development setting; shipping/Home-host qualification and reconnect/hold
+proof are still required.
