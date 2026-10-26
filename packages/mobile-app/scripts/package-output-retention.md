@@ -7,6 +7,12 @@ platform's generated output pool and checks actual filesystem headroom. It repea
 admission immediately before reserving each output. Native compiler/store arguments
 and selected build identity remain unchanged.
 
+Native custody resolves `AGLIT_HEAVY_DEPLOY_LOCK_ROOT` for the original inherited
+build invocation, with the global maintenance root as its unset fallback. A path
+alone grants no authority: canonical owned directories, held lease-record identity,
+original native owner occurrence, ancestry and unchanged wrapper source remain
+mandatory. Repeated checks bind the same root and native lease directory.
+
 Admission preserves the canonical 10,000,000,000-byte free-space reserve plus a
 1,000,000,000-byte minimum allowance for new output. Each platform has a conservative
 24 GiB logical output budget and fewer than 64 live or unknown output slots.

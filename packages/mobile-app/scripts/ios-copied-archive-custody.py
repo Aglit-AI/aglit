@@ -162,15 +162,22 @@ def current_parent(core,expected):
     need(actual==expected,'Original native mobile parent occurrence changed')
 
 def heavy_guard(core,parent,initial=None):
-    current_parent(core,parent);home=Path.home();lock=home/'.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json';_,v=core.lease_record(lock)
+    current_parent(core,parent);home=Path.home()
+    # Ordinary builds own separate invocation roots; maintenance keeps the
+    # global root. Match the inherited CJS lease selector without trusting it
+    # as authority: native directory custody, owner, ancestry and wrapper follow.
+    selected=os.environ.get('AGLIT_HEAVY_DEPLOY_LOCK_ROOT')or str(home/'.aglit-ai/deploy/aglit-ai/.deploy-locks')
+    leaseRoot=Path(selected);need(leaseRoot.is_absolute()and str(leaseRoot)==selected,'Canonical inherited mobile lease root required')
+    core.canon(leaseRoot);core.canon(leaseRoot/'build.lease')
+    lock=leaseRoot/'build.lease/owner.json';_,v=core.lease_record(lock)
     need(set(v)=={'pid','label','family','hostname','cwd','startedAt','heartbeatAt'}and v['family']=='build'and v['pid']==int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','0')),'Original inherited machine-heavy lease required')
     pid,seen=parent['pid'],set()
     while pid!=v['pid']:
         need(pid>1 and pid not in seen,'Original heavy owner is not native ancestor');seen.add(pid);pid=core.occurrence(pid)['ppid']
-    args,native=core.original_argv(v['pid']);need(len(args)>=3 and Path(args[0]).is_absolute()and Path(args[1]).is_absolute()and Path(args[1]).name=='with-heavy-deploy-lease.js'and Path(args[1]).parts[-3:]==('scripts','deploy','with-heavy-deploy-lease.js'),'Original native global-heavy wrapper required')
+    args,native=core.original_argv(v['pid']);need(len(args)>=3 and Path(args[0]).is_absolute()and Path(args[1]).is_absolute()and Path(args[1]).name=='with-heavy-deploy-lease.js'and Path(args[1]).parts[-3:]==('scripts','deploy','with-heavy-deploy-lease.js'),'Original native machine-heavy wrapper required')
     wrapperRaw,wrapperIdentity=held_source(Path(args[1]));started=int(native['startSeconds'])*1000000000+int(native['startMicroseconds'])*1000
     need(wrapperIdentity[6]<=started and wrapperIdentity[7]<=started,'Heavy wrapper source changed after native owner start')
-    result={'owner':{k:x for k,x in v.items()if k!='heartbeatAt'},'nativeOwner':native,'argvSha256':digest(core.encode(args)),'wrapperSha256':digest(wrapperRaw),'wrapperIdentity':wrapperIdentity}
+    result={'leaseRoot':str(leaseRoot),'owner':{k:x for k,x in v.items()if k!='heartbeatAt'},'nativeOwner':native,'argvSha256':digest(core.encode(args)),'wrapperSha256':digest(wrapperRaw),'wrapperIdentity':wrapperIdentity}
     need(initial is None or result==initial,'Immutable original heavy lease changed')
     return result
 
