@@ -94,7 +94,12 @@ function projectKnownAuthority(kind,value,provenance={}){
   if(kind==='package-build-receipt'){
    const packageName=provenance.packageName;receipts.validateBuild(value,packageName,'mac');for(const asset of value.assets)ref(references,control,'selected-package-asset',path.join(value.directory,asset.name),{sourceSha:value.source,packageName,assetSha256:asset.sha256});
   }else if(kind==='normal-package-operation'){
-   need(value.kind==='aglit-native-package-build-operation-v1'&&value.version===1&&UUID.test(value.id)&&['desktop-app','host-app'].includes(value.packageName)&&value.platform==='mac'&&SOURCE.test(value.source),'Unknown original native package operation');strictKeys(value,['kind','version','id','action','packageName','platform','sourceRoot','source','marketingVersion','stateFile','resourceJobId','outputSuffix','plannedOutputs','createdAt','owner','previousReceiptSha256','state','selectReceipt','outputLifecycleVersion','allocationSha256'],['builtReceiptSha256','selectedReceiptSha256','selectedReceiptPublished','finishedAt','nativeDescendantClosureVerified']);
+   need(value.kind==='aglit-native-package-build-operation-v1'&&value.version===1&&UUID.test(value.id)&&['desktop-app','host-app'].includes(value.packageName)&&value.platform==='mac'&&SOURCE.test(value.source),'Unknown original native package operation');strictKeys(value,['kind','version','id','action','packageName','platform','sourceRoot','source','marketingVersion','stateFile','resourceJobId','outputSuffix','plannedOutputs','createdAt','owner','previousReceiptSha256','state','selectReceipt','outputLifecycleVersion','allocationSha256'],['builtReceiptSha256','selectedReceiptSha256','selectedReceiptPublished','finishedAt','nativeDescendantClosureVerified','sourceAdmission']);
+   if(value.sourceAdmission!==undefined){
+    strictKeys(value.sourceAdmission,['reference','admission']);strictKeys(value.sourceAdmission.reference,['file','sha256']);
+    const {reference,admission}=value.sourceAdmission,parsed=require('./package-source-policy.cjs').parseAdmission(admission);
+    need(SHA.test(reference.sha256)&&reference.file===path.join(path.dirname(parsed.stateFile),'source-admissions',parsed.id+'.json')&&parsed.package===value.packageName&&parsed.platform===value.platform&&parsed.source===value.source&&parsed.sourceRoot===value.sourceRoot&&Date.parse(parsed.admittedAt)<=Date.parse(value.createdAt),'Original operation source admission differs');
+   }
    strictKeys(value.plannedOutputs,['workspace','outputDirectory','customerOutput','controllerOutput']);
    need(['building','selecting','built','build-attention'].includes(value.state),'Unknown package operation state');
    // Only unresolved producers/selectors pin planned output. A completed
@@ -747,7 +752,15 @@ const FAILED_STAGE_INPUT_COMPAT=Object.freeze({
  'github-publication-input':Object.freeze(['1827392e44fcaa1f8ad1abd8c72b18f0e07e9c3e857ec9f9b74f02ce67eaa1cc','7e6a7f375590469cc12e800eeea0fd6adf5cd43c4b546b81155e8e40cfe347b2'])
 });
 function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){const p=FAILED_STAGE_INPUT_COMPAT[expected?.consumer];return platform==='mac'&&expected?.adopted===true&&Boolean(p)&&p.includes(expected.sourceSha256)&&p.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
+// These exact publishers differ only in committed branding inspection inputs.
+// Their package-output-use admission and input selectors are unchanged.
+const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143']);
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
+ if(platform==='mac'&&expected?.adopted===true&&expected.consumer==='github-existing-publication-input'&&REVIEWED_ICON_INSPECTION_PUBLISHERS.includes(expected.sourceSha256)&&REVIEWED_ICON_INSPECTION_PUBLISHERS.includes(control.sha256)){
+  const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+  if(!REVIEWED_ADMISSION_HELPERS.includes(helper.control.sha256)||!sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
+  controls.push({path:control.path,reviewedSourceInspectionInputCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,platform:'mac',inputScopeOnly:true,publicationSuccessClaim:false}});return true;
+ }
  if(platform==='mac'&&expected?.adopted===true&&FAILED_STAGE_INPUT_COMPAT[expected.consumer]?.includes(expected.sourceSha256)&&FAILED_STAGE_INPUT_COMPAT[expected.consumer].includes(control.sha256)){
   const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
   if(!failedStageInputCompatible(expected,control.sha256,platform,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
@@ -1281,7 +1294,13 @@ function referenceSnapshot(request){
   else{
   files.directory(operationRoot,true);files.directory(a.capsule,true);const allocation=readControl(path.join(a.capsule,'allocation.json'),controls,{canonicalJson:true});need(equal(allocation.value,a),'Original allocation bytes differ');allocations.original(a.capsule,allocation.control.sha256);
   const original=readControl(path.join(a.capsule,'original-operation.json'),controls,{canonicalJson:true});need(original.value.id===a.id&&original.value.sourceRoot===a.sourceRoot&&original.value.outputLifecycleVersion===1&&original.value.allocationSha256===allocation.control.sha256,'Original operation/allocation changed');
-  const current=readControl(path.join(a.capsule,'operation.json'),controls,{canonicalJson:true});need(current.value.id===a.id&&current.value.allocationSha256===allocation.control.sha256,'Original current operation changed');let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}if(nativeProducerClosed&&closedSupersededCaptureOperation(current.value,a.home,controls))supersededCaptureOperations.add(current.value);apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
+  const current=readControl(path.join(a.capsule,'operation.json'),controls,{canonicalJson:true});need(current.value.id===a.id&&current.value.allocationSha256===allocation.control.sha256,'Original current operation changed');
+  if(current.value.sourceAdmission!==undefined){
+   need(equal(current.value.sourceAdmission,original.value.sourceAdmission),'Original operation admission metadata changed');
+   const reference=current.value.sourceAdmission.reference,frozen=readControl(exactPath(reference.file),controls,{maximum:65536});
+   need(frozen.control.sha256===reference.sha256&&equal(frozen.value,current.value.sourceAdmission.admission),'Original operation admission record changed');
+  }
+  let nativeProducerClosed=false;try{const c=lifecycle.frozenContext(a.capsule,a.sourceRoot),v=readControl(path.join(c.execution,'root.json'),controls);nativeProducerClosed=v.value.state==='closed'&&v.value.nativeRecordedProcessGroupsClosedVerified===true&&v.value.nativeDescendantClosureVerified===false&&lifecycle.inspectGroups(c).closed;controls.push({path:path.join(c.execution,'groups'),selectedNativeGroupsClosed:nativeProducerClosed});}catch(error){unknown(unknownReaders,'native-package-producer',String(error.message).slice(0,200));}if(nativeProducerClosed&&closedSupersededCaptureOperation(current.value,a.home,controls))supersededCaptureOperations.add(current.value);apply('normal-package-operation',current.value,current.control,{nativeProducerClosed});
   }
   // Previous/built audit receipts are provenance only; current stateFile and
   // explicit registered read scopes protect actual inputs. Never self-pin history.
