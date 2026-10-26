@@ -1,18 +1,29 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View, useColorScheme } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, deepLinkToSubscriptions, type Purchase } from 'expo-iap';
+import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
-type Props = { client: ReturnType<typeof createMobilePublicApiClient>; onSignOut: () => void; children: React.ReactNode };
+type Props = { client: ReturnType<typeof createMobilePublicApiClient>; accountEmail: string | null; onSignOut: () => void; children: React.ReactNode };
 const PRODUCT_ID = 'ai.aglit.anywhere.monthly';
 
+// React Native 0.81's AbortSignal has no static timeout method.
+async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await request(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Account-scoped gate: the server verifies store ownership and current team membership. */
-export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
+export function MobileSubscriptionGate({ client, accountEmail, onSignOut, children }: Props) {
   const dark = useColorScheme() === 'dark';
   const colors = dark ? { background: '#0a0a0a', foreground: '#fafafa', secondary: '#a3a3a3' }
     : { background: '#ffffff', foreground: '#171717', secondary: '#525252' };
@@ -29,7 +40,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     setChecking(true);
     const request = (async () => {
       try {
-        const next = await client.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
+        const next = await withSubscriptionTimeout(15000, signal => client.invoke('/subscriptions/access', {}, { signal }));
         if (mounted.current) { setStatus(next); setError(''); setRequiresSignIn(false); }
         return next;
       } catch (failure) {
@@ -67,8 +78,9 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
     if (!mounted.current || purchase.productId !== PRODUCT_ID) return;
     const purchaseId = Platform.OS === 'ios' ? purchase.id : purchase.purchaseToken;
     if (!purchaseId) throw new Error('Store purchase details are unavailable. Try Restore purchases.');
-    const next = await client.invoke('/subscriptions/mobile/verify', { store: Platform.OS === 'ios' ? 'apple' : 'google', purchaseId },
-      { signal: AbortSignal.timeout(30000) });
+    const next = await withSubscriptionTimeout(30000, signal => client.invoke('/subscriptions/mobile/verify', {
+      store: Platform.OS === 'ios' ? 'apple' : 'google', purchaseId,
+    }, { signal }));
     if (mounted.current) setStatus(next);
   }, [client]);
   const iap = useIAP({
@@ -158,6 +170,7 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
   if (status?.entitled) return <>{children}</>;
   return <SafeAreaView style={[s.page, { backgroundColor: colors.background }]}><StatusBar style={dark ? 'light' : 'dark'} /><ScrollView contentContainerStyle={s.content}>
     <Text accessibilityRole="header" style={[s.title, { color: colors.foreground }]}>{subscriptionCopy.title}</Text>
+    {accountEmail ? <Text style={[s.terms, { color: colors.secondary }]}>Signed in as {accountEmail}</Text> : null}
     <Text style={[s.description, { color: colors.secondary }]}>{subscriptionCopy.description}</Text>
     <Text style={[s.terms, { color: colors.foreground }]}>{subscriptionCopy.aiCredits}</Text>
     {checking ? <ActivityIndicator color={colors.foreground} accessibilityLabel="Checking subscription" /> : <>
@@ -168,9 +181,10 @@ export function MobileSubscriptionGate({ client, onSignOut, children }: Props) {
         {busy ? <ActivityIndicator color={colors.background} /> : <Text style={[s.primaryText, { color: colors.background }]}>{requiresSignIn ? 'Sign in again' : !status ? 'Try again' : !iap.connected ? 'Connecting to store…' : !product ? 'Subscription unavailable' : trial ? 'Start free trial' : 'Subscribe monthly'}</Text>}
       </TouchableOpacity>
       {error ? <Text accessibilityRole="alert" style={[s.error, { color: colors.foreground }]}>{error}</Text> : null}
-      <TouchableOpacity accessibilityRole="button" disabled={busy || !iap.connected} onPress={() => void restore()}><Text style={[s.link, { color: colors.foreground }]}>Restore purchases</Text></TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void retry()}><Text style={[s.link, { color: colors.foreground }]}>Check access again</Text></TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" onPress={() => void deepLinkToSubscriptions({ skuAndroid: PRODUCT_ID, packageNameAndroid: 'ai.aglit.mobile' })}><Text style={[s.link, { color: colors.foreground }]}>Manage subscription</Text></TouchableOpacity>
+      <View style={s.actions}>
+        <TouchableOpacity accessibilityRole="button" disabled={busy || !iap.connected} onPress={() => void restore()}><Text style={[s.link, { color: colors.foreground }]}>Restore purchases</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void retry()}><Text style={[s.link, { color: colors.foreground }]}>Check access again</Text></TouchableOpacity>
+      </View>
       <Text style={[s.terms, { color: colors.secondary }]}>{subscriptionCopy.teamAccess}</Text>
       <View style={s.links}><Text onPress={() => void Linking.openURL('https://aglit.ai/terms/')} style={[s.link, { color: colors.foreground }]}>Terms</Text><Text onPress={() => void Linking.openURL('https://aglit.ai/privacy/')} style={[s.link, { color: colors.foreground }]}>Privacy</Text></View>
       <TouchableOpacity accessibilityRole="button" onPress={onSignOut}><Text style={[s.link, { color: colors.foreground }]}>Use another account</Text></TouchableOpacity>
@@ -182,5 +196,5 @@ const s = StyleSheet.create({
   title: { fontSize: 32, fontWeight: '700', color: '#111827' }, description: { fontSize: 17, lineHeight: 25, color: '#374151' },
   price: { fontSize: 26, fontWeight: '600', color: '#111827', marginTop: 12 }, terms: { fontSize: 13, lineHeight: 20, color: '#4b5563' },
   primary: { padding: 16, borderRadius: 10, alignItems: 'center' }, primaryText: { fontSize: 16, fontWeight: '600' },
-  disabled: { opacity: 0.45 }, link: { fontSize: 14, textDecorationLine: 'underline', paddingVertical: 6 }, links: { flexDirection: 'row', gap: 24 }, error: { fontSize: 14, lineHeight: 20 },
+  disabled: { opacity: 0.45 }, link: { fontSize: 14, textDecorationLine: 'underline', paddingVertical: 6 }, actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, links: { flexDirection: 'row', gap: 24 }, error: { fontSize: 14, lineHeight: 20 },
 });

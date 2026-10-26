@@ -2929,7 +2929,7 @@ function AppContent(): React.JSX.Element {
   }
 
   return (
-    <MobileSubscriptionGate key={userEmail} client={invitationClient} onSignOut={handleReturnToSignIn}>
+    <MobileSubscriptionGate key={userEmail} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
     <LinearGradient
       colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
       locations={[0, 0.48, 1]}
