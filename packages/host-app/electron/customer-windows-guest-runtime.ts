@@ -654,8 +654,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await this.retireDevelopmentSoftware(signal,true);
   const candidates=this.deps.developmentApplication?.archiveRetirementCandidates?.();
   if(candidates&&process.env.NODE_ENV==='development'){
-   const result=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates},signal,120000));
-   if(result.kind!=='aglit-development-guest-archive-retirement-v1'||!Array.isArray(result.removed)||!Number.isSafeInteger(result.freeBefore)||!Number.isSafeInteger(result.freeAfter))throw Error('Native guest archive retirement proof required');
+   if(candidates.length>64)throw Error('Bounded development archive inventory required');
+   const result={kind:'aglit-development-guest-archive-retirement-v1',removed:[] as object[],freeBefore:0,freeAfter:0};
+   // A long-lived source checkout can contain more than one native request's
+   // budget. Keep the guest's 32-entry contract and recheck enrollment per batch.
+   for(let offset=0;offset<Math.max(1,candidates.length);offset+=32){
+    const batch=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates:candidates.slice(offset,offset+32)},signal,120000));
+    if(batch.kind!==result.kind||!Array.isArray(batch.removed)||batch.removed.length>32||!Number.isSafeInteger(batch.freeBefore)||!Number.isSafeInteger(batch.freeAfter))throw Error('Native guest archive retirement proof required');
+    if(offset===0)result.freeBefore=batch.freeBefore;result.freeAfter=batch.freeAfter;result.removed.push(...batch.removed);
+   }
    const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-guest-archive-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
   }
   if(this.deps.custody.growDisk){

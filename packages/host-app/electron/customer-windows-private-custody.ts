@@ -40,7 +40,25 @@ export async function runCustomerWindowsVerification(script: string, input?: unk
   });
 }
 
+const directoryInitializations=new Map<string,Promise<void>>();
 export async function ensureCustomerWindowsPrivateDirectory(directory: string, requireNew = false): Promise<void> {
+  const key=directory.toLowerCase(),pending=directoryInitializations.get(key);
+  if(pending){
+    if(requireNew)throw new Error('New private Windows directory required');
+    await pending;
+    // Coordination grants no authority: every waiter rechecks the actual path
+    // and DACL after the creating caller has finished its private initialization.
+    const st=await fs.promises.lstat(directory);
+    if(!st.isDirectory()||st.isSymbolicLink()||(await fs.promises.realpath(directory)).toLowerCase()!==key)
+      throw new Error('Canonical private Windows directory required');
+    if(!windowsProfileAcl(directory,false))throw new Error('Private custody directory required');
+    return;
+  }
+  const initialization=initializeCustomerWindowsPrivateDirectory(directory,requireNew);
+  directoryInitializations.set(key,initialization);
+  try{await initialization;}finally{if(directoryInitializations.get(key)===initialization)directoryInitializations.delete(key);}
+}
+async function initializeCustomerWindowsPrivateDirectory(directory: string, requireNew: boolean): Promise<void> {
     let created = false;
     try { await fs.promises.mkdir(directory); created = true; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }

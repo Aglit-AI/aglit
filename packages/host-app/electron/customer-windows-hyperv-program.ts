@@ -221,7 +221,8 @@ try{
      $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
     }
    }
-   Copy-VMFile -VM $vm -SourcePath $r.options.source -DestinationPath $r.options.destination -FileSource Host -ErrorAction Stop
+   # Match managed transfer path creation; keep the reserved destination non-overwriting.
+   Copy-VMFile -VM $vm -SourcePath $r.options.source -DestinationPath $r.options.destination -FileSource Host -CreateFullPath -ErrorAction Stop
    $copied=Invoke-Command -Session $session -ScriptBlock $verifyCopiedBaseline -ArgumentList $r.options.destination,$expectedLength,$expectedSha
   }catch{[Console]::Error.WriteLine('NativeBaselineCopyFallback='+$_.Exception.GetType().Name+':'+$_.Exception.HResult);$errorId=[string]$_.FullyQualifiedErrorId;if($errorId -cmatch '^[A-Za-z0-9_.,:-]{1,180}$'){[Console]::Error.WriteLine('NativeBaselineCopyErrorId='+$errorId)};$copied=$false}
   if(!$copied){

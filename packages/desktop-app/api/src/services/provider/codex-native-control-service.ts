@@ -154,7 +154,8 @@ export class CodexNativeControlService {
   }
 
   /** Stream bindings route focus; registry policy, not legacy ownership records, grants access. */
-  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false): Promise<NativeRecord> {
+  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
+    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>): Promise<NativeRecord> {
     const state = this.state(context);
     await state.queue;
     const matches = [...state.targets.values()].filter(target => target.streamId === streamId);
@@ -163,7 +164,7 @@ export class CodexNativeControlService {
     if (!target.canFocus) throw new Error('Native stream has no verified focus adapter.');
     if (browserOnly && !target.tabId) throw new Error('Browser focus cannot target an app.');
     if (target.tabId && target.appId === 'com.google.Chrome') {
-      const result = await this.ports.focusChromeTab(Number(target.tabId));
+      const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId));
       if (!result.success) {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');

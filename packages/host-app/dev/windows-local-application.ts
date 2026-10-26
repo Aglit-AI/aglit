@@ -39,7 +39,7 @@ export function developmentWindowsApplication(assertOwner:()=>void):CustomerWind
  current.archiveRetirementCandidates=()=>{
   live();const builds=path.join(root,'builds');if(!fs.existsSync(builds))return [];
   const sources=fs.readdirSync(builds).filter(source=>/^[a-f0-9]{40}$/.test(source));
-  if(sources.length>32)throw Error('Bounded development archive inventory required');
+  if(sources.length>64)throw Error('Bounded development archive inventory required');
   return sources.map(source=>{const baseline=forSource(source)!;return {sourceCommit:source,sha256:baseline.sha256,bytes:baseline.bytes};});
  };
  current.codexPackagePath=()=>{live();const file=path.resolve(hostDevelopmentRoot(),'..','resources','codex-'+customerWindowsCodexRelease.sha256+'.msix');return fs.existsSync(file)?file:undefined;};

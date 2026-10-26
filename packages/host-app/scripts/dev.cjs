@@ -27,17 +27,24 @@ const refreshAt=args.indexOf('--refresh-development-application'),refreshApplica
 if(refreshApplication)args.splice(refreshAt,1);
 const stabilityAt=args.indexOf('--inspect-connection-stability'),inspectStability=stabilityAt>=0;
 if(inspectStability)args.splice(stabilityAt,1);
+const reconnectAt=args.indexOf('--inspect-reconnect'),inspectReconnect=reconnectAt>=0;
+if(inspectReconnect)args.splice(reconnectAt,1);
+if(inspectReconnect&&inspectStability)throw Error('Choose a short reconnect check or the full connection hold');
 const toolReplyAt=args.indexOf('--inspect-tool-reply'),inspectToolReply=toolReplyAt>=0;
 if(inspectToolReply)args.splice(toolReplyAt,1);
 const replyAt=args.indexOf('--inspect-chat-reply'),inspectReply=replyAt>=0;
 if(inspectReply)args.splice(replyAt,1);
+const desktopUiAt=args.indexOf('--inspect-desktop-ui'),inspectDesktopUi=desktopUiAt>=0;
+if(inspectDesktopUi)args.splice(desktopUiAt,1);
+if(inspectDesktopUi&&(inspectReply||inspectToolReply))throw Error('Choose one native product inspection');
+if(inspectDesktopUi&&(refreshApplication||inspectStability||inspectReconnect))throw Error('Desktop UI diagnosis uses the installed application without a model stability run');
 if(inspectReply&&inspectToolReply)throw Error('Choose one native product inspection');
 const nativeTabsAt=args.indexOf('--inspect-native-tabs'),inspectNativeTabs=nativeTabsAt>=0;
 if(inspectNativeTabs){args.splice(nativeTabsAt,1);if(!resume)throw Error('Native tab diagnosis requires visible original resume');}
-const productAt=args.indexOf('--inspect-product'),inspectProduct=productAt>=0||inspectReply||inspectToolReply;
+const productAt=args.indexOf('--inspect-product'),inspectProduct=productAt>=0||inspectReply||inspectToolReply||inspectDesktopUi;
 if(productAt>=0)args.splice(productAt,1);
 if(inspectProduct&&(!resume||duration<(inspectReply?360000:600000)))throw Error('Product inspection requires a bounded background resume');
-if((refreshApplication||inspectStability)&&(!inspectProduct||duration<1200000))throw Error('Development refresh and stability require a bounded product check of at least 20 minutes');
+if((refreshApplication||inspectStability||inspectReconnect)&&(!inspectProduct||duration<1200000))throw Error('Development refresh and stability require a bounded product check of at least 20 minutes');
 let setupArgument;
 const setupAt=args.findIndex(argument=>argument.startsWith('--set-up-computer='));
 if(setupAt>=0){setupArgument=args.splice(setupAt,1)[0];if(process.platform!=='win32'||!background||!/^--set-up-computer=[A-Za-z0-9_-]{16,1024}$/.test(setupArgument))throw Error('Explicit background Windows setup operation required');}
@@ -93,11 +100,11 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,define:sourceUiDefine,platform:'node',format:'cjs',external:['electron']});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
- if(process.platform==='win32'&&!accountsOnly&&!resume)await require('./prepare-development-console.cjs')();
+ if(process.platform==='win32'&&!accountsOnly)await require('./prepare-development-console.cjs')();
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const nativeArgs=[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
+ const nativeArgs=[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
  if(process.platform==='win32'){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs);}finally{esbuild.stop();}return;}
  const child=spawn(electron,nativeArgs,{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
