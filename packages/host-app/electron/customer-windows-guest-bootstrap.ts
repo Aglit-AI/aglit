@@ -217,33 +217,15 @@ $build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-el
 if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
 $expected=@($r.files)
 if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
-# Keep every manifest/hash check, but avoid thousands of PowerShell provider and
-# reflection calls on cold reopen. The original guest/root admission stays above.
-Add-Type -TypeDefinition @'
-using System;
-using System.IO;
-using System.Security.Cryptography;
-using System.Text.RegularExpressions;
-public static class AglitCustomerApplicationPayload {
- public static void Verify(string root,string[] names,string[] hashes) {
-  if(names==null||hashes==null||names.Length<3||names.Length>20000||names.Length!=hashes.Length)throw new InvalidOperationException("Shared application manifest unavailable");
-  string prefix=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
-  using(SHA256 hash=SHA256.Create())for(int i=0;i<names.Length;i++) {
-   string name=names[i],expected=hashes[i];
-   if(String.IsNullOrEmpty(name)||expected==null||Regex.IsMatch(name,@"^([A-Za-z]:|\\|/)")||Regex.IsMatch(name,@"(^|[/\\])\.\.([/\\]|$)")||!Regex.IsMatch(expected,@"\A[a-f0-9]{64}\z"))throw new InvalidOperationException("Application manifest scope changed");
-   string file=Path.GetFullPath(Path.Combine(root,name));
-   if(!file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Application manifest scope changed");
-   FileAttributes attributes=File.GetAttributes(file);
-   if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)throw new InvalidOperationException("Shared application payload changed");
-   using(FileStream stream=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read)) {
-    string actual=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
-    if(actual!=expected)throw new InvalidOperationException("Shared application payload changed");
-   }
-  }
- }
-}
-'@
-[AglitCustomerApplicationPayload]::Verify($application,[string[]]@($expected.name),[string[]]@($expected.sha256))
+$applicationHash=[Security.Cryptography.SHA256]::Create()
+try{foreach($item in $expected){
+ if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
+ $file=Join-Path $application $item.name
+ $attributes=[IO.File]::GetAttributes($file)
+ if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
+ $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
+}}finally{$applicationHash.Dispose()}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 $chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
 $chromeInstalled=$false
