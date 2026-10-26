@@ -37,7 +37,8 @@
     "publishedPlatformPointer": {
       "directoryPattern": "^platform-pointer-[A-Za-z0-9]{6}$",
       "maximumDirectories": 1,
-      "file": "github-release-win.json"
+      "file": "github-release-win.json",
+      "directoryAcl": {"protected": false, "inherited": true, "rules": 2, "rights": 2032127, "systemSid": "S-1-5-18"}
     },
     "host": {
       "type": "object", "additionalProperties": false, "required": ["sid", "hardwareUuid"],
