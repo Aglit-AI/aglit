@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { prepareCustomerNativeAutomation } from '../../../../../core/desktop/customer-native-automation-preparation';
 import * as os from 'os';
 import * as path from 'path';
 import { exec, execFile, spawn } from 'child_process';
@@ -95,6 +96,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     const task = async () => {
+      await prepareCustomerNativeAutomation();
       // Check accessibility permissions. Permission requests are handled only
       // when a permission-related failure occurs.
       const status = await this.checkAccessibilityStatus();

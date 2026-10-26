@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native-automation-preparation';
 import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
@@ -82,7 +83,7 @@ export class CustomerGuestConfigurationService {
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
     if (this.busy) throw new LocalHostTargetError(409, 'guest_configuration_pending');
     this.busy = true;
-    let phase: 'owner' | 'catalog' | 'receipt' | 'root' | 'agent-read' | 'agent-write' = 'owner';
+    let phase: 'owner' | 'automation' | 'catalog' | 'receipt' | 'root' | 'agent-read' | 'agent-write' = 'owner';
     try {
       const live = async () => {
         const previous = phase; phase = 'owner';
@@ -92,6 +93,11 @@ export class CustomerGuestConfigurationService {
         phase = previous;
       };
       await live();
+      if (grant.owner.kind === 'local-os' && grant.owner.principal.kind === 'customer-local-guest-owner-v1') {
+        phase = 'automation';
+        await prepareCustomerNativeAutomation();
+        await live();
+      }
       phase = 'catalog';
       const catalog = await readCustomerModelCatalog();
       const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
@@ -185,7 +191,7 @@ export class CustomerGuestConfigurationService {
         const category = error instanceof LocalHostTargetError ? 'request' : error instanceof TypeError ? 'type' :
           error instanceof SyntaxError ? 'syntax' : error instanceof RangeError ? 'range' : error instanceof Error ? 'error' : 'unknown';
         const status = error instanceof LocalHostTargetError && [400, 401, 403, 404, 409, 429, 500, 503].includes(error.status) ? error.status : null;
-        console.warn('[CustomerGuestConfiguration]', { kind: 'aglit-guest-configuration-failure-v1', phase, category, nativeCode, status });
+        console.error('[CustomerGuestConfiguration]', { kind: 'aglit-guest-configuration-failure-v1', phase, category, nativeCode, status });
       } catch {}
       throw error;
     } finally { this.busy = false; }
