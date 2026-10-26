@@ -33,7 +33,7 @@ import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { openCustomerManagedWindowsProductUi } from './customer-windows-managed-guest-ui';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
-import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from './customer-console-navigation';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -360,7 +360,7 @@ async function startController() {
     // The signed development guest owns the UI under test as well as its API.
     // Reuse the native-console SPA entry; public Console can serve older code.
     const fallback=developmentGuest&&currentProduct?new URL('/setup/local-employee',currentProduct.url).href:currentProduct?.url??entry;
-    const target=releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:developmentGuest?fallback:CUSTOMER_HOST_CONSOLE_ORIGIN+'/';
+    const target=releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:developmentGuest?fallback:adopted?CUSTOMER_HOST_CONSOLE_ORIGIN+'/':CUSTOMER_HOST_CONSOLE_SETUP;
     let deadline:ReturnType<typeof setTimeout>|undefined;
     try{await Promise.race([window.loadURL(target),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
     catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}

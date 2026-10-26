@@ -327,6 +327,21 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
       'async function aglitBrowserReadyRpc(input){return aglitBrowserDiscoveryReady(blt,input)}' +
       'export{ylt as classifyError,aglitBrowserReadyRpc as handleRpc};');
   }
+  // This reviewed Windows driver reports instance identity for page actions,
+  // but omits it from read-only results. Retain the actual admitted native
+  // context in those receipts; never infer identity or synthesize page input
+  // merely to obtain preview metadata. Authentication/command guards stay intact.
+  if(process.platform==='win32'&&hash==='97f898d95ed976cbf5f724ad9b2b203d93a0d0a5e02b1bc3e57e2cf06e55f811'){
+    adapted=replaceOnce(adapted,
+      'hl(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,params:O})',
+      'hl(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,extensionInstanceId:M.clientInfo.metadata?.extensionInstanceId,params:O})');
+    adapted=replaceOnce(adapted,
+      'hl(l.runtime,l.backend,{...u,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})',
+      'hl(l.runtime,l.backend,{...u,extensionInstanceId:l.context.clientInfo.metadata?.extensionInstanceId,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})');
+    adapted=replaceOnce(adapted,
+      'hl(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family})',
+      'hl(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family,extensionInstanceId:Xe.info.metadata?.extensionInstanceId})');
+  }
   // The reviewed six references resolve WASM and documentation beside the vendor
   // source. Keep that asset base while leaving the vendor source untouched.
   if (adapted.split('import.meta.url').length !== 7) throw new Error('Native browser asset contract changed.');
