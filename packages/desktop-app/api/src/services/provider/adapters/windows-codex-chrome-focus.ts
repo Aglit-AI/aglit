@@ -74,7 +74,8 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
         // text, paths or credentials. Preserve the original hard failure.
         const stages=['Original interactive desktop required','Original Google Chrome publisher required',
           'Original Chrome window is missing or ambiguous','Original native tab is missing or ambiguous',
-          'Native tab selection is unavailable','Original Chrome window focus failed','Native tab selection changed'];
+          'Native tab selection is unavailable','Original Chrome window focus failed','Native tab selection changed',
+          'Original Chrome activation did not complete','Original Chrome activation request was denied'];
         const stage=stages.find(value=>String(stderr).includes(value));
         reject(Error(stage??(error.killed?'Native Chrome focus helper exceeded its deadline':'Native Chrome tab selection could not be verified')));
       });

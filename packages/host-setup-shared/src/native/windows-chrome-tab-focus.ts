@@ -26,7 +26,7 @@ public static class AglitChromeTabFocus{
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]static extern bool BringWindowToTop(IntPtr window);
  [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
- [DllImport("user32.dll")]static extern bool AttachThreadInput(uint from,uint to,bool attach);
+ [DllImport("user32.dll",SetLastError=true)]static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr window,System.Text.StringBuilder name,int capacity);
  public static List<ChromeFocusWindow> Windows(){
   var result=new List<ChromeFocusWindow>();
@@ -60,11 +60,11 @@ public static class AglitChromeTabFocus{
   if(matches.Count!=1||!Same(original,left,top,width,height,false)||Property(matches[0],30152)!=position||Property(matches[0],30153)!=count)throw new InvalidOperationException("Original native tab is missing or ambiguous");
   object pattern;if(!matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))throw new InvalidOperationException("Native tab selection is unavailable");
   var selection=(SelectionItemPattern)pattern;
-  uint ignored;uint foregroundThread=GetWindowThreadProcessId(GetForegroundWindow(),out ignored),targetThread=GetWindowThreadProcessId(new IntPtr(original.id),out ignored);
-  bool attached=false;
-  try{if(foregroundThread!=0&&foregroundThread!=targetThread)attached=AttachThreadInput(foregroundThread,targetThread,true);BringWindowToTop(new IntPtr(original.id));SetForegroundWindow(new IntPtr(original.id));}
-  finally{if(attached)AttachThreadInput(foregroundThread,targetThread,false);}
-  if(!Same(original,left,top,width,height,true))throw new InvalidOperationException("Original Chrome window focus failed");
+  var handle=new IntPtr(original.id);BringWindowToTop(handle);bool requested=SetForegroundWindow(handle);
+  // Cross-thread activation is asynchronous. Synchronize with the original
+  // window's queue without attaching input queues or synthesizing input.
+  IntPtr ignored;if(SendMessageTimeout(handle,0,IntPtr.Zero,IntPtr.Zero,2,5000,out ignored)==IntPtr.Zero)throw new InvalidOperationException("Original Chrome activation did not complete");
+  if(!Same(original,left,top,width,height,true))throw new InvalidOperationException(requested?"Original Chrome window focus failed":"Original Chrome activation request was denied");
   if(!selection.Current.IsSelected)selection.Select();
   for(int i=0;i<20&&!selection.Current.IsSelected;i++)Thread.Sleep(50);
   if(!selection.Current.IsSelected||!Same(original,left,top,width,height,true)||Property(matches[0],30152)!=position||Property(matches[0],30153)!=count)throw new InvalidOperationException("Native tab selection changed");
