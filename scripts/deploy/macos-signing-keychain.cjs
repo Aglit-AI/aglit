@@ -70,9 +70,9 @@ function unlockExistingManagedKeychains(keychains) {
 
 function unlockManagedMacLoginKeychain() {
   const credentials = loadReleaseCredentials();
-  const password = normalizeOptionalString(credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD);
+  const password = credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD;
   const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
-  if (!password || !fs.existsSync(loginKeychainPath)) throw Error('Controller credential recovery requires the login password in the original private release credential file and the original login keychain.');
+  if (!normalizeOptionalString(password) || !fs.existsSync(loginKeychainPath)) throw Error('Controller credential recovery requires the login password in the original private release credential file and the original login keychain.');
   unlockExistingManagedKeychains([{ path: loginKeychainPath, password }]);
 }
 
