@@ -23,7 +23,7 @@ async function command(exe:string,args:string[],input?:Buffer,timeout=30000,sign
  return new Promise((resolve,reject)=>{const c=spawn(exe,args,{windowsHide:true,stdio:'pipe',signal});let out=Buffer.alloc(0),error='';let failed:Error|undefined;
  const timer=setTimeout(()=>{failed=Error('Bounded OpenVMM development command expired');c.kill();},timeout);
  c.stdout.on('data',b=>{if(out.length+b.length>8*1024**2){failed=Error('Bounded guest output required');c.kill();}else out=Buffer.concat([out,b]);});c.stderr.on('data',b=>{if(error.length<4096)error+=b.toString();});
- c.once('error',e=>{failed=e;});c.once('close',code=>{clearTimeout(timer);if(failed||code!==0)reject(failed??Object.assign(Error('OpenVMM native command failed ('+code+'): '+error.slice(-1800)),{exitCode:code,stderr:error}));else resolve(out.toString('utf8').trim());});c.stdin.on('error',()=>{});c.stdin.end(input);
+ c.once('error',e=>{failed=e;});c.once('close',code=>{clearTimeout(timer);for(const match of error.matchAll(/^AglitDevelopmentBootstrapStage=(payload|native-tools|desktop-start):([0-9]{1,9})\r?$/gm))console.log(JSON.stringify({kind:'aglit-development-bootstrap-timing-v1',stage:match[1],elapsedMs:Number(match[2])}));if(failed||code!==0)reject(failed??Object.assign(Error('OpenVMM native command failed ('+code+'): '+error.slice(-1800)),{exitCode:code,stderr:error}));else resolve(out.toString('utf8').trim());});c.stdin.on('error',()=>{});c.stdin.end(input);
  });
 }
 /** Experimental source-development backend. Never admitted by shipping builds.

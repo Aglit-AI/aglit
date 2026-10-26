@@ -210,6 +210,7 @@ ${windowsNativeBrowserBootstrapProgram(false)}
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
 function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
 ${windowsGuestApplicationOwnerPrelude}
+${development?"$aglitBootstrapTimer=[Diagnostics.Stopwatch]::StartNew()":''}
 $exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
 # The guest is the separate immutable Electron baseline, never the thin host.
 $build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
@@ -225,6 +226,7 @@ try{foreach($item in $expected){
  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
  try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
 }}finally{$applicationHash.Dispose()}
+${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 $chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
 $chromeInstalled=$false
 if(!(Test-Path -LiteralPath $chrome)){
@@ -242,6 +244,7 @@ if(!(Test-Path -LiteralPath $chrome)){
 $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
 ${windowsNativeBrowserBootstrapProgram(development)}
+${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=native-tools:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
@@ -351,6 +354,7 @@ if($existing.Count -eq 0){
  }
  Start-ScheduledTask -TaskName $taskName
 }
+${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=desktop-start:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 [pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `; }
 export const customerWindowsSharedAppBootstrap=windowsSharedAppBootstrapProgram(false);
