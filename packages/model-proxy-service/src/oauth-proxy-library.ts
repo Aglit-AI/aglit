@@ -1,6 +1,7 @@
 import {customerOAuthDeviceOnlyProviders} from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
+import { startGrokBrowserOAuth } from './grok-browser-oauth';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -128,6 +129,7 @@ export async function startOAuthProxyLibrary(deps: {
   const lifetime = new AbortController();
   const apiKey = randomBytes(32).toString('hex'), managementKey = randomBytes(32).toString('hex');
   let callbackServer: Server | undefined;
+  let browserLogin: Awaited<ReturnType<typeof startGrokBrowserOAuth>> | undefined;
   let active = true, closing: Promise<void> | undefined, loginState: string | undefined;
   let oauthAuthorized = false, loginPending = false;
   let persisted: string | undefined, flushPending: Promise<void> | undefined;
@@ -220,6 +222,7 @@ export async function startOAuthProxyLibrary(deps: {
   const stopped = new Promise<void>(resolve => child.once('close', () => { exited = true; lifetime.abort(); resolve(); }));
   const close = () => closing ??= (async () => {
     active = false; lifetime.abort(); if (timer) clearInterval(timer);
+    await browserLogin?.close();
     if (callbackServer) { callbackServer.closeAllConnections(); await new Promise<void>(resolve => callbackServer!.close(() => resolve())); callbackServer = undefined; }
     deps.signal.removeEventListener('abort', abort);
     if (!exited) child.kill('SIGTERM');
@@ -365,11 +368,22 @@ export async function startOAuthProxyLibrary(deps: {
       models,
       persistRefresh: async () => { await live(); await flush(); },
       async beginLogin() {
-        if (customerOAuthDeviceOnlyProviders.some(provider => provider === deps.provider) || loginPending || loginState) throw failure();
+        if (customerOAuthDeviceOnlyProviders.some(provider => provider === deps.provider) || loginPending || loginState || browserLogin) throw failure();
         loginPending = true;
         try {
           if ((await models()).status !== 'sign-in-required') throw failure();
           oauthAuthorized = true;
+          if (deps.provider === 'grok') {
+            browserLogin = await startGrokBrowserOAuth({ signal: lifetime.signal, assertOwner: live,
+              async persistCredential(bytes) {
+                await live();
+                const uploaded = await json('/auth-files?name=account.json', { method: 'POST', body: new Uint8Array(bytes) });
+                if (uploaded.status !== 'ok') throw failure();
+                await flush();
+              },
+            });
+            return { url: browserLogin.url };
+          }
           const result = await json('/' + providers[deps.provider].route + (['claude', 'codex'].includes(deps.provider) ? '?is_webui=false' : '?is_webui=true'));
           if (typeof result.state !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(result.state) || typeof result.url !== 'string') throw failure();
           // Customer sign-in is browser OAuth only; never surface a device code.
@@ -449,6 +463,11 @@ export async function startOAuthProxyLibrary(deps: {
         } finally { loginPending = false; }
       },
       async loginStatus(): Promise<'waiting' | 'connected' | 'failed'> {
+        if (browserLogin) {
+          await live(); const status = browserLogin.status();
+          if (status === 'connected') await flush();
+          return status;
+        }
         if (!loginState) throw failure();
         const result = await json('/get-auth-status?' + new URLSearchParams({ state: loginState }));
         if (result.status === 'wait') return 'waiting';

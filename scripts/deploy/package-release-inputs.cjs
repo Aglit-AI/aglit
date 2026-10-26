@@ -298,6 +298,7 @@ function releaseInputs(packageName,platform,readManifest){
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
+  paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
   paths.add('packages/model-proxy-service/src/codex-account-models.ts');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
