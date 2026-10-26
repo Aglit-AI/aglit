@@ -1,4 +1,4 @@
-import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
+import { mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -585,6 +585,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const toggleFullScreen = useCallback(async () => {
+    const mobile = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge() : null;
+    if (mobile?.openComputer) { await mobile.openComputer(); return; }
     if (onToggleFullscreen) {
       onToggleFullscreen();
       return;

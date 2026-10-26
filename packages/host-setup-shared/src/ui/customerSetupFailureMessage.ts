@@ -44,7 +44,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_MEMORY_REQUIRED', [publicMessages.SETUP_MEMORY_REQUIRED]],
     ['SETUP_MEMORY_CHECK_FAILED', ['Unable to check mini computer memory use', 'Unable to check a running mini computer’s memory use']],
     ['SETUP_CODEX_REQUIRED', [publicMessages.SETUP_CODEX_REQUIRED]],
-    ['SETUP_PROVIDER_SIGN_IN_INCOMPLETE', ['Provider sign-in did not complete']],
+    ['SETUP_PROVIDER_SIGN_IN_INCOMPLETE', ['Provider sign-in did not complete', 'OAuth sign-in did not complete. Try again.', 'Sign-in cancelled']],
     ['SETUP_PUBLISHER_VERIFICATION_FAILED', ['Installed app changed or publisher admission unavailable; restart setup', 'Installed native guest publisher admission failed', 'VM publisher build differs from the installed app', 'Guest release signature rejected', 'Pinned bundled native guest archive required']],
     ['SETUP_SIGNATURE_CHECK_FAILED', ['Customer setup command failed: codesign']],
     ['SETUP_MACOS_SECURITY_CHECK_FAILED', ['Customer setup command failed: spctl']],

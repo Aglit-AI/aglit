@@ -1,0 +1,30 @@
+import type { ReactNode } from 'react';
+import { customerProviderImages } from './customerProviderImages';
+import type { CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
+
+export const customerProviderLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
+
+export const customerSetupButtonLayout = 'min-h-12 rounded-xl border border-neutral-200 px-5 py-3 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
+export const customerSetupButton = `${customerSetupButtonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
+export const customerSetupPrimaryButton = `${customerSetupButtonLayout} border-neutral-950 bg-neutral-950 text-white hover:border-neutral-800 hover:bg-neutral-800`;
+export function CustomerSetupNameInput({ value, onChange }: { value: string; onChange(value: string): void }) {
+  return <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
+    value={value} maxLength={100} onChange={event => onChange(event.target.value)} /></label>;
+}
+export function CustomerSetupModelSelect({ value, onChange, disabled, children, mobile = false }: { value: string; onChange(value: string): void; disabled: boolean; children: ReactNode; mobile?: boolean }) {
+  return <label className="aglit-setup-step mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className={`mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 ${mobile ? 'text-base' : 'text-sm'} text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100`}
+    disabled={disabled} value={value} onChange={event => onChange(event.target.value)}>{children}</select></label>;
+}
+export function CustomerSetupProviderButton({ id, label, connected, selected, unsupported, accountSetupRequired, disabled, onSelect, unavailableLabel }: {
+  id: CustomerLocalProvider; label: string; connected: boolean; selected: boolean; unsupported: boolean; accountSetupRequired: boolean; disabled: boolean; onSelect(): void; unavailableLabel?: string;
+}) {
+  return <button type="button" role="radio" aria-checked={selected}
+    aria-label={`${id === 'codex' ? 'ChatGPT, recommended' : label}${unsupported ? ', unavailable' : connected ? ', enabled' : id !== 'codex' && accountSetupRequired ? ', account setup required' : ''}`}
+    disabled={disabled} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
+    onClick={onSelect}>
+    {id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
+    <img src={customerProviderImages[id]} alt="" className={`h-8 w-8 object-contain ${id === 'antigravity' ? 'scale-150' : id === 'codex' ? 'scale-125' : ''}`} />
+    <span className="font-medium text-neutral-950">{id === 'codex' ? 'ChatGPT' : label}</span>
+    <span className="flex h-4 items-center">{connected ? <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span> : unavailableLabel ? <span className="text-[10px] text-neutral-500">{unavailableLabel}</span> : null}</span>
+  </button>;
+}

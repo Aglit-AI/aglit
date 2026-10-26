@@ -1,8 +1,12 @@
+import { createComputerDocumentBridge } from './computerDocumentBridge';
+import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
+import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { useEffect, useMemo, useRef } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import { parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 
 const MAX_MESSAGE = 8 * 1024 * 1024;
 const MAX_CHUNK = 60 * 1024;
@@ -13,6 +17,8 @@ type Stream = { close?: () => void; closed: boolean };
 type Packet = { id: string; seq: number; payload: PrivateNativeRuntimeStreamEvent; size: number };
 export type NativeRuntimeWebViewProps = {
   nativeRuntime: PrivateNativeRuntimeBridge;
+  computers?: MobileComputersBridge;
+  active?: boolean;
   /** Native composition input. Never accept this URL from a website or route parameter. */
   sourceUrl: string;
   onOpenComputer?: () => void;
@@ -33,22 +39,33 @@ function pinnedOrigin(sourceUrl: string) {
 }
 function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 
-function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean) {
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
   return `(function(){
     if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
+    function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
-      document.documentElement.classList.add('aglit-mobile-webview-embed');
+      document.documentElement.classList.add('aglit-mobile-webview-embed','aglit-native-mini-computer');
       document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
       if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
+      var surfaceStyle=document.getElementById('aglit-native-web-surface');
+      if(!surfaceStyle){surfaceStyle=document.createElement('style');surfaceStyle.id='aglit-native-web-surface';(document.head||document.documentElement).appendChild(surfaceStyle);}
+      surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS + `
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active),
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active) body,
+        html.aglit-native-mini-computer .aglit-new-chat-surface:not(.is-remote-launched-desktop) { background: #fff !important; }
+        html.aglit-native-mini-computer .aglit-new-chat-surface::before,
+        html.aglit-native-mini-computer .aglit-new-chat-grain { display: none !important; }
+      `)};
     }
-    mobilePresentation();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
     var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?300000:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;
@@ -76,9 +93,11 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
       });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
       ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
       ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
     };
     Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
     post('bootstrap','hello');
+    dispatchEvent(new Event('aglitMobileBridgeReady'));
     var lastFullscreen;
     function presentation(){var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
       if(fullscreen!==lastFullscreen){lastFullscreen=fullscreen;post('presentation','presentation',{fullscreen:fullscreen});}}
@@ -98,14 +117,20 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
 }
 
 /** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
-export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
   const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
   const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
   const ref = useRef<WebView>(null);
+  const activeRef = useRef(active); activeRef.current = active;
   const host = useRef<{
     document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
     queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
   }>({ document: null, generation: 0, live: true, requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+
+  const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
+    current: () => host.current.live,
+    send: script => ref.current?.injectJavaScript(script),
+  }) : null, [computers, origin, secret]);
 
   function inject(value: Record<string, unknown>, document = host.current.document) {
     if (!host.current.live || !document) return;
@@ -148,6 +173,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
     pump();
   }
   function reset() {
+    computerDocument?.reset();
     onFullscreenChange?.(false);
     const state = host.current;
     state.generation++; state.requests.clear();
@@ -164,11 +190,25 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
   }, [nativeRuntime, secret]);
 
   async function onMessage(event: WebViewMessageEvent) {
+    if (computerDocument && await computerDocument.handle(event)) return;
     const state = host.current;
     try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
     catch { return; }
-    let frame: Frame;
-    try { frame = JSON.parse(event.nativeEvent.data); } catch { return; }
+    let value: unknown;
+    try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    // Match the shared composer's presentation messages without admitting any
+    // runtime operation outside the document/token envelope below.
+    if (record(value) && Object.keys(value).length === 1 &&
+        (value.type === 'mobileNewChatKeyboardRequest' || value.type === 'mobileNewChatKeyboardDismiss')) {
+      if (!activeRef.current || !state.document) return;
+      if (value.type === 'mobileNewChatKeyboardDismiss') Keyboard.dismiss();
+      else {
+        ref.current?.requestFocus();
+        if (Platform.OS === 'android') (NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined)?.showForFocusedWebView?.();
+      }
+      return;
+    }
+    const frame = value as Frame;
     if (!record(frame) || frame.version !== 1 || frame.token !== secret || typeof frame.document !== 'string' || !ID.test(frame.document) ||
         typeof frame.id !== 'string' || !ID.test(frame.id) || typeof frame.method !== 'string' ||
         Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
@@ -200,8 +240,8 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
       if (frame.payload !== undefined) return;
       state.requests.delete(frame.id); terminateStream(frame.id); return;
     }
-    if (!['state', 'request', 'openStream', 'openComputer', 'connect'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
-    if (['state', 'openComputer', 'connect'].includes(frame.method) && frame.payload !== undefined) return;
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
     if (frame.method === 'request' || frame.method === 'openStream') {
       const input = frame.payload;
       if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
@@ -218,6 +258,13 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
       let result: unknown;
       if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
       else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
+      else if (frame.method.startsWith('setup')) {
+        if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
+        if (frame.method === 'setupState') result = await nativeRuntime.setup.getState(parseMobileAgentSetupStateInput(frame.payload));
+        else if (frame.method === 'setupCancel') result = await nativeRuntime.setup.cancel();
+        else if (frame.method === 'setupConnect') result = await nativeRuntime.setup.connectProvider(frame.payload as never);
+        else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
+      }
       else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
       else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }
       else {
@@ -236,12 +283,18 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, onOpenComputer,
   }
 
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
-    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic))}
+    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) + (computerDocument?.script ?? '')}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onMessage={event => { event.persist(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
     onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
+    onOpenWindow={event => { if (['https://aglit.ai/download', 'https://aglit.ai/'].includes(event.nativeEvent.targetUrl)) void Linking.openURL(event.nativeEvent.targetUrl); }}
+    // Shared chat panels own scrolling and keyboard layout, as in the
+    // authenticated mobile WebView. Keep native page panning out of that layout.
+    bounces={false} scrollEnabled={Platform.OS !== 'ios'} keyboardDisplayRequiresUserAction={false}
+    hideKeyboardAccessoryView scalesPageToFit={false}
+    contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
     allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
     sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}

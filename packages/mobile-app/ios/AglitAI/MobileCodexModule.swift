@@ -16,15 +16,17 @@ private func receiveCodex(_ text: UnsafePointer<CChar>?, _ generation: UInt64) {
 
 /** In-process capability for the native app. Never registered with a controlled WebView. */
 @objc(MobileCodexModule)
-class MobileCodexModule: RCTEventEmitter {
+class MobileCodexModule: RCTEventEmitter, SFSafariViewControllerDelegate {
     private static weak var owner: MobileCodexModule?
     private var generation: UInt64 = 0
+    private var namespace = ""
     private let worker = DispatchQueue(label: "app.aglit.mobile-codex", qos: .userInitiated)
     private var observing = false
     private weak var signInBrowser: SFSafariViewController?
+    private var signInAttempt: (state: String, generation: UInt64)?
 
     @objc override static func requiresMainQueueSetup() -> Bool { true }
-    override func supportedEvents() -> [String]! { ["MobileCodexMessage"] }
+    override func supportedEvents() -> [String]! { ["MobileCodexMessage", "MobileCodexSignInDismissed"] }
     override func startObserving() { observing = true }
     override func stopObserving() { observing = false }
     override func constantsToExport() -> [AnyHashable: Any]! {
@@ -40,9 +42,13 @@ class MobileCodexModule: RCTEventEmitter {
         owner.sendEvent(withName: "MobileCodexMessage", body: message)
     }
 
-    @objc func start(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    @objc func start(_ namespace: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         #if AGLIT_CODEX_EMBEDDED
+        guard namespace.isEmpty || (namespace.count == 64 && namespace.allSatisfy({ "0123456789abcdef".contains($0) })) else {
+            reject("CODEX_SCOPE", "Native provider account scope required", nil); return
+        }
         Self.owner = self
+        self.namespace = namespace
         generation &+= 1
         let current = generation
         worker.async {
@@ -50,6 +56,7 @@ class MobileCodexModule: RCTEventEmitter {
                 codexStop()
                 var root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                     appropriateFor: nil, create: true).appendingPathComponent("OnDeviceCodex", isDirectory: true)
+                if !namespace.isEmpty { root.appendPathComponent(namespace, isDirectory: true) }
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                     attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
                 var values = URLResourceValues(); values.isExcludedFromBackup = true
@@ -68,9 +75,14 @@ class MobileCodexModule: RCTEventEmitter {
     @objc func send(_ message: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
         #if AGLIT_CODEX_EMBEDDED
         guard message.utf8.count <= 512 * 1024 else { reject("CODEX_INPUT", "Codex request is too large", nil); return }
+        let namespace = self.namespace
         worker.async {
-            if message.withCString({ codexSend($0) }) == 0 { resolve(nil) }
-            else { reject("CODEX_SEND", "Codex is unavailable or busy", nil) }
+            do {
+                let scoped = try MobileProviderProxyModule.prepareCodexMessage(message, namespace: namespace)
+                guard scoped.utf8.count <= 512 * 1024 else { throw NSError(domain: "AglitMobileCodex", code: 1) }
+                if scoped.withCString({ codexSend($0) }) == 0 { resolve(nil) }
+                else { reject("CODEX_SEND", "Codex is unavailable or busy", nil) }
+            } catch { reject("CODEX_PROVIDER", "The selected native provider is unavailable", nil) }
         }
         #else
         reject("CODEX_UNAVAILABLE", "This build does not include the on-device Codex harness", nil)
@@ -81,11 +93,14 @@ class MobileCodexModule: RCTEventEmitter {
         DispatchQueue.main.async {
             guard let url = URL(string: address), url.scheme == "https", url.host == "auth.openai.com",
                   url.path == "/oauth/authorize", url.user == nil, url.password == nil, url.port == nil,
-                  let presenter = RCTPresentedViewController(), self.signInBrowser == nil else {
+                  let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "state" })?.value,
+                  !state.isEmpty, let presenter = RCTPresentedViewController(), self.signInBrowser == nil else {
                 reject("CODEX_BROWSER", "Unable to open ChatGPT sign-in", nil); return
             }
             let browser = SFSafariViewController(url: url)
             self.signInBrowser = browser
+            self.signInAttempt = (state, self.generation)
+            browser.delegate = self
             presenter.present(browser, animated: true) { resolve(nil) }
         }
     }
@@ -111,10 +126,22 @@ class MobileCodexModule: RCTEventEmitter {
         }.resume()
     }
 
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        guard controller === signInBrowser else { return }
+        let attempt = signInAttempt
+        controller.delegate = nil
+        signInBrowser = nil; signInAttempt = nil
+        controller.dismiss(animated: true)
+        guard observing, let attempt, attempt.generation == generation else { return }
+        sendEvent(withName: "MobileCodexSignInDismissed", body: ["state": attempt.state])
+    }
+
     @objc func closeSignIn() {
         DispatchQueue.main.async {
-            self.signInBrowser?.dismiss(animated: true)
-            self.signInBrowser = nil
+            let browser = self.signInBrowser
+            browser?.delegate = nil
+            self.signInBrowser = nil; self.signInAttempt = nil
+            browser?.dismiss(animated: true)
         }
     }
 

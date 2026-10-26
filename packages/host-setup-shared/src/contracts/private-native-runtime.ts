@@ -1,3 +1,4 @@
+import type { MobileAgentSetupAdapter } from './mobile-agent-setup';
 /** Private app-owned transport. Installation in a trusted document is a native
  * capability; a URL, agent ID or session ID never enrolls a remote device. */
 export type PrivateNativeRuntimeState = {
@@ -36,4 +37,6 @@ export interface PrivateNativeRuntimeBridge {
   /** Native host invalidation must precede account/runtime replacement. */
   onInvalidated(listener: () => void): () => void;
   connect?(): Promise<void>;
+  setup?: MobileAgentSetupAdapter;
+  openComputer?(): Promise<void>;
 }
