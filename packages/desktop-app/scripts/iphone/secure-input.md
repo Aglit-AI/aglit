@@ -21,11 +21,16 @@ unavailable, while the parent bridge retains command/status metadata. Payload
 telemetry is disabled in this child. No internal testing flag or dependency
 patch is used. Missing or mismatched installed dependencies fail closed.
 
-For authorized credentials, focus the matching system secure field and use the
-control page's existing keyboard forwarding through the documented CUA keyboard
-API. Do not place credentials in its visible `Text to type` field, CLI arguments,
-URLs, files, screenshots, or diagnostics. Inspect the phone after an uncertain
-input result before sending more input.
+For authorized credentials, focus the matching system secure field, then fill
+the control page's masked `Secure text to type` field through CUA and press
+`Type secure text`. This sends one existing protected `type` request. Its DOM
+value is cleared synchronously before awaiting the request and again on exit;
+the submit button is disabled in flight. Enter submits once; input key events
+cannot also reach the global per-character keyboard forwarder. Do not use the
+ordinary `Text to type` field, CLI arguments, URLs, files, screenshots, or
+diagnostics for credentials. Inspect the phone after an uncertain input result
+before sending more input; allow any previous queued keys to drain before
+clearing or retrying.
 
 Installation uses the existing host bridge installer and pinned dependency on
 the original physical host. A runtime-only update copies the bootstrap together
