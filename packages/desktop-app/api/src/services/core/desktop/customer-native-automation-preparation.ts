@@ -23,6 +23,9 @@ export async function prepareCustomerNativeAutomation(): Promise<void> {
   if (prepared) return prepared;
   const task = async () => {
     const owner = readCustomerGuestLocalOwner();
+    // Managed guests can inherit LOCAL_GUEST without a customer enrollment.
+    // They keep their existing automation path and receive no new capability.
+    if (!owner) return;
     if (owner?.kind !== 'customer-local-guest-owner-v1')
       throw new Error('Original native automation owner required');
     const executable = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/MacOS/Aglit AI');
