@@ -3574,7 +3574,9 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
   }
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false);
-  return managedRuntime;
+  // Native Mac guests keep the hidden shell and its Electron bridge initialized.
+  const nativeMacGuest = process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1';
+  return managedRuntime || nativeMacGuest;
 };
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
