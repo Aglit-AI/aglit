@@ -741,7 +741,7 @@ function downloadCloudflaredBinary({ binaryPath, targetPlatform, targetArch, ver
   });
 }
 
-function isExecutableCloudflaredBinary(binaryPath) {
+function isExecutableCloudflaredBinary(binaryPath, requestedVersion) {
   if (!fs.existsSync(binaryPath)) {
     return false;
   }
@@ -749,7 +749,7 @@ function isExecutableCloudflaredBinary(binaryPath) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return result.status === 0;
+  return result.status === 0 && result.stdout.includes(`cloudflared version ${requestedVersion} `);
 }
 
 function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch, localOutputDirectory }) {
@@ -761,6 +761,7 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
     return;
   }
 
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2026.10.4';
   const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredTarget, 'bin', binaryName);
   const targetMatchesHost = targetPlatform === process.platform && targetArch === process.arch;
@@ -768,7 +769,7 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
   if (
     fs.existsSync(binaryPath) &&
     !shouldForceTargetBinary &&
-    isExecutableCloudflaredBinary(binaryPath)
+    isExecutableCloudflaredBinary(binaryPath, requestedVersion)
   ) {
     log(`  ✅ cloudflared binary already exists: ${binaryName}`);
     return;
@@ -785,7 +786,6 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
     );
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   if (shouldForceTargetBinary) {
     return downloadCloudflaredBinary({
       binaryPath,

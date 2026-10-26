@@ -215,8 +215,7 @@
               "enum": [
                 "codex",
                 "claude",
-                "grok",
-                "gemini"
+                "grok"
               ]
             },
             "model": {
@@ -521,8 +520,7 @@
               "enum": [
                 "codex",
                 "claude",
-                "grok",
-                "gemini"
+                "grok"
               ]
             },
             "model": {

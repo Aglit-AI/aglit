@@ -15,8 +15,6 @@ export interface CustomerGuestRuntimeWorkerLease {
   readonly generationId: string;
   readonly source: string;
   readonly workerExports: Readonly<Record<string, unknown>>;
-  /** Closed child entry in the same admitted release, held through worker drain. */
-  readonly geminiWorkerPath: string;
   assertCurrent(): void;
   release(): void;
 }

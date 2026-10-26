@@ -4,7 +4,6 @@ const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
-const { geminiWorkerCompatibilityPlugin } = require('./utils/gemini-worker-compat.cjs');
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 const { rootSkillRuntimeResources, rootSkillRuntimePlugin } = require('./utils/root-skill-runtime-resources.cjs');
@@ -256,22 +255,6 @@ async function build() {
       external: externalModules,
     });
     assertNoPrivateManagedData(mainBuild.metafile);
-    if (!controlPlaneOnly) {
-      // A plain Node worker cannot resolve pure-JS dependencies from app.asar.
-      // Bundle this content/auth-only SDK boundary separately from Electron main.
-      const geminiBuild = await esbuild.build({
-        metafile: true,
-        entryPoints: { 'customer-gemini-worker': path.join(electronDir, 'customer-gemini-worker-entry.ts') },
-        bundle: true, platform: 'node', target: 'node20', format: 'cjs', outdir: tempOutDir,
-        minify: isProd, treeShaking: true, sourcemap: enableSourceMaps, logLevel: 'info',
-        loader: { '.wasm': 'binary' },
-        plugins: [desktopManagedDataPlugin(packageDir), geminiWorkerCompatibilityPlugin()],
-        define: { 'import.meta.url': '__aglitWorkerImportMetaUrl' },
-        banner: { js: "var __aglitWorkerImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
-        external: ['keytar', '@napi-rs/keyring', '@lydell/node-pty', 'node-pty'],
-      });
-      assertNoPrivateManagedData(geminiBuild.metafile);
-    }
     if (controlPlaneOnly) {
       // The supervisor pair is bundled together. Publish only their own files;
       // keep main, preload, renderer and API outputs intact. This compiles artifacts
@@ -344,7 +327,7 @@ async function build() {
         if(!stat.isFile()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.nlink!==1||bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Development source changed during compilation');
         sourceHash.update(row.path + '\0'); sourceHash.update(bytes);
       }
-      const files = ['customer-mac-guest-worker.js', 'customer-gemini-worker.js'].map(name => {
+      const files = ['customer-mac-guest-worker.js'].map(name => {
         const bytes = fs.readFileSync(path.join(outDir, name));
         return { path: 'electron/' + name, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
       });

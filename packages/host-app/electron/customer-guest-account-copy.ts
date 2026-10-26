@@ -31,18 +31,17 @@ assertOwner();
 const ledger=path.join(root,'provider-account-copies');try{fs.mkdirSync(ledger,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}check(ledger,true);
 const seen=new Set(),receipts=[];
 for(const a of d.accounts){
-if(!a||Object.keys(a).sort().join(',')!=='accountId,credential,provider'||!['codex','claude','grok','gemini','muse','antigravity'].includes(a.provider)||seen.has(a.provider)||!uuid(a.accountId)||typeof a.credential!=='string'||!a.credential||a.credential.length>1398104||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.credential))throw Error();seen.add(a.provider);
+if(!a||Object.keys(a).sort().join(',')!=='accountId,credential,provider'||!['codex','claude','grok','muse','antigravity'].includes(a.provider)||seen.has(a.provider)||!uuid(a.accountId)||typeof a.credential!=='string'||!a.credential||a.credential.length>1398104||!/^[A-Za-z0-9+/]+={0,2}$/.test(a.credential))throw Error();seen.add(a.provider);
 const bytes=Buffer.from(a.credential,'base64');a.credential='';
 try{
 if(!bytes.length||bytes.length>1048576)throw Error();const auth=JSON.parse(bytes.toString('utf8'));
 if(['grok','muse','antigravity','claude'].includes(a.provider)&&auth.kind==='aglit-oauth-library-credential-v1'){if(Object.keys(auth).sort().join(',')!=='auth,kind,provider'||auth.kind!=='aglit-oauth-library-credential-v1'||auth.provider!==a.provider||!auth.auth||auth.auth.type!=={grok:'xai',muse:'meta',antigravity:'antigravity',claude:'claude'}[a.provider])throw Error()}
 else if(a.provider==='codex'){if(auth.auth_mode!=='chatgpt'||!auth.tokens?.access_token||!auth.tokens?.refresh_token||!auth.tokens?.id_token)throw Error()}
 else if(a.provider==='claude'){if(!auth.claudeAiOauth?.accessToken||!auth.claudeAiOauth?.refreshToken)throw Error()}
-else if(a.provider==='gemini'){if(!auth.access_token||!auth.refresh_token||!Number.isFinite(auth.expiry_date))throw Error()}
 else{if(Object.keys(auth).join(',')!=='https://auth.x.ai'||!auth['https://auth.x.ai'].key||!auth['https://auth.x.ai'].refresh_token)throw Error()}
-const dir=path.join(home,{codex:'.codex',claude:'.claude',grok:'.grok',gemini:'.gemini',muse:'.muse',antigravity:'.antigravity'}[a.provider]);
+const dir=path.join(home,{codex:'.codex',claude:'.claude',grok:'.grok',muse:'.muse',antigravity:'.antigravity'}[a.provider]);
 try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}check(dir,true,false);
-const file=path.join(dir,a.provider==='claude'?'.credentials.json':a.provider==='gemini'?'oauth_creds.json':'auth.json');
+const file=path.join(dir,a.provider==='claude'?'.credentials.json':'auth.json');
 const record=path.join(ledger,a.provider+'.json');let saved;
 try{const st=check(record,false);if(st.size>4096)throw Error();const fd=fs.openSync(record,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{saved=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}}catch(e){if(e.code!=='ENOENT')throw e}
 const sha=crypto.createHash('sha256').update(bytes).digest('hex');

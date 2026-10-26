@@ -35,7 +35,7 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       key = fresh ? store.create() : store.load();
       vault = new LocalAccountVault(path.join(root, 'accounts'), key, {
         codex: PROVIDER_MODELS.codex.map(v => v.id), claude: PROVIDER_MODELS.claude.map(v => v.id),
-        grok: PROVIDER_MODELS.grok.map(v => v.id), gemini: PROVIDER_MODELS.gemini.map(v => v.id),
+        grok: PROVIDER_MODELS.grok.map(v => v.id),
       });
       return vault;
     } catch { key?.fill(0); key = undefined; throw new Error('Original protected account vault required'); }

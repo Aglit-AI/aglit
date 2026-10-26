@@ -103,7 +103,7 @@ export function customerGuestServiceCustody(signal: AbortSignal) {
       const actual = agents.filter(agent => agent?.id === receipt.agentId && !agent.deletedAt);
       // Mac model settings can select another model on the same copied account.
       // Each inference grant independently checks that account's live catalog.
-      if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'gemini', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
+      if (actual.length !== 1 || !((selected.provider === 'claude' ? ['codex', 'claude'] : [['grok', 'muse', 'antigravity'].includes(selected.provider) ? 'codex' : selected.provider]).includes(actual[0].providerSettings?.chatProvider)) ||
           (owner.kind === 'customer-local-guest-owner-v1'
           ? typeof actual[0].providerSettings?.chatModel !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(actual[0].providerSettings.chatModel)
           : actual[0].providerSettings?.chatModel !== selected.model) || actual[0].remoteMcpEnabled !== false || actual[0].remotePublicChatEnabled !== false)

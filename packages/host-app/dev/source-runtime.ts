@@ -52,8 +52,8 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  phase='stage-worker';const sourceHash=crypto.createHash('sha256');
  for(const row of sourceManifest.files){sourceHash.update(row.path+'\0');sourceHash.update(fs.readFileSync(path.join(unpacked,row.path)));}
  const worker=JSON.parse(fs.readFileSync(path.join(unpacked,data.compiledRuntime,'desktop-app/customer-development-worker.json'),'utf8'));
- if(Object.keys(worker).sort().join(',')!=='files,kind,source,sourceSha256'||worker.kind!=='aglit-development-customer-worker-v1'||worker.source!==sourceManifest.baseCommit||worker.sourceSha256!==sourceHash.digest('hex')||!Array.isArray(worker.files)||worker.files.length!==2)throw Error('Original source-bound worker receipt required');
- const workerPaths=['electron/customer-mac-guest-worker.js','electron/customer-gemini-worker.js'];
+ if(Object.keys(worker).sort().join(',')!=='files,kind,source,sourceSha256'||worker.kind!=='aglit-development-customer-worker-v1'||worker.source!==sourceManifest.baseCommit||worker.sourceSha256!==sourceHash.digest('hex')||!Array.isArray(worker.files)||worker.files.length!==1)throw Error('Original source-bound worker receipt required');
+ const workerPaths=['electron/customer-mac-guest-worker.js'];
  for(const [index,row]of worker.files.entries()){
   if(!row||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||row.path!==workerPaths[index])throw Error('Original worker closure required');
   const bytes=fs.readFileSync(path.join(unpacked,data.compiledRuntime,'desktop-app',row.path));

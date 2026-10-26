@@ -52,7 +52,7 @@
   "dependencies": {
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
-    "adm-zip": "^0.6.0",
+    "adm-zip": "^0.6.1",
     "fast-xml-parser": "^5.11.2"
   },
   "scripts": {

@@ -19,7 +19,7 @@ const same = (a: unknown,b: unknown): boolean => {
 /** Original selected worker only. Cached completion is a cheap custody read;
  * missing/older preparation runs only the exact setup Node AX/helper migration. */
 export async function ensureCustomerGuestCapturePermissions(deps: {
-  profile:string; owner:Readonly<CustomerMacGuestLocalOwner>; geminiWorkerPath:string;
+  profile:string; owner:Readonly<CustomerMacGuestLocalOwner>; workerPath:string;
   signal:AbortSignal; assertLive():Promise<void>;
 }):Promise<void> {
   const home=os.homedir(),root=path.join(home,'Library/Application Support/Aglit Customer Guest');
@@ -27,8 +27,8 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
   const live=async()=>{if(deps.signal.aborted)throw Error('Native capture migration cancelled');await deps.assertLive();};
   await live();
   const node=path.join(root,'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
-  const script=path.resolve(path.dirname(deps.geminiWorkerPath),'../scripts/managed-macos-tcc.py');
-  if(!path.isAbsolute(deps.geminiWorkerPath)||path.basename(deps.geminiWorkerPath)!=='customer-gemini-worker.js')throw Error('Held native worker required');
+  const script=path.resolve(path.dirname(deps.workerPath),'../scripts/managed-macos-tcc.py');
+  if(!path.isAbsolute(deps.workerPath)||path.basename(deps.workerPath)!=='customer-mac-guest-worker.js')throw Error('Held native worker required');
   const protectedFile=(file:string,uid:number,maximum:number,privateMode=false)=>{
     const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
     try{const st=fs.fstatSync(fd,{bigint:true});

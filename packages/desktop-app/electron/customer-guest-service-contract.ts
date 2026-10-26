@@ -6,7 +6,6 @@ export interface CustomerGuestRuntimeWorkerLease {
   readonly generationId: string;
   readonly source: string;
   readonly workerExports: Readonly<Record<string, unknown>>;
-  readonly geminiWorkerPath: string;
   assertCurrent(): void;
   release(): void;
 }
@@ -21,10 +20,10 @@ export type CustomerGuestRuntimeJobObservation = Readonly<
   { state: 'active'; jobId: string; generationId: string } |
   { state: 'inactive' | 'revoked' | 'unknown' }
 >;
-export type CustomerGuestWorkerProvider = 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
+export type CustomerGuestWorkerProvider = 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
 /** Syntax admission only. Native owner/VM/account custody still authorizes use. */
 export function isCustomerGuestWorkerProvider(value: unknown, platform: 'mac' | 'windows'): value is CustomerGuestWorkerProvider {
-  return typeof value === 'string' && (['codex', 'grok', 'gemini', 'claude'].includes(value) ||
+  return typeof value === 'string' && (['codex', 'grok', 'claude'].includes(value) ||
     platform === 'mac' && ['muse', 'antigravity'].includes(value));
 }
 export interface CustomerGuestWorkerBinding {
@@ -42,8 +41,6 @@ export interface CustomerGuestModelWorker {
 }
 export interface CustomerGuestWorkerComposition {
   readonly signal: AbortSignal;
-  /** Exact verified, held same-generation child asset. Retained through drain. */
-  readonly geminiWorkerPath: string;
   /** This native closure checks the actual admitted request and private token.
    * It is not a claimed account, role, worker generation or browser-proof bit. */
   admitBrokerRequest(request: IncomingMessage): Promise<void>;
