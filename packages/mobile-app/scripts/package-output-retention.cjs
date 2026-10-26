@@ -182,13 +182,13 @@ function smallAuditOutput(root) {
 function accountingProofs(recorded) {
   const ids = [], ownerIds = [];
   for (const rows of recorded.values()) for (const { op } of rows) if (op.version === 2 && op.copiedArchivePolicy === archivePolicy) { ownerIds.push(op.id); if (op.action === 'build') ids.push(op.id); }
-  if (!ids.length) return { producers: new Map(), owners: new Map() };
+  if (!ids.length) return { producers: new Map(), owners: new Map(), failedOutputs: new Map() };
   need(ownerIds.length <= 4096 && new Set(ownerIds).size === ownerIds.length && ownerIds.every(id => uuid.test(id)), 'Bounded original mobile owner IDs required');
   need(ids.length <= 4096 && new Set(ids).size === ids.length && ids.every(id => uuid.test(id)), 'Bounded original mobile bookkeeping IDs required');
   const result = spawnSync('/usr/bin/python3', [archiveProgram, 'account'], { input: `${JSON.stringify({ version: 1, operationIds: ids, ownerOperationIds: ownerIds })}\n`, encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024, env: process.env });
   need(!result.error && !result.signal && result.status === 0 && !result.stderr.trim(), 'Original native bookkeeping unavailable; unknown output remains live');
   const value = JSON.parse(result.stdout);
-  need(Object.keys(value).sort().join(',') === 'bookkeepingOnly,deferred,historicalDescendantClosureVerified,kind,owners,producers,version' && value.kind === 'mobile-copied-archive-bookkeeping-v1' && value.version === 1 && value.bookkeepingOnly === true && value.historicalDescendantClosureVerified === false && Array.isArray(value.producers) && Array.isArray(value.deferred) && Array.isArray(value.owners), 'Exact native bookkeeping response required');
+  need(Object.keys(value).sort().join(',') === 'bookkeepingOnly,deferred,failedOutputs,historicalDescendantClosureVerified,kind,owners,producers,version' && value.kind === 'mobile-copied-archive-bookkeeping-v1' && value.version === 1 && value.bookkeepingOnly === true && value.historicalDescendantClosureVerified === false && Array.isArray(value.producers) && Array.isArray(value.deferred) && Array.isArray(value.owners) && Array.isArray(value.failedOutputs), 'Exact native bookkeeping response required');
   const map = new Map(), seen = new Set();
   for (const row of value.producers) {
     need(Object.keys(row).sort().join(',') === 'builtReceiptSha256,completedRetirementSha256,operationId,originalOperationSha256,sealSha256,witnessSha256' && ids.includes(row.operationId) && !seen.has(row.operationId) && ['originalOperationSha256', 'builtReceiptSha256', 'sealSha256', 'witnessSha256'].every(key => /^[a-f0-9]{64}$/.test(row[key])) && (row.completedRetirementSha256 === null || /^[a-f0-9]{64}$/.test(row.completedRetirementSha256)), 'Original bookkeeping producer response changed');
@@ -202,7 +202,12 @@ function accountingProofs(recorded) {
     owners.set(row.operationId, row);
   }
   need(owners.size === ownerIds.length, 'Partial original owner observation protected');
-  return { producers: map, owners };
+  const failedOutputs = new Map();
+  for (const row of value.failedOutputs) {
+    need(Object.keys(row).sort().join(',') === 'completionSha256,operationId,operationSha256,outputDirectory' && ids.includes(row.operationId) && !failedOutputs.has(row.operationId) && ['operationSha256', 'completionSha256'].every(key => /^[a-f0-9]{64}$/.test(row[key])) && typeof row.outputDirectory === 'string', 'Exact failed log bookkeeping required');
+    failedOutputs.set(row.operationId, row);
+  }
+  return { producers: map, owners, failedOutputs };
 }
 function terminalAuditCustody(rows, proofs) {
   if (!rows?.length || rows.length > 8 || rows.filter(({ op }) => op.action === 'build').length !== 1) return false;
@@ -237,6 +242,11 @@ function terminalAuditCustody(rows, proofs) {
     return true;
   } catch { return false; }
 }
+function failedAuditCustody(rows, proofs) {
+  if (rows?.length !== 1) return false;
+  const { op, original } = rows[0], proof = proofs.failedOutputs.get(op.id);
+  return Boolean(proof && proof.operationSha256 === original.sha256 && proof.outputDirectory === op.outputDirectory && op.state === 'build-attention' && op.selectedReceiptPublished === false);
+}
 function admission({ platform, home = os.homedir(), requireLease = false }) {
   need(['ios', 'android'].includes(platform), 'Exact native mobile platform required');
   if (requireLease && process.platform === 'darwin') assertLease(home);
@@ -246,7 +256,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   const recorded = platform === 'ios' ? operations(path.join(root, '.package-operations')).result : new Map();
   let proofs, bookkeepingState = 'available';
   try { proofs = accountingProofs(recorded); }
-  catch { proofs = { producers: new Map(), owners: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
+  catch { proofs = { producers: new Map(), owners: new Map(), failedOutputs: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
   const platformRoot = path.join(root, platform);
   let entries = 0, bytes = 0n, outputs = 0, auditOnlyOutputs = 0, buildNumberLedgers = 0;
   const deadline = Date.now() + 30000;
@@ -258,7 +268,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
     need(names.length <= 4096, 'Mobile output audit metadata budget reached; preserve original records for supported reconciliation');
     for (const name of names) {
       if (platform === 'ios' && buildNumberLedger(path.join(platformRoot, name))) buildNumberLedgers++;
-      else if (platform === 'ios' && terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
+      else if (platform === 'ios' && (failedAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) || terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs)) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
       else outputs++;
     }
     queue.push(platformRoot);
@@ -400,6 +410,34 @@ async function collect({ sourceRoot, platform = 'ios', home = os.homedir(), appl
   if (!fs.existsSync(releaseRoot)) return { state: 'empty', retired: [] };
   directory(releaseRoot); const completed = pendingIntents(path.join(releaseRoot, '.package-retention'));
   const inventory = operations(path.join(releaseRoot, '.package-operations'), sourceRoot), eligible = [], protectedRows = [];
+  // Fixed failed-build logs have no IPA/Store lifecycle. Keep the newest two
+  // failed attempts, then retire at most one older exact log through native custody.
+  const failed = [...inventory.result.values()].filter(rows => rows.length === 1 && rows[0].op.action === 'build' && rows[0].op.state === 'build-attention' && rows[0].op.sourceRoot === sourceRoot && Number.isFinite(Date.parse(rows[0].op.finishedAt))).map(rows => rows[0]).sort((a, b) => Date.parse(b.op.finishedAt) - Date.parse(a.op.finishedAt));
+  for (const row of failed.slice(2)) {
+    let attemptedRetirement = false;
+    if (fs.existsSync(path.join(row.capsule, 'failed-log-retirement'))) continue;
+    try {
+      const inspect = action => {
+        const value = JSON.parse(command('/usr/bin/python3', [archiveProgram, '--operation', row.capsule, action], 120000, 65536));
+        const keys = action === 'failed-retire' ? 'artifact,completionSha256,freeBytesAfter,freeBytesBefore,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state' : 'artifact,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state';
+        need(Object.keys(value).sort().join(',') === keys && (action !== 'failed-retire' || /^[a-f0-9]{64}$/.test(value.completionSha256) && /^\d+$/.test(value.freeBytesBefore) && /^\d+$/.test(value.freeBytesAfter)) && value.policy === 'completed-failed-ios-log-retirement-v1' && value.operationId === row.op.id && value.outputDirectory === row.op.outputDirectory && value.artifact === path.join(row.op.outputDirectory, 'logs/archive-device-build.log') && /^\d+$/.test(value.logicalBytes) && value.historicalDescendantClosureVerified === false && value.state === (action === 'failed-retire' ? 'completed' : 'preview'), 'Exact native failed log result required');
+        return value;
+      };
+      originalSource.git(['cat-file', '-e', `${row.op.source}^{commit}`]);
+      const preview = inspect('failed-preview'), pins = localPins({ directory: row.op.outputDirectory, artifact: row.op.artifact }, sourceRoot);
+      unchanged(inventory.observations);
+      need(sourceState(sourceRoot).head === originalSource.head, 'Original failed log source changed');
+      if (!apply) return { ...preview, retainedFailed: failed.slice(0, 2).map(item => item.op.outputDirectory), retired: [], protected: protectedRows };
+      assertLease(home);
+      need(JSON.stringify(localPins({ directory: row.op.outputDirectory, artifact: row.op.artifact }, sourceRoot)) === JSON.stringify(pins), 'Failed output selection changed');
+      attemptedRetirement = true;
+      const result = inspect('failed-retire');
+      return { ...result, retainedFailed: failed.slice(0, 2).map(item => item.op.outputDirectory), retired: [result.artifact], protected: protectedRows };
+    } catch (error) {
+      if (attemptedRetirement) throw error; // Never attempt another deletion after an uncertain native outcome.
+      protectedRows.push({ directory: row.op.outputDirectory, reason: error.message });
+    }
+  }
   for (const [directoryPath, rows] of inventory.result) {
     if (completed.has(path.join(directoryPath, 'AglitAI.ipa'))) { protectedRows.push({ directory: directoryPath, reason: 'Original IPA already retired; archive, symbols and custody preserved' }); continue; }
     try { eligible.push(candidate(rows, releaseRoot, sourceRoot)); }

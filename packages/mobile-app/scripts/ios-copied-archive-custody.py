@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Capture immutable custody only from an original successful iOS producer.
+"""Capture original successful archive custody and retire one fixed failed log.
 
-This entrypoint has no retirement command. Current/queued/Store authority and
-retirement integration are separate. Native historical descendants remain unknown.
+Signed archives have no retirement command. The separate failed-log policy never
+adopts IPA/archive payloads. Native historical descendants remain unknown.
 """
 import argparse,hashlib,importlib.abc,importlib.util,json,os,plistlib,re,signal,stat,sys,threading,time,uuid,zipfile
 from pathlib import Path
 sys.dont_write_bytecode=True
 ABI='aglit-native-output-tree-custody-v1'
 POLICY='superseded-original-ios-copied-archive-v1'
+FAILED_POLICY='completed-failed-ios-log-retirement-v1'
 UUID=re.compile(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}')
 SHA=re.compile(r'[a-f0-9]{64}')
 
@@ -233,6 +234,108 @@ def completed_bookkeeping(core,capsule,wanted,context):
     # any newly recreated name, is never looked up by this reconciliation.
     return digest(completeRaw)
 
+def failed_context(core,capsule,historical=False):
+    release=Path.home()/'.aglit-ai/release-artifacts';core.canon(capsule.parent,True);core.canon(capsule,True)
+    need(capsule.parent==release/'.package-operations'and UUID.fullmatch(capsule.name),'Original failed operation capsule required')
+    raw,op=core.held_record(capsule/'operation.json',16384)
+    keys={'version','retentionPolicy','nativeChildren','copiedArchivePolicy','archiveNativeOwner','id','action','platform','sourceRoot','source','marketingVersion','outputDirectory','artifact','stateFile','createdAt','owner','previousReceiptSha256','state','selectedReceiptPublished','finishedAt','nativeDescendantClosureVerified','ownedNativeCommandGroupsClosed'}
+    need(set(op)==keys and op['version']==2 and op['id']==capsule.name and op['action']=='build'and op['platform']=='ios'and op['state']=='build-attention'and op['selectedReceiptPublished']is False and op['nativeDescendantClosureVerified']is False and op['ownedNativeCommandGroupsClosed']is False and op['retentionPolicy']=='superseded-internal-ipa-v1'and op['copiedArchivePolicy']==POLICY,'Only original completed unpublished failed builds qualify')
+    need(SHA.fullmatch(op['previousReceiptSha256']or'')and re.fullmatch('[a-f0-9]{40}',op['source'])and re.fullmatch(r'\d+\.\d+\.\d+',op['marketingVersion']),'Original failed release provenance required')
+    source=Path(op['sourceRoot']);output=Path(op['outputDirectory'])
+    need(source.is_absolute()and str(source)==op['sourceRoot']and output.parent==release/'ios'and UUID.fullmatch(output.name)and op['artifact']==str(output/'AglitAI.ipa')and op['stateFile']==str(source/'.deploy-state/mobile-app-ios-package.json'),'Original failed output binding changed')
+    need(original_owner_observation(core,op)in['absent','different-occurrence'],'Original failed producer remains live or unknown')
+    children=op['nativeChildren'];need(isinstance(children,list)and 0<len(children)<=4,'Original failed native commands required')
+    for child in children:
+        need(set(child)=={'pid','isolatedProcessGroup','startedAt','exitCode','exitedAt','groupAbsent'}and type(child['pid'])is int and 1<child['pid']<=2147483647 and child['isolatedProcessGroup']is True and type(child['exitCode'])is int and child['exitCode']!=0 and child['groupAbsent']is True and (historical or group_absent(child['pid'])),'Original failed native group is live, reused or unclosed')
+    # These are outcome timestamps, never age-based deletion authority.
+    dates=[op['createdAt'],op['finishedAt']]+[v[k]for v in children for k in ['startedAt','exitedAt']]
+    need(all(isinstance(v,str)and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z',v)for v in dates)and op['finishedAt']>=op['createdAt']and all(op['createdAt']<=v['startedAt']<=v['exitedAt']<=op['finishedAt']for v in children),'Original failed completion chronology changed')
+    previous=core.private_bytes(capsule/'previous-package-receipt.json',16384);need(digest(previous)==op['previousReceiptSha256'],'Original previous selected receipt changed')
+    core.canon(output);reservationRaw,reservationNative=native_file(core,output/'.aglit-release-output.json',16384);reservation=strict(reservationRaw)
+    need(set(reservation)=={'version','build','createdAt','status'}and reservation['status']=='reserved'and reservation['version']==op['marketingVersion']and type(reservation['build'])is int and 1<=reservation['build']<=9999 and isinstance(reservation['createdAt'],str)and op['createdAt']<=reservation['createdAt']<=op['finishedAt'],'Original failed output reservation changed')
+    return {'capsule':capsule,'raw':raw,'op':op,'output':output,'reservationRaw':reservationRaw,'reservationNative':reservationNative}
+
+def failed_log_proof(core,capsule):
+    context=failed_context(core,capsule,True);output=context['output'];retirement=capsule/'failed-log-retirement';core.canon(retirement,True)
+    need(set(os.listdir(capsule))=={'operation.json','previous-package-receipt.json','failed-log-retirement'}and set(os.listdir(retirement))=={'intent.json','complete.json'},'Unknown or interrupted failed log custody protected')
+    intentRaw,intent=core.held_record(retirement/'intent.json',65536);_,complete=core.held_record(retirement/'complete.json',16384)
+    need(set(intent)=={'kind','version','operationSha256','reservationSha256','device','row','historicalDescendantClosureVerified'}and intent['kind']==FAILED_POLICY and intent['version']==1 and intent['historicalDescendantClosureVerified']is False and intent['operationSha256']==digest(context['raw'])and intent['reservationSha256']==digest(context['reservationRaw']),'Original failed log intent changed')
+    row=intent['row'];log=output/'logs/archive-device-build.log'
+    need(row['path']==str(log)and row['role']=='artifacts/archive-device-build.log'and row['id']==digest(row['role'].encode())and row['kind']=='file'and set(row['tree'])=={'files','directories','symlinks'}and set(row['tree']['files'])=={'.'}and not row['tree']['directories']and not row['tree']['symlinks']and 0<row['logicalBytes']<=8*1024**2,'Exact failed log witness required')
+    need(set(complete)=={'kind','version','intentSha256','operationSha256','heldNlink','sha512','logicalBytes','freeBytesBefore','freeBytesAfter','historicalDescendantClosureVerified'}and complete['kind']==FAILED_POLICY and complete['version']==1 and complete['intentSha256']==digest(intentRaw)and complete['operationSha256']==digest(context['raw'])and complete['heldNlink']==0 and complete['sha512']==row['tree']['files']['.']['sha512']and complete['logicalBytes']==str(row['logicalBytes'])and complete['historicalDescendantClosureVerified']is False and all(isinstance(complete[k],str)and complete[k].isdigit()for k in ['freeBytesBefore','freeBytesAfter']),'Original failed log completion changed')
+    need(set(os.listdir(output))=={'.aglit-release-output.json','logs'},'Failed output gained unknown payload');core.canon(output/'logs');need(not os.listdir(output/'logs'),'Failed log path reappeared or unknown output protected')
+    device,_=native_device(core,output);need(intent['device']==device,'Original failed log device/volume changed')
+    need(core.private_bytes(capsule/'operation.json',16384)==context['raw'],'Failed operation changed during proof')
+    return {'operationId':capsule.name,'operationSha256':digest(context['raw']),'outputDirectory':str(output),'completionSha256':digest(core.private_bytes(retirement/'complete.json',16384))}
+
+def two_newer_failed(core,context):
+    capsules=context['capsule'].parent;names=sorted(os.listdir(capsules));need(len(names)<=4096 and all(UUID.fullmatch(name)for name in names),'Bounded original operation inventory required');newer=[]
+    for name in names:
+        core.bound();capsule=capsules/name;_,op=core.held_record(capsule/'operation.json',16384)
+        if op.get('platform')=='ios'and op.get('action')=='build'and op.get('state')=='build-attention'and op.get('sourceRoot')==context['op']['sourceRoot']and isinstance(op.get('finishedAt'),str)and op['finishedAt']>context['op']['finishedAt']:
+            try:
+                candidate=failed_context(core,capsule,True)
+                if candidate['op']['finishedAt']>context['op']['finishedAt']:newer.append(name)
+            except Exception:pass
+    need(len(newer)>=2,'Keep two newer original completed failed attempts')
+
+def failed_local_pins(core,root,output):
+    state=root/'.deploy-state';core.canon(state);names=sorted(os.listdir(state));need(len(names)<=256,'Bounded complete local release state required');result=[]
+    for name in names:
+        raw,native=native_file(core,state/name,512*1024);value=strict(raw);pending=[value];count=0
+        while pending:
+            count+=1;need(count<=4096,'Bounded local release references required');value=pending.pop()
+            if isinstance(value,str):need(str(output)not in value,'Selected, rollback or direct QA output protected')
+            elif isinstance(value,dict):pending.extend(value.values())
+            elif isinstance(value,list):pending.extend(value)
+        result.append((name,digest(raw),native))
+    need(sorted(os.listdir(state))==names,'Local release state membership changed')
+    return result
+
+def failed_source(core,root):
+    def git(*args):
+        value=core.capture(['git','-c','core.fsmonitor=false','-c','diff.autoRefreshIndex=false','-C',str(root),*args],15,1024*1024)
+        need(value.returncode==0 and not value.stderr,'Original failed log source unavailable');return value.stdout.decode().strip()
+    need(git('rev-parse','--show-toplevel')==str(root)and not git('status','--porcelain','--untracked-files=no'),'Committed unchanged original failed log source required')
+    return git('rev-parse','HEAD')
+
+def retire_failed_log(core,root,capsule,apply):
+    core.DEADLINE=min(core.DEADLINE,time.monotonic()+110)
+    context=failed_context(core,capsule);output=context['output'];retirement=capsule/'failed-log-retirement'
+    need(context['op']['sourceRoot']==str(root),'Original source checkout required for failed log retirement')
+    need(set(os.listdir(capsule))=={'operation.json','previous-package-receipt.json'}and set(os.listdir(output))=={'.aglit-release-output.json','logs'},'Unknown, uploaded, archived or interrupted failed output protected')
+    logs=output/'logs';core.canon(logs);need(set(os.listdir(logs))=={'archive-device-build.log'},'Only the original archive build log qualifies')
+    device,runDevice=native_device(core,output);core.VOLUME=device['volumeUuid'];core.CONTEXT={'runDevice':runDevice};core.EXTRA_HELD=[];core.CURRENT_PLAN={'rows':[]}
+    log=logs/'archive-device-build.log';row=core.capture_row(log,'artifacts/archive-device-build.log');need(row['kind']=='file'and 0<row['logicalBytes']<=8*1024**2,'Bounded plain failed log required')
+    core.CURRENT_PLAN={'rows':[row]};two_newer_failed(core,context);core.inspect_row(row);core.native_closed([output,retirement/'payload-1'])
+    result={'state':'preview','policy':FAILED_POLICY,'operationId':capsule.name,'outputDirectory':str(output),'artifact':str(log),'logicalBytes':str(row['logicalBytes']),'historicalDescendantClosureVerified':False}
+    if not apply:return result
+    parent=core.occurrence(os.getppid());lease=heavy_guard(core,parent);pins=failed_local_pins(core,root,output);source=failed_source(core,root)
+    def guard():
+        core.bound();heavy_guard(core,parent,lease);fresh=failed_context(core,capsule)
+        need(fresh['raw']==context['raw']and fresh['reservationRaw']==context['reservationRaw']and fresh['reservationNative']==context['reservationNative'],'Original failed output custody changed')
+        need(failed_local_pins(core,root,output)==pins and failed_source(core,root)==source,'Original release pins or source changed');two_newer_failed(core,context)
+    guard();retirement.mkdir(mode=0o700);core.sync(capsule)
+    intent={'kind':FAILED_POLICY,'version':1,'operationSha256':digest(context['raw']),'reservationSha256':digest(context['reservationRaw']),'device':device,'row':row,'historicalDescendantClosureVerified':False}
+    intentSha=core.write_new(retirement/'intent.json',intent);guard();core.inspect_row(row);core.native_closed([output,retirement/'payload-1'])
+    sourceFd=core.open_dir(logs);targetFd=core.open_dir(retirement,True);held=os.open(log,os.O_RDONLY|os.O_NOFOLLOW);witness=row['tree']['files']['.'];before=os.statvfs(output)
+    try:
+        core.node_guard(held,witness,'files');core.native_closed([output,retirement/'payload-1'],[sourceFd,targetFd,held]);guard()
+        core.native_rename(sourceFd,log.name,targetFd,'payload-1')
+        core.inspect_row(row,retirement/'payload-1',claimed=True);guard()
+        need(core.same_named(held,os.stat('payload-1',dir_fd=targetFd,follow_symlinks=False)),'Exact failed log claim changed')
+        core.native_closed([output,retirement/'payload-1'],[sourceFd,targetFd,held]);guard()
+        # Only this held, exclusively claimed original file is unlinked. No tree removal.
+        core.inspect_row(row,retirement/'payload-1',claimed=True)
+        need(core.same_named(held,os.stat('payload-1',dir_fd=targetFd,follow_symlinks=False)),'Claimed failed log changed before unlink')
+        os.unlink('payload-1',dir_fd=targetFd);os.fsync(targetFd);need(os.fstat(held).st_nlink==0,'Held failed log unlink unconfirmed')
+        after=os.statvfs(output)
+        complete={'kind':FAILED_POLICY,'version':1,'intentSha256':intentSha,'operationSha256':digest(context['raw']),'heldNlink':0,'sha512':witness['sha512'],'logicalBytes':str(row['logicalBytes']),'freeBytesBefore':str(before.f_bavail*before.f_frsize),'freeBytesAfter':str(after.f_bavail*after.f_frsize),'historicalDescendantClosureVerified':False}
+        core.write_new(retirement/'complete.json',complete)
+    finally:os.close(held);os.close(sourceFd);os.close(targetFd)
+    proof=failed_log_proof(core,capsule)
+    return {**result,'state':'completed','completionSha256':proof['completionSha256'],'freeBytesBefore':complete['freeBytesBefore'],'freeBytesAfter':complete['freeBytesAfter']}
+
 def account(core,root):
     core.DEADLINE=min(core.DEADLINE,time.monotonic()+25);pending=bytearray();selector=core.selectors.DefaultSelector();end=min(core.DEADLINE,time.monotonic()+5)
     try:
@@ -250,7 +353,7 @@ def account(core,root):
         values=request[key];need(isinstance(values,list)and len(values)<=4096 and all(isinstance(x,str)and UUID.fullmatch(x)for x in values)and len(set(values))==len(values),'Exact bounded original operation IDs required')
     need(set(request['operationIds'])<=set(request['ownerOperationIds']),'Every original producer needs an owner observation')
     owners=[owner_bookkeeping(core,oid)for oid in request['ownerOperationIds']];ownerMap={row['operationId']:row for row in owners}
-    result=[];deferred=[];total=0
+    result=[];deferred=[];failed=[];total=0
     for oid in request['operationIds']:
         core.bound();capsule=Path.home()/'.aglit-ai/release-artifacts/.package-operations'/oid
         try:
@@ -268,16 +371,21 @@ def account(core,root):
             completed=completed_bookkeeping(core,capsule,seal['sha256'],context)
             fresh=original_build(core,root,capsule,True);need(fresh['operationRaw']==original and fresh['builtRaw']==context['builtRaw']and core.private_bytes(capsule/'copied-ios-archive-seal.json',16384)==sealRaw,'Original bookkeeping controls changed')
             result.append({'operationId':oid,'originalOperationSha256':digest(original),'builtReceiptSha256':digest(context['builtRaw']),'sealSha256':digest(sealRaw),'witnessSha256':seal['sha256'],'completedRetirementSha256':completed})
-        except Exception:deferred.append(oid)
-    print(json.dumps({'kind':'mobile-copied-archive-bookkeeping-v1','version':1,'bookkeepingOnly':True,'historicalDescendantClosureVerified':False,'producers':result,'deferred':deferred,'owners':owners}))
+        except Exception:
+            deferred.append(oid)
+            try:failed.append(failed_log_proof(core,capsule))
+            except Exception:pass
+    print(json.dumps({'kind':'mobile-copied-archive-bookkeeping-v1','version':1,'bookkeepingOnly':True,'historicalDescendantClosureVerified':False,'producers':result,'deferred':deferred,'owners':owners,'failedOutputs':failed}))
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--operation');parser.add_argument('action',choices=['owner','seal','account']);args=parser.parse_args();need(sys.platform=='darwin'and not sys.flags.optimize and os.getuid()==os.geteuid(),'Native unoptimized Mac mobile custody required')
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--operation');parser.add_argument('action',choices=['owner','seal','account','failed-preview','failed-retire']);args=parser.parse_args();need(sys.platform=='darwin'and not sys.flags.optimize and os.getuid()==os.geteuid(),'Native unoptimized Mac mobile custody required')
     root=Path(__file__).resolve().parents[3];core,source=load_core(root)
     if args.action=='owner':need(args.operation is None,'Owner probe accepts no operation');print(json.dumps({'policy':POLICY,'owner':core.occurrence(os.getppid())}));return
     if args.action=='account':need(args.operation is None,'Bookkeeping accepts only original producer IDs');account(core,root);return
     signal.signal(signal.SIGTERM,lambda *_:setattr(core,'STOP',True));signal.signal(signal.SIGINT,lambda *_:setattr(core,'STOP',True))
     need(args.operation is not None,'Original operation required')
+    if args.action in ['failed-preview','failed-retire']:
+        print(json.dumps(retire_failed_log(core,root,Path(args.operation),args.action=='failed-retire')));return
     result=capture_original_archive(core,root,Path(args.operation),source);result['nativeCore']=source;print(json.dumps(result))
 
 if __name__=='__main__':main()

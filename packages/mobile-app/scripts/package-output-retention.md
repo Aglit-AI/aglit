@@ -2,7 +2,7 @@
 
 Normal `package-commands.cjs build` claims the existing machine-heavy lease before
 shared interface generation or reserving an output UUID. Under that original
-lease it runs one bounded local IPA retention pass, then accounts for the entire
+lease it runs one bounded local output retention pass, then accounts for the entire
 platform's generated output pool and checks actual filesystem headroom. It repeats
 admission immediately before reserving each output. Native compiler/store arguments
 and selected build identity remain unchanged.
@@ -34,7 +34,7 @@ A deferred capture logs preserved custody after the known successful build; it
 cannot turn that successful outcome into a failure or duplicate upload. The helper
 accepts `owner`, `seal` and bounded read-only `account` actions. Archive retirement
 is pending a separately qualified generic current/captured/queued/delta reader
-projection plus the mobile Store policy. The helper has no retirement command.
+projection plus the mobile Store policy. The archive policy has no retirement command.
 Failed signed fallback archives require their own exact creation-time producer
 record; a later filename scan cannot adopt them.
 
@@ -62,6 +62,35 @@ in `bookkeepingState`; the independent byte and actual free-space limits still a
 Each producer/owner ID array is limited to 4096 IDs, with 512 KiB of closed input,
 256 MiB of control
 observations and 25 seconds. This accounting does not delete or reselect anything.
+
+Completed unpublished v2 failures have one additional narrow policy:
+`completed-failed-ios-log-retirement-v1`. Keep the newest two failed attempts from
+the same original source checkout, and retire at most one older fixed
+`logs/archive-device-build.log` per normal build pass. Only a root containing its
+exact reservation and that one plain log (at most 8 MiB) qualifies. A private
+original operation must prove a finished unsuccessful native command, its original
+PID occurrence absent, every recorded isolated group closed/absent, no selected
+receipt publication, and unchanged previous receipt bytes. A nonzero exit can
+prove recorded command completion even though `ownedNativeCommandGroupsClosed`
+remains false under the successful-build-only field definition.
+
+The existing native custody engine captures the file's full hash, inode/birth,
+metadata and volume identity. After repeated heavy-lease, original source, local
+selection and all-user native-reference checks, a durable private intent records
+that exact witness. An exclusive same-volume native rename claims only the held
+log into the original operation capsule, followed by an exact held-file unlink
+and durable completion with zero remaining links. Reservation, empty log directory,
+previous receipt and all operation records stay intact. The helper reports logical
+bytes and actual free-space observations separately. Completed custody plus an
+empty original log directory lets that UUID root count as audit metadata; its
+bytes still count. An interrupted intent/claim, reappearing log, unknown file,
+IPA, archive, symbol bundle, upload or selection stays protected/live. There is no
+recursive deletion, directory retirement or automatic interrupted-intent settlement.
+
+The standalone `--preview` and normal collector use the same policy; native
+`failed-preview`/`failed-retire` are internal actions of the adjacent custody
+helper. Actual original-host preview and reviewed apply remain necessary evidence;
+syntax validation alone does not qualify native retirement.
 
 Retention is a separate policy for new v2 iOS package operations. It can unlink
 only one superseded `AglitAI.ipa` per pass, after all of these checks:
