@@ -687,6 +687,18 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
+def customer_automation_prompt(texts, button_labels):
+    """The observed stock dialog for this app's one known Automation target."""
+    title = '“Aglit AI” wants access to control “System Events”.'
+    body = 'Allowing control will provide access to documents and data in “System Events”, and to perform actions within that app.'
+    usage = 'Aglit needs to control other apps for desktop automation workflows.'
+    if (button_labels not in ({'Allow', "Don't Allow"}, {'Allow', 'Don’t Allow'}) or usage not in texts):
+        return None
+    if ((title in texts and body in texts) or title + ' ' + body in texts or title + '\n' + body in texts):
+        return 'automation-system-events'
+    return None
+
+
 def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=False):
     """Use existing AX consent to resolve only enrolled native startup prompts."""
     import ctypes
@@ -809,6 +821,11 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
     process_name = 'Setup Assistant' if settle_first_login else 'UserNotificationCenter'
     bundle_id = 'com.apple.SetupAssistant' if settle_first_login else 'com.apple.UserNotificationCenter'
     allowed = 0
+    pressed_window = None
+    pressed_prompt = None
+    consent_settled = False
+    focused_role = ''
+    focused_exists = False
     try:
         for _ in (iter(int, 1) if settle_first_login else range(16)):
             if os.getppid() != original_parent or owner_file.read_bytes() != owner_bytes:
@@ -817,6 +834,12 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             if observed.returncode == 1:
                 if settle_first_login:
                     return {'settledFirstLoginAssistants': closed_first_login()}
+                if pressed_window is not None:
+                    allowed += 1
+                    core.CFRelease(pressed_window)
+                    pressed_window = None
+                    pressed_prompt = None
+                consent_settled = True
                 break
             if observed.returncode or len(observed.stdout.split()) != 1:
                 raise RuntimeError('Original customer notification process required')
@@ -855,20 +878,23 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 raise RuntimeError('Native customer notification unavailable')
             ax.AXUIElementSetMessagingTimeout(application, 1.0)
             windows = copy(application, 'AXWindows')
-            focused = copy(application, 'AXFocusedWindow') if settle_first_login else None
+            focused = copy(application, 'AXFocusedWindow')
+            focused_exists = bool(focused)
+            focused_role = text(focused, 'AXRole') if focused else ''
             matches = []
             held = []
             # A focused confirmation sheet is not necessarily an AXWindows entry.
             # Keep the exact original application's focus, including its sheet,
             # rather than waiting forever for equality with a background window.
-            if settle_first_login:
-                candidates = [focused] if focused and text(focused, 'AXRole') in ('AXWindow', 'AXSheet') else []
-                inspection_complete = bool(candidates)
-            else:
-                candidates = ([core.CFArrayGetValueAtIndex(windows, index)
-                               for index in range(min(8, core.CFArrayGetCount(windows)))]
-                              if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() else [])
-                inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
+            candidates = [focused] if focused_role in ('AXWindow', 'AXSheet') else []
+            inspection_complete = bool(candidates)
+            if not settle_first_login and windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8:
+                # Observe known background dialogs so an unavailable focus is
+                # never confused with closure. Only the focused one may act.
+                candidates += [core.CFArrayGetValueAtIndex(windows, index)
+                               for index in range(core.CFArrayGetCount(windows))
+                               if not focused or not core.CFEqual(core.CFArrayGetValueAtIndex(windows, index), focused)]
+            known_nonfocused_prompt = False
             observed_texts = set()
             visited = 0
             secure = input_present = menu_open = False
@@ -890,31 +916,31 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                     menu_open = True
                                 fields = ('AXTitle', 'AXDescription', 'AXValue') if not settle_first_login or role in ('AXStaticText', 'AXHeading') else ('AXTitle', 'AXDescription')
                                 values = {text(element, field) for field in fields}
-                                if settle_first_login and role in ('AXButton', 'AXMenuItem'):
+                                if role == 'AXButton' or settle_first_login and role == 'AXMenuItem':
                                     for label in {value.strip() for value in values if value.strip()}:
                                         by_label.setdefault(label, []).append(element)
                                         if role == 'AXMenuItem':
                                             menu_labels.setdefault(label, []).append(element)
-                                if role == 'AXStaticText' or (settle_first_login and role in ('AXHeading', 'AXWindow')):
+                                if role in ('AXStaticText', 'AXHeading') or settle_first_login and role == 'AXWindow':
                                     texts |= values
                                 if role == 'AXButton' and ('Only Download Automatically' if settle_first_login else 'Allow') in values:
                                     buttons.append(element)
                                 if role == 'AXButton' and 'Continue' in values:
                                     continues.append(element)
-                                if settle_first_login and depth >= 12:
+                                if depth >= 12:
                                     inspection_complete = False
                                 children = copy(element, 'AXChildren') if depth < 12 else None
                                 if children:
                                     try:
                                         if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
-                                            if settle_first_login and core.CFArrayGetCount(children) > 40:
+                                            if core.CFArrayGetCount(children) > 40:
                                                 inspection_complete = False
                                             pending += [(core.CFRetain(core.CFArrayGetValueAtIndex(children, child)), depth + 1)
                                                         for child in range(min(40, core.CFArrayGetCount(children)))]
                                     finally:
                                         core.CFRelease(children)
                             observed_texts |= texts
-                            if settle_first_login and pending:
+                            if pending:
                                 inspection_complete = False
                             if settle_first_login and not secure:
                                 if (not menu_open and not input_present and set(by_label) == {'U.S.', 'Get Started'} and
@@ -942,13 +968,45 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                       'Sign in to use iCloud, the App Store, and other Apple services.' in texts and
                                       len(by_label.get('Other Sign-In Options', [])) == 1 and len(continues) == 1):
                                     matches.append(('apple-account-options', by_label['Other Sign-In Options'][0]))
-                            elif not settle_first_login and (texts & capture_prompts or texts & network_prompts) and len(buttons) == 1:
-                                matches.append(buttons[0])
+                            elif not settle_first_login and not secure and not input_present and len(buttons) == 1:
+                                automation = customer_automation_prompt(texts, set(by_label))
+                                known = sorted(texts & (capture_prompts | network_prompts))
+                                if automation:
+                                    prompt = automation
+                                elif len(known) == 1:
+                                    prompt = known[0]
+                                else:
+                                    prompt = None
+                                if prompt and focused and core.CFEqual(window, focused):
+                                    matches.append((prompt, buttons[0], window))
+                                elif prompt:
+                                    known_nonfocused_prompt = True
                         finally:
                             for element, _ in pending:
                                 core.CFRelease(element)
                 if settle_first_login and (matches or first_login_actions) and not inspection_complete:
                     raise RuntimeError('Complete native initial assistant observation required')
+                if (not settle_first_login and not inspection_complete and
+                        (matches or pressed_window is not None and focused and core.CFEqual(pressed_window, focused))):
+                    raise RuntimeError('Complete native consent observation required')
+                if not settle_first_login and pressed_window is not None:
+                    visible = ([core.CFArrayGetValueAtIndex(windows, index)
+                                for index in range(core.CFArrayGetCount(windows))]
+                               if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID()
+                               and core.CFArrayGetCount(windows) <= 8 else None)
+                    if visible is None:
+                        raise RuntimeError('Complete native consent closure observation required')
+                    still_focused = bool(focused and core.CFEqual(pressed_window, focused))
+                    present = still_focused or any(core.CFEqual(pressed_window, candidate) for candidate in visible)
+                    next_prompt = bool(matches and matches[0][0] != pressed_prompt)
+                    if not present or still_focused and next_prompt:
+                        allowed += 1
+                        core.CFRelease(pressed_window)
+                        pressed_window = None
+                        pressed_prompt = None
+                    else:
+                        time.sleep(0.2)
+                        continue
                 if not matches:
                     if settle_first_login:
                         if uncertain_first_login_action:
@@ -991,9 +1049,18 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                             }, sort_keys=True), file=sys.stderr, flush=True)
                             raise RuntimeError('Optional initial assistant step unavailable')
                         return {'settledFirstLoginAssistants': 0}
+                    if known_nonfocused_prompt:
+                        if probe_only:
+                            return {'pendingCaptureDialogs': 1}
+                        print(json.dumps({'kind': 'aglit-customer-consent-observation-v1',
+                                          'phase': 'focus', 'focusedExists': focused_exists,
+                                          'focusedRole': focused_role if focused_role in ('AXWindow', 'AXSheet') else 'other' if focused_exists else 'none',
+                                          'knownNonfocusedPrompt': True}), file=sys.stderr, flush=True)
+                        raise RuntimeError('Native customer consent prompt is not focused')
+                    consent_settled = True
                     break
-                if settle_first_login and len(matches) != 1:
-                    raise RuntimeError('Unambiguous initial assistant required')
+                if len(matches) != 1:
+                    raise RuntimeError('Unambiguous initial assistant required' if settle_first_login else 'Unambiguous native consent required')
                 if settle_first_login and uncertain_first_login_action:
                     if uncertain_first_login_action != 'apple-account-options' or matches[0][0] != 'apple-account-later':
                         raise RuntimeError('Native initial assistant outcome uncertain')
@@ -1010,7 +1077,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     continue
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
-                action_name, button = matches[0] if settle_first_login else ('capture', matches[0])
+                action_name, button = matches[0] if settle_first_login else matches[0][:2]
                 if settle_first_login and action_name in first_login_actions:
                     time.sleep(0.2)
                     continue
@@ -1023,6 +1090,14 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                         raise RuntimeError('Observed native consent action required')
                 finally:
                     core.CFRelease(actions)
+                if not settle_first_login:
+                    current_focus = copy(application, 'AXFocusedWindow')
+                    try:
+                        if not current_focus or not core.CFEqual(current_focus, matches[0][2]):
+                            continue
+                    finally:
+                        if current_focus:
+                            core.CFRelease(current_focus)
                 action = core.CFStringCreateWithCString(None, b'AXPress', 0x08000100)
                 try:
                     outcome = ax.AXUIElementPerformAction(button, action)
@@ -1036,7 +1111,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 if settle_first_login:
                     first_login_actions.add(action_name)
                 else:
-                    allowed += 1
+                    pressed_window = core.CFRetain(matches[0][2])
+                    pressed_prompt = action_name
             finally:
                 for element in held:
                     core.CFRelease(element)
@@ -1047,12 +1123,20 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 core.CFRelease(application)
             time.sleep(0.2)
     finally:
+        if pressed_window is not None:
+            core.CFRelease(pressed_window)
         for value in attributes.values():
             core.CFRelease(value)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError('Customer prompt enrollment changed')
     if settle_first_login:
         raise RuntimeError('Initial assistant closure not observed')
+    if not consent_settled:
+        print(json.dumps({'kind': 'aglit-customer-consent-observation-v1',
+                          'phase': 'closure', 'focusedExists': focused_exists,
+                          'focusedRole': focused_role if focused_role in ('AXWindow', 'AXSheet') else 'other' if focused_exists else 'none',
+                          'knownNonfocusedPrompt': bool(known_nonfocused_prompt)}), file=sys.stderr, flush=True)
+        raise RuntimeError('Native customer consent closure not observed')
     return {'pendingCaptureDialogs' if probe_only else 'allowedCaptureDialogs': 0 if probe_only else allowed}
 
 
