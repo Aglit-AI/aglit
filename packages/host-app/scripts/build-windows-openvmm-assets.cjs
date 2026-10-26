@@ -2,10 +2,10 @@
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 const pins=require('./windows-openvmm-pins.cjs');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const read=(file,maximum)=>{
+const read=(file,maximum,singleLink=true)=>{
  if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file)throw Error('Absolute OpenVMM build input required');
  for(let at=file;;at=path.dirname(at)){if(fs.lstatSync(at).isSymbolicLink()||fs.realpathSync(at).toLowerCase()!==at.toLowerCase())throw Error('Canonical OpenVMM build input required');if(at===path.dirname(at))break;}
- const s=fs.lstatSync(file);if(!s.isFile()||s.nlink!==1||s.size<1||s.size>maximum)throw Error('Bounded OpenVMM build input required');return fs.readFileSync(file);
+ const s=fs.lstatSync(file);if(!s.isFile()||(singleLink&&s.nlink!==1)||s.size<1||s.size>maximum)throw Error('Bounded OpenVMM build input required');return fs.readFileSync(file);
 };
 /** Build-only assembly. No download, feature installation, credentials or guest
  * execution occurs here. The resulting descriptor grants no runtime authority. */
@@ -24,7 +24,9 @@ function buildWindowsOpenVmmAssets(options){
  const zipEntry=name=>{const entries=zip.getEntries().filter(row=>row.entryName==='OpenSSH-Win64/'+name);if(entries.length!==1||entries[0].isDirectory||entries[0].header.size<1||entries[0].header.size>32*1024**2)throw Error('Fixed Microsoft OpenSSH archive entry required');return entries[0].getData();};
  const clients=['ssh.exe','sftp.exe','ssh-keygen.exe','libcrypto.dll'].map((name,i)=>({key:['ssh','sftp','keygen','crypto'][i],name:'openssh/'+name,bytes:zipEntry(name)}));
  const combinedNotices=Buffer.concat([noticeBytes,Buffer.from('\n\nMicrosoft OpenSSH distribution\n\n'),zipEntry('LICENSE.txt'),Buffer.from('\n'),zipEntry('NOTICE.txt')]);
- const compiler=path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');read(compiler,32*1024**2);
+ // Windows servicing keeps its compiler as a hard link. This is a fixed OS
+ // build tool, not a packaged input; every copied resource still requires one link.
+ const compiler=path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');read(compiler,32*1024**2,false);
  admitWindowsDirectory(path.dirname(output),false);createPrivateWindowsChild(path.dirname(output),output);
  const resources=path.join(output,'windows-openvmm');createPrivateWindowsChild(output,resources);createPrivateWindowsChild(resources,path.join(resources,'openssh'));
  const files={};

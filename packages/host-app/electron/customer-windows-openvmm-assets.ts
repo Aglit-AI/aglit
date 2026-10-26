@@ -34,9 +34,9 @@ export function parseCustomerWindowsOpenVmmAssets(value:unknown):Readonly<Custom
  return Object.freeze({kind:'aglit-windows-openvmm-assets-v1',sourceCommit:value.sourceCommit,engineSourceCommit:windowsOpenVmmEngineSource,files:Object.freeze(files)});
 }
 const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
-export function openCustomerWindowsOpenVmmAssets(){
+export function openCustomerWindowsOpenVmmAssets(resourceRoot=process.resourcesPath){
  if(process.platform!=='win32'||process.arch!=='x64'||!isCustomerHostRuntime())throw Error('Installed Windows x64 Host required');
- const root=process.resourcesPath,held:{file:string;fd:number;stamp:string;sha256:string}[]=[];
+ const root=resourceRoot,held:{file:string;fd:number;stamp:string;sha256:string}[]=[];
  const open=(relative:string,limit:number)=>{
   const file=path.join(root,...relative.split('/'));
   for(let at=file;;at=path.dirname(at)){const s=fs.lstatSync(at);if(s.isSymbolicLink()||fs.realpathSync(at).toLowerCase()!==at.toLowerCase())throw Error('Canonical installed OpenVMM assets required');if(at===path.dirname(at))break;}
