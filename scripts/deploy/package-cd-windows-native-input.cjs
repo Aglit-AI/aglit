@@ -11,7 +11,9 @@ function environment(base,admission){
  if(admission.policy==='unsigned-build-only'&&signerNames.some(k=>Boolean(base[k])))fail();
  if(['AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','SKIP_CODE_SIGNING'].some(k=>Boolean(base[k])))fail();
  const env={...base};for(const k of Object.keys(env))if(k.startsWith('AGLIT_CUSTOMER_')||['AGLIT_GITHUB_WINDOWS_SIGNING_POLICY','APPLE_NOTARY_PROFILE','CSC_NAME','NODE_OPTIONS','NODE_PATH'].includes(k))delete env[k];
- return {...env,...admission.environment,AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:admission.policy,AGLIT_LOW_RESOURCE_NICE:'19'};
+ // Native Windows custody requires normal-priority wrapper descendants. CPU
+ // worker limits and the actual finite/heavy invocation records remain intact.
+ return {...env,...admission.environment,AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:admission.policy,AGLIT_LOW_RESOURCE_NICE:process.platform==='win32'?'0':'19'};
 }
 async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT}){
  if(process.platform!=='win32'||process.arch!=='x64'||!['desktop-app','host-app'].includes(packageName)||typeof selector!=='string'||!path.isAbsolute(selector)||path.resolve(selector)!==selector)fail();
