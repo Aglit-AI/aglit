@@ -653,9 +653,8 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'type') {
-      result = await callTool('appium_set_value', {
-        text: String(payload.text || ''),
-        w3cActions: true,
+      result = await callTool('aglit_type_focused', {
+        secretText: String(payload.text || ''),
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'setValue') {
