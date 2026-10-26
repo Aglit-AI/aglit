@@ -12,7 +12,7 @@
  * - Uses LLM for ASR correction with conversation context
  *
  * Design:
- * - Uses ephemeral agent pattern (like voice-interrupt-handler.ts)
+ * - Uses an ephemeral agent for classification
  * - Receives conversation history for context-aware processing
  * - Fast path filters obvious noise/background patterns
  * - LLM path for ASR correction and ambiguous cases
