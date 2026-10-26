@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build and admit device-only native inputs. stdout is one JSON manifest."""
 import argparse
+import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -131,20 +133,89 @@ def owned_cohort(path):
     return path.is_dir() and not path.is_symlink() and re.fullmatch('[a-f0-9]{64}', path.name) and marker.is_file() and json.loads(marker.read_text()) == {'owner': OWNER, 'fingerprint': path.name}
 
 
+class BSDInfo(ctypes.Structure):
+    _fields_ = [('ids', ctypes.c_uint32 * 12), ('comm', ctypes.c_char * 16),
+                ('name', ctypes.c_char * 32), ('state', ctypes.c_uint32 * 6),
+                ('seconds', ctypes.c_uint64), ('microseconds', ctypes.c_uint64)]
+
+
+def occurrence(pid):
+    """Native process birth identity; unavailable is unknown, never absent."""
+    library = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    library.proc_pidinfo.restype = ctypes.c_int
+    info = BSDInfo()
+    ctypes.set_errno(0)
+    count = library.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+    if count == ctypes.sizeof(info) and info.seconds > 0:
+        return {'pid': pid, 'seconds': info.seconds, 'microseconds': info.microseconds}
+    if ctypes.get_errno() == errno.ESRCH:
+        return None
+    # Some macOS versions return no errno for an absent PID. Confirm absence
+    # separately; permission/probe failures preserve the cohort.
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass
+    raise RuntimeError('Native process occurrence unavailable; preserve consumer pin')
+
+
+def pinned(path):
+    directory = path / 'consumers'
+    if not directory.exists():
+        return False
+    if directory.is_symlink() or not directory.is_dir():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
+    alive = False
+    for pin in directory.iterdir():
+        if pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 2048:
+            raise RuntimeError('Unknown native consumer pin preserved')
+        saved = json.loads(pin.read_text())
+        if set(saved) != {'owner', 'fingerprint', 'occurrence'} or saved['owner'] != OWNER or saved['fingerprint'] != path.name:
+            raise RuntimeError('Native consumer pin identity changed; preserved')
+        native = saved['occurrence']
+        if not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(value) is not int or value < 0 for value in native.values()) or native['pid'] < 1 or native['seconds'] < 1:
+            raise RuntimeError('Native consumer occurrence malformed; preserved')
+        current = occurrence(native['pid'])
+        if current == native:
+            alive = True
+        else:
+            pin.unlink()  # original native PID occurrence exited; PID reuse is not a pin
+    return alive
+
+
+def consumer_pin(path, native):
+    directory = path / 'consumers'
+    directory.mkdir(exist_ok=True)
+    if directory.is_symlink():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
+    pin = directory / (str(native['pid']) + '-' + os.urandom(16).hex() + '.json')
+    with pin.open('x') as stream:
+        json.dump({'owner': OWNER, 'fingerprint': path.name, 'occurrence': native}, stream)
+    return str(pin)
+
+
 def prune(cohorts, current):
-    others = []
+    completed = []
     for path in cohorts.iterdir():
         if path == current:
             continue
         if not owned_cohort(path):
             raise RuntimeError('Unknown native cache cohort preserved: ' + str(path))
-        if (path / 'manifest.json').is_file():
-            others.append(path)
-        else:
-            shutil.rmtree(path)  # exact owner-marked incomplete build, never source/account data
-    others.sort(key=lambda path: (path / 'manifest.json').stat().st_mtime, reverse=True)
-    for path in others[1:]:
-        shutil.rmtree(path)
+        if not (path / 'manifest.json').is_file():
+            raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(path))
+        completed.append(path)
+    completed.sort(key=lambda path: (path / 'manifest.json').stat().st_mtime, reverse=True)
+    # Keep at most one prior cohort. Independent app archives may still consume
+    # any older one; never remove a live/unknown native occurrence to make room.
+    while len(completed) > 1:
+        candidate = next((path for path in reversed(completed) if not pinned(path)), None)
+        if candidate is None:
+            raise RuntimeError('Native cohort capacity is pinned by active consumers; retry after their archive closes')
+        shutil.rmtree(candidate)
+        completed.remove(candidate)
 
 
 def main():
@@ -152,6 +223,7 @@ def main():
     parser.add_argument('--cache-root', type=Path, required=True)
     parser.add_argument('--proxy-source-archive', type=Path, default=Path.home() / '.aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz')
     parser.add_argument('--go', type=Path)
+    parser.add_argument('--consumer-pid', type=int, default=os.getppid())
     parser.add_argument('--java-home', type=Path)
     args = parser.parse_args()
     cache = args.cache_root.absolute()
@@ -168,6 +240,11 @@ def main():
     with (cache / 'build.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         signal.signal(signal.SIGTERM, stop_signal)
+        if args.consumer_pid < 1:
+            raise RuntimeError('Live native consumer PID required')
+        consumer = occurrence(args.consumer_pid)
+        if consumer is None:
+            raise RuntimeError('Native consumer already exited')
         go = str(args.go or os.environ.get('AGLIT_MOBILE_GO') or Path.home() / '.aglit-ai/toolchains/go1.26.10/bin/go')
         os.environ['PATH'] = str(Path.home() / '.cargo/bin') + os.pathsep + os.environ['PATH']
         if not go or output([go, 'version']) != 'go version go1.26.10 darwin/arm64':
@@ -196,6 +273,9 @@ def main():
         current = cohorts / fingerprint
         if current.exists() and not owned_cohort(current):
             raise RuntimeError('Unknown native cohort preserved')
+        if current.exists() and not (current / 'manifest.json').exists():
+            raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(current))
+        prune(cohorts, current)
         current.mkdir(exist_ok=True)
         (current / 'owner.json').write_text(json.dumps({'owner': OWNER, 'fingerprint': fingerprint}) + '\n')
         prune(cohorts, current)
@@ -221,6 +301,9 @@ def main():
                 actual = device_archive(Path(saved['path']))
                 if actual != saved:
                     raise RuntimeError('Cached native artifact changed; preserve and inspect cohort')
+            if occurrence(args.consumer_pid) != consumer:
+                raise RuntimeError('Native archive consumer changed')
+            manifest['consumerPinPath'] = consumer_pin(current, consumer)
             print(json.dumps(manifest)); return
         env = {**os.environ, 'JAVA_HOME': java, 'RUSTUP_TOOLCHAIN': '1.95.0', 'IPHONEOS_DEPLOYMENT_TARGET': '15.1',
                'PATH': str(Path(java) / 'bin') + os.pathsep + os.environ['PATH'],
@@ -244,6 +327,9 @@ def main():
         temporary.write_text(json.dumps(manifest, indent=2) + '\n')
         temporary.replace(manifest_path)
         prune(cohorts, current)
+        if occurrence(args.consumer_pid) != consumer:
+            raise RuntimeError('Native archive consumer changed')
+        manifest['consumerPinPath'] = consumer_pin(current, consumer)
         print(json.dumps(manifest))
 
 

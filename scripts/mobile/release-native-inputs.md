@@ -8,7 +8,8 @@ import. The helper does not deploy, upload, install toolchains, or run OAuth.
 
 ```sh
 python3 scripts/mobile/release-native-inputs.py \
-  --cache-root "$HOME/.aglit-ai/pipelines/mobile-native-ios"
+  --cache-root "$HOME/.aglit-ai/pipelines/mobile-native-ios" \
+  --consumer-pid <deploy-node-pid>
 ```
 
 Required provisioned inputs:
@@ -28,6 +29,16 @@ Required provisioned inputs:
 Stdout is exactly one JSON manifest; progress and failures go to stderr. Pass
 `manifest.xcodebuildArgs` as individual argv entries, or shell-quote each entire
 entry if the caller uses a shell. Do not expand `$(inherited)` through a shell.
+The returned `consumerPinPath` is an exact cohort-owned file bound to the native
+consumer PID plus birth seconds/microseconds from macOS libproc. Pass the deploy
+Node PID explicitly (the default is the helper's immediate parent; a shell wrapper
+is not the lifetime of an archive). The deploy owner must unlink that exact pin
+only after all its archive attempts and native child processes have closed. On
+parent exit, a later helper may expire the pin only after native observation proves
+that exact occurrence absent or replaced. Native observation errors preserve it.
+The deploy owner must also terminate/reap archive children before exiting; its
+consumer pin does not claim to inventory unrelated orphan descendants.
+
 Absolute paths in these settings refer to the original build host and must not be
 copied as portable config. Manifest `artifacts` includes SHA256, byte count,
 ARM64/iPhoneOS evidence and paths. Simulator, foreign architecture and native
@@ -48,14 +59,20 @@ Fingerprints cover native source/build scripts plus exact compiler and SDK
 versions, rather than app Git SHA or JavaScript. App-only merges reuse a validated
 cohort. Every reuse rechecks artifact SHA256 and Mach-O architecture/platform.
 
-At most two completed cohorts are retained: the selected build and one prior
-completed cohort. There is at most one incomplete cohort; retry resumes its Rust,
-Gradle and Go caches and already-admitted native outputs. Go's failed source
-expansion alone is recreated because its pinned builder requires a fresh output
-directory. A new native fingerprint retires an older incomplete cohort. Cleanup
-runs only under the exclusive lock and only for exact fingerprint directories
-with this helper's owner marker. Unknown directories fail closed and are preserved.
-Caches and logs live in those cohorts and retire with them. Corrupt completed
+At most two completed cohorts are retained. Independent Xcode consumers are
+protected by occurrence-bound pins; the helper never assumes a global exclusive
+build lease. It retires only an owner-marked completed cohort whose consumer pins
+are all proven absent/replaced or explicitly released. Unknown pins and live
+consumers are preserved. If the capacity bound cannot be met safely, the new build
+fails closed until those consumers finish.
+
+Incomplete cohorts are always preserved, including a previous incomplete attempt
+with the same fingerprint. A dead build helper alone does not prove its compiler
+or separate process groups closed. Inspect their native closure before explicit
+owner-authorized retirement; the helper does not infer closure or auto-delete
+incomplete work. Within a first live attempt, admitted substeps and compiler
+caches stay in one cohort. Unknown directories fail closed and are preserved.
+Caches and logs retire with their admitted completed cohorts. Corrupt completed
 cohorts fail closed instead of silently replacing evidence. No account, source
 checkout, signing keychain, simulator data or unrelated build output is retired.
 
