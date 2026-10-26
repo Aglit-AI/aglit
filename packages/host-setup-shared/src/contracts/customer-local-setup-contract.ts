@@ -41,6 +41,37 @@ export interface CustomerLocalDraft {
   model: string | null;
   systemPrompt: string;
 }
+
+/** Main-owned completion only; never a renderer claim or runtime authorization. */
+export const customerLocalNativeSetupCompleteSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['kind', 'uid', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision', 'agentId'],
+  properties: {
+    kind: { const: 'customer-local-native-setup-complete-v1' },
+    uid: { type: 'integer', minimum: 1 },
+    installationId: { type: 'string', format: 'uuid' },
+    hostBinding: { type: 'string', pattern: '^customer-mac:[a-f0-9]{64}$' },
+    vmId: { type: 'string', pattern: '^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
+    enrollmentRevision: { type: 'string', format: 'uuid' }, agentId: { type: 'string', format: 'uuid' },
+  },
+} as const;
+export type CustomerLocalNativeSetupComplete = Readonly<{
+  kind: 'customer-local-native-setup-complete-v1'; uid: number; installationId: string;
+  hostBinding: string; vmId: string; enrollmentRevision: string; agentId: string;
+}>;
+export function parseCustomerLocalNativeSetupComplete(value: unknown): CustomerLocalNativeSetupComplete {
+  const v = value as CustomerLocalNativeSetupComplete;
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  if (!v || typeof v !== 'object' || Array.isArray(v) ||
+      Object.keys(v).sort().join(',') !== 'agentId,enrollmentRevision,hostBinding,installationId,kind,uid,vmId' ||
+      v.kind !== 'customer-local-native-setup-complete-v1' || !Number.isSafeInteger(v.uid) || v.uid < 1 ||
+      [v.installationId, v.enrollmentRevision, v.agentId, v.hostBinding, v.vmId].some(item => typeof item !== 'string') ||
+      !uuid.test(v.installationId) || !uuid.test(v.enrollmentRevision) || !uuid.test(v.agentId) ||
+      !/^customer-mac:[a-f0-9]{64}$/.test(v.hostBinding) || !v.vmId.startsWith('aglit-') || !uuid.test(v.vmId.slice(6)))
+    throw Error('Mini computer enrollment receipt does not match its original identity');
+  return Object.freeze({ kind: v.kind, uid: v.uid, installationId: v.installationId,
+    hostBinding: v.hostBinding, vmId: v.vmId, enrollmentRevision: v.enrollmentRevision, agentId: v.agentId });
+}
 export interface CustomerLocalDetection {
   provider: CustomerLocalProvider;
   status: 'available' | 'missing' | 'unavailable';
