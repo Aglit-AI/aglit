@@ -125,13 +125,13 @@ try {
    if($name-cin$allowed){continue}
    Need ($op.state-ceq'cleanup-deferred'-and$op.publication.published-eq$true-and$name-cmatch$pointerPolicy.directoryPattern)
    $pointers++;Need ($pointers-le$pointerPolicy.maximumDirectories)
-   $pointerPath=Join-Path $op.workspace $name;$pointer=Hold $pointerPath $true $false $false;Need-InheritedPointerPrivacy $pointerPath $pointerPolicy.directoryAcl
-   Need ((@($pointer.Names())-join ',')-ceq$pointerPolicy.file)
+   $script:phase='assets-pointer-directory';$pointerPath=Join-Path $op.workspace $name;$pointer=Hold $pointerPath $true $false $false;$script:phase='assets-pointer-privacy';Need-InheritedPointerPrivacy $pointerPath $pointerPolicy.directoryAcl
+   $script:phase='assets-pointer-inventory';Need ((@($pointer.Names())-join ',')-ceq$pointerPolicy.file)
    $binding=@($op.assets|Where-Object {$_.name-ceq$pointerPolicy.file});Need ($binding.Count-eq1-and$binding[0].size-gt0-and$binding[0].size-le65536)
-   $pointerFile=Hold (Join-Path $pointerPath $pointerPolicy.file) $false $false $true;Need ($pointerFile.Digest($binding[0].size)-ceq$binding[0].sha256)
+   $script:phase='assets-pointer-file';$pointerFile=Hold (Join-Path $pointerPath $pointerPolicy.file) $false $false $true;Need ($pointerFile.Digest($binding[0].size)-ceq$binding[0].sha256)
   }
  }
- if(!$script:orphaned){for($n=0;$n-lt3;$n++){$asset=$op.originalAssets[$n];$h=Hold (Join-Path $op.originalDirectory $asset.name) $false $false $false;Need ($h.Digest($asset.size)-ceq$asset.sha256)}}
+ $script:phase='assets-originals';if(!$script:orphaned){for($n=0;$n-lt3;$n++){$asset=$op.originalAssets[$n];$h=Hold (Join-Path $op.originalDirectory $asset.name) $false $false $false;Need ($h.Digest($asset.size)-ceq$asset.sha256)}}
  $copies=[Collections.Generic.List[object]]::new();$deleted=@();$total=[long]0
  if($present.Count-gt0){$paths=@($assets|ForEach-Object{Join-Path $op.output $_.name});[AglitPublicationRetirement]::ObserveRestartManagerUse($paths,$PID,[Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())
   $script:phase='exclusive';foreach($asset in $assets){$h=Hold (Join-Path $op.output $asset.name) $false $true $true;Need ($h.Digest($asset.size)-ceq$asset.sha256);if($op.outputFiles){$binding=@($op.outputFiles|Where-Object{$_.name-ceq$asset.name});Need ($binding.Count-eq1-and$h.Ino-ceq$binding[0].identity[1]-and$h.BirthNs-ceq$binding[0].identity[7])};$copies.Add($h);$deleted+=$asset.name;$total+=$asset.size}}
