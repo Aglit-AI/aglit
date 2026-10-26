@@ -181,9 +181,6 @@ async function startController() {
   const assertRuntime = () => { if (!isCustomerHostRuntime()||(isCustomerMacStoreRuntime()&&!macStoreRuntime)) throw new Error('Native controller ownership changed'); };
   startupPhase = 'native-ready';
   await app.whenReady();
-  // The original encryption service has been selected before ready. Changing
-  // presentation now must not strand an existing OS-protected account vault.
-  if(process.platform==='darwin')app.setName('Aglit AI');
   if(isCustomerMacStoreRuntime()){const entry=JSON.parse(fs.readFileSync(path.join(process.resourcesPath,'customer-host-entry.json'),'utf8'));macStoreRuntime=await admitCustomerMacStoreRuntime(process.resourcesPath,entry.sourceCommit,app.getVersion());}
   assertRuntime();
   const assets = new Map<string, { path: string; type: string }>([
@@ -208,7 +205,7 @@ async function startController() {
   const hostEnvironment=process.platform==='darwin'?customerHostNamespace().environment:
     createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))()==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
   const customerMacApp=isCustomerMacStoreRuntime()||isCustomerVendorPackage(process.resourcesPath);
-  const window = new BrowserWindow({ title: customerMacApp?'Aglit AI':'Aglit Mini Computer', ...(process.platform==='win32'?customerHostWindowOptions(process.platform):{width:1000,height:800,titleBarStyle:'hidden' as const,autoHideMenuBar:true,trafficLightPosition:{x:16,y:28},backgroundColor:'#ffffff'}), show: !standby,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...(process.platform==='win32'?customerHostWindowOptions(process.platform):{width:1000,height:800,titleBarStyle:'hidden' as const,autoHideMenuBar:true,trafficLightPosition:{x:16,y:28},backgroundColor:'#ffffff'}), show: !standby,
     webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.on('page-title-updated', event => { event.preventDefault(); });
@@ -516,7 +513,7 @@ async function startController() {
     app.quit();
   });
   const applicationMenu=Menu.buildFromTemplate([
-    { label: customerMacApp?'Aglit AI':'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: customerMacApp?'Settings':'Mini computer', submenu: [
       { id:'host-public-update-status',label:isCustomerMacStoreRuntime()?'Updates: Managed by App Store':customerWindowsStoreMode()!==undefined?'Updates: Managed by Microsoft Store':'Updates: Not checked',enabled:false },
       { label: 'Show mini computer', visible: !isCustomerMacStoreRuntime()&&!isCustomerVendorPackage(process.resourcesPath), click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
