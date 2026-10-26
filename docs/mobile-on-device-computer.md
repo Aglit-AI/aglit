@@ -71,6 +71,10 @@ not expose a socket, HTTP listener, credential export, or arbitrary RPC surface.
 
 With Rust and the iOS targets installed:
 
+Normal iOS release packaging invokes the [device-native input builder](../scripts/mobile/release-native-inputs.md) automatically before archiving. It builds and validates the pinned Codex, Vitre and OAuth-proxy device libraries and supplies their compile/link settings to every archive path. The signed app includes their pinned license notices. Simulator libraries cannot enter this release cache; successful simulator QA alone does not establish a release build's provider availability.
+
+For standalone simulator development:
+
 ```sh
 python3 scripts/mobile/build-codex-embed.py --build-dir /absolute/owned-build-dir --check
 python3 scripts/mobile/build-codex-embed.py --build-dir /absolute/owned-build-dir

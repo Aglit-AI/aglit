@@ -25,11 +25,12 @@ if build == ROOT or ROOT in build.parents:
     parser.error("Use an owned build directory outside the source checkout")
 build.mkdir(parents=True, exist_ok=True)
 upstream = build / "codex-upstream"
-if not upstream.exists():
+fresh_upstream = not upstream.exists()
+if fresh_upstream:
     run("git", "clone", "--no-checkout", "--filter=blob:none", "https://github.com/openai/codex.git", str(upstream))
 head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=upstream, capture_output=True, text=True)
 if head.stdout.strip() != REVISION:
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=upstream).strip():
+    if not fresh_upstream and subprocess.check_output(["git", "status", "--porcelain"], cwd=upstream).strip():
         raise SystemExit("Preserve existing upstream changes; choose a new build directory")
     run("git", "fetch", "--depth", "1", "origin", REVISION, cwd=upstream)
     run("git", "checkout", "--detach", REVISION, cwd=upstream)

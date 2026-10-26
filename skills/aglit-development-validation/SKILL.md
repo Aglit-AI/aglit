@@ -11,7 +11,9 @@ Keep reusable executable helpers under the appropriate `scripts/` directory and 
 
 On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
 
-Builds and deploys require Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
+Normal production delivery after an authorized merge to master is handled by the registered [package Pipelines](../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Existing automatic progression does not need a separate manual deployment. Verify the live run's source and actual release outcome when reporting status; a merge or simulator build does not establish TestFlight or production availability. Preserve configured gates and holds.
+
+Manually starting builds, packaging, signing or deployments requires Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
 
 ## Load only the relevant boundary
 

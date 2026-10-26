@@ -145,6 +145,23 @@ function pendingIntents(root) {
   }
   return completed;
 }
+function buildNumberLedger(file) {
+  // deploy-ios.js reserveFreshBuildNumber authors these monotonic counters beside
+  // UUID outputs. They are retained allocation evidence, not package payloads.
+  const match = /^build-number-(\d{1,32})-(\d+\.\d+\.\d+)\.json$/.exec(path.basename(file));
+  if (!match) return false;
+  try {
+    const original = custody.read(file);
+    if (!original) return false;
+    const value = JSON.parse(original.bytes);
+    if (!value || Object.keys(value).sort().join(',') !== 'appId,build,version' ||
+        value.appId !== match[1] || value.version !== match[2] ||
+        !Number.isSafeInteger(value.build) || value.build < 1 || value.build > 9999) return false;
+    // Admit only the exact authored serialization; duplicate/unknown keys and
+    // alternate JSON representations stay unknown/live. Never rewrite counters.
+    return original.bytes.equals(Buffer.from(`${JSON.stringify({ appId: value.appId, version: value.version, build: value.build })}\n`));
+  } catch { return false; }
+}
 function smallAuditOutput(root) {
   if (!uuid.test(path.basename(root)) || !fs.lstatSync(root).isDirectory()) return false;
   const allowed = new Set(['.aglit-ios-package-upload.json', '.aglit-release-output.json', 'DistributionSummary.plist', 'ExportOptions.plist', 'Packaging.log', 'ai.aglit.mobile.NotificationService.signing.plist', 'ai.aglit.mobile.VoiceLiveActivity.signing.plist', 'ai.aglit.mobile.NotificationServiceV2.signing.plist', 'ai.aglit.mobile.VoiceLiveActivityV2.signing.plist', 'ai.aglit.mobile.signing.plist', 'compiled-resources.json']);
@@ -165,13 +182,13 @@ function smallAuditOutput(root) {
 function accountingProofs(recorded) {
   const ids = [], ownerIds = [];
   for (const rows of recorded.values()) for (const { op } of rows) if (op.version === 2 && op.copiedArchivePolicy === archivePolicy) { ownerIds.push(op.id); if (op.action === 'build') ids.push(op.id); }
-  if (!ids.length) return { producers: new Map(), owners: new Map() };
+  if (!ids.length) return { producers: new Map(), owners: new Map(), failedOutputs: new Map() };
   need(ownerIds.length <= 4096 && new Set(ownerIds).size === ownerIds.length && ownerIds.every(id => uuid.test(id)), 'Bounded original mobile owner IDs required');
   need(ids.length <= 4096 && new Set(ids).size === ids.length && ids.every(id => uuid.test(id)), 'Bounded original mobile bookkeeping IDs required');
   const result = spawnSync('/usr/bin/python3', [archiveProgram, 'account'], { input: `${JSON.stringify({ version: 1, operationIds: ids, ownerOperationIds: ownerIds })}\n`, encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024, env: process.env });
   need(!result.error && !result.signal && result.status === 0 && !result.stderr.trim(), 'Original native bookkeeping unavailable; unknown output remains live');
   const value = JSON.parse(result.stdout);
-  need(Object.keys(value).sort().join(',') === 'bookkeepingOnly,deferred,historicalDescendantClosureVerified,kind,owners,producers,version' && value.kind === 'mobile-copied-archive-bookkeeping-v1' && value.version === 1 && value.bookkeepingOnly === true && value.historicalDescendantClosureVerified === false && Array.isArray(value.producers) && Array.isArray(value.deferred) && Array.isArray(value.owners), 'Exact native bookkeeping response required');
+  need(Object.keys(value).sort().join(',') === 'bookkeepingOnly,deferred,failedOutputs,historicalDescendantClosureVerified,kind,owners,producers,version' && value.kind === 'mobile-copied-archive-bookkeeping-v1' && value.version === 1 && value.bookkeepingOnly === true && value.historicalDescendantClosureVerified === false && Array.isArray(value.producers) && Array.isArray(value.deferred) && Array.isArray(value.owners) && Array.isArray(value.failedOutputs), 'Exact native bookkeeping response required');
   const map = new Map(), seen = new Set();
   for (const row of value.producers) {
     need(Object.keys(row).sort().join(',') === 'builtReceiptSha256,completedRetirementSha256,operationId,originalOperationSha256,sealSha256,witnessSha256' && ids.includes(row.operationId) && !seen.has(row.operationId) && ['originalOperationSha256', 'builtReceiptSha256', 'sealSha256', 'witnessSha256'].every(key => /^[a-f0-9]{64}$/.test(row[key])) && (row.completedRetirementSha256 === null || /^[a-f0-9]{64}$/.test(row.completedRetirementSha256)), 'Original bookkeeping producer response changed');
@@ -185,7 +202,12 @@ function accountingProofs(recorded) {
     owners.set(row.operationId, row);
   }
   need(owners.size === ownerIds.length, 'Partial original owner observation protected');
-  return { producers: map, owners };
+  const failedOutputs = new Map();
+  for (const row of value.failedOutputs) {
+    need(Object.keys(row).sort().join(',') === 'completionSha256,operationId,operationSha256,outputDirectory' && ids.includes(row.operationId) && !failedOutputs.has(row.operationId) && ['operationSha256', 'completionSha256'].every(key => /^[a-f0-9]{64}$/.test(row[key])) && typeof row.outputDirectory === 'string', 'Exact failed log bookkeeping required');
+    failedOutputs.set(row.operationId, row);
+  }
+  return { producers: map, owners, failedOutputs };
 }
 function terminalAuditCustody(rows, proofs) {
   if (!rows?.length || rows.length > 8 || rows.filter(({ op }) => op.action === 'build').length !== 1) return false;
@@ -220,6 +242,11 @@ function terminalAuditCustody(rows, proofs) {
     return true;
   } catch { return false; }
 }
+function failedAuditCustody(rows, proofs) {
+  if (rows?.length !== 1) return false;
+  const { op, original } = rows[0], proof = proofs.failedOutputs.get(op.id);
+  return Boolean(proof && proof.operationSha256 === original.sha256 && proof.outputDirectory === op.outputDirectory && op.state === 'build-attention' && op.selectedReceiptPublished === false);
+}
 function admission({ platform, home = os.homedir(), requireLease = false }) {
   need(['ios', 'android'].includes(platform), 'Exact native mobile platform required');
   if (requireLease && process.platform === 'darwin') assertLease(home);
@@ -229,9 +256,9 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   const recorded = platform === 'ios' ? operations(path.join(root, '.package-operations')).result : new Map();
   let proofs, bookkeepingState = 'available';
   try { proofs = accountingProofs(recorded); }
-  catch { proofs = { producers: new Map(), owners: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
+  catch { proofs = { producers: new Map(), owners: new Map(), failedOutputs: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
   const platformRoot = path.join(root, platform);
-  let entries = 0, bytes = 0n, outputs = 0, auditOnlyOutputs = 0;
+  let entries = 0, bytes = 0n, outputs = 0, auditOnlyOutputs = 0, buildNumberLedgers = 0;
   const deadline = Date.now() + 30000;
   let names = [];
   const queue = [];
@@ -240,7 +267,8 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
     names = fs.readdirSync(platformRoot);
     need(names.length <= 4096, 'Mobile output audit metadata budget reached; preserve original records for supported reconciliation');
     for (const name of names) {
-      if (platform === 'ios' && terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
+      if (platform === 'ios' && buildNumberLedger(path.join(platformRoot, name))) buildNumberLedgers++;
+      else if (platform === 'ios' && (failedAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) || terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs)) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
       else outputs++;
     }
     queue.push(platformRoot);
@@ -262,7 +290,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   const disk = fs.statfsSync(fs.existsSync(root) ? root : home, { bigint: true });
   const free = disk.bavail * disk.bsize;
   need(free >= reserveBytes + outputAllowanceBytes, 'Mobile build would consume the canonical 10 GB reserve; no new output admitted');
-  return { platform, logicalOutputBytes: String(bytes), outputs, auditOnlyOutputs, bookkeepingState, freeBytes: String(free), reserveBytes: String(reserveBytes), outputAllowanceBytes: String(outputAllowanceBytes), platformBudgetBytes: String(platformBudgetBytes) };
+  return { platform, logicalOutputBytes: String(bytes), outputs, auditOnlyOutputs, buildNumberLedgers, bookkeepingState, freeBytes: String(free), reserveBytes: String(reserveBytes), outputAllowanceBytes: String(outputAllowanceBytes), platformBudgetBytes: String(platformBudgetBytes) };
 }
 function nativeClosed(directoryPath, groups) {
   for (const group of groups) need(groupAbsent(group.pid), 'Original native command group remains live');
@@ -342,12 +370,16 @@ function processExists(pid) {
 }
 function localPins(item, sourceRoot) {
   const root = path.join(sourceRoot, '.deploy-state'); directory(root);
-  const names = fs.readdirSync(root).sort(); need(names.length <= 256, 'Mobile local selection inventory incomplete');
-  const evidence = [];
-  for (const name of names) {
-    const file = path.join(root, name), s = fs.lstatSync(file);
-    // Unknown nested state cannot establish absence of direct QA/release pins.
-    need(s.isFile() && !s.isSymbolicLink() && s.size > 0 && s.size <= 512 * 1024 && s.uid === process.getuid(), 'Unknown local release state protected');
+  const evidence = []; let entries = 0;
+  function names(file, privateOnly = false) {
+    const before = directory(file, privateOnly), children = fs.readdirSync(file).sort();
+    need((entries += children.length + 1) <= 4096, 'Mobile local selection inventory incomplete');
+    evidence.push({ file, stableIdentity: stableStamp(before), sha256: sha(Buffer.from(JSON.stringify(children))) });
+    return children;
+  }
+  function inspect(file) {
+    const s = fs.lstatSync(file);
+    need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1 && s.size > 0 && s.size <= 512 * 1024 && s.uid === process.getuid() && !(s.mode & 0o022), 'Unknown local release state protected');
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let bytes;
     try { const before = stamp(fs.fstatSync(fd, { bigint: true })); bytes = fs.readFileSync(fd); need(before === stamp(fs.fstatSync(fd, { bigint: true })) && before === stamp(fs.lstatSync(file, { bigint: true })), 'Local release state changed'); evidence.push({ file, stableIdentity: stableStamp(fs.fstatSync(fd, { bigint: true })), sha256: sha(bytes) }); }
@@ -360,7 +392,26 @@ function localPins(item, sourceRoot) {
       if (typeof entry === 'string') need(!entry.includes(item.directory) && !entry.includes(item.artifact), 'Current, rollback or direct local release reference protected');
       else if (entry && typeof entry === 'object') pending.push(...Object.values(entry));
     }
+    return sha(bytes);
   }
+  const top = names(root); need(top.length <= 256, 'Mobile local selection inventory incomplete');
+  for (const name of top) {
+    const file = path.join(root, name);
+    if (name !== 'mobile-versions') { inspect(file); continue; }
+    // This one nested directory is authored by mobile-version-allocation.cjs.
+    // Unknown nesting still fails closed; use its canonical policy reader.
+    for (const source of names(file, true)) {
+      need(/^[a-f0-9]{40}$/.test(source), 'Unknown mobile allocation source protected');
+      const sourceDirectory = path.join(file, source), platforms = names(sourceDirectory, true);
+      need(platforms.length > 0 && platforms.length <= 2 && platforms.every(value => ['ios.json', 'android.json'].includes(value)), 'Unknown mobile allocation entries protected');
+      for (const leaf of platforms) {
+        const allocationFile = path.join(sourceDirectory, leaf), digest = inspect(allocationFile);
+        const allocation = require('../../../scripts/deploy/mobile-release-version.cjs').readVersionAllocation(sourceRoot, source, leaf.slice(0, -5));
+        need(allocation && allocation.file === allocationFile && allocation.held.sha256 === digest, 'Original mobile allocation changed');
+      }
+    }
+  }
+  need(fs.readdirSync(root).sort().join('\0') === top.join('\0'), 'Local release state membership changed');
   return evidence;
 }
 async function observeStore(client, item) {
@@ -382,6 +433,34 @@ async function collect({ sourceRoot, platform = 'ios', home = os.homedir(), appl
   if (!fs.existsSync(releaseRoot)) return { state: 'empty', retired: [] };
   directory(releaseRoot); const completed = pendingIntents(path.join(releaseRoot, '.package-retention'));
   const inventory = operations(path.join(releaseRoot, '.package-operations'), sourceRoot), eligible = [], protectedRows = [];
+  // Fixed failed-build logs have no IPA/Store lifecycle. Keep the newest two
+  // failed attempts, then retire at most one older exact log through native custody.
+  const failed = [...inventory.result.values()].filter(rows => rows.length === 1 && rows[0].op.action === 'build' && rows[0].op.state === 'build-attention' && rows[0].op.sourceRoot === sourceRoot && Number.isFinite(Date.parse(rows[0].op.finishedAt))).map(rows => rows[0]).sort((a, b) => Date.parse(b.op.finishedAt) - Date.parse(a.op.finishedAt));
+  for (const row of failed.slice(2)) {
+    let attemptedRetirement = false;
+    if (fs.existsSync(path.join(row.capsule, 'failed-log-retirement'))) continue;
+    try {
+      const inspect = action => {
+        const value = JSON.parse(command('/usr/bin/python3', [archiveProgram, '--operation', row.capsule, '--source-root', sourceRoot, action], 120000, 65536));
+        const keys = action === 'failed-retire' ? 'artifact,completionSha256,freeBytesAfter,freeBytesBefore,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state' : 'artifact,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state';
+        need(Object.keys(value).sort().join(',') === keys && (action !== 'failed-retire' || /^[a-f0-9]{64}$/.test(value.completionSha256) && /^\d+$/.test(value.freeBytesBefore) && /^\d+$/.test(value.freeBytesAfter)) && value.policy === 'completed-failed-ios-log-retirement-v1' && value.operationId === row.op.id && value.outputDirectory === row.op.outputDirectory && value.artifact === path.join(row.op.outputDirectory, 'logs/archive-device-build.log') && /^\d+$/.test(value.logicalBytes) && value.historicalDescendantClosureVerified === false && value.state === (action === 'failed-retire' ? 'completed' : 'preview'), 'Exact native failed log result required');
+        return value;
+      };
+      originalSource.git(['cat-file', '-e', `${row.op.source}^{commit}`]);
+      const preview = inspect('failed-preview'), pins = localPins({ directory: row.op.outputDirectory, artifact: row.op.artifact }, sourceRoot);
+      unchanged(inventory.observations);
+      need(sourceState(sourceRoot).head === originalSource.head, 'Original failed log source changed');
+      if (!apply) return { ...preview, retainedFailed: failed.slice(0, 2).map(item => item.op.outputDirectory), retired: [], protected: protectedRows };
+      assertLease(home);
+      need(JSON.stringify(localPins({ directory: row.op.outputDirectory, artifact: row.op.artifact }, sourceRoot)) === JSON.stringify(pins), 'Failed output selection changed');
+      attemptedRetirement = true;
+      const result = inspect('failed-retire');
+      return { ...result, retainedFailed: failed.slice(0, 2).map(item => item.op.outputDirectory), retired: [result.artifact], protected: protectedRows };
+    } catch (error) {
+      if (attemptedRetirement) throw error; // Never attempt another deletion after an uncertain native outcome.
+      protectedRows.push({ directory: row.op.outputDirectory, reason: error.message });
+    }
+  }
   for (const [directoryPath, rows] of inventory.result) {
     if (completed.has(path.join(directoryPath, 'AglitAI.ipa'))) { protectedRows.push({ directory: directoryPath, reason: 'Original IPA already retired; archive, symbols and custody preserved' }); continue; }
     try { eligible.push(candidate(rows, releaseRoot, sourceRoot)); }
@@ -485,4 +564,4 @@ async function main() {
   console.log(JSON.stringify(selected.length ? await reconcile({ ...options, id: selected[1] }) : await collect(options)));
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { admission, collect, reconcile, groupAbsent, policy, observeStore, originalArchiveOwner, sealCopiedArchive };
+module.exports = { admission, collect, reconcile, groupAbsent, policy, observeStore, originalArchiveOwner, sealCopiedArchive, localPins };

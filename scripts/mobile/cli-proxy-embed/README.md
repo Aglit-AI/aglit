@@ -24,7 +24,7 @@ python3 scripts/mobile/cli-proxy-embed/build.py \
 ```
 
 Each invocation requires a fresh output directory. The simulator target uses
-`arm64-apple-ios16.0-simulator`; `device` selects the iPhoneOS SDK. Link the archive
+`arm64-apple-ios15.1-simulator`; `device` selects the iPhoneOS SDK. Link the archive
 with Foundation, CoreFoundation, Security and libresolv. The generated C header
 defines the ABI. The integrating Swift module may use `AGLIT_PROXY_EMBEDDED` to
 make the dependency explicit; this source does not change app build settings.
