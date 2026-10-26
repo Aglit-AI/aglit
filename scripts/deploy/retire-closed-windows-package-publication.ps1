@@ -24,11 +24,11 @@ function Hold([string]$p,[bool]$directory,[bool]$exclusive,[bool]$private){$h=[A
 # fs.mkdtemp inherits the held private workspace's two original ACL entries.
 # Admit only that exact inherited form, without rewriting old metadata.
 function Need-InheritedPointerPrivacy([string]$path,$policy){
- \='pointer-acl-open';$who=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=Get-Acl -LiteralPath $path
+ $script:phase='pointer-acl-open';$who=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=[IO.Directory]::GetAccessControl($path)
  $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
- \='pointer-acl-scope';Need ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value-ceq$who-and$acl.AreAccessRulesProtected-eq$policy.protected-and$rules.Count-eq$policy.rules)
- \='pointer-acl-trustees';Need ((@($rules.IdentityReference.Value|Sort-Object)-join ',')-ceq(@($who,$policy.systemSid|Sort-Object)-join ','))
- \='pointer-acl-rules';foreach($rule in $rules){Need ($rule.IsInherited-eq$policy.inherited-and$rule.AccessControlType-eq[Security.AccessControl.AccessControlType]::Allow-and[long]$rule.FileSystemRights-eq$policy.rights-and$rule.PropagationFlags-eq[Security.AccessControl.PropagationFlags]::None-and$rule.InheritanceFlags-eq([Security.AccessControl.InheritanceFlags]::ContainerInherit-bor[Security.AccessControl.InheritanceFlags]::ObjectInherit))}
+ $script:phase='pointer-acl-scope';Need ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value-ceq$who-and$acl.AreAccessRulesProtected-eq$policy.protected-and$rules.Count-eq$policy.rules)
+ $script:phase='pointer-acl-trustees';Need ((@($rules.IdentityReference.Value|Sort-Object)-join ',')-ceq(@($who,$policy.systemSid|Sort-Object)-join ','))
+ $script:phase='pointer-acl-rules';foreach($rule in $rules){Need ($rule.IsInherited-eq$policy.inherited-and$rule.AccessControlType-eq[Security.AccessControl.AccessControlType]::Allow-and[long]$rule.FileSystemRights-eq$policy.rights-and$rule.PropagationFlags-eq[Security.AccessControl.PropagationFlags]::None-and$rule.InheritanceFlags-eq([Security.AccessControl.InheritanceFlags]::ContainerInherit-bor[Security.AccessControl.InheritanceFlags]::ObjectInherit))}
 }
 function Parents([string]$p){$parent=[IO.Path]::GetDirectoryName($p);while($parent-and$parent-ine[IO.Path]::GetPathRoot($parent)){$null=Hold $parent $true $false $false;$parent=[IO.Path]::GetDirectoryName($parent)}}
 function Read-Bounded([string]$p){$h=Hold $p $false $false $true;$b=[IO.File]::ReadAllBytes($p);Need ($b.Length-gt0-and$b.Length-le65536-and$h.Digest($b.Length)-ceq[AglitPublicationRetirement]::Hash($b));return ,$b}
