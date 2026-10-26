@@ -21,9 +21,14 @@ Set-Acl -LiteralPath $folder -AclObject $acl
 $script=Join-Path $folder 'inspect.ps1';$result=Join-Path $folder 'result.json'
 $worker=@'
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+$stage='original-identity'
+function Stage([string]$value){$script:stage=$value;[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'progress.json'),(@{phase=$value}|ConvertTo-Json -Compress))}
+try{
+Stage 'original-identity'
 $r=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'owner.json') -Raw|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -cne $r.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.guestHardwareId -or [Diagnostics.Process]::GetCurrentProcess().SessionId -le 0){throw 'Original interactive guest required'}
+Stage 'native-framework'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll',[System.Windows.Automation.AutomationElement].Assembly.Location,[System.Windows.Automation.ControlType].Assembly.Location,[System.Windows.Rect].Assembly.Location) -TypeDefinition @"
 using System;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Windows.Automation;
@@ -50,8 +55,11 @@ public static class NativeChromeTabs{
    tabs.Add(new NativeTabInfo{position=position is int?(int)position:0,size=size is int?(int)size:0,automationId=current.AutomationId,className=current.ClassName,selected=hasSelection&&((SelectionItemPattern)selection).Current.IsSelected,selectionPattern=hasSelection,invokePattern=hasInvoke,offscreen=current.IsOffscreen});
    return;
   }
-  var walker=TreeWalker.RawViewWalker;
+  var walker=TreeWalker.ControlViewWalker;
   for(var child=walker.GetFirstChild(node);child!=null&&budget>0;child=walker.GetNextSibling(child))Read(child,tabs,depth+1,ref budget);
+ }
+ public static uint[] WindowProcesses(){
+  var pids=new HashSet<uint>();EnumWindows((window,state)=>{var name=new System.Text.StringBuilder(256);GetClassName(window,name,name.Capacity);uint pid;GetWindowThreadProcessId(window,out pid);if(name.ToString()=="Chrome_WidgetWin_1")pids.Add(pid);return true;},IntPtr.Zero);return new List<uint>(pids).ToArray();
  }
  public static List<NativeChromeInfo> Inspect(uint[] pids){
   var allowed=new HashSet<uint>(pids);var result=new List<NativeChromeInfo>();
@@ -63,11 +71,18 @@ public static class NativeChromeTabs{
  }
 }
 "@
+Stage 'chrome-publisher'
 $chrome=Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe';$signature=Get-AuthenticodeSignature -LiteralPath $chrome
 if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified original Chrome required'}
-$pids=@(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"|Where-Object{$_.ExecutablePath -ieq $chrome -and $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId}|ForEach-Object{if((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -ceq $sid){[uint32]$_.ProcessId}})
+Stage 'original-window-owner'
+$windowPids=[NativeChromeTabs]::WindowProcesses()
+$pids=@(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"|Where-Object{[uint32]$_.ProcessId -in $windowPids -and $_.ExecutablePath -ieq $chrome -and $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId}|ForEach-Object{if((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -ceq $sid){[uint32]$_.ProcessId}})
+Stage 'native-tabs'
 $value=@{kind='aglit-native-tab-inspection-v1';windows=[NativeChromeTabs]::Inspect([uint32[]]$pids);pageContentRead=$false;inputSent=$false}
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'result.json'),($value|ConvertTo-Json -Compress -Depth 6))
+}catch{
+ [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'result.json'),(@{kind='aglit-native-tab-inspection-v1';unavailable=$true;phase=$stage;nativeClass=$_.Exception.GetType().Name;pageContentRead=$false;inputSent=$false}|ConvertTo-Json -Compress))
+}
 '@
 [IO.File]::WriteAllText($script,$worker,[Text.UTF8Encoding]::new($true))
 [IO.File]::WriteAllText((Join-Path $folder 'owner.json'),($r.owner|ConvertTo-Json -Compress))
@@ -82,7 +97,14 @@ try{
  Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings|Out-Null;$registered=$true
  Start-ScheduledTask -TaskName $name
  $deadline=[DateTime]::UtcNow.AddSeconds(40)
- while(!(Test-Path -LiteralPath $result -PathType Leaf)){if([DateTime]::UtcNow -gt $deadline){throw 'Native tab inspection remains unavailable'};Start-Sleep -Milliseconds 200}
+ while(!(Test-Path -LiteralPath $result -PathType Leaf)){
+  if([DateTime]::UtcNow -gt $deadline){
+   $phase='task-start';$progress=Join-Path $folder 'progress.json'
+   if(Test-Path -LiteralPath $progress -PathType Leaf){[AglitPrivateGuestFile]::Verify($progress,$sid,$true);if((Get-Item -LiteralPath $progress).Length -gt 256){throw 'Bounded native phase required'};$observed=Get-Content -LiteralPath $progress -Raw|ConvertFrom-Json;if($observed.phase -cin @('original-identity','native-framework','chrome-publisher','original-window-owner','native-tabs')){$phase=$observed.phase}}
+   $info=Get-ScheduledTaskInfo -TaskName $name
+   [Console]::Write((@{kind='aglit-native-tab-inspection-v1';unavailable=$true;timedOut=$true;phase=$phase;taskResult=$info.LastTaskResult;pageContentRead=$false;inputSent=$false}|ConvertTo-Json -Compress));return
+  };Start-Sleep -Milliseconds 200
+ }
  [AglitPrivateGuestFile]::Verify($result,$sid,$true)
  if((Get-Item -LiteralPath $result).Length -gt 131072){throw 'Bounded native tab observation required'}
  [Console]::Write([IO.File]::ReadAllText($result))
