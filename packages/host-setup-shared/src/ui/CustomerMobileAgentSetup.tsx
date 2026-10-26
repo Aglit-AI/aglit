@@ -79,7 +79,7 @@ export function CustomerMobileAgentSetup({ adapter, onComplete, onCancel }: {
       {step === 'provider' ? <section className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         <fieldset disabled={busyNow} className="space-y-7">
           <div role="radiogroup" aria-label="AI provider" className="mx-auto grid max-w-xl grid-cols-2 gap-3 pb-1 pt-3 sm:grid-cols-3">
-            {customerMacLocalProviders.map(provider => {
+            {customerMacLocalProviders.filter(supportsProvider).map(provider => {
               const unavailable = !supportsProvider(provider);
               return <CustomerSetupProviderButton key={provider} id={provider} label={customerProviderLabels[provider]} selected={provider === selectedProvider} connected={provider === selectedProvider && Boolean(connected)} unsupported={unavailable} accountSetupRequired={provider === selectedProvider && state?.account.issue === 'provider-setup-required'} disabled={busyNow || unavailable} unavailableLabel={unavailable ? 'Unavailable on mobile' : undefined} onSelect={() => { if (mobileOAuthProviders.some(item => item === provider)) void run('Checking account…', async () => { const value = await adapter.getState({ provider: provider as MobileOAuthProvider }); if (generation.current === currentGeneration) apply(value); }); }} />;
             })}
