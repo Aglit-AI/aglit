@@ -1,7 +1,7 @@
 import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
-import { acquireCustomerWindowsIso } from './customer-windows-iso';
+import { acquireCustomerWindowsIso,rememberCustomerWindowsIso } from './customer-windows-iso';
 import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from './customer-host-platform';
 import {createCustomerWindowsCustody} from './customer-windows-custody';
 import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
@@ -69,7 +69,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const signal=operation?.signal;if(!signal)throw Error('Owned native media setup required');
       const media=await deps.installationMedia?.selectInstallationMedia(signal);
       await live();if(media){if(media.platform!=='windows'||media.sha256!==CUSTOMER_WINDOWS_ISO_SHA256||media.bytes!==9047330816)throw Error('Reviewed official Windows media required');return{path:media.path,sha256:media.sha256};}
-      const file = imageSource === 'downloaded' ? await deps.selectWindowsIso() : await acquireCustomerWindowsIso({
+      const selected=imageSource==='downloaded'?await deps.selectWindowsIso():null;
+      const file = imageSource === 'downloaded' ? selected&&await rememberCustomerWindowsIso({
+        profile:deps.profile,file:selected,assertRuntime:deps.assertRuntime,assertLive:async()=>{await live();},signal:operation!.signal,
+      }) : await acquireCustomerWindowsIso({
         profile: deps.profile, assertRuntime: deps.assertRuntime, assertLive: async () => { await live(); },
         signal: operation!.signal, progress: bytes => { downloadedBytes = bytes; deps.onDownloadProgress?.(bytes); },
       });

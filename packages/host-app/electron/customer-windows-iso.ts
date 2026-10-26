@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { windowsInstallerMedia as media } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
 import { customerMiniComputerRoot } from './customer-mini-computers';
+import {verifyWindowsIso,readRememberedWindowsIso,rememberWindowsIso} from './customer-windows-iso-cache.cjs';
+
+const isoPin=Object.freeze({sha256:media.sha256,bytes:media.bytes});
 
 const unavailable = () => Error('Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.');
 async function json(url: URL, signal: AbortSignal): Promise<any> {
@@ -50,11 +53,17 @@ async function regular(file: string): Promise<fs.Stats> {
 async function verified(file: string, signal: AbortSignal) {
   const before = await regular(file);
   if (before.size < media.minimumBytes) throw Error('Complete Windows installer required');
-  const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(file, { signal, highWaterMark: 4 * 1024 ** 2 })) hash.update(chunk);
-  const after = await regular(file);
-  if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs ||
-      hash.digest('hex') !== media.sha256) throw Error('Windows installation media changed');
+  await verifyWindowsIso(file,isoPin,signal);
+}
+
+/** Remember only the current native owner's verified public picker selection.
+ * It does not accept Windows terms or allocate/adopt a computer. */
+export async function rememberCustomerWindowsIso(deps:{profile:string;file:string;assertRuntime():void;assertLive():Promise<void>;signal:AbortSignal}):Promise<string>{
+  deps.assertRuntime();await deps.assertLive();
+  const root=customerMiniComputerRoot(deps.profile);
+  if(process.platform!=='win32'||!isPrivateCustomerProfile(root))throw Error('Original private Windows download owner required');
+  const directory=path.join(root,'customer-windows-downloads-v1');await ensureCustomerWindowsPrivateDirectory(directory);
+  return rememberWindowsIso(directory,deps.file,isoPin,deps.signal,async()=>{deps.assertRuntime();await deps.assertLive();});
 }
 
 /** Official media only. Completed media is shared by this native owner's mini
@@ -69,6 +78,8 @@ export async function acquireCustomerWindowsIso(deps: {
   await ensureCustomerWindowsPrivateDirectory(directory);
   const destination = path.join(directory, media.sha256 + '.iso'), partial = destination + '.partial', lockFile = destination + '.lock';
   if (fs.existsSync(destination)) { await verified(destination, deps.signal); await deps.assertLive(); return destination; }
+  const remembered=await readRememberedWindowsIso(directory,isoPin,deps.signal);
+  if(remembered){deps.assertRuntime();await deps.assertLive();return remembered;}
   // A first computer may have used an official ISO chosen in the file picker.
   // Reuse only that owner's exact pinned public media; never inspect VM disks.
   const retainedRoot=path.join(root,'customer-windows-hyperv-v1'),retained=path.join(retainedRoot,'installation.iso');

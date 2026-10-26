@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Private native-owner remembrance of a user-selected public Windows ISO. This grants no VM, account, license or host authority; every reuse must revalidate the pinned bytes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "path", "sha256", "bytes"],
+  "properties": {
+    "kind": {"const": "aglit-windows-selected-iso-v1"},
+    "version": {"const": 1},
+    "path": {"type": "string", "maxLength": 4096, "pattern": "^[A-Za-z]:\\\\[^\\u0000-\\u001f\\u007f]+$"},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "bytes": {"type": "integer", "minimum": 1073741824, "maximum": 17179869184}
+  }
+}
