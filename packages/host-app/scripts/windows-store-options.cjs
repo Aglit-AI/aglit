@@ -14,7 +14,7 @@ function options(identity,mode='store'){
   publisher:value.publisher+(mode==='local-test'?', '+UNSIGNED_TEST_OID:''),
   publisherDisplayName:value.publisherDisplayName,displayName:'Aglit Mini Computer'+(mode==='local-test'?' Development':''),
   customManifestPath:'AppxManifest.xml',backgroundColor:'transparent',languages:['en-US'],minVersion:'10.0.22000.0',maxVersionTested:'10.0.26100.0',
-  capabilities:['runFullTrust','allowElevation'],addAutoLaunchExtension:false,setBuildNumber:false,
+  capabilities:['runFullTrust'],addAutoLaunchExtension:false,setBuildNumber:false,
   artifactName:'Aglit.'+'$'+'{version}-windows-x64'+(mode==='local-test'?'-development':'')+'.appx'};
 }
 module.exports={parseIdentity,options};

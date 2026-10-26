@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {isCustomerHostRuntime} from './customer-host-runtime';
+import {isNativeCustomerWindowsPackageResources} from './customer-host-package';
 
 export const windowsOpenVmmEngineSource='284127421030e1cc7c803183662b4287230e5f13';
 const paths={
@@ -45,7 +46,7 @@ export function openCustomerWindowsOpenVmmAssets(resourceRoot=process.resourcesP
   for(let at=file;;at=path.dirname(at)){const s=fs.lstatSync(at);if(s.isSymbolicLink()||fs.realpathSync(at).toLowerCase()!==at.toLowerCase())throw Error('Canonical installed OpenVMM assets required');if(at===path.dirname(at))break;}
   const named=fs.lstatSync(file),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   try{
-   const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size<1||s.size>limit||stamp(s)!==stamp(named))throw Error('Bounded installed OpenVMM assets required');
+   const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink<1||s.nlink!==1&&!isNativeCustomerWindowsPackageResources(root)||s.size<1||s.size>limit||stamp(s)!==stamp(named))throw Error('Bounded installed OpenVMM assets required');
    const bytes=fs.readFileSync(fd),sha256=createHash('sha256').update(bytes).digest('hex');
    if(stamp(fs.fstatSync(fd))!==stamp(s))throw Error('Installed OpenVMM assets changed');
    held.push({file,fd,stamp:stamp(s),sha256});return{file,bytes,sha256};
