@@ -418,7 +418,7 @@ async function collect({ sourceRoot, platform = 'ios', home = os.homedir(), appl
     if (fs.existsSync(path.join(row.capsule, 'failed-log-retirement'))) continue;
     try {
       const inspect = action => {
-        const value = JSON.parse(command('/usr/bin/python3', [archiveProgram, '--operation', row.capsule, action], 120000, 65536));
+        const value = JSON.parse(command('/usr/bin/python3', [archiveProgram, '--operation', row.capsule, '--source-root', sourceRoot, action], 120000, 65536));
         const keys = action === 'failed-retire' ? 'artifact,completionSha256,freeBytesAfter,freeBytesBefore,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state' : 'artifact,historicalDescendantClosureVerified,logicalBytes,operationId,outputDirectory,policy,state';
         need(Object.keys(value).sort().join(',') === keys && (action !== 'failed-retire' || /^[a-f0-9]{64}$/.test(value.completionSha256) && /^\d+$/.test(value.freeBytesBefore) && /^\d+$/.test(value.freeBytesAfter)) && value.policy === 'completed-failed-ios-log-retirement-v1' && value.operationId === row.op.id && value.outputDirectory === row.op.outputDirectory && value.artifact === path.join(row.op.outputDirectory, 'logs/archive-device-build.log') && /^\d+$/.test(value.logicalBytes) && value.historicalDescendantClosureVerified === false && value.state === (action === 'failed-retire' ? 'completed' : 'preview'), 'Exact native failed log result required');
         return value;

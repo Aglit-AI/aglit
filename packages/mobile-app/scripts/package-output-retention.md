@@ -89,7 +89,11 @@ recursive deletion, directory retirement or automatic interrupted-intent settlem
 
 The standalone `--preview` and normal collector use the same policy; native
 `failed-preview`/`failed-retire` are internal actions of the adjacent custody
-helper. Actual original-host preview and reviewed apply remain necessary evidence;
+helper. Only those failed-log actions accept `--source-root <original-checkout>`
+for recovery from a separate coherent tooling checkout. The operation's exact
+original source-root binding, canonical owned directory, clean committed source
+and local selections remain mandatory; the native core loads from the tooling
+revision. Actual original-host preview and reviewed apply remain necessary evidence;
 syntax validation alone does not qualify native retirement.
 
 Retention is a separate policy for new v2 iOS package operations. It can unlink

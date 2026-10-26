@@ -379,14 +379,17 @@ def account(core,root):
     print(json.dumps({'kind':'mobile-copied-archive-bookkeeping-v1','version':1,'bookkeepingOnly':True,'historicalDescendantClosureVerified':False,'producers':result,'deferred':deferred,'owners':owners,'failedOutputs':failed}))
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--operation');parser.add_argument('action',choices=['owner','seal','account','failed-preview','failed-retire']);args=parser.parse_args();need(sys.platform=='darwin'and not sys.flags.optimize and os.getuid()==os.geteuid(),'Native unoptimized Mac mobile custody required')
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--operation');parser.add_argument('--source-root');parser.add_argument('action',choices=['owner','seal','account','failed-preview','failed-retire']);args=parser.parse_args();need(sys.platform=='darwin'and not sys.flags.optimize and os.getuid()==os.geteuid(),'Native unoptimized Mac mobile custody required')
     root=Path(__file__).resolve().parents[3];core,source=load_core(root)
+    need(args.source_root is None or args.action in ['failed-preview','failed-retire'],'Source root override is limited to original failed log recovery')
     if args.action=='owner':need(args.operation is None,'Owner probe accepts no operation');print(json.dumps({'policy':POLICY,'owner':core.occurrence(os.getppid())}));return
     if args.action=='account':need(args.operation is None,'Bookkeeping accepts only original producer IDs');account(core,root);return
     signal.signal(signal.SIGTERM,lambda *_:setattr(core,'STOP',True));signal.signal(signal.SIGINT,lambda *_:setattr(core,'STOP',True))
     need(args.operation is not None,'Original operation required')
     if args.action in ['failed-preview','failed-retire']:
-        print(json.dumps(retire_failed_log(core,root,Path(args.operation),args.action=='failed-retire')));return
+        originalRoot=Path(args.source_root)if args.source_root is not None else root
+        need(originalRoot.is_absolute()and str(originalRoot)==(args.source_root if args.source_root is not None else str(root))and originalRoot.resolve()==originalRoot,'Canonical original failed source root required');core.canon(originalRoot)
+        print(json.dumps(retire_failed_log(core,originalRoot,Path(args.operation),args.action=='failed-retire')));return
     result=capture_original_archive(core,root,Path(args.operation),source);result['nativeCore']=source;print(json.dumps(result))
 
 if __name__=='__main__':main()
