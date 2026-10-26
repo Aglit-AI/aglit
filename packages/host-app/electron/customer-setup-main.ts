@@ -117,7 +117,11 @@ export function mountCustomerSetup(deps: {
         typeof commandFailure.stderrSha256 === 'string' && /^[a-f0-9]{64}$/.test(commandFailure.stderrSha256) ? {
           phase:commandFailure.phase,status:commandFailure.status,signal:commandFailure.signal,stderrSha256:commandFailure.stderrSha256,
         } : undefined;
-      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {})};
+      const modelFailure=error instanceof Error?Object.getOwnPropertyDescriptor(error,'modelFailure')?.value:undefined;
+      const model=modelFailure&&typeof modelFailure==='object'&&
+        ['admission','owner','publisher','account','selection','health','configuration'].includes(modelFailure.phase)&&
+        (modelFailure.status===null||Number.isInteger(modelFailure.status)&&modelFailure.status>=0&&modelFailure.status<=255)?{phase:modelFailure.phase,status:modelFailure.status}:undefined;
+      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {}),...(model?{model}: {})};
       fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});
     } catch { /* Diagnostics never replace the original setup failure. */ }
   };

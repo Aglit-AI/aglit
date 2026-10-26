@@ -122,9 +122,9 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     const transport=await this.deps.startLocalBootstrap(enrollment,ssh,destination,signal);
     try{await this.assertLive(enrollment);if(signal.aborted)throw denied();await this.transports.get(enrollment.revision)?.close();this.transports.set(enrollment.revision,transport);
       this.configurations.set(enrollment.revision,{state:'bootstrapping'});
-      void transport.configuration.then(async result=>{await this.assertLive(enrollment);if(this.transports.get(enrollment.revision)!==transport)return;
+      await transport.configuration.then(async result=>{await this.assertLive(enrollment);if(this.transports.get(enrollment.revision)!==transport)throw denied();
         this.configurations.set(enrollment.revision,{state:result.readiness==='installed'?'installed':'ready',...(result.agentId?{agentId:result.agentId}:{})});
-      }).catch(()=>{if(this.transports.get(enrollment.revision)===transport){this.configurations.set(enrollment.revision,{state:'error'});for(const item of this.subscriptions)if(item.enrollment.revision===enrollment.revision)item.revoke()}});
+      }).catch(error=>{if(this.transports.get(enrollment.revision)===transport)this.configurations.set(enrollment.revision,{state:'error'});throw error});
     }catch(error){await transport.close();throw error}
   }
   async stop(enrollment:Readonly<NativeCustomerGuestEnrollment>,_ssh:readonly string[],_destination:string){
