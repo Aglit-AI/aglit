@@ -210,3 +210,12 @@ error dialog without an API listener; `APPDATA/Aglit AI/bootstrap.log` identifie
 the missing module. The development archive producer now rejects that package.
 Action tools carry the canonical dependency-free native adapter, without an
 unused full SDK copy and its unrelated browser/remote dependencies.
+
+
+The rebuilt `ba786456128dfa1153588086507cdaf1dae0bb01` archive installed in the
+original VM. Its SDK entrypoint matched the sealed SHA-256, authenticated SDK
+`/health` and `/agents` returned HTTP 200, and the Host reply-only check completed
+with its exact nonce and no retries (session `8407dffa-6fb3-410e-bcaf-89d55f0eefdc`).
+This does not qualify browser/native tools or desktop streaming. The full operator
+check continues collecting tool evidence when initial video is unavailable, while
+its final acceptance still requires real advancing video.

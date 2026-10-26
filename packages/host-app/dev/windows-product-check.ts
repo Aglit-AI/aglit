@@ -125,7 +125,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.screenshot=evidence.initialVideoScreenshot;evidence.acceptance={connection:true,desktopStream:advancing,hostScreenshot:(evidence.screenshot as {captured:boolean}).captured};
     evidence.phase=advancing?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();return;
    }
-   if(!advancing)throw Error('Desktop video did not become ready before the model run');
+   // Collect the independent model/tool proof even when capture is unavailable.
+   // Final acceptance still requires real, advancing desktop frames.
    evidence.phase='chat';save();
   }
   const agents=await request('listAgents');
