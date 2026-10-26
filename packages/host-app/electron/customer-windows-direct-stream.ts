@@ -62,7 +62,16 @@ __SCOPE__
  while(!$operation.IsCompleted){
   if([DateTime]::UtcNow -gt $deadline -or $incoming.Count -gt 32768 -or $inputBytes -gt 67108864 -or $outgoing.Count -gt 256){throw 'Original guest relay budget exceeded'}
   # PSDataCollection retains consumed input. Count is a lifetime budget, not queue depth.
-  if(!$eof -and $next.IsCompleted){$line=$next.GetAwaiter().GetResult();if($null -eq $line){$eof=$true;$incoming.Complete()}else{if($line.Length -gt 65536){throw 'Bounded guest frame required'};$inputBytes+=[Text.Encoding]::UTF8.GetByteCount($line);if($inputBytes -gt 67108864){throw 'Bounded original guest stream required'};$incoming.Add([Management.Automation.PSObject]::AsPSObject($line));$next=$reader.ReadLineAsync()}}
+  if(!$eof -and $next.IsCompleted){$line=$next.GetAwaiter().GetResult();if($null -eq $line){$eof=$true;$incoming.Complete()}else{
+   if($line.Length -gt 65536){throw 'Bounded guest frame required'}
+   # Only a fixed control frame from the admitted native host renews this
+   # transport. Guest enrollment and the host's fresh SDK proof remain required.
+   if($line -match '"kind"\s*:\s*"renew-lease"'){
+    $renewal=$line|ConvertFrom-Json
+    if((@($renewal.PSObject.Properties.Name|Sort-Object)-join ',') -ceq 'channel,kind' -and $renewal.kind -ceq 'renew-lease' -and $renewal.channel -cmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'){$deadline=[DateTime]::UtcNow.AddMinutes(15)}
+   }
+   $inputBytes+=[Text.Encoding]::UTF8.GetByteCount($line);if($inputBytes -gt 67108864){throw 'Bounded original guest stream required'};$incoming.Add([Management.Automation.PSObject]::AsPSObject($line));$next=$reader.ReadLineAsync()
+  }}
   if(!$eof -and [DateTime]::UtcNow -ge $nextPoll){$incoming.Add([Management.Automation.PSObject]::AsPSObject('__AGLIT_NATIVE_POLL__'));$inputBytes+=21;$nextPoll=[DateTime]::UtcNow.AddMilliseconds(100)}
   foreach($out in $outgoing.ReadAll()){$line=[string]$out.PSObject.BaseObject;if($line.Length -gt 65536){throw 'Bounded guest frame required'};ForwardNativeLine $line};[Console]::Out.Flush();Start-Sleep -Milliseconds 50
  }

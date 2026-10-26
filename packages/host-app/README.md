@@ -397,3 +397,20 @@ For browser-focus diagnosis, the fixed development command `{"action":"inspect-n
 Local development and product checks always show the Host window, including bounded runs. The legacy `--background` spelling remains accepted only as an alias for `--bounded`; it no longer hides the Host or selects offscreen rendering. VM desktop activity is visible through the Host stream. Shell helpers retain their normal noninteractive launches.
 
 Configured reconnect must also be verified through the setup renderer without directly invoking activation from an operator. A stopped guest can have a native locked account/model selection while its live model catalogue is empty. The renderer reconnects that unchanged saved selection; new or edited choices still require the live catalogue and ordinary native validation. An installed checkpoint alone must not hide account-review controls behind an idle progress spinner.
+
+Creation uses the setup page's license acceptance and **Set up mini computer**
+action without a second creation confirmation. Advanced settings recommend a
+quarter of CPU cores, currently available RAM and remaining disk space, with
+minimums of 2 cores, 4 GiB RAM and a 64 GB disk. Native admission rechecks capacity
+before creation and leaves at least 2 GiB of available RAM and 20 GB of disk free
+for the host. Insufficient capacity blocks creation rather than offering resources
+the physical computer cannot supply. Existing computers keep their allocations.
+
+Windows viewer renewal must extend the same native transport and guest relay,
+not just the Host's HTTP proxy. Fresh native SDK authorization precedes a closed
+`renew-lease` control frame; the original guest rechecks enrollment and acknowledges
+it before the Host extends its lease. Normal traffic does not renew the helper,
+and loss of the native pipe or enrollment still closes it. Managed VBox's signed
+renewal remains a separate prerequisite. Verify streaming past 15 minutes with
+the same session before claiming this renewal works; the bounded development
+stability check observes 18 minutes and retains independent tool failures.

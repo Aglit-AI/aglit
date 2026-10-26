@@ -2,7 +2,7 @@ import type {BrowserWindowConstructorOptions} from 'electron';
 
 /** Keep local development and installed Hosts on the same compact native shell. */
 export function customerHostWindowOptions(platform:NodeJS.Platform):BrowserWindowConstructorOptions {
-  return {width:840,height:680,titleBarStyle:'hidden',autoHideMenuBar:true,backgroundColor:'#ffffff',
+  return {width:780,height:620,titleBarStyle:'hidden',autoHideMenuBar:true,backgroundColor:'#ffffff',
     ...(platform==='darwin'?{trafficLightPosition:{x:16,y:8}}:{titleBarOverlay:{color:'#ffffff',symbolColor:'#171717',height:32}})};
 }
 

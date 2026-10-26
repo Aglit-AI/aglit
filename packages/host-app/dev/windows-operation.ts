@@ -58,5 +58,9 @@ export async function resumeWindowsDevelopmentComputer(window: BrowserWindow, pr
     }
     if (window.isDestroyed()) throw Error('Development Host closed before Desktop connected');
     record('connected');
+    if(process.argv.includes('--capture-setup')){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      if(!window.isDestroyed()&&window.webContents.getURL()===CUSTOMER_HOST_CONSOLE_ORIGIN+'/')await window.webContents.capturePage().then(image=>fs.writeFileSync(path.join(profile,'development-connected-'+Date.now()+'.png'),image.toPNG(),{flag:'wx',mode:0o600}));
+    }
   } catch (error) { record('failed', error instanceof Error ? error.message.slice(0,512) : 'Native resume unavailable'); }
 }
