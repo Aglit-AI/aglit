@@ -23,3 +23,30 @@ export interface CustomerHostVmLifecycleAdapter {
   suspendComputer(computerId: string, signal: AbortSignal): Promise<CustomerHostVmLifecycleState>;
   resumeComputer(computerId: string, signal: AbortSignal): Promise<CustomerHostVmLifecycleState>;
 }
+
+/** A native adapter normalizes its admitted durable checkpoint. Presentation
+ * readiness and a disconnected transport must never select setup again. */
+export type CustomerHostStartupCheckpoint =
+  | {readonly state:'new'}
+  | {readonly state:'configured';readonly agentId:string}
+  | {readonly state:'uncertain'};
+export class CustomerHostStartupRecoveryError extends Error {
+  constructor(){super('The original mini computer setup checkpoint needs recovery; its apps, accounts and history were preserved');}
+}
+export function customerHostStartupAction(checkpoint:CustomerHostStartupCheckpoint):'setup'|'resume' {
+  if(!checkpoint||typeof checkpoint!=='object'||Array.isArray(checkpoint))throw new CustomerHostStartupRecoveryError();
+  if(checkpoint.state==='new'&&Object.keys(checkpoint).join(',')==='state')return 'setup';
+  if(checkpoint.state==='configured'&&Object.keys(checkpoint).sort().join(',')==='agentId,state'&&
+      typeof checkpoint.agentId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(checkpoint.agentId))return 'resume';
+  throw new CustomerHostStartupRecoveryError();
+}
+
+/** Original native adapters retain all authorization and process custody. Save
+ * failure stays a failure; app close never falls back to guest shutdown. */
+export async function closeCustomerHostVm(intent:CustomerHostVmCloseIntent,adapter:{
+  save():Promise<void>;stop():Promise<void>;
+}):Promise<void> {
+  if(intent==='host-close')await adapter.save();
+  else if(intent==='user-stop')await adapter.stop();
+  else throw Error('Explicit native VM close intent required');
+}

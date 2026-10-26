@@ -5,7 +5,7 @@ import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedM
 import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
 import {runCustomerPublicQualification} from './customer-public-qualification-driver';
-import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
+import {closeCustomerHostVm,type CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
@@ -401,7 +401,7 @@ async function startController() {
         sshCategory:typeof value?.sshStderrCategory==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(value.sshStderrCategory)?value.sshStderrCategory:null}));
     },
   });
-  const stopGuest=async(intent?:CustomerHostVmCloseIntent)=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}if(intent==='host-close'&&setup&&'custody'in setup)await setup.custody.suspendVendorGuestExplicitly();nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(setup&&'custody'in setup){if(intent==='user-stop')await setup.custody.stopVendorGuestExplicitly();else if(intent==='host-close')await setup.custody.suspendVendorGuestExplicitly();}return status;};
+  const stopGuest=async(intent?:CustomerHostVmCloseIntent)=>{const originalSetup=setup;if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}if(intent==='host-close'&&originalSetup&&'custody'in originalSetup)await closeCustomerHostVm(intent,{save:()=>originalSetup.custody.suspendVendorGuestExplicitly(),stop:()=>originalSetup.custody.stopVendorGuestExplicitly()});if(originalSetup&&'closeOriginalVm'in originalSetup)await originalSetup.closeOriginalVm(intent??'user-stop');nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(intent==='user-stop'&&originalSetup&&'custody'in originalSetup)await closeCustomerHostVm(intent,{save:()=>originalSetup.custody.suspendVendorGuestExplicitly(),stop:()=>originalSetup.custody.stopVendorGuestExplicitly()});return status;};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating||closing||quitting||window.isDestroyed())throw new Error('Host connection is closing or updating');
     if(managedRecovery){
@@ -480,7 +480,7 @@ async function startController() {
     let failure: unknown;
     try { if (setup && 'custody' in setup) {
       if(intent==='host-close'){setup.assertSelectionIdle();const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled'){
-        if('closeOriginalSetup' in setup.custody)await setup.custody.closeOriginalSetup();else throw new Error('Finish the original mini computer setup before closing');}}
+        if(!('closeOriginalSetup' in setup.custody))throw new Error('Finish the original mini computer setup before closing');}}
       else await setup.custody.cancelFactorySetup();
     } } catch (error) { failure = error; }
     if(failure&&intent==='host-close')throw failure;
@@ -592,7 +592,7 @@ async function startController() {
             await controller.detachFactoryForUpdate();await downloadObserver.preflightCleanup();
             nativeSdk.dispose();server.closeAllConnections();
             await new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());});
-            await downloadObserver.cleanup();currentSetup.dispose();accounts?.dispose();return preservation;
+            await downloadObserver.cleanup();await currentSetup.dispose();await accounts?.dispose();return preservation;
           }catch(error){if(!armed){updating=false;releaseIdle();}throw error;}
         },exitAfterAcknowledgement:async()=>{quitting=true;app.quit();}});
     }
@@ -615,7 +615,7 @@ async function startController() {
               });
               nativeSdk.dispose();server.closeAllConnections();
               await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
-              currentSetup.dispose();accounts?.dispose();return preservation;
+              await currentSetup.dispose();await accounts?.dispose();return preservation;
             } catch (error) { updating = false;releaseIdle();throw error; }
           },
           exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },

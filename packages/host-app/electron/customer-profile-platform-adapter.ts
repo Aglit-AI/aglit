@@ -4,6 +4,7 @@ import {customerHostEnvironments} from '../../host-setup-shared/src/contracts/cu
 import type { CustomerLocalSetupState } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import { CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION, finishCustomerHostComputerSetup, canOpenCustomerHostProduct,
   type CustomerHostPlatformAdapter, type CustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
+import type {CustomerHostVmLifecycleState,CustomerHostStartupCheckpoint} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import { customerMiniComputerRoot, customerSelectedMiniComputer } from './customer-mini-computers';
 
@@ -23,6 +24,8 @@ export function customerProfilePlatformAdapter(deps: {
   signInCodex(signal: AbortSignal): Promise<void>;
   select(signal: AbortSignal): Promise<void>;
   cancel(): Promise<void>;
+  getStartupCheckpoint?(signal:AbortSignal):Promise<CustomerHostStartupCheckpoint>;
+  lifecycle?:{[K in 'readState'|'prepareSuspendMode'|'suspendComputer'|'resumeComputer']:(signal:AbortSignal)=>Promise<CustomerHostVmLifecycleState>};
 }) {
   const environment = !app.isPackaged ? 'development' as const :
     path.basename(customerMiniComputerRoot(deps.profile)) === customerHostEnvironments.canary.profileName ? 'canary' as const : 'production' as const;
@@ -35,11 +38,11 @@ export function customerProfilePlatformAdapter(deps: {
     const profile = customerSelectedMiniComputer(deps.profile, deps.assertOwner);
     return { id: profile.id ?? 'primary', name: `Mini computer ${profile.number}` };
   };
-  const run = async <T>(id: string, signal: AbortSignal, action: () => Promise<T>): Promise<T> => {
+  const run = async <T>(id: string, signal: AbortSignal, action: () => Promise<T>,cancelOnAbort=true): Promise<T> => {
     signal.throwIfAborted();
     if (resolve().id !== id) throw Error('Original native computer required');
     let cancellation: Promise<void> | undefined;
-    const abort = () => { cancellation ??= cancelOwned(); void cancellation.catch(() => {}); };
+    const abort = () => { if(cancelOnAbort){cancellation ??= cancelOwned();void cancellation.catch(() => {});} };
     signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
@@ -67,6 +70,12 @@ export function customerProfilePlatformAdapter(deps: {
   const adapter: CustomerHostPlatformAdapter = {
     version: CUSTOMER_HOST_PLATFORM_CONTRACT_VERSION,
     platform: deps.platform, environment,
+    ...(deps.lifecycle?{lifecycle:{
+      readState:(id:string,signal:AbortSignal)=>run(id,signal,()=>deps.lifecycle!.readState(signal),false),
+      prepareSuspendMode:(id:string,signal:AbortSignal)=>run(id,signal,()=>deps.lifecycle!.prepareSuspendMode(signal),false),
+      suspendComputer:(id:string,signal:AbortSignal)=>run(id,signal,()=>deps.lifecycle!.suspendComputer(signal),false),
+      resumeComputer:(id:string,signal:AbortSignal)=>run(id,signal,()=>deps.lifecycle!.resumeComputer(signal),false),
+    }}:{}),
     async listComputers() { resolve(); return (await read()).vm.state === 'new' ? [] : [await computer()]; },
     async createComputer(signal) {
       const id = resolve().id;
@@ -80,6 +89,7 @@ export function customerProfilePlatformAdapter(deps: {
       });
     },
     getSetupState: (id, signal) => run(id, signal, read),
+    ...(deps.getStartupCheckpoint?{getStartupCheckpoint:(id:string,signal:AbortSignal)=>run(id,signal,()=>deps.getStartupCheckpoint!(signal),false)}:{}),
     saveConfiguration: (id, draft, signal) => run(id, signal, async () => { await deps.invoke('save', draft); }),
     hasCodexLogin: (id, signal) => run(id, signal, () => deps.hasCodexLogin(signal)),
     signInCodex: (id, signal) => run(id, signal, () => deps.signInCodex(signal)),
