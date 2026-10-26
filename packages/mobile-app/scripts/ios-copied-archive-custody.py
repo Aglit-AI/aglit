@@ -309,8 +309,9 @@ def retire_failed_log(core,root,capsule,apply):
     log=logs/'archive-device-build.log';row=core.capture_row(log,'artifacts/archive-device-build.log');need(row['kind']=='file'and 0<row['logicalBytes']<=8*1024**2,'Bounded plain failed log required')
     core.CURRENT_PLAN={'rows':[row]};two_newer_failed(core,context);core.inspect_row(row);core.native_closed([output,retirement/'payload-1'])
     result={'state':'preview','policy':FAILED_POLICY,'operationId':capsule.name,'outputDirectory':str(output),'artifact':str(log),'logicalBytes':str(row['logicalBytes']),'historicalDescendantClosureVerified':False}
+    pins=failed_local_pins(core,root,output);source=failed_source(core,root)
     if not apply:return result
-    parent=core.occurrence(os.getppid());lease=heavy_guard(core,parent);pins=failed_local_pins(core,root,output);source=failed_source(core,root)
+    parent=core.occurrence(os.getppid());lease=heavy_guard(core,parent)
     def guard():
         core.bound();heavy_guard(core,parent,lease);fresh=failed_context(core,capsule)
         need(fresh['raw']==context['raw']and fresh['reservationRaw']==context['reservationRaw']and fresh['reservationNative']==context['reservationNative'],'Original failed output custody changed')
