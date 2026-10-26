@@ -381,6 +381,8 @@ The current Hyper-V controller still requires an elevated native token; separati
 
 For a short desktop-video diagnosis without a model run, use `--inspect-desktop-ui` with a bounded resume of at least ten minutes. It observes advancing frames for up to 90 seconds after connection and captures the real Host UI and closed WebRTC stages. It does not install Desktop or change accounts.
 
+Customer Hosts enter the native console at `/setup/local-employee`, where the same native connection state selects setup or the ready product. The public homepage is not this native entry. Windows source development serves the same entry from its local frontend bundle; native SDK authorization still comes from the original enrolled connection. Administrative managed-device and Pipeline navigation retain their existing destinations.
+
 For a bounded check of an existing configured Windows computer, append
 `--inspect-product` and use a duration of at least `600000`. The workflow keeps
 the enrolled account, connects through the real Host preload and guest SDK,

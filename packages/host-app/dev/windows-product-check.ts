@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {buildRemoteBrowserRoutePath} from '../../types/src/generated/runtime-api-types';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
 /** One bounded native-binding and exact-tab focus check through the real tool. */
@@ -81,7 +81,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   let activationFailure:string|undefined;
   void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
   const deadline=Date.now()+(refreshApplication?45*60000:8*60000);
-  while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
+  while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
    if(activationFailure)throw Error(activationFailure);
    if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');
    await new Promise(resolve=>setTimeout(resolve,500));
@@ -201,7 +201,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
     void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
-    while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
+    while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
       if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
     }
     if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');

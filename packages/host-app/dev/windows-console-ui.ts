@@ -3,7 +3,7 @@ import path from 'node:path';
 import {app,net,type WebContents} from 'electron';
 import {hostDevelopmentRoot} from './profile';
 import {isPrivateCustomerProfile} from '../electron/customer-host-package';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_SETUP_PATH} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {matchRemoteBrowserRoute} from '../../types/src/generated/runtime-api-types';
 
 /** Serve this checkout's compiled product UI inside its original development
@@ -19,7 +19,7 @@ export async function mountWindowsDevelopmentConsole(contents:WebContents,assert
   if(url.origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||request.method!=='GET')return net.fetch(request,{bypassCustomProtocolHandlers:true});
   // Canonical product routes are client-side navigation. Keep their initial
   // document in this checkout instead of falling through to the public site.
-  live();const name=url.pathname==='/'||matchRemoteBrowserRoute(url.pathname)?'index.html':decodeURIComponent(url.pathname).slice(1);
+  live();const name=url.pathname==='/'||url.pathname===CUSTOMER_HOST_SETUP_PATH||matchRemoteBrowserRoute(url.pathname)?'index.html':decodeURIComponent(url.pathname).slice(1);
   if(!name||name.includes('\\')||name.split('/').some(part=>!part||part==='.'||part==='..')||name.includes('\0'))return new Response(null,{status:404});
   const file=path.join(root,name),relative=path.relative(root,file);
   if(relative.startsWith('..')||path.isAbsolute(relative))return new Response(null,{status:404});

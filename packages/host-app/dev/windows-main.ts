@@ -20,7 +20,7 @@ import { customerMiniComputerMenu } from '../electron/customer-mini-computer-men
 import {createCustomerWindowsSetup} from '../electron/customer-windows-setup';
 import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
-import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
 import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 
@@ -156,7 +156,7 @@ async function start() {
       // Native VM controls already hold the setup transaction. A reconnect uses
       // the installed Desktop; development updates belong to normal setup entry.
       product = reconnecting ? connection : await setup.refreshDevelopmentProductUi(connection);
-      if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); return product; },
+      if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP); return product; },
     onGuestDisconnected: async () => { product = undefined; },
   });
   console.log('Host development: native setup mounted');
@@ -194,7 +194,7 @@ async function start() {
     process.argv.includes('--refresh-development-application') ? async () => {
       const current=product;if(!current?.isLive?.())throw Error('Original live development connection required');
       product=await setup.refreshDevelopmentProductUi(current);
-      await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
+      await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP);
     } : undefined,process.argv.includes('--inspect-native-tabs')?()=>setup.readDevelopmentRuntimeDiagnostics(false,'native-tabs'):undefined).finally(() => console.log('Bounded product check finished; the development Host remains visible until closed or its timer expires'));
   else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry).then(async()=>{
     if(process.argv.includes('--inspect-native-tabs')){
