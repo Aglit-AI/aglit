@@ -24,6 +24,8 @@ public static class AglitChromeTabFocus{
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
  [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out Rect rect);
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")]static extern bool IsIconic(IntPtr window);
+ [DllImport("user32.dll")]static extern bool ShowWindowAsync(IntPtr window,int state);
  [DllImport("user32.dll")]static extern bool BringWindowToTop(IntPtr window);
  [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
  [DllImport("user32.dll",SetLastError=true)]static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
@@ -60,7 +62,10 @@ public static class AglitChromeTabFocus{
   if(matches.Count!=1||!Same(original,left,top,width,height,false)||Property(matches[0],30152)!=position||Property(matches[0],30153)!=count)throw new InvalidOperationException("Original native tab is missing or ambiguous");
   object pattern;if(!matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))throw new InvalidOperationException("Native tab selection is unavailable");
   var selection=(SelectionItemPattern)pattern;
-  var handle=new IntPtr(original.id);BringWindowToTop(handle);bool requested=SetForegroundWindow(handle);
+  var handle=new IntPtr(original.id);
+  // Match native app focus: async show honors the target state when this
+  // private helper itself was launched hidden (STARTUPINFO SW_HIDE).
+  ShowWindowAsync(handle,IsIconic(handle)?9:5);BringWindowToTop(handle);bool requested=SetForegroundWindow(handle);
   // Cross-thread activation is asynchronous. Synchronize with the original
   // window's queue without attaching input queues or synthesizing input.
   IntPtr ignored;if(SendMessageTimeout(handle,0,IntPtr.Zero,IntPtr.Zero,2,5000,out ignored)==IntPtr.Zero)throw new InvalidOperationException("Original Chrome activation did not complete");

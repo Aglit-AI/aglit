@@ -236,3 +236,11 @@ host address across Consomme NAT. The focused check
 Windows desktop and Codex window. No firewall rules were changed. This remains a
 source-development setting; shipping/Home-host qualification and reconnect/hold
 proof are still required.
+
+
+The remaining Chrome focus denial occurs at the native activation stage after
+exact original Chrome publisher, owner, geometry and tab checks pass. The native
+Notepad focus path already uses `ShowWindowAsync` to avoid the hidden helper
+STARTUPINFO show-state behavior. Chrome now uses that same step before activation;
+its shared native type compiled inside the original VM. The foreground transition
+still needs verification through the real provider tool after installing this build.
