@@ -66,7 +66,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_MEMORY_REQUIRED', [publicMessages.SETUP_MEMORY_REQUIRED]],
     ['SETUP_MEMORY_CHECK_FAILED', ['Unable to check mini computer memory use', 'Unable to check a running mini computer’s memory use']],
     ['SETUP_CODEX_REQUIRED', [publicMessages.SETUP_CODEX_REQUIRED]],
-    ['SETUP_PROVIDER_SIGN_IN_INCOMPLETE', ['Provider sign-in did not complete','Connect the provider with OAuth before continuing','Connect OpenAI before choosing a model']],
+    ['SETUP_PROVIDER_SIGN_IN_INCOMPLETE', ['Provider sign-in did not complete','OAuth sign-in did not complete. Try again.','Sign-in cancelled','Connect the provider with OAuth before continuing','Connect OpenAI before choosing a model']],
     ['SETUP_PROVIDER_CONNECTION_CANCELLED', ['Codex sign-in cancelled','Provider sign-in cancelled','Provider login cancelled','Account copy cancelled']],
     ['SETUP_PROVIDER_REFRESH_FAILED', ['Aglit ChatGPT login could not be refreshed']],
     ['SETUP_PROVIDER_SESSION_PRESERVED', ['The mini computer keeps its existing provider session']],

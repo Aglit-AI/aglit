@@ -1,4 +1,5 @@
 import { isCustomerHostGuestView } from '../../api/customer-host-transport';
+import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 import {
   getNativeRemoteDeviceId,
   isNativeRemoteSessionContext,
@@ -14,7 +15,7 @@ export const fetchDeviceScopedMedia = async (
   signal?: AbortSignal
 ): Promise<Response | null> => {
   // The original native lease validates asset scope; no cloud-device handshake is needed.
-  if (isCustomerHostGuestView()) return null;
+  if (isMobileNativeRuntimeView() || isCustomerHostGuestView()) return null;
   const target = new URL(path, window.location.origin);
   const deviceId = target.searchParams.get('deviceId');
   if (deviceId && isNativeRemoteSessionContext() && target.pathname.includes('/session-assets/')) {

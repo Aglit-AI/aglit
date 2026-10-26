@@ -6,15 +6,16 @@ import { parseComputerSetupResources, type ComputerSetupResourceOffer } from '..
 export async function readComputerSetupResources(profile: string): Promise<ComputerSetupResourceOffer> {
   const disk = await fs.promises.statfs(profile);
   const freeGB = Math.floor(disk.bavail * disk.bsize / 1000000000);
+  const freeMemoryMiB = Math.floor(os.freemem() / 1048576);
   const minimum = { cpuCount: 2, memoryMiB: 4096, diskGB: 64 };
   const maximum = {
-    cpuCount: Math.max(2, Math.min(64, os.cpus().length - 1)),
-    memoryMiB: Math.max(4096, Math.min(131072, Math.floor(os.totalmem() / 1048576) - 2048)),
-    diskGB: Math.max(64, Math.min(65535, freeGB - 10)),
+    cpuCount: Math.max(0, Math.min(64, os.cpus().length - 1)),
+    memoryMiB: Math.max(0, Math.min(131072, Math.floor((freeMemoryMiB - 2048) / 256) * 256)),
+    diskGB: Math.max(0, Math.min(65535, freeGB - 20)),
   };
   const defaults = {
     cpuCount: Math.min(maximum.cpuCount, Math.max(2, Math.floor(os.cpus().length / 4))),
-    memoryMiB: Math.min(maximum.memoryMiB, Math.max(4096, Math.floor(os.freemem() / 1048576 / 4 / 256) * 256)),
+    memoryMiB: Math.min(maximum.memoryMiB, Math.max(4096, Math.floor(freeMemoryMiB / 4 / 1024) * 1024)),
     diskGB: Math.min(maximum.diskGB, Math.max(64, Math.floor(freeGB / 4))),
   };
   return { defaults, minimum, maximum };

@@ -35,3 +35,12 @@ failed original package and require normal installer/ZIP and receipt verificatio
 Register shared packaging hooks such as windows-app-branding.cjs in the canonical
 Windows release inputs. Exercise both Desktop/Host source selection and tool-input
 coverage before pushing; a helper-only fix can otherwise leave CD on the old source.
+
+Validate the saved Windows ZIP with the canonical native inspector before
+pushing packaging changes; `scan-public-native-guest.py` takes the ZIP file,
+platform and actual source. AfterPack success did not exercise exact Electron
+resource provenance or the Windows generated-schema scope. Replay the pinned
+editor/icon and require every executable byte to match. Generated schema proofs
+need the same exact authored context on both platforms, with original non-email
+scans retained. Check changed code/icon/ASAR and unknown email, wrong context,
+plain and UTF-16 credential rejection before normal publication.

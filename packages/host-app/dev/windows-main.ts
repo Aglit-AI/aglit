@@ -195,8 +195,13 @@ async function start() {
       const current=product;if(!current?.isLive?.())throw Error('Original live development connection required');
       product=await setup.refreshDevelopmentProductUi(current);
       await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
-    } : undefined).finally(() => app.quit());
-  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
+    } : undefined,process.argv.includes('--inspect-native-tabs')?()=>setup.readDevelopmentRuntimeDiagnostics(false,'native-tabs'):undefined).finally(() => console.log('Bounded product check finished; the development Host remains visible until closed or its timer expires'));
+  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry).then(async()=>{
+    if(process.argv.includes('--inspect-native-tabs')){
+      const result=await setup.readDevelopmentRuntimeDiagnostics(false,'native-tabs').catch(()=>({kind:'aglit-native-tab-inspection-v1',unavailable:true}));
+      fs.writeFileSync(path.join(selected.profile,'development-native-tabs-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }
+  });
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];

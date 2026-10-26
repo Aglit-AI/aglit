@@ -25,6 +25,8 @@
 }
 @property(nonatomic, strong) RTCVideoSource *source;
 @property(nonatomic, strong) RTCVideoCapturer *capturer;
+@property(nonatomic, weak) WebRTCModule *eventModule;
+@property(nonatomic) BOOL suppressEndedEvent;
 @property(nonatomic, strong) RPScreenRecorder *recorder;
 @property(nonatomic, copy) NSString *streamId;
 @property(nonatomic, strong) dispatch_source_t timer;
@@ -40,6 +42,8 @@
 @property(nonatomic) int height;
 @property(nonatomic, weak) UIView *captureView;
 @property(nonatomic) NSUInteger viewFrameSerial;
+@property(nonatomic, copy) void (^snapshotCompletion)(UIImage *image, NSError *error);
+- (void)renderViewFrame;
 - (void)begin:(void (^)(NSError *error))completion;
 - (void)finish:(NSError *)error;
 - (void)releaseLease:(NSError *)error;
@@ -220,6 +224,17 @@
                 renderer:(UIGraphicsImageRenderer *)renderer serial:(NSUInteger)serial {
   if (self.stopped || serial != self.viewFrameSerial) return;
   if (index == views.count) {
+    if (self.snapshotCompletion) {
+      void (^completion)(UIImage *, NSError *) = self.snapshotCompletion;
+      self.snapshotCompletion = nil;
+      self.stopped = YES;
+      atomic_store(&_framePending, false);
+      if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        completion(nil, [NSError errorWithDomain:@"AglitCapture" code:11 userInfo:@{
+          NSLocalizedDescriptionKey: @"Desktop snapshots require the foreground app." }]);
+      } else { completion(image, nil); }
+      return;
+    }
     CGImageRef cgImage = image.CGImage;
     if (!cgImage) { [self finish:[NSError errorWithDomain:@"AglitCapture" code:7 userInfo:@{ NSLocalizedDescriptionKey: @"Desktop image is unavailable." }]]; return; }
     self.width = (int)CGImageGetWidth(cgImage);
@@ -274,6 +289,11 @@
       if (current) current = CGRectEqualToRect(sampledRect, [webView convertRect:webView.bounds toView:root]) &&
         CGSizeEqualToSize(root.bounds.size, renderer.format.bounds.size);
       if (!current) {
+        if (self.snapshotCompletion) {
+          [self finish:[NSError errorWithDomain:@"AglitCapture" code:12 userInfo:@{
+            NSLocalizedDescriptionKey: @"The desktop changed while its snapshot was rendering." }]];
+          return;
+        }
         self.viewFrameSerial++;
         atomic_store(&self->_framePending, false);
         return;
@@ -326,6 +346,10 @@
   if (self.stopped) return;
   self.stopped = YES;
   self.generation++;
+  void (^snapshot)(UIImage *, NSError *) = self.snapshotCompletion;
+  self.snapshotCompletion = nil;
+  if (snapshot) snapshot(nil, error ?: [NSError errorWithDomain:@"AglitCapture" code:2 userInfo:@{
+    NSLocalizedDescriptionKey: @"Desktop snapshot was cancelled." }]);
   [[NSNotificationCenter defaultCenter] removeObserver:self];
   if (self.timer) { dispatch_source_cancel(self.timer); self.timer = nil; }
   if (self.recorder.delegate == self) self.recorder.delegate = nil;
@@ -333,7 +357,12 @@
   self.starting = nil;
   if (started) started(error ?: [NSError errorWithDomain:@"AglitCapture" code:2 userInfo:@{
     NSLocalizedDescriptionKey: @"App capture stopped before starting." }]);
-  [self.eventsDelegate capturerDidEnd:self.capturer];
+  id<CapturerEventsDelegate> events = self.eventsDelegate;
+  WebRTCModule *module = self.eventModule;
+  // A queued finish can outlive React's JS event target during bridge teardown.
+  // Keep the weak callable target alive until the normal emitter has returned.
+  __attribute__((objc_precise_lifetime)) id callable = module.callableJSModules;
+  if (!self.suppressEndedEvent && callable && (!module.bridge || module.bridge.isValid)) [events capturerDidEnd:self.capturer];
   if (self.captureStarted && self.recorder.isRecording) {
     [self.recorder stopCaptureWithHandler:^(NSError *stopError) {
       dispatch_async(dispatch_get_main_queue(), ^{ [self releaseLease:error ?: stopError]; });
@@ -355,6 +384,7 @@
 @property(nonatomic, weak) RCTBridge *bridge;
 #if __has_include(<react-native-webrtc/WebRTCModule.h>)
 @property(nonatomic, strong) AglitAppCaptureController *active;
+@property(nonatomic, strong) AglitAppCaptureController *snapshot;
 #endif
 @end
 
@@ -387,6 +417,48 @@ RCT_EXPORT_METHOD(startViewCapture:(nonnull NSNumber *)viewTag resolver:(RCTProm
   }
   [self startMode:@"view-render" view:view resolver:resolve rejecter:reject];
 }
+RCT_EXPORT_METHOD(snapshotDesktopView:(nonnull NSNumber *)viewTag resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject) {
+#if __has_include(<react-native-webrtc/WebRTCModule.h>)
+  UIView *view = [viewTag isKindOfClass:NSNumber.class] && viewTag.integerValue > 0
+    ? [self.bridge.uiManager viewForReactTag:viewTag] : nil;
+  if (!self.bridge.isValid || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+      !view.window || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 2 || view.bounds.size.height < 2) {
+    reject(@"snapshot_view", @"A foreground, attached and laid-out native desktop view is required.", nil); return;
+  }
+  if (self.snapshot) { reject(@"snapshot_busy", @"A desktop snapshot is already rendering.", nil); return; }
+  // Reuse the same real UIView/WebKit composite renderer without creating an RTC track or capture timer.
+  AglitAppCaptureController *controller = [AglitAppCaptureController new];
+  controller.captureView = view;
+  self.snapshot = controller;
+  __weak typeof(self) weakSelf = self;
+  controller.snapshotCompletion = ^(UIImage *image, NSError *error) {
+    typeof(self) owner = weakSelf;
+    if (!owner || owner.snapshot != controller) return;
+    owner.snapshot = nil;
+    if (error || !image.CGImage) {
+      reject(@"snapshot_failed", error.localizedDescription ?: @"Desktop pixels are unavailable.", error); return;
+    }
+    size_t width = CGImageGetWidth(image.CGImage), height = CGImageGetHeight(image.CGImage);
+    if (!width || !height || MAX(width, height) > 1024) {
+      reject(@"snapshot_size", @"Desktop snapshot dimensions exceed the limit.", nil); return;
+    }
+    NSData *jpeg = nil;
+    for (NSNumber *quality in @[@0.7, @0.45, @0.25]) {
+      jpeg = UIImageJPEGRepresentation(image, quality.doubleValue);
+      if (jpeg.length && jpeg.length <= 450000) break;
+    }
+    if (!jpeg.length || jpeg.length > 450000) {
+      reject(@"snapshot_size", @"Desktop snapshot exceeds the byte limit.", nil); return;
+    }
+    resolve(@{ @"base64": [jpeg base64EncodedStringWithOptions:0], @"mimeType": @"image/jpeg",
+               @"width": @(width), @"height": @(height) });
+  };
+  [controller renderViewFrame];
+#else
+  reject(@"snapshot_unavailable", @"This build does not link the native desktop renderer.", nil);
+#endif
+}
 - (void)startMode:(NSString *)mode view:(UIView *)view resolver:(RCTPromiseResolveBlock)resolve
           rejecter:(RCTPromiseRejectBlock)reject {
 #if __has_include(<react-native-webrtc/WebRTCModule.h>)
@@ -409,6 +481,7 @@ RCT_EXPORT_METHOD(startViewCapture:(nonnull NSNumber *)viewTag resolver:(RCTProm
   NSString *trackId = NSUUID.UUID.UUIDString;
   NSString *streamId = NSUUID.UUID.UUIDString;
   AglitAppCaptureController *controller = [AglitAppCaptureController new];
+  controller.eventModule = module;
   controller.streamId = streamId;
   controller.diagnostic = diagnostic;
   controller.captureView = view;
@@ -465,10 +538,19 @@ RCT_EXPORT_METHOD(stop:(NSString *)streamId resolver:(RCTPromiseResolveBlock)res
 #endif
   resolve(nil);
 }
-- (void)backgrounded:(NSNotification *)notification { [self invalidate]; }
+- (void)backgrounded:(NSNotification *)notification {
+#if __has_include(<react-native-webrtc/WebRTCModule.h>)
+  // A live bridge still needs its normal track-ended notification on background.
+  [self.active finish:nil];
+#endif
+}
 - (void)invalidate {
 #if __has_include(<react-native-webrtc/WebRTCModule.h>)
   dispatch_async(dispatch_get_main_queue(), ^{
+    // React owns this invalidation: there is no live JS recipient to notify.
+    self.snapshot.snapshotCompletion = nil;
+    [self.snapshot finish:nil]; self.snapshot = nil;
+    self.active.suppressEndedEvent = YES;
     [self.active finish:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
   });
