@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Build and admit device-only native inputs. stdout is one JSON manifest."""
+import argparse
+import ctypes
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+OWNER = 'aglit-mobile-release-native-v1'
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def output(command, env=None):
+    return subprocess.check_output(command, env=env, text=True, stderr=subprocess.STDOUT, timeout=30).strip()
+
+
+def stop_signal(_number, _frame):
+    raise SystemExit('Native input build cancelled')
+
+
+def run_builder(command, log, env):
+    print('Building ' + log.stem, file=sys.stderr, flush=True)
+    receipt = log.with_suffix('.process.json')
+    observed_start = []
+    def record(child, status=None):
+        try:
+            native = occurrence(child.pid)
+        except RuntimeError:
+            native = 'unknown'
+        try:
+            os.killpg(child.pid, 0)
+            absent = False
+        except ProcessLookupError:
+            absent = True
+        except PermissionError:
+            absent = 'unknown'
+        if not observed_start:
+            observed_start.append(native)
+        saved = {'owner': OWNER, 'pid': child.pid, 'pgid': child.pid,
+                 'startedOccurrence': observed_start[0],
+                 'observedOccurrence': native, 'returncode': status,
+                 'observedGroupAbsent': absent,
+                 'scope': 'builder process group only; separate descendant groups require native closure inventory'}
+        temporary = receipt.with_suffix('.partial')
+        temporary.write_text(json.dumps(saved) + '\n')
+        temporary.replace(receipt)
+    with log.open('w') as stream:
+        child = subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            record(child)
+            status = child.wait(timeout=3600)
+        except BaseException:
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                child.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+            record(child, child.returncode)
+            raise
+        record(child, status)
+    if status:
+        raise RuntimeError('Native builder failed; inspect ' + str(log))
+
+
+def device_archive(path):
+    """Inspect every archive member, including duplicate names, without extraction.
+
+    Platform-less compiler helper objects are permitted; all declared platforms
+    must be iOS device, and every Mach-O object must be ARM64.
+    """
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 8 * 1024**3:
+        raise RuntimeError('Owned bounded native archive required: ' + str(path))
+    objects = platforms = 0
+    with path.open('rb') as stream:
+        if stream.read(8) != b'!<arch>\n':
+            raise RuntimeError('Static archive required: ' + str(path))
+        while True:
+            header = stream.read(60)
+            if not header:
+                break
+            if len(header) != 60 or header[58:] != b'`\n':
+                raise RuntimeError('Invalid archive header')
+            size = int(header[48:58].strip())
+            begin = stream.tell()
+            name = header[:16].decode('ascii').strip()
+            name_size = int(name[3:]) if name.startswith('#1/') else 0
+            if name_size > size:
+                raise RuntimeError('Invalid archive member')
+            if name_size:
+                name = stream.read(name_size).rstrip(b'\0').decode('utf8')
+            remaining = size - name_size
+            if not name.startswith(('__.SYMDEF', '/', 'SYM64')) and remaining:
+                mach = stream.read(min(32, remaining))
+                if len(mach) != 32 or struct.unpack_from('<II', mach) != (0xfeedfacf, 0x100000c):
+                    raise RuntimeError('Non-ARM64 Mach-O member: ' + name)
+                objects += 1
+                count, total = struct.unpack_from('<II', mach, 16)
+                if total > remaining - 32 or total > 1024 * 1024 or count > total // 8:
+                    raise RuntimeError('Invalid Mach-O load commands')
+                commands = stream.read(total)
+                offset = 0
+                for _ in range(count):
+                    command, length = struct.unpack_from('<II', commands, offset)
+                    if length < 8 or offset + length > len(commands):
+                        raise RuntimeError('Invalid Mach-O command')
+                    if command == 0x32:
+                        if length < 24 or struct.unpack_from('<I', commands, offset + 8)[0] != 2:
+                            raise RuntimeError('Simulator or foreign platform archive rejected')
+                        minimum = struct.unpack_from('<I', commands, offset + 12)[0]
+                        if minimum > (15 << 16 | 1 << 8):
+                            raise RuntimeError('Native archive requires newer than iOS15.1')
+                        platforms += 1
+                    elif command in (0x24, 0x25, 0x2f, 0x30):
+                        if command != 0x25 or length < 16:
+                            raise RuntimeError('Foreign legacy platform rejected')
+                        if struct.unpack_from('<I', commands, offset + 8)[0] > (15 << 16 | 1 << 8):
+                            raise RuntimeError('Legacy archive requires newer than iOS15.1')
+                        platforms += 1
+                    offset += length
+            stream.seek(begin + size + size % 2)
+    if not objects or not platforms:
+        raise RuntimeError('Device platform evidence missing: ' + str(path))
+    return {'path': str(path), 'sha256': digest(path), 'bytes': path.stat().st_size,
+            'architecture': 'arm64', 'platform': 'iphoneos', 'objects': objects}
+
+
+def complete_archive(path):
+    if not path.exists():
+        return False
+    try:
+        device_archive(path)
+        return True
+    except (RuntimeError, ValueError, OSError):
+        return False
+
+
+def owned_cohort(path):
+    marker = path / 'owner.json'
+    return path.is_dir() and not path.is_symlink() and re.fullmatch('[a-f0-9]{64}', path.name) and marker.is_file() and json.loads(marker.read_text()) == {'owner': OWNER, 'fingerprint': path.name}
+
+
+class BSDInfo(ctypes.Structure):
+    _fields_ = [('ids', ctypes.c_uint32 * 12), ('comm', ctypes.c_char * 16),
+                ('name', ctypes.c_char * 32), ('state', ctypes.c_uint32 * 6),
+                ('seconds', ctypes.c_uint64), ('microseconds', ctypes.c_uint64)]
+
+
+def occurrence(pid):
+    """Native process birth identity; unavailable is unknown, never absent."""
+    library = ctypes.CDLL('/usr/lib/libproc.dylib', use_errno=True)
+    library.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    library.proc_pidinfo.restype = ctypes.c_int
+    info = BSDInfo()
+    ctypes.set_errno(0)
+    count = library.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+    if count == ctypes.sizeof(info) and info.seconds > 0:
+        return {'pid': pid, 'seconds': info.seconds, 'microseconds': info.microseconds}
+    if ctypes.get_errno() == errno.ESRCH:
+        return None
+    # Some macOS versions return no errno for an absent PID. Confirm absence
+    # separately; permission/probe failures preserve the cohort.
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass
+    raise RuntimeError('Native process occurrence unavailable; preserve consumer pin')
+
+
+def pinned(path):
+    directory = path / 'consumers'
+    if directory.is_symlink():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
+    if not directory.exists():
+        return False
+    if not directory.is_dir():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
+    alive = False
+    for pin in directory.iterdir():
+        if pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 2048:
+            raise RuntimeError('Unknown native consumer pin preserved')
+        saved = json.loads(pin.read_text())
+        if set(saved) != {'owner', 'fingerprint', 'occurrence'} or saved['owner'] != OWNER or saved['fingerprint'] != path.name:
+            raise RuntimeError('Native consumer pin identity changed; preserved')
+        native = saved['occurrence']
+        if not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(value) is not int or value < 0 for value in native.values()) or not 1 <= native['pid'] <= 2147483647 or native['seconds'] < 1 or native['microseconds'] >= 1000000:
+            raise RuntimeError('Native consumer occurrence malformed; preserved')
+        current = occurrence(native['pid'])
+        if current == native:
+            alive = True
+        else:
+            pin.unlink()  # original native PID occurrence exited; PID reuse is not a pin
+    return alive
+
+
+def consumer_pin(path, native):
+    directory = path / 'consumers'
+    directory.mkdir(exist_ok=True)
+    if directory.is_symlink():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
+    pin = directory / (str(native['pid']) + '-' + os.urandom(16).hex() + '.json')
+    with pin.open('x') as stream:
+        json.dump({'owner': OWNER, 'fingerprint': path.name, 'occurrence': native}, stream)
+    return str(pin)
+
+
+def prune(cohorts, current):
+    completed, incomplete = [], []
+    for path in cohorts.iterdir():
+        if path == current:
+            continue
+        if not owned_cohort(path):
+            raise RuntimeError('Unknown native cache cohort preserved: ' + str(path))
+        if (path / 'manifest.json').is_file():
+            completed.append(path)
+        else:
+            incomplete.append(path)  # never infer orphan compiler closure from helper exit
+    completed.sort(key=lambda path: (path / 'manifest.json').stat().st_mtime, reverse=True)
+    # Two completed cohorts plus at most one protected failed cohort fit the
+    # normal budget. During recovery, two failed cohorts plus this attempt also
+    # fit. Further failures require explicit owner/native-closure reconciliation.
+    while len(completed) > 1 or len(completed) + len(incomplete) + 1 > 3:
+        candidate = next((path for path in reversed(completed) if not pinned(path)), None)
+        if candidate is None:
+            raise RuntimeError('Native cohort capacity protected by consumers/incomplete builds; verify native closure before explicit retirement')
+        shutil.rmtree(candidate)
+        completed.remove(candidate)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cache-root', type=Path, required=True)
+    parser.add_argument('--proxy-source-archive', type=Path, default=Path.home() / '.aglit-ai/toolchains/cliproxyapi-ceb045a129d43f805e93a5e4aef3a59b108f34f7.tar.gz')
+    parser.add_argument('--go', type=Path)
+    parser.add_argument('--consumer-pid', type=int, default=os.getppid())
+    parser.add_argument('--java-home', type=Path)
+    args = parser.parse_args()
+    cache = args.cache_root.absolute()
+    if cache != cache.resolve() or cache == ROOT or ROOT in cache.parents:
+        raise RuntimeError('Use an owned non-symlink cache outside the source checkout')
+    cache.mkdir(parents=True, exist_ok=True)
+    marker = cache / 'owner.json'
+    if not marker.exists():
+        if any(cache.iterdir()):
+            raise RuntimeError('Empty or owner-marked native cache required')
+        marker.write_text(json.dumps({'owner': OWNER}) + '\n')
+    if marker.is_symlink() or json.loads(marker.read_text()) != {'owner': OWNER}:
+        raise RuntimeError('Native cache owner changed')
+    with (cache / 'build.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        signal.signal(signal.SIGTERM, stop_signal)
+        if args.consumer_pid < 1:
+            raise RuntimeError('Live native consumer PID required')
+        consumer = occurrence(args.consumer_pid)
+        if consumer is None:
+            raise RuntimeError('Native consumer already exited')
+        go = str(args.go or os.environ.get('AGLIT_MOBILE_GO') or Path.home() / '.aglit-ai/toolchains/go1.26.10/bin/go')
+        os.environ['PATH'] = str(Path.home() / '.cargo/bin') + os.pathsep + os.environ['PATH']
+        if not go or output([go, 'version']) != 'go version go1.26.10 darwin/arm64':
+            raise RuntimeError('Provision official Go1.26.10 darwin-arm64; pass --go /owned/go/bin/go')
+        java = str(args.java_home or os.environ.get('JAVA_HOME') or output(['/usr/libexec/java_home', '-v', '21']))
+        java_version = output([str(Path(java) / 'bin/java'), '-version'])
+        if not re.search(r'version "21(?:\.|\")', java_version):
+            raise RuntimeError('Provision JDK21 and pass --java-home /owned/jdk/Contents/Home')
+        rust_version = output(['rustup', 'run', '1.95.0', 'rustc', '--version'])
+        if not rust_version.startswith('rustc 1.95.0 '):
+            raise RuntimeError('Provision Rust1.95.0')
+        if 'aarch64-apple-ios' not in output(['rustup', 'target', 'list', '--installed', '--toolchain', '1.95.0']).splitlines():
+            raise RuntimeError('Provision Rust1.95.0 target aarch64-apple-ios')
+        sdk = output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
+        sdk_build = output(['xcodebuild', '-version'])
+        archive = args.proxy_source_archive.resolve(strict=True)
+        if digest(archive) != 'f4d23cd79d113a7ecbfe6964c6d2712ae75f7997b998990168815f72beccfdb1':
+            raise RuntimeError('Pinned CLIProxyAPI8.0.39 source archive required')
+        sources = [ROOT / 'scripts/mobile/release-native-inputs.py', ROOT / 'scripts/mobile/build-codex-embed.py', ROOT / 'scripts/mobile/build-vitre-embed.py']
+        for directory in [ROOT / 'scripts/mobile/cli-proxy-embed', ROOT / 'packages/mobile-app/native/codex', ROOT / 'packages/mobile-app/native/vitre']:
+            sources += [p for p in directory.rglob('*') if p.is_file() and p.suffix in ['.py', '.go', '.rs', '.kt', '.toml', '.in', '.lock'] and not any(x in p.relative_to(directory).parts for x in ['target', '__pycache__'])]
+        inputs = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(sources))}
+        identity = {'inputs': inputs, 'rust': rust_version, 'go': output([go, 'version']), 'java': java_version, 'sdk': sdk, 'xcode': sdk_build, 'target': 'iphoneos-arm64-15.1'}
+        fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        cohorts = cache / 'cohorts'; cohorts.mkdir(exist_ok=True)
+        current = cohorts / fingerprint
+        if current.exists() and not owned_cohort(current):
+            raise RuntimeError('Unknown native cohort preserved')
+        if current.exists() and not (current / 'manifest.json').exists():
+            raise RuntimeError('Incomplete native cohort preserved; verify native child-group closure before explicit retirement: ' + str(current))
+        prune(cohorts, current)
+        current.mkdir(exist_ok=True)
+        (current / 'owner.json').write_text(json.dumps({'owner': OWNER, 'fingerprint': fingerprint}) + '\n')
+        prune(cohorts, current)
+        codex = current / 'rust-target/aarch64-apple-ios/release/libaglit_mobile_codex.a'
+        framework = current / 'vitre/aglit-vitre-embed/build/bin/iosArm64/debugFramework/AglitVitre.framework'
+        proxy = current / 'proxy/aglit-oauth-proxy-device-arm64.a'
+        quoted = lambda path: '"' + str(path).replace('\\', '\\\\').replace('"', '\\"') + '"'
+        settings = {
+            'AGLIT_MOBILE_CODEX_LDFLAGS': quoted(codex) + ' -lresolv -liconv -framework Security -framework SystemConfiguration -framework CFNetwork',
+            'AGLIT_MOBILE_CODEX_SWIFT_FLAGS': '-D AGLIT_CODEX_EMBEDDED',
+            'AGLIT_MOBILE_VITRE_LDFLAGS': '-framework AglitVitre',
+            'AGLIT_MOBILE_VITRE_SWIFT_FLAGS': '-D AGLIT_VITRE_EMBEDDED',
+            'AGLIT_MOBILE_PROXY_LDFLAGS': quoted(proxy) + ' -framework Foundation -framework CoreFoundation -framework Security -lresolv',
+            'AGLIT_MOBILE_PROXY_SWIFT_FLAGS': '-D AGLIT_PROXY_EMBEDDED',
+            'FRAMEWORK_SEARCH_PATHS': '$(inherited) ' + quoted(framework.parent),
+        }
+        manifest_path = current / 'manifest.json'
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text())
+            if manifest['fingerprint'] != fingerprint or manifest.get('owner') != OWNER or manifest.get('xcodebuildArgs') != [key + '=' + value for key, value in settings.items()] or {key: value.get('path') for key, value in manifest.get('artifacts', {}).items()} != {'codex': str(codex), 'vitre': str(framework / 'AglitVitre'), 'proxy': str(proxy)}:
+                raise RuntimeError('Native manifest identity changed')
+            for saved in manifest['artifacts'].values():
+                actual = device_archive(Path(saved['path']))
+                if actual != saved:
+                    raise RuntimeError('Cached native artifact changed; preserve and inspect cohort')
+            if occurrence(args.consumer_pid) != consumer:
+                raise RuntimeError('Native archive consumer changed')
+            manifest['consumerPinPath'] = consumer_pin(current, consumer)
+            print(json.dumps(manifest)); return
+        env = {**os.environ, 'JAVA_HOME': java, 'RUSTUP_TOOLCHAIN': '1.95.0', 'IPHONEOS_DEPLOYMENT_TARGET': '15.1',
+               'PATH': str(Path(java) / 'bin') + os.pathsep + os.environ['PATH'],
+               'GRADLE_USER_HOME': str(current / 'gradle-cache'), 'KONAN_DATA_DIR': str(current / 'konan-cache'),
+               'CARGO_HOME': str(current / 'cargo-cache'), 'CARGO_TARGET_DIR': str(current / 'rust-target')}
+        # Cargo/rustup executables remain installed toolchain inputs; Cargo registry
+        # and all native compiler outputs belong to this bounded cohort.
+        if not complete_archive(codex):
+            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-codex-embed.py'), '--build-dir', str(current / 'codex'), '--target', 'aarch64-apple-ios', '--release'], current / 'codex-build.log', env)
+        if not complete_archive(framework / 'AglitVitre'):
+            run_builder([sys.executable, str(ROOT / 'scripts/mobile/build-vitre-embed.py'), '--build-dir', str(current / 'vitre'), '--device'], current / 'vitre-build.log', env)
+        if not complete_archive(proxy):
+            if (current / 'proxy').exists():
+                shutil.rmtree(current / 'proxy')  # Go's exact source expansion requires a fresh directory.
+            run_builder([sys.executable, str(ROOT / 'scripts/mobile/cli-proxy-embed/build.py'), '--source-archive', str(archive), '--go', go, '--output', str(current / 'proxy'), '--cache-root', str(current / 'go-cache'), '--target', 'device'], current / 'proxy-build.log', env)
+        artifacts = {'codex': device_archive(codex), 'vitre': device_archive(framework / 'AglitVitre'), 'proxy': device_archive(proxy)}
+        manifest = {'version': 1, 'owner': OWNER, 'fingerprint': fingerprint, 'target': 'iphoneos', 'architecture': 'arm64', 'minimumIOS': '15.1',
+                    'manifestPath': str(manifest_path), 'artifacts': artifacts, 'inputs': identity,
+                    'xcodebuildArgs': [key + '=' + value for key, value in settings.items()]}
+        temporary = current / 'manifest.json.partial'
+        temporary.write_text(json.dumps(manifest, indent=2) + '\n')
+        temporary.replace(manifest_path)
+        prune(cohorts, current)
+        if occurrence(args.consumer_pid) != consumer:
+            raise RuntimeError('Native archive consumer changed')
+        manifest['consumerPinPath'] = consumer_pin(current, consumer)
+        print(json.dumps(manifest))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print('Native release inputs unavailable: ' + str(error), file=sys.stderr)
+        sys.exit(1)

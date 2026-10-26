@@ -1307,6 +1307,28 @@ function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntit
   }
 }
 
+let nativeComputerBuildArgs = '';
+function prepareNativeComputerLibraries() {
+  log('Preparing pinned on-device Codex, browser and OAuth libraries...');
+  const args = [path.join(repoRoot, 'scripts/mobile/release-native-inputs.py'),
+    '--cache-root', path.join(os.homedir(), '.aglit-ai/pipelines/mobile-native-ios'),
+    '--consumer-pid', String(process.pid)];
+  const result = execFileSync('/usr/bin/python3', args, {
+    cwd: repoRoot, encoding: 'utf8', timeout: 60 * 60 * 1000,
+    maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const manifest = JSON.parse(result);
+  const names = new Set(['AGLIT_MOBILE_CODEX_LDFLAGS', 'AGLIT_MOBILE_CODEX_SWIFT_FLAGS',
+    'AGLIT_MOBILE_VITRE_LDFLAGS', 'AGLIT_MOBILE_VITRE_SWIFT_FLAGS',
+    'AGLIT_MOBILE_PROXY_LDFLAGS', 'AGLIT_MOBILE_PROXY_SWIFT_FLAGS', 'FRAMEWORK_SEARCH_PATHS']);
+  if (!Array.isArray(manifest.xcodebuildArgs) || manifest.xcodebuildArgs.length !== names.size ||
+      manifest.xcodebuildArgs.some(arg => typeof arg !== 'string' || /[\r\n\0]/.test(arg) ||
+        !names.delete(arg.slice(0, arg.indexOf('=')))) || names.size) {
+    throw new Error('Complete device-native library build settings required');
+  }
+  nativeComputerBuildArgs = manifest.xcodebuildArgs.map(quoteShellArg).join(' ');
+}
+
 function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
@@ -1324,7 +1346,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
       CLANG_INDEX_STORE_ENABLE=NO \
       APS_ENVIRONMENT=production \
       ENTRY_FILE=${quoteShellArg(entryFile)} \
-      DEVELOPMENT_TEAM=${signingConfig.teamId}`);
+      DEVELOPMENT_TEAM=${signingConfig.teamId} ${nativeComputerBuildArgs}`);
 
   if (mode === 'unsigned') {
     return `${commonArgs} \
@@ -1453,7 +1475,7 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
     run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
     if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
     const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
-    const result = runWithLog(withLowResourceXcode(xcodebuildCommand(`build -project AglitAI.xcodeproj -target AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO APS_ENVIRONMENT=production AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} DEVELOPMENT_TEAM=${signingConfig.teamId} ENTRY_FILE=${quoteShellArg(entryFile)}`)), {
+    const result = runWithLog(withLowResourceXcode(xcodebuildCommand(`build -project AglitAI.xcodeproj -target AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO APS_ENVIRONMENT=production AppIdentifierPrefix=${quoteShellArg(resolveUnsignedArchiveIdentifierPrefix(signingConfig))} DEVELOPMENT_TEAM=${signingConfig.teamId} ENTRY_FILE=${quoteShellArg(entryFile)} ${nativeComputerBuildArgs}`)), {
       cwd: IOS_PROJECT_PATH, logPath: path.join(logsDir, 'archive-device-build.log'),
     });
     if (!result.ok) { reportXcodeFailure(result, 'Device product build'); throw new Error('iOS device product build failed'); }
@@ -3876,6 +3898,7 @@ async function main() {
     // 2. Build (unless upload-only)
     let ipaPath;
     if (!uploadOnly && !submitOnly) {
+      if (!importedArchive) prepareNativeComputerLibraries();
       if (freshBuildNumber) newBuild = await reserveFreshBuildNumber(newVersion);
       const nativeInputs = importedArchive ? null : preserveNativeBuildInputs(freshBuildNumber);
       try {

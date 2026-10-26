@@ -20,7 +20,12 @@ def replace_once(path, old, new):
     path.write_text(text.replace(old, new))
 
 
+def cancel_build(_signal, _frame):
+    raise SystemExit("Native proxy build cancelled")
+
+
 def main():
+    signal.signal(signal.SIGTERM, cancel_build)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-archive', type=Path, required=True)
     parser.add_argument('--go', type=Path, required=True)
@@ -82,7 +87,7 @@ def main():
     shutil.copyfile(Path(__file__).with_name('main.go'), entry / 'main.go')
     sdk = 'iphonesimulator' if args.target == 'simulator' else 'iphoneos'
     sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
-    target = 'arm64-apple-ios16.0' + ('-simulator' if args.target == 'simulator' else '')
+    target = 'arm64-apple-ios15.1' + ('-simulator' if args.target == 'simulator' else '')
     args.cache_root.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'GOOS': 'ios', 'GOARCH': 'arm64', 'CGO_ENABLED': '1', 'GOTOOLCHAIN': 'local', 'GOMAXPROCS': '2',
            'GOCACHE': str(args.cache_root / 'build-cache'), 'GOMODCACHE': str(args.cache_root / 'mod-cache'),
@@ -95,8 +100,15 @@ def main():
         try:
             result = process.wait(timeout=600)
         except BaseException:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(timeout=10)
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
             raise
     if result:
         raise RuntimeError('Native compilation failed; inspect task-owned build.log')

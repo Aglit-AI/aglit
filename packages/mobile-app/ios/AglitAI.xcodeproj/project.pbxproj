@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A61B00012E5500010044C1D9 /* NativeOpenSourceNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = A61B00022E5500010044C1D9 /* NativeOpenSourceNotices.txt */; };
         A61800012E5500010044C1D9 /* MobileProviderProxyModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */; };
         A61800032E5500010044C1D9 /* MobileProviderProxyModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */; };
         A61700092E5500010044C1D9 /* MobileComputerCaptureModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */; };
@@ -77,6 +78,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A61B00022E5500010044C1D9 /* NativeOpenSourceNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = AglitAI/NativeOpenSourceNotices.txt; sourceTree = "<group>"; };
         A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileProviderProxyModule.swift; path = AglitAI/MobileProviderProxyModule.swift; sourceTree = "<group>"; };
         A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileProviderProxyModule.m; path = AglitAI/MobileProviderProxyModule.m; sourceTree = "<group>"; };
         A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileComputerCaptureModule.m; path = AglitAI/MobileComputerCaptureModule.m; sourceTree = "<group>"; };
@@ -171,6 +173,7 @@
                 A61700042E5500010044C1D9 /* MobileCodexModule.m */,
                 A61700082E5500010044C1D9 /* MobileVitreModule.m */,
                 A617000A2E5500010044C1D9 /* MobileComputerCaptureModule.m */,
+				A61B00022E5500010044C1D9 /* NativeOpenSourceNotices.txt */,
 				F117485E2D0B99990044C1D9 /* PushNotificationEnvironmentModule.m */,
 				F117485C2D0B99990044C1D9 /* PushNotificationEnvironmentModule.swift */,
 				LIVE002000000000000001 /* VoiceLiveActivityAttributes.swift */,
@@ -397,6 +400,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB2F792D24A3F905000567C9 /* Expo.plist in Resources */,
+				A61B00012E5500010044C1D9 /* NativeOpenSourceNotices.txt in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				F11A0A022E2A00010044C1D9 /* GoogleService-Info.plist in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
@@ -684,10 +688,11 @@
 					"-lc++",
 					"$(AGLIT_MOBILE_CODEX_LDFLAGS)",
 					"$(AGLIT_MOBILE_VITRE_LDFLAGS)",
+					"$(AGLIT_MOBILE_PROXY_LDFLAGS)",
                     "-framework",
                     ReplayKit,
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS) $(AGLIT_MOBILE_PROXY_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile;
 				PRODUCT_NAME = AglitAI;
 				SWIFT_OBJC_BRIDGING_HEADER = "AglitAI/AglitAI-Bridging-Header.h";
@@ -722,10 +727,11 @@
 					"-lc++",
 					"$(AGLIT_MOBILE_CODEX_LDFLAGS)",
 					"$(AGLIT_MOBILE_VITRE_LDFLAGS)",
+					"$(AGLIT_MOBILE_PROXY_LDFLAGS)",
                     "-framework",
                     ReplayKit,
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS)";
+				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE $(AGLIT_MOBILE_CODEX_SWIFT_FLAGS) $(AGLIT_MOBILE_VITRE_SWIFT_FLAGS) $(AGLIT_MOBILE_PROXY_SWIFT_FLAGS)";
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aglit.mobile;
 				PRODUCT_NAME = AglitAI;
 				SWIFT_OBJC_BRIDGING_HEADER = "AglitAI/AglitAI-Bridging-Header.h";
