@@ -31,6 +31,19 @@ const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
+let credentialRecoveryAttempted = false;
+function controllerDeployToken() {
+  const lookup=()=>resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+  try{return lookup();}catch(error){
+    if(process.platform!=='darwin'||credentialRecoveryAttempted||error.code!=='DEPLOYER_KEYCHAIN_FAILED'||error.loginKeychainLocked!==true||error.nativeStatus!==-25293)throw error;
+    // One recovery for a positively locked original keychain, never a fallback
+    // credential or periodic permission prompt. Fresh normal lookup is required.
+    credentialRecoveryAttempted=true;
+    try{require('../../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain({requirePrivatePasswords:true,log:()=>{}});}
+    catch{const message='Controller login keychain remains locked; check both passwords in the original private release credential file from the original GUI deployer session. No access permissions were changed.';console.error(message);throw Error(message);}
+    try{return lookup();}catch(error){console.error('Controller credential lookup still unavailable after one native unlock; use the original GUI deployer session. No further unlock attempts will run in this controller process.');throw error;}
+  }
+}
 
 
 function object(value, keys, label) {
@@ -230,7 +243,7 @@ const executionTokens=new WeakMap();
 async function publishExecutionValue(config,key,value,metadata) {
   if(!config.report)return;
   let token=executionTokens.get(config.report);
-  if(!token){token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});executionTokens.set(config.report,token);}
+  if(!token){token=controllerDeployToken();executionTokens.set(config.report,token);}
   const {accountId,namespaceId}=config.report;
   let body=JSON.stringify(value),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   if(metadata){const form=new FormData();form.set('value',body);form.set('metadata',JSON.stringify(metadata));body=form;headers={Authorization:'Bearer '+token};}
@@ -338,7 +351,7 @@ async function writeReport(config) {
       if(!response.ok)throw Error('Report rejected');
       return;
     }
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const { accountId, namespaceId, key } = config.report;
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
     await response.body?.cancel();
@@ -360,7 +373,7 @@ async function readGate(config, target, stage) {
       return {...observation,revision:gate.revision,enabled:gate.enabled};
     }
     const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     if (!response.ok) throw Error('Gate unavailable');
     const result = await response.json();
@@ -395,7 +408,7 @@ async function readRecovery(config, target) {
     } else {
       const { accountId, namespaceId, key } = config.report;
       const recoveryKey = packageCdRecoveryKey(key, target.id);
-      const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+      const token = controllerDeployToken();
       const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [recoveryKey], type: 'text' }), signal: AbortSignal.timeout(3000) });
       const result = JSON.parse(await boundedResponse(response, 16384));
       if (result.success !== true || !Object.hasOwn(result.result?.values || {}, recoveryKey)) throw Error('Recovery unavailable');
@@ -412,7 +425,7 @@ async function readBuildCurrent(config, target) {
   if (!freshBuild.supported(config,target)) {currentBuildSources.delete(target.id);return undefined;}
   try {
     const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
-    const token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+    const token=controllerDeployToken();
     const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/bulk/get',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({keys:[recordKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     const result=JSON.parse(await boundedResponse(response,16384));
     if(result.success!==true||!Object.hasOwn(result.result?.values||{},recordKey))throw Error('Build intent unavailable');
@@ -1082,4 +1095,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };
+module.exports = { controllerDeployToken, commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };

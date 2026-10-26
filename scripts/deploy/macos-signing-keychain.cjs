@@ -59,14 +59,20 @@ function runSecurityTool(args, { allowFail = false } = {}) {
   return `${result.stdout || ''}${result.stderr || ''}`;
 }
 
-function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn } = {}) {
+function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn, requirePrivatePasswords = false } = {}) {
   const credentials = loadReleaseCredentials();
-  const keychainPath = resolveManagedMacCodeSignKeychainPath(credentials);
+  if (requirePrivatePasswords && ['AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD', 'AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD'].some(name => !normalizeOptionalString(credentials[name]))) {
+    throw Error('Controller credential recovery requires both passwords in the original private release credential file; use the original GUI deployer session.');
+  }
+  const keychainPath = requirePrivatePasswords
+    ? expandHomePath(credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN || path.join(os.homedir(), 'Library/Keychains/aglit-signing.keychain-db'))
+    : resolveManagedMacCodeSignKeychainPath(credentials);
+  if (requirePrivatePasswords && (keychainPath !== path.join(os.homedir(), 'Library/Keychains/aglit-signing.keychain-db') || !fs.existsSync(keychainPath))) throw Error('Original managed signing keychain unavailable; use the original GUI deployer session.');
   if (!keychainPath) {
     return null;
   }
 
-  const password = resolveManagedMacCodeSignKeychainPassword(credentials);
+  const password = requirePrivatePasswords ? credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD : resolveManagedMacCodeSignKeychainPassword(credentials);
   if (!password) {
     log(`Using managed macOS signing keychain: ${keychainPath}`);
     log(
@@ -79,11 +85,12 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
   // credential stays on stdin; the original deploy process owns actual signing.
   const keychains = [{ path: keychainPath, password }];
   const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+  if (requirePrivatePasswords && !fs.existsSync(loginKeychainPath)) throw Error('Original login keychain unavailable; use the original GUI deployer session.');
   if (path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
       loginKeychainPath !== keychainPath && fs.existsSync(loginKeychainPath)) {
     keychains.unshift({
       path: loginKeychainPath,
-      password: normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
+      password: requirePrivatePasswords ? credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD : normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
         normalizeOptionalString(credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
         normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
         normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) || password,
