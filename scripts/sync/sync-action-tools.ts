@@ -39,7 +39,6 @@ const generatedTypesPath = path.join(
   'generated',
   'action-tool-types.ts'
 );
-const sdkDistRoot = path.join(packagesRoot, 'sdk', 'dist');
 
 
 type ToolPackage = {
@@ -641,7 +640,7 @@ const syncToolSharedRuntime = (targetDir: string, typeSourcePath: string, source
   copySharedWithJs(targetDir, sourceMode);
   writeToolWebSdkReExport(targetDir, sourceMode);
   if (!sourceMode) {
-    copySdkDist(targetDir);
+    removeLegacySdkCopy(targetDir);
   }
   writeActionToolTypeReExport(targetDir, typeSourcePath, sourceMode);
   if (!sourceMode) {
@@ -721,19 +720,19 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   fs.writeFileSync(bridgeIndexPath, "export * from '../web-sdk.js';\n", 'utf-8');
 };
 
-const copySdkDist = (targetDir: string) => {
-  if (!fs.existsSync(sdkDistRoot)) {
-    console.warn(`⚠️  SDK dist not found at ${sdkDistRoot}.`);
-    return;
+// Custom tools package the canonical dependency-free adapter above. The old
+// whole-SDK copy also pulled in unrelated browser/remote npm dependencies.
+const removeLegacySdkCopy = (targetDir: string) => {
+  const sdkTarget = path.resolve(targetDir, 'sdk');
+  const relative = path.relative(defaultWorkspaceDistToolsRoot, sdkTarget);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Generated tool SDK copy must remain inside the workspace dist');
   }
-  const sdkTarget = path.join(targetDir, 'sdk');
-  copyDir(sdkDistRoot, sdkTarget);
-  // Add package.json to mark SDK as CommonJS (parent package has "type": "module")
-  fs.writeFileSync(
-    path.join(sdkTarget, 'package.json'),
-    JSON.stringify({ type: 'commonjs' }, null, 2) + '\n',
-    'utf-8'
-  );
+  if (!fs.existsSync(sdkTarget)) return;
+  if (fs.realpathSync(sdkTarget) !== sdkTarget || !fs.lstatSync(sdkTarget).isDirectory()) {
+    throw new Error('Original generated tool SDK directory required');
+  }
+  fs.rmSync(sdkTarget, { recursive: true });
 };
 
 const collectFilesRecursively = (

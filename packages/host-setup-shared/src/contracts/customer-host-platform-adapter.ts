@@ -136,7 +136,10 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   const configuration=setup.vm.configuration;
   const checkpoint:CustomerHostStartupCheckpoint=adapter.getStartupCheckpoint?await adapter.getStartupCheckpoint(computerId,signal):configuration?.agentId&&['installed','ready'].includes(configuration.state)
     ?{state:'configured',agentId:configuration.agentId}
-    :customerHostUnfinishedSetupCheckpoint(configuration,setup.vm.setupComplete);
+    // Legacy Windows error markers can mean an unknown saved installation.
+    // Only the Mac's known unfinished attempt may use the error retry fallback.
+    :adapter.platform==='windows'&&configuration?.state==='error'?{state:'uncertain'}
+      :customerHostUnfinishedSetupCheckpoint(configuration,setup.vm.setupComplete);
   signal.throwIfAborted();
   if(customerHostStartupAction(checkpoint)==='resume'){
     if(!ready(setup)&&!canOpenCustomerHostProduct(setup)){

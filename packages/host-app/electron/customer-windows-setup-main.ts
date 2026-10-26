@@ -6,7 +6,7 @@ import { admitComputerSetupResources, readComputerSetupResources } from './custo
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
 import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
 import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
@@ -27,7 +27,6 @@ import { createCustomerWindowsSetupStorage } from './customer-windows-setup-stor
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
-import { openCustomerDeviceConsole } from './customer-device-console';
 import { customerLocalProviderConnectionSchema, parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-baseline-install';
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
@@ -344,7 +343,15 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       }
       assertWindow(); return { success: true };
     }
-    if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
+    if (fields.action === 'open-devices') {
+      const window=assertWindow();
+      // Setup's automatic open and the user's Open mini computer action share
+      // this Host window. The ordinary web Console has no local VM connection.
+      if(publishedUi?.isLive?.()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP)
+        await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP);
+      if(assertWindow()!==window)throw Error('Original Host window changed');
+      window.show();window.focus();return {success:true};
+    }
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();

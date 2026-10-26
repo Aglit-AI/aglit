@@ -8,7 +8,7 @@ const cache=new Map<string,{icon:string|null;expiresAt:number}>();
 const program=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'appId,operation,windowId' -or $r.operation -cnotin @('window','icon') -or $r.appId -isnot [string] -or !$r.appId -or $r.appId.Length -gt 1024 -or $r.appId -match '[\x00-\x1f\x7f]'){throw 'Closed native app lookup required'}
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'appId,operation,windowId' -or $r.operation -cnotin @('window','foreground','icon') -or $r.appId -isnot [string] -or !$r.appId -or $r.appId.Length -gt 1024 -or $r.appId -match '[\x00-\x1f\x7f]'){throw 'Closed native app lookup required'}
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies @('System.dll','System.Core.dll',[System.Drawing.Bitmap].Assembly.Location) -TypeDefinition @'
 using System;using System.IO;using System.Text;using System.Drawing;using System.Runtime.InteropServices;
@@ -17,6 +17,8 @@ public sealed class AglitNativeWindow {
  delegate bool Visitor(IntPtr window,IntPtr state);
  [DllImport("user32.dll")]static extern bool EnumWindows(Visitor visit,IntPtr state);
  [DllImport("user32.dll")]static extern bool IsWindow(IntPtr window);
+ [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr window);
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
  [DllImport("kernel32.dll")]static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
  [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);
@@ -48,6 +50,12 @@ public sealed class AglitNativeWindow {
    return new AglitNativeWindow{windowId=hwnd,pid=pid,appId=String.IsNullOrEmpty(app)?file:app,executablePath=file,processName=name};
   }finally{CloseHandle(process);}
  }
+ public static AglitNativeWindow Foreground(long hwnd,string expected){
+  var window=new IntPtr(hwnd);
+  for(int attempt=0;attempt<20&&(GetForegroundWindow()!=window||!IsWindowVisible(window));attempt++)System.Threading.Thread.Sleep(50);
+  if(GetForegroundWindow()!=window||!IsWindowVisible(window))return null;
+  var app=Read(hwnd,expected);return app!=null&&GetForegroundWindow()==window&&IsWindowVisible(window)?app:null;
+ }
  static string Png(Icon icon){using(var small=new Icon(icon,new Size(32,32)))using(var bitmap=small.ToBitmap())using(var stream=new MemoryStream()){bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);return stream.Length<=65536?"data:image/png;base64,"+Convert.ToBase64String(stream.ToArray()):null;}}
  static string ShellIcon(string appId){
   if(String.IsNullOrEmpty(appId)||!System.Text.RegularExpressions.Regex.IsMatch(appId,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}![A-Za-z0-9][A-Za-z0-9._-]{0,255}$"))return null;
@@ -66,12 +74,13 @@ public sealed class AglitNativeWindow {
 
 }
 '@
-if($r.operation -ceq 'window'){
+if($r.operation -cin @('window','foreground')){
  if($r.windowId -le 0 -or $r.windowId -gt 9007199254740991){throw 'Exact native window required'}
- @{window=[AglitNativeWindow]::Read([long]$r.windowId,$r.appId)}|ConvertTo-Json -Compress -Depth 4
+ $window=if($r.operation -ceq 'foreground'){[AglitNativeWindow]::Foreground([long]$r.windowId,$r.appId)}else{[AglitNativeWindow]::Read([long]$r.windowId,$r.appId)}
+ @{window=$window}|ConvertTo-Json -Compress -Depth 4
 }else{@{icon=[AglitNativeWindow]::AppIcon($r.appId)}|ConvertTo-Json -Compress}
 `;
-async function lookup(operation:'window'|'icon',appId:string,windowId:number|null){
+async function lookup(operation:'window'|'foreground'|'icon',appId:string,windowId:number|null){
   if(process.platform!=='win32'||!appId||appId.length>1024||/[\x00-\x1f\x7f]/.test(appId))return null;
   const env={...process.env};for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
   const stdout=await new Promise<string>((resolve,reject)=>{
@@ -83,9 +92,9 @@ async function lookup(operation:'window'|'icon',appId:string,windowId:number|nul
   });
   return JSON.parse(String(stdout));
 }
-export async function resolveNativeWindowsApp(windowId:number,appId:string):Promise<NativeWindowsApp|null>{
+export async function resolveNativeWindowsApp(windowId:number,appId:string,foreground=false):Promise<NativeWindowsApp|null>{
   if(!Number.isSafeInteger(windowId)||windowId<=0)return null;
-  const value=(await lookup('window',appId,windowId))?.window;
+  const value=(await lookup(foreground?'foreground':'window',appId,windowId))?.window;
   return value&&value.windowId===windowId&&Number.isSafeInteger(value.pid)&&value.pid>0&&typeof value.executablePath==='string'&&typeof value.processName==='string'?value:null;
 }
 export async function readNativeWindowsAppIcon(appId:string):Promise<string|null>{

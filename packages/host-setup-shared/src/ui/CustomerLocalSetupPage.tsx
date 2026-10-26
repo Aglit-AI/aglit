@@ -201,7 +201,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   // A stopped, configured guest cannot supply a live account/model catalogue.
   // Its native locked selection may reconnect unchanged; activation still proves
   // the original enrolled guest, account and model behind the setup bridge.
-  const savedSelection = state?.vm.selectionLocked === true && Boolean(state.vm.configuration?.agentId) &&
+  const savedSelection = state?.vm.selectionLocked === true &&
     state.draft?.primaryProvider === draft.primaryProvider && state.draft?.model === draft.model &&
     state.draft?.providers.join('\0') === draft.providers.join('\0');
   const draftComplete = draft.providers.length > 0 && draft.model !== null &&

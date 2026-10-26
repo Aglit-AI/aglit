@@ -197,7 +197,8 @@ export class CodexNativeControlService {
   /** Saved bindings locate an exact live target; they never grant caller authority. */
   async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
     focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
-    assertCurrent?:()=>Promise<void>): Promise<NativeRecord> {
+    assertCurrent?:()=>Promise<void>,
+    focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
     const target=await this.focusTarget(context,streamId,browserOnly);
     const assertTargetCurrent=async()=>{
       await assertCurrent?.();
@@ -206,12 +207,18 @@ export class CodexNativeControlService {
     await assertTargetCurrent();
     if (target.tabId && target.appId === 'com.google.Chrome') {
       const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
+      await assertTargetCurrent();
       if (!result.success) {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');
       }
-    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && this.ports.focusAppWindow) {
-      try { await this.ports.focusAppWindow(Number(target.windowId), target.appId, assertTargetCurrent); }
+    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && (focusApp || this.ports.focusAppWindow)) {
+      try {
+        await assertTargetCurrent();
+        if (focusApp) await focusApp(target);
+        else await this.ports.focusAppWindow!(Number(target.windowId), target.appId, assertTargetCurrent);
+        await assertTargetCurrent();
+      }
       catch (error) {
         if ((error as { code?: string }).code === 'native_target_unavailable') {
           await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));

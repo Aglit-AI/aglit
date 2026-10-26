@@ -36,11 +36,15 @@ class AppiumMcpClient {
   }
 
   async startInternal() {
-    const installedBinary = path.join(__dirname, 'node_modules', '.bin', 'appium-mcp');
-    const command = fs.existsSync(installedBinary)
-      ? installedBinary
-      : process.env.AGLIT_IOS_APPIUM_NPX || '/opt/homebrew/bin/npx';
-    const args = fs.existsSync(installedBinary) ? [] : ['-y', this.packageName];
+    const installedManifest = path.join(__dirname, 'node_modules', 'appium-mcp', 'package.json');
+    if (!fs.existsSync(installedManifest)) {
+      throw new Error('Install the pinned iPhone bridge Appium dependency before starting input');
+    }
+    if (JSON.parse(fs.readFileSync(installedManifest, 'utf8')).version !== '1.92.2') {
+      throw new Error('The focused phone input adapter requires appium-mcp 1.92.2');
+    }
+    const command = process.execPath;
+    const args = [path.join(__dirname, 'appium-secure-server.mjs')];
     const child = this.spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {

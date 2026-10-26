@@ -7,7 +7,7 @@ const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const c=require('../../../scripts/deploy/agle-android-reboot-case.json');
 const keys=(v,w)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===w.split(',').sort().join(',');
 const requireBound=value=>{if(!value)throw Error('Exact original Android reboot closure required');};
-function readAndroidRebootClosure(config,target,state,original){
+function readAndroidRebootWitness(config,target,state,original){
  if(process.platform!=='darwin'||target.id!==c.target||target.package!=='packages/mobile-app'||state.sha!==c.source||state.failureCommandClosed!==false)return undefined;
  requireBound(original&&Buffer.isBuffer(original.bytes)&&files.hash(original.bytes)===original.sha256&&same(JSON.parse(original.bytes),state));
  require('./package-cd-native-identity.cjs').assertOriginalAglePipelineIdentity();
@@ -59,11 +59,30 @@ function readAndroidRebootClosure(config,target,state,original){
   routes[5].route===routes[4].route.slice(0,-8)+'/tracks'&&routes[5].method==='GET'&&routes[5].status===200&&
   routes[6].route===routes[4].route.slice(0,-8)&&routes[6].method==='DELETE'&&routes[6].status===204);
  requireBound(keys(complete,'kind,receiptSha256,projectedStateSha256')&&complete.kind==='aglit-original-android-reboot-complete-v1'&&complete.receiptSha256===held.sha256&&complete.projectedStateSha256===r.projectedStateSha256);
- return previous=>{
+ const verify=previous=>{
   files.unchanged(receiptFile,held);files.unchanged(intentFile,intentHeld);files.unchanged(completeFile,completeHeld);
   requireBound(previous.id===c.attemptId&&previous.owner===c.owner&&previous.worker_pid===c.worker&&previous.worker_birth===c.birth&&previous.status==='closed'&&
    previous.created_at===c.createdAt&&previous.finished_at===c.boundary&&previous.exit_code===null&&previous.exit_signal===null&&previous.source_commit===c.source&&
-   previous.native_command_closure_sha256===held.sha256&&/^[a-f0-9]{40}$/.test(previous.successor_source||'')&&previous.successor_source!==c.source);
+   previous.native_command_closure_sha256===held.sha256);
  };
+ return {verify,receiptSha256:held.sha256,originalEvents:b.events,originalAttempt:a};
 }
-module.exports={readAndroidRebootClosure};
+function readAndroidRebootClosure(config,target,state,original){
+ const proof=readAndroidRebootWitness(config,target,state,original);
+ if(!proof)return undefined;
+ return previous=>{proof.verify(previous);requireBound(/^[a-f0-9]{40}$/.test(previous.successor_source||'')&&previous.successor_source!==c.source);};
+}
+function inspectClosedAndroidRebootAttempt(config,previous,events){
+ if(previous.id!==c.attemptId)return undefined;
+ // node:sqlite returns null-prototype rows; compare their own stored fields.
+ previous={...previous};if(Array.isArray(events))events=events.map(event=>({...event}));
+ const intent=files.read(path.join(config.stateDirectory,'package-dispatch/reconciliations',c.attemptId+'-reboot-v1/intent.json'));requireBound(intent);
+ const data=JSON.parse(intent.bytes),bytes=Buffer.from(data.projectedStateBase64||'','base64'),state=JSON.parse(bytes);
+ const proof=readAndroidRebootWitness(config,{id:c.target,package:'packages/mobile-app'},state,{bytes,sha256:files.hash(bytes)});requireBound(proof);
+ requireBound(Array.isArray(events)&&events.length===proof.originalEvents.length+1&&same(events.slice(0,-1),proof.originalEvents));
+ const event=events.at(-1);requireBound(keys(event,'id,owner,attempt_id,kind,source_commit,at')&&Number.isSafeInteger(event.id)&&event.id>proof.originalEvents.at(-1).id&&event.owner===c.owner&&event.attempt_id===c.attemptId&&event.source_commit===c.source&&event.kind==='worker-native-reconciled:'+proof.receiptSha256&&Number.isFinite(Date.parse(event.at))&&Date.parse(event.at)>=Date.parse(c.boundary)&&Date.parse(event.at)<=Date.now());
+ requireBound(same(previous,{...proof.originalAttempt,status:'closed',finished_at:c.boundary}));
+ const qualified={...previous,native_command_closure_sha256:proof.receiptSha256};proof.verify(qualified);
+ return Object.freeze({receiptSha256:proof.receiptSha256,assertUnchanged:()=>proof.verify(qualified)});
+}
+module.exports={readAndroidRebootClosure,inspectClosedAndroidRebootAttempt};

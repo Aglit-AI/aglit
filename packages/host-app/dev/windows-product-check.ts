@@ -6,9 +6,18 @@ import {buildRemoteBrowserRoutePath} from '../../types/src/generated/runtime-api
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
+type DesktopVideoSample={width:number;height:number;frames:number|null};
+// The publisher sends a 2x2 initialization frame before a desktop capture exists.
+function desktopVideo(sample:DesktopVideoSample|undefined):sample is DesktopVideoSample&{frames:number}{
+ return Boolean(sample&&sample.width>2&&sample.height>2&&sample.frames!==null);
+}
+function advancingDesktopVideo(before:DesktopVideoSample[],after:DesktopVideoSample[]):boolean{
+ return after.some((sample,index)=>desktopVideo(sample)&&desktopVideo(before[index])&&sample.frames>before[index].frames!);
+}
+
 /** One bounded native-binding and exact-tab focus check through the real tool. */
 function nativeFocusBindingQuery(nonce:string){
- return `Use your browser tool to open https://example.com and read its title. Omit the optional visible setting for Chrome. Read the documented native browser API first. In a separate browser execute call, bind that exact observed tab using cua.getTab(observedTabId,{browser:observedBrowserId}); assign its returned Tab object to a variable. Use only those actual observed IDs, never another tab. In the following separate browser execute call, read that bound tab's documented getAXState method. In another separate execute call, capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()). Do not navigate, focus, close, or change any other tab, use CDP, or install another extension. Then invoke the browser tool focus action on that same observed native stream and report its actual result; do not use a workaround if it fails. After that use the browser management capability to read the original tab and original window, and emit nodeRepl.write(${JSON.stringify(nonce+'_BROWSER_FOCUS:')}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused})) with the actual returned objects. Only the exact observed tab may be focused. Do not attempt a workaround if an operation is unavailable. Use the terminal tool to print ${nonce}. Reply with ${nonce}, the page title and actual observed focus flags. Do not speak or play audio, read credentials, or interact with the physical host. All activity stays inside this mini computer.`;
+ return `Use your browser tool to open https://example.org and read its title. Omit the optional visible setting for Chrome. Read the documented native browser API first. In a separate browser execute call, bind that exact observed tab using cua.getTab(observedTabId,{browser:observedBrowserId}); assign its returned Tab object to a variable. Use only those actual observed IDs, never another tab. In the following separate browser execute call, read that bound tab's documented getAXState method. In another separate execute call, capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()). Do not navigate, focus, close, or change any other tab, use CDP, or install another extension. Then invoke the browser tool focus action on that same observed native stream and report its actual result; do not use a workaround if it fails. After that use the browser management capability to read the original tab and original window, and emit nodeRepl.write(${JSON.stringify(nonce+'_BROWSER_FOCUS:')}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused})) with the actual returned objects. Only the exact observed tab may be focused. Do not attempt a workaround if an operation is unavailable. Use the terminal tool to print ${nonce}. Reply with ${nonce}, the page title and actual observed focus flags. Do not speak or play audio, read credentials, or interact with the physical host. All activity stays inside this mini computer.`;
 }
 
 function focusBindingObservation(value:any){
@@ -81,7 +90,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.phase='connecting';save();
   let activationFailure:string|undefined;
   void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
-  const deadline=Date.now()+(refreshApplication?45*60000:8*60000);
+  // Cover the existing two-minute boot and four-minute native-app recovery budgets.
+  const deadline=Date.now()+(refreshApplication?45*60000:10*60000);
   while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
    if(activationFailure)throw Error(activationFailure);
    if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');
@@ -102,11 +112,11 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
    const video='[...document.querySelectorAll("video")].filter(item=>item.getClientRects().length).map(item=>({width:item.videoWidth,height:item.videoHeight,frames:item.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
    const until=Date.now()+90000;let advancing=false;
    while(Date.now()<until){
-    const before=await native(video) as Array<{frames:number|null}>;
+    const before=await native(video) as DesktopVideoSample[];
     await new Promise(resolve=>setTimeout(resolve,1500));
     const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
     evidence.videoBefore=before;evidence.videoAfter=after;
-    if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){advancing=true;break;}
+    if(advancingDesktopVideo(before,after)){advancing=true;break;}
    }
    evidence.renderer=await native('({path:location.pathname,text:document.body.innerText.slice(-12000),videos:document.querySelectorAll("video").length,frames:document.querySelectorAll("iframe").length,viewerSteps:(window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps??[]).slice(-20).map(item=>({step:item.step,peer:item.peerConnectionState,ice:item.peerIceConnectionState,httpStatus:item.httpStatus,errorCode:item.errorCode}))})');
    evidence.initialVideo={before:evidence.videoBefore,after:evidence.videoAfter,advancing};
@@ -115,7 +125,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.screenshot=evidence.initialVideoScreenshot;evidence.acceptance={connection:true,desktopStream:advancing,hostScreenshot:(evidence.screenshot as {captured:boolean}).captured};
     evidence.phase=advancing?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();return;
    }
-   if(!advancing)throw Error('Desktop video did not become ready before the model run');
+   // Collect the independent model/tool proof even when capture is unavailable.
+   // Final acceptance still requires real, advancing desktop frames.
    evidence.phase='chat';save();
   }
   const agents=await request('listAgents');
@@ -124,10 +135,10 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   if(initialized.success!==true||typeof initialized.sessionId!=='string'||!/^[a-f0-9-]{36}$/.test(initialized.sessionId))throw Error('Native chat initialization unavailable');
   sessionId=initialized.sessionId;evidence.sessionId=sessionId;evidence.agentId=agentId;save();
   const nonce='AGLIT_LOCAL_'+id.replace(/-/g,'');
-  const query=replyOnly?'Reply with exactly '+nonce+'. This is a chat-only check; no tools or task list are needed.':toolReply?nativeFocusBindingQuery(nonce):'This is an authorized local mini-computer check. First use your browser tool to open https://example.com and read its page title, capture that tab, and retain its observed native stream for the later focus check. For Chrome, omit the optional visible setting because that browser has no visibility capability; its window stays inside the visible mini-computer desktop. Keep browser interaction in the browser tool. Next use your computer tool to open a new Windows Notepad window, type '+nonce+' into its new unsaved document, and capture that Notepad window. With Notepad in front, use the browser tool focus action on the original observed Chrome stream and confirm that exact tab is active. With Chrome in front, use the computer tool focus action on the observed Notepad stream and confirm that same Notepad window is selected. Select the observed Notepad target from the native inventory. Close only your new unsaved Notepad window without saving after capture. Next use your terminal tool to print '+nonce+'. Keep all operations inside this mini computer. Do not speak or play audio, read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
+  const query=replyOnly?'Reply with exactly '+nonce+'. This is a chat-only check; no tools or task list are needed.':toolReply?nativeFocusBindingQuery(nonce):'This is an authorized local mini-computer check. First read the documented browser API, then use your browser tool to open https://example.org. In a separate execute call bind that exact observed tab with cua.getTab(observedTabId,{browser:observedBrowserId}), using only its actual returned IDs, and retain the returned Tab object. In another separate execute call read getAXState on that bound tab and its page title. Then capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()), using your actual variable name, and retain its observed native stream for the later focus check. For Chrome, omit the optional visible setting because that browser has no visibility capability; its window stays inside the visible mini-computer desktop. Keep browser interaction in the browser tool. Next use your computer tool to open a new Windows Notepad window, type '+nonce+' into its new unsaved document, and capture that Notepad window. With Notepad in front, use the browser tool focus action on the original observed Chrome stream and confirm that exact tab is active. With Chrome in front, use the computer tool focus action on the observed Notepad stream and confirm that same Notepad window is selected. Select the observed Notepad target from the native inventory. Close only your new unsaved Notepad window without saving after capture. Next use your terminal tool to print '+nonce+'. Keep all operations inside this mini computer. Do not speak or play audio, read credentials, send messages to people, install software, or interact with the physical host. Then reply with '+nonce+' and each observed result.';
   const packet:CustomerHostRequest={version:1,operationId:'providerStreamPublic',pathParams:{},query:{},body:{agentId,sessionId,query}};
   const runStream=(packet:CustomerHostRequest,timeout:number)=>native('(async()=>{const result={status:null,ended:false,error:false,timedOut:false,bytes:0};let close;await new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>{result.timedOut=true;close?.();resolve(undefined)},'+timeout+');try{close=await window.electronAPI.customerHost.openStream('+JSON.stringify(packet)+',event=>{if(event.type==="open")result.status=event.status;if(event.type==="data")result.bytes+=event.bytesBase64.length;if(event.type==="end"||event.type==="error"){result.ended=event.type==="end";result.error=event.type==="error";clearTimeout(timer);resolve(undefined)}})}catch(error){clearTimeout(timer);reject(error)}});close?.();return result})()');
-  evidence.stream=await runStream(packet,replyOnly?90000:720000);save();
+  evidence.stream=await runStream(packet,replyOnly?90000:20*60000);save();
   evidence.phase='chat-result';save();
   const chat=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'50',toolExecutionLimit:'50',includeMessages:'true',includeToolExecutions:'true',includeFullToolData:'true'});
   const conversation=chat.conversation??{};
@@ -147,9 +158,9 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   const video='[...document.querySelectorAll("video")].filter(video=>video.getClientRects().length).map(video=>({width:video.videoWidth,height:video.videoHeight,readyState:video.readyState,time:video.currentTime,frames:video.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
   evidence.videoBefore=await native(video);await new Promise(resolve=>setTimeout(resolve,1500));evidence.videoAfter=await native(video);
   evidence.phase='host-capture';save();evidence.screenshot=await capture();
-  const before=evidence.videoBefore as Array<{frames:number|null}>,after=evidence.videoAfter as Array<{frames:number|null}>;
+  const before=evidence.videoBefore as DesktopVideoSample[],after=evidence.videoAfter as DesktopVideoSample[];
   const stream=evidence.stream as {status:number|null;ended:boolean;error:boolean;timedOut:boolean};
-  evidence.acceptance={computer:(evidence.toolExecutions as Array<{computerCapture:boolean}>).some(tool=>tool.computerCapture),chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true,terminal:(evidence.toolExecutions as Array<{terminalMarker:boolean}>).some(tool=>tool.terminalMarker),browser:(evidence.toolExecutions as Array<{browserTitle:boolean}>).some(tool=>tool.browserTitle),desktopStream:after.some((video,index)=>video.frames!==null&&before[index]?.frames!==null&&video.frames>(before[index]?.frames??video.frames))};
+  evidence.acceptance={computer:(evidence.toolExecutions as Array<{computerCapture:boolean}>).some(tool=>tool.computerCapture),chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true,terminal:(evidence.toolExecutions as Array<{terminalMarker:boolean}>).some(tool=>tool.terminalMarker),browser:(evidence.toolExecutions as Array<{browserTitle:boolean}>).some(tool=>tool.browserTitle),desktopStream:advancingDesktopVideo(before,after)};
   if(toolReply){
     const prefix=nonce+'_BROWSER_FOCUS:';
     const receipts=tools.filter((tool:any)=>(tool.toolExecutionContext?.resolvedToolId??tool.toolId??tool.toolName??tool.name)==='p1_codex_browser'&&completedTool(tool)).flatMap((tool:any)=>(tool.result?.content??[]).filter((item:any)=>item.type==='text'&&typeof item.text==='string'&&item.text.startsWith(prefix)));
@@ -183,7 +194,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     let firstFrame=false;
     while(Date.now()<firstFrameDeadline){
       const videos=await native(video) as Array<{width:number;height:number;frames:number|null}>;
-      if(videos.some(item=>item.width>0&&item.height>0&&item.frames!==null&&item.frames>0)){firstFrame=true;break;}
+      if(videos.some(item=>desktopVideo(item)&&item.frames>0)){firstFrame=true;break;}
       await new Promise(resolve=>setTimeout(resolve,2000));
     }
     if(!firstFrame){evidence.renderer=await native('({readyState:document.readyState,visibility:document.visibilityState,title:document.title,videoElements:document.querySelectorAll("video").length,frameElements:document.querySelectorAll("iframe").length,connectingDesktop:document.body.textContent.includes("Connecting to interactive desktop"),reconnecting:document.body.textContent.includes("Reconnecting"),headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');save();throw Error('Desktop video did not produce a visible first frame');}
@@ -193,19 +204,28 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       await new Promise(resolve=>setTimeout(resolve,15000));
       if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Native connection dropped during stream observation');
       const videos=await native(video) as Array<{width:number;height:number;frames:number|null;time:number}>;
-      const current=videos.find(item=>item.width>0&&item.height>0&&item.frames!==null);
+      const current=videos.find(desktopVideo);
       if(!current||samples.length&&current.frames!<=samples[samples.length-1].frames)throw Error('Desktop frames stopped advancing');
       samples.push({frames:current.frames!,time:current.time});save();
     }
     evidence.stableScreenshot=await capture(reconnectOnly?'-before-reopen':'-stable');
-    evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
+    const reopenTiming:{[key:string]:string|number}={stopRequestedAt:new Date().toISOString()};
+    evidence.reopenTiming=reopenTiming;
+    const stopStarted=performance.now();
+    evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');
+    reopenTiming.stopMs=Math.round(performance.now()-stopStarted);reopenTiming.stoppedAt=new Date().toISOString();save();
+    await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
-    void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
+    // Reopen includes the same two-minute guest boot and eight-minute installed
+    // app bootstrap budgets. An observation deadline must not imply VM loss.
+    const activateStarted=performance.now();reopenTiming.activateRequestedAt=new Date().toISOString();save();
+    void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+10*60000;
     while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
       if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
     }
     if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
+    reopenTiming.connectedAt=new Date().toISOString();reopenTiming.activateToReadyMs=Math.round(performance.now()-activateStarted);save();
     const marker=nonce+'_RECONNECTED';
     evidence.reconnectStream=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
     const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
@@ -221,11 +241,12 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       const before=await native(video) as Array<{width:number;height:number;frames:number|null}>;
       await new Promise(resolve=>setTimeout(resolve,1500));
       const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
-      if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){
+      if(advancingDesktopVideo(before,after)){
         evidence.reopenedVideo={before,after};reopenedVideo=true;break;
       }
     }
     evidence.reopenedScreenshot=await capture('-reopened');
+    reopenTiming.replyAndVideoVerifiedAt=new Date().toISOString();reopenTiming.activateToVerifiedMs=Math.round(performance.now()-activateStarted);save();
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),desktopStream:true,hostScreenshot:(evidence.stableScreenshot as {captured:boolean}).captured,...(reconnectOnly?{}:{streamStability:samples.length===sampleCount}),reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),reopenedDesktopStream:reopenedVideo};
   }

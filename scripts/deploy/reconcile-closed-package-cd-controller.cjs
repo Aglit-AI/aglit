@@ -117,17 +117,27 @@ function observe(action) {
     need(!processes.split('\n').some(line => line.includes(path.join(record.directory, 'packages/pipeline-app/scripts/package-cd.cjs'))), 'selected-controller-process-live');
     const rows = journal.prepare('SELECT * FROM owners ORDER BY owner').all();
     need(JSON.stringify(rows.map(row => row.owner)) === JSON.stringify(owners) && rows.every(row => row.active_id === null), 'package-dispatch-custody-unresolved');
-    need(!journal.prepare("SELECT id FROM attempts WHERE status NOT IN ('closed','busy') OR finished_at IS NULL OR julianday(finished_at) IS NULL OR julianday(created_at) IS NULL OR created_at>finished_at OR finished_at>? OR exit_code IS NULL AND exit_signal IS NULL OR status='busy' AND (source_commit IS NOT NULL OR exit_code IS NOT 75 OR exit_signal IS NOT NULL) LIMIT 1").get(new Date().toISOString()), 'package-command-closure-unresolved');
+    need(!journal.prepare("SELECT id FROM attempts WHERE status NOT IN ('closed','busy') OR finished_at IS NULL OR julianday(finished_at) IS NULL OR julianday(created_at) IS NULL OR created_at>finished_at OR finished_at>? OR status='busy' AND (source_commit IS NOT NULL OR exit_code IS NOT 75 OR exit_signal IS NOT NULL) LIMIT 1").get(new Date().toISOString()), 'package-command-closure-unresolved');
+    const rebootWitnesses=[];
+    for(const attempt of journal.prepare('SELECT * FROM attempts WHERE exit_code IS NULL AND exit_signal IS NULL ORDER BY rowid LIMIT 3').all()){
+      const events=journal.prepare('SELECT * FROM events WHERE attempt_id=? ORDER BY id').all(attempt.id);
+      const proof=require('../../packages/pipeline-app/scripts/package-cd-android-reboot-closure.cjs').inspectClosedAndroidRebootAttempt(value,attempt,events)??
+        require('../../packages/pipeline-app/scripts/package-cd-desktop-reboot-closure.cjs').inspectClosedDesktopRebootAttempt(value,attempt,events);
+      need(proof,'package-command-closure-unresolved');
+      rebootWitnesses.push({attemptId:attempt.id,receiptSha256:proof.receiptSha256,assertUnchanged:proof.assertUnchanged});
+    }
     const latest = owners.map(owner => journal.prepare('SELECT * FROM attempts WHERE owner=? ORDER BY rowid DESC LIMIT 1').get(owner) ?? null);
     for (const attempt of latest.filter(Boolean)) {
       originalProcessClosed(attempt.coordinator_pid, attempt.coordinator_birth);
       if (attempt.worker_pid !== null) originalProcessClosed(attempt.worker_pid, attempt.worker_birth);
     }
-    const journalProof = {owners:rows, latest, event:journal.prepare('SELECT max(id) AS id FROM events').get()};
+    const journalProof = {owners:rows, latest, event:journal.prepare('SELECT max(id) AS id FROM events').get(),
+      rebootWitnesses:rebootWitnesses.map(({attemptId,receiptSha256})=>({attemptId,receiptSha256}))};
     const plan = parsePlan({kind:schema.properties.kind.const, configPath, configSha256:hash(config.bytes),
       activeSha256:hash(active.bytes), selectedSha256:hash(selected.bytes), journalSha256:hash(json(journalProof)),
       generationId:record.id, sourceCommit:record.sourceCommit, observedAt:new Date().toISOString()});
-    return action({plan, active, selected, config, activeFile, selectedFile});
+    return action({plan, active, selected, config, activeFile, selectedFile,
+      assertWitnessesUnchanged:()=>{for(const proof of rebootWitnesses)proof.assertUnchanged();}});
   } finally { for (const db of leases.reverse()) db.close(); }
 }
 function inspect() { return observe(({plan}) => plan); }
@@ -148,6 +158,7 @@ function apply(plan) {
     exclusive('intent.json', plan); sync(audit); sync(audits);
     unchanged(configPath, current.config); unchanged(current.selectedFile, current.selected);
     unchanged(current.activeFile, current.active);
+    current.assertWitnessesUnchanged();
     const archived = path.join(audit, 'active.json');
     fs.linkSync(current.activeFile, archived);
     const a = fs.lstatSync(archived, {bigint:true}), b = fs.lstatSync(current.activeFile, {bigint:true});
@@ -168,7 +179,10 @@ function main(args) {
   for (const relative of ['scripts/deploy/reconcile-closed-package-cd-controller.cjs',
     'scripts/deploy/reconcile-closed-package-cd-controller.schema.json',
     'packages/pipeline-app/src/original-agle-pipeline-identity.cjs',
-    'packages/pipeline-app/data/managed-device-registry.json', 'scripts/deploy/package-receipt-files.cjs']) {
+    'packages/pipeline-app/data/managed-device-registry.json', 'scripts/deploy/package-receipt-files.cjs',
+    'packages/pipeline-app/scripts/package-cd-android-reboot-closure.cjs',
+    'packages/pipeline-app/scripts/package-cd-desktop-reboot-closure.cjs',
+    'scripts/deploy/agle-android-reboot-case.json', 'scripts/deploy/agle-desktop-reboot-case.json']) {
     need(fs.readFileSync(path.join(root, relative)).equals(execFileSync('git', ['--no-replace-objects', '--no-optional-locks', '-C', root, 'show', source + ':' + relative],
       {timeout:15000, maxBuffer:1048576, stdio:['ignore','pipe','pipe'],
         env:{...process.env, GIT_TERMINAL_PROMPT:'0', GIT_NO_LAZY_FETCH:'1', GIT_NO_REPLACE_OBJECTS:'1'}})), 'reviewed-controller-reconciliation-source-required');
