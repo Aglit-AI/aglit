@@ -9,6 +9,7 @@ import {
 } from '../../../config/api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../../../api/runtime-api';
 import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { buildRemoteDeviceAuthQuery } from '../../../utils/remoteWorkspaceAuthParams';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
@@ -285,10 +286,14 @@ export function useTerminalStream({
   streamId,
   terminalSessionId,
   metadata,
-  enabled = true,
+  enabled: requestedEnabled = true,
   agentId,
   hideUserActionsFromAgent = false,
 }: UseTerminalStreamParams): UseTerminalStreamResult {
+  // Phone commands publish canonical text frames; interactive input belongs to
+  // the native Terminal window rather than the remote host's PTY endpoints.
+  const nativeReplay = isMobileNativeRuntimeView();
+  const enabled = requestedEnabled && !nativeReplay;
   const explicitScope = useMemo(() => {
     const candidate = metadata;
     return {
@@ -919,7 +924,7 @@ export function useTerminalStream({
 
   const resize = useCallback(
     (dimensions: { cols: number; rows: number }) => {
-      if (!resolvedTerminalSessionId) {
+      if (nativeReplay || !resolvedTerminalSessionId) {
         return;
       }
 
@@ -936,7 +941,7 @@ export function useTerminalStream({
           console.warn('[TerminalStream] Failed to resize terminal:', error);
         });
     },
-    [resolvedTerminalSessionId, sessionId, resolvedAgentId, explicitScope]
+    [nativeReplay, resolvedTerminalSessionId, sessionId, resolvedAgentId, explicitScope]
   );
 
   // Map new status to old status type for compatibility

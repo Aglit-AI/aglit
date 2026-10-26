@@ -1,3 +1,4 @@
+import { nativeActivityIdentity } from './nativeActivityStreams';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
 export type NativeSessionSnapshot = {
@@ -41,6 +42,8 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
     }
     const previous = tools.get(event.id), input = event.input ?? previous?.arguments ?? {};
     const action = typeof input.action === 'string' ? input.action : 'local_tool';
+    const previewsDesktop = ['browser_navigate', 'browser_inspect', 'browser_click', 'browser_type', 'browser_back', 'browser_tab_open', 'browser_tab_close', 'browser_tab_select'].includes(action);
+    const activity = nativeActivityIdentity(action, typeof input.path === 'string' ? input.path : undefined);
     const displayName = action.startsWith('files_') ? 'Files' : action.startsWith('browser_') ? 'Browser' : action === 'terminal_execute' ? 'Terminal' : 'Computer';
     const completed = event.type !== 'tool_start', failed = event.type === 'tool_error';
     const record: ToolExecutionRecord = {
@@ -48,9 +51,12 @@ export function normalizeNativeHarnessEvents(publish: (event: NativeProviderEven
       result: event.type === 'tool_complete' ? event.result : failed ? { error: event.error } : null,
       isError: failed, timestamp: previous?.timestamp ?? new Date(), filePath: '',
       ...(completed && previous ? { duration: Date.now() - previous.timestamp.getTime() } : {}),
-      presentation: { resolvedToolId: 'mini_computer.local_tool', displayName, actionLabel: action.replace(/_/g, ' ') },
+      presentation: { resolvedToolId: 'mini_computer.local_tool', displayName, actionLabel: action.replace(/_/g, ' '), ...(previewsDesktop || activity ? { previewKind: 'live_stream' as const } : {}) },
       toolExecutionContext: { resolvedToolId: 'mini_computer.local_tool', status: completed ? failed ? 'error' : 'completed' : 'executing', source: 'mcp' },
-      metadata: { isExecuting: !completed, action }, provider: 'codex', source: 'automation',
+      // Browser frames are captured from the actual owned browser window after completion.
+      metadata: { isExecuting: !completed, action, ...(activity ?? {}), ...(previewsDesktop ? {
+        streamId: 'mobile-browser', appId: 'app.aglit.mobile-browser', appName: 'Browser', windowId: 'mobile-browser', windowName: 'Browser',
+      } : {}) }, provider: 'codex', source: 'automation',
     };
     tools.set(event.id, record);
     try { await publish({ type: event.type, tool: record }); }

@@ -25,6 +25,7 @@ import {
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getVisualFrameAssetPath } from '../../../utils/visualFrameAsset';
 import { SecureImage, resolveSessionAssetSrc } from '../../shared/SecureMedia';
 import { ActivityStreamDialog } from '../dialog/ActivityStreamDialog';
@@ -408,6 +409,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const resolvedToolId = resolveCollapsedPreviewToolId(displayEntry);
   const isDesktopPreviewStream =
     Boolean(platform) || (displayEntry ? isDesktopLiveStream(displayEntry) : false);
+  const isNativeDesktopPreview = isMobileNativeRuntimeView() && isDesktopPreviewStream;
   const desktopOsIcon = (
     <CollapsedDesktopOsIcon
       platform={platform ?? displayEntry?.desktopPlatform}
@@ -438,12 +440,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   // Keep the browser viewer mounted for the expanded pane, but paint its collapsed card from
   // the saved frame (or the explicit loading state until one arrives).
   const useLivePreviewSurface =
-    displayEntry && !isBrowserPreviewStream(displayEntry)
+    displayEntry && !isBrowserPreviewStream(displayEntry) && !isNativeDesktopPreview
       ? shouldRenderLiveWebRtcPreview || Boolean(liveSurfaceTargetRef)
       : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
-  const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
+  const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT,
+    ...(isNativeDesktopPreview ? { backgroundColor: '#0a0a0a' } : {}) };
   const openAudit = onOpenAudit ?? (() => setLocalAuditOpen(true));
   const localAuditDialog =
     localAuditOpen && displayEntry ? (
@@ -535,7 +538,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
               assetId={displayFrameAssetId ?? undefined}
               alt=""
               draggable={false}
-              className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
+              className={`h-full w-full ${!isNativeDesktopPreview && (previewImageSrc || isDesktopPreviewStream) ? 'object-cover' : 'object-contain'}`}
               fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
             />
           ) : (

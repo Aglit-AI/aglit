@@ -1,0 +1,45 @@
+import { NativeModules, Platform } from 'react-native';
+import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+
+type ProxyModule = {
+  available: boolean;
+  start(namespace: string, provider: Exclude<MobileOAuthProvider, 'codex'>): Promise<void>;
+  models(): Promise<Array<{ id: string; name: string }>>;
+  authorize(): Promise<void>;
+  stop(): Promise<void>;
+};
+const native: ProxyModule | undefined = Platform.OS === 'ios' ? NativeModules.MobileProviderProxyModule : undefined;
+let binding: { key: string; opening: Promise<void> } | null = null;
+export const mobileProxyAvailable = Boolean(native?.available);
+export async function stopMobileProviderProxy() {
+  binding = null;
+  if (native?.available) await native.stop();
+}
+export function prepareMobileProviderProxy(namespace: string, provider: MobileOAuthProvider) {
+  const key = `${namespace}:${provider}`;
+  if (binding?.key === key) return binding.opening;
+  if (provider !== 'codex' && (!native?.available || !/^[a-f0-9]{64}$/.test(namespace))) return Promise.reject(new Error('This OAuth provider requires a native build and an owned account'));
+  const opening = provider === 'codex' ? stopMobileProviderProxy() : native!.start(namespace, provider);
+  const current = binding = { key, opening };
+  void opening.catch(() => { if (binding === current) binding = null; });
+  return opening;
+}
+export async function mobileProxyModels() {
+  if (!native?.available) throw new Error('Native OAuth providers are unavailable');
+  const models = await native.models();
+  if (!Array.isArray(models) || models.length > 512 || models.some(model => !model ||
+      Object.keys(model).sort().join(',') !== 'id,name' || typeof model.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.id) ||
+      typeof model.name !== 'string' || !model.name || model.name.length > 200) || new Set(models.map(model => model.id)).size !== models.length) {
+    throw new Error('The connected account catalog is invalid');
+  }
+  return models;
+}
+export async function authorizeMobileProxy(signal: AbortSignal) {
+  if (!native?.available) throw new Error('Native OAuth providers are unavailable');
+  if (signal.aborted) throw new Error('Sign-in cancelled');
+  const abort = () => { void stopMobileProviderProxy().catch(() => {}); };
+  signal.addEventListener('abort', abort, { once: true });
+  try { await native.authorize(); if (signal.aborted) throw new Error('Sign-in cancelled'); }
+  catch (error) { binding = null; throw error; }
+  finally { signal.removeEventListener('abort', abort); }
+}
