@@ -75,7 +75,7 @@ function compilationDiagnostic(error){
   const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
   const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
-  return {reason,source:sourceName(item?.location?.file),guardSource:reason==='source-admission'?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
+  return {reason,source:sourceName(item?.location?.file),guardSource:['source-admission','input-custody'].includes(reason)?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
  const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
  const privacyReason=error?.code==='AGLIT_HOST_RELEASE_PRIVACY'?privacyReasons.find(reason=>error.message==='Host release privacy check rejected: '+reason)??null:null;
@@ -111,7 +111,7 @@ async function build(output){
   const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
   if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Object.assign(Error('Thin controller source denied'),{guardSource:relative});
   let snapshot=snapshots.get(real);if(!snapshot){let loading=snapshotLoads.get(real);if(!loading){loading=(async()=>{const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
-   if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw compiledInputError('canonical-input',relative);}
+   if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Object.assign(Error('Canonical compiler input required'),{guardSource:relative});}
    try { const bytes=fs.readFileSync(fd);totalInput+=bytes.length;if(totalInput>134217728)throw Error('Compiler input budget exceeded');
     if(compilerCustody){await compilerCustody.admit(real,bytes);if(inputStamp(fs.fstatSync(fd))!==inputStamp(st)||inputStamp(fs.lstatSync(real))!==inputStamp(st))throw Error('Actual held compiler input changed');}
     if(!relative.includes('node_modules/')){const frozen=execFileSync('git',['-C',repo,'show',source+':'+relative],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432});if(!bytes.equals(frozen))throw Error('Compiler input differs from frozen Git');}
