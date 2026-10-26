@@ -21,7 +21,7 @@ function assertInputPolicy() {
     JSON.stringify(pin.file.paths) === JSON.stringify(['Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared']) &&
     pin.file.cpu === 0x100000c && pin.file.subtype === 0 && pin.file.machoKind === 2 &&
     pin.file.codePrefixBytes === 39160656 &&
-    pin.file.codePrefixSha256 === '1b691303d4e2323aaa6d73cddf48b5b403dfa460333d530a8a680c1cadb353df' &&
+    pin.file.codePrefixSha256 === '9dc02f5dd4dce2ac0ade990c301b0fb15a4c98ec9ecb0fbdddb0d14d41498fc0' &&
     pin.file.originalBytes === BYTES && pin.file.originalSha256 === SHA256);
 }
 

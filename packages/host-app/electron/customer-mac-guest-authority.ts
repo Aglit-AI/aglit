@@ -161,7 +161,7 @@ export class NativeCustomerMacGuestAuthority implements CustomerGuestAuthority {
       install: async (ssh, destination, signal) => {
         const at = destination.indexOf('@');
         const ip = destination.slice(at + 1);
-        const expected = customerGuestSshOptions(canonical);
+        const expected = customerGuestSshOptions(canonical, 'bootstrap');
         if (installation || transport || signal.aborted || at < 1 ||
             destination.slice(0, at) !== canonical.sshUser || isIP(ip) !== 4 ||
             !(ip.startsWith('10.') || ip.startsWith('192.168.')) ||

@@ -272,6 +272,8 @@ export function configureCustomerHostProfile(app: {
     if(customerMacStoreMode()&&Object.hasOwn(process.env,'AGLIT_PUBLIC_RELEASE_URL'))throw Error('App Store updates are managed by macOS');
     const namespace = configuredNamespace ?? selectCustomerHostNamespace(process.platform === 'darwin'&&!customerMacStoreMode() ? process.env.AGLIT_PUBLIC_RELEASE_URL : undefined,
       process.platform === 'darwin'&&!customerMacStoreMode() ? customerMacRootInstallFlavor() : undefined);
+    // Electron captures this name for its macOS encryption service before ready.
+    // Preserve that identity across visible branding changes and app updates.
     app.setName('Aglit Mini Computer');
     // Freeze the root namespace before admitting any native child selector.
     let qualificationScopeId:string|undefined;
@@ -280,6 +282,21 @@ export function configureCustomerHostProfile(app: {
     // user directory, shared by updates and distinct from the existing EXE profile.
     const root=storeMode?path.join(userInfo().homedir,'.aglit-ai',storeMode==='local-test'?'customer-host-store-development':'customer-host-store'):path.join(app.getPath('appData'),namespace.profileName);
     let profile=root;
+    const developmentSelectors=process.argv.filter(value=>value.startsWith('--aglit-mac-development-profile'));
+    if(developmentSelectors.length){
+      const match=developmentSelectors.length===1&&/^--aglit-mac-development-profile=([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(developmentSelectors[0]);
+      if(!customerMacStoreMode()||!match)throw Error('Signed Mac development profile required');
+      // Only an actual Apple Development signature may select this fixed
+      // container-local namespace. Store distributions cannot use the selector.
+      execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and identifier "ai.aglit.desktop.store" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[subject.OU] = "JXF6MR68Q8"',process.execPath],
+        {stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:8192,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});
+      const developmentRoot=path.join(root,'Development Profiles');
+      fs.mkdirSync(root,{recursive:true,mode:0o700});
+      if(!isPrivateCustomerProfile(root))throw Error('Private Mac development parent required');
+      try{fs.mkdirSync(developmentRoot,{mode:0o700})}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+      if(!isPrivateCustomerProfile(developmentRoot))throw Error('Private Mac development parent required');
+      profile=path.join(developmentRoot,match[1]);
+    }
     if(process.platform==='win32'&&(process.argv.includes('--aglit-public-qualification')||process.env.AGLIT_CUSTOMER_PUBLIC_QUALIFICATION==='1')){
       const {readMaintenance}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
       const {hashFile}=require('../../host-setup-shared/src/native/customer-download-process.cjs');

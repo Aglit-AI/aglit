@@ -26,7 +26,7 @@ export type CustomerSetupBridge = {
   restartVm?(): Promise<unknown>;
   getState(): Promise<CustomerSetupState>;
   saveConfiguration(input: components['schemas']['LocalGuestSetupInput']): Promise<unknown>;
-  connectProvider(input: { provider: 'codex' | 'grok' | 'claude'; source?: 'new-login' | 'existing-login' }): Promise<unknown>;
+  connectProvider(input: { provider: 'codex' | 'grok' | 'claude'; source?: 'new-login' }): Promise<unknown>;
   createVm(input: ComputerSetupInput): Promise<unknown>;
   openSetupTerms?(input: { term: string }): Promise<unknown>;
   openVmSetup(): Promise<{ vmId: string }>;

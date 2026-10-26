@@ -9,6 +9,7 @@ import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/con
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
+import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
@@ -54,7 +55,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent || deps.developmentRenewalCheck) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const profile=deps.profile??app.getPath('userData');
   const entry = new URL('/setup/local-employee', deps.origin).href;
-  let closed = false;
+  let closed = false,closingRequests=false;
+  const pendingRequests=new Set<Promise<unknown>>();
   let qualificationOperation:CustomerDownloadQualification|undefined;
   const qualificationConsent=async()=>{
     if(!qualificationOperation)return false;
@@ -73,7 +75,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
   const assertWindow = (allowQualification=true) => {
-    assertRuntime();
+    assertRuntime();if(closingRequests)throw Error('Original Host connection is closing');
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
     if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
@@ -408,7 +410,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     // refuses a missing login instead of claiming that OAuth has completed.
     signInCodex: async () => { await setup.prepareCodexLogin(); },
     select: async () => { assertWindow(); await publishGuest(await (await setup.getConnection()).openProductUi()); },
-    cancel: () => setup.cancelAndStop(),
+    cancel: () => setup.cancelAndStop(),lifecycle:setup.lifecycle,getStartupCheckpoint:()=>setup.startupCheckpoint(),
   });
   const handleRequest = async (event:IpcMainInvokeEvent, request: unknown) => {
     const window = assertWindow(false);
@@ -419,7 +421,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     return executeRequest(request);
   };
-  const executeRequest=async(request:unknown)=>{
+  const executeRequest=(request:unknown)=>{
+    if(closingRequests)throw Error('Original Host connection is closing');
+    const pending=(async()=>{
     if(qualificationOperation)await qualificationConsent();
     assertWindow();
     if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid Windows setup request');
@@ -428,6 +432,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
     return invokeNative(fields as { action: string; input?: unknown });
+    })();
+    pendingRequests.add(pending);void pending.finally(()=>pendingRequests.delete(pending)).catch(()=>{});return pending;
   };
   if(deps.registerIpc!==false)ipcMain.handle('customer-first-party-setup',handleRequest);
   // Use the shared renderer contract and the same native collection/launcher as
@@ -470,7 +476,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { ++uiEpoch;clearUiRenewal();creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
+  const joinOwnedSetup=async()=>{
+    ++uiEpoch;clearUiRenewal();creationController?.abort();continuation?.abort();signIn?.abort();activation?.abort();setup.cancel();
+    await Promise.allSettled([...pendingRequests]);await setup.cancelAndWait();
+  };
+  let disposing:Promise<void>|undefined;
+  const dispose=()=>disposing??=(async()=>{closingRequests=true;await joinOwnedSetup();await disconnectGuest();platformSetup.adapter.dispose();closed=true;
+    if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,
     async invokeQualification(request:unknown){
@@ -523,6 +535,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     async shutdownComputer() { await setup.vmControls.execute('stop'); },
     stopOriginalVm: () => setup.cancelAndStop(),
+    closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');

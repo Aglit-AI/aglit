@@ -1,0 +1,32 @@
+{
+  "kind": "aglit-customer-mac-vendor-image-catalog-v1",
+  "defaultImageDigest": "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70",
+  "images": [
+    {
+      "repository": "ghcr.io/cirruslabs/macos-tahoe-base",
+      "digest": "4aaa751fa7538902d73c767f27a066fc87e83f183069da4e4b5022863abd4c77",
+      "manifestBytes": 33465,
+      "compressedBytes": 26392647081,
+      "diskBytes": 50000000000,
+      "diskFileBytes": 50000000000,
+      "diskFormat": "raw",
+      "layerCount": 96,
+      "configLayerBytes": 509,
+      "minHostMajor": 14,
+      "osMajor": 26
+    },
+    {
+      "repository": "ghcr.io/cirruslabs/macos-golden-gate-base",
+      "digest": "5302a9ea6cd68c059d00fa253fe75c8ebdf4e0dc8c45d4e136ecc6e7a4c02b70",
+      "manifestBytes": 27598,
+      "compressedBytes": 34132268774,
+      "diskBytes": 50000000000,
+      "diskFileBytes": 41046507520,
+      "diskFormat": "asif",
+      "layerCount": 79,
+      "configLayerBytes": 510,
+      "minHostMajor": 26,
+      "osMajor": 27
+    }
+  ]
+}

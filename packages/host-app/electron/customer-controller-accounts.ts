@@ -1,15 +1,16 @@
 import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
-import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
+import { readCodexAccountModels, CodexAccountCatalogError } from '../../model-proxy-service/src/codex-account-models';
+import { OAuthProxyLibraryError, OAuthProxyCredentialProjectionError } from '../../model-proxy-service/src/oauth-proxy-library';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, dialog, safeStorage, shell } from 'electron';
+import { app, safeStorage, shell } from 'electron';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { LocalAccountVault, type LocalAccountProvider } from '../../host-setup-shared/src/native/local-account-vault';
 import { LocalAccountKeyStore } from './local-account-key-store';
-import { importExistingCustomerCodex, loginCustomerCodex } from './customer-codex-login';
+import { loginCustomerCodex } from './customer-codex-login';
 import { resolveCustomerCodexLoginCommand } from './customer-codex-command';
-import type { CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import { customerMacLocalProviders, type CustomerLocalProvider } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { createCustomerLocalOsOwner, sameLocalOsIdentity, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { customerOAuthAccount,customerMacStoreCodexOAuthAccount } from './customer-oauth-account';
 import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import type { CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
@@ -19,10 +20,12 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
   // Source-held context selection; a renderer never supplies this profile.
   const profile = options.profile ?? app.getPath('userData');
   if (!path.isAbsolute(profile) || path.resolve(profile) !== profile) throw new Error('Original absolute account profile required');
-  let vault: LocalAccountVault | undefined, key: Buffer | undefined, closed = false, pending = false;
+  const credentialPrincipal = createCustomerLocalOsOwner(profile, assertRuntime);
+  let vault: LocalAccountVault | undefined, key: Buffer | undefined, closed = false, disposing = false, pending = false;
+  let pendingCredentialOperation: Promise<unknown> | undefined, disposal: Promise<void> | undefined;
   const ensure = () => {
     assertRuntime();
-    if (closed || !app.isReady() || process.platform !== 'darwin') throw new Error('Protected account import unavailable');
+    if (closed || disposing || !app.isReady() || process.platform !== 'darwin') throw new Error('Protected account import unavailable');
     if (vault) return vault;
     const root = path.join(profile, 'protected-local-accounts');
     let fresh = false;
@@ -37,14 +40,28 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       return vault;
     } catch { key?.fill(0); key = undefined; throw new Error('Original protected account vault required'); }
   };
-  const codexOAuth = (owner:CustomerLocalOsPrincipal,mode:'connect'|'refresh',signal:AbortSignal,live:()=>Promise<unknown>) =>
-    customerMacStoreCodexOAuthAccount({mode,ownerId:owner.installationId,vault:ensure(),signal,
+  const credentialOwner = (owner: CustomerLocalOsPrincipal) => async () => {
+    // UI cancellation cannot revoke custody of an already rotated credential.
+    // Only the original native profile/hardware identity may seal that result.
+    assertRuntime();
+    if (closed || owner.kind !== 'customer-local-os-v1' || owner.uid !== process.getuid?.() ||
+        !sameLocalOsIdentity(owner, await credentialPrincipal())) throw Error('Account credential custody revoked');
+  };
+  const trackCredentialOperation = <T>(operation: Promise<T>): Promise<T> => {
+    pendingCredentialOperation = operation;
+    return operation.finally(() => { if (pendingCredentialOperation === operation) pendingCredentialOperation = undefined; });
+  };
+  const codexOAuth = (owner:CustomerLocalOsPrincipal,mode:'connect'|'refresh',signal:AbortSignal,live:()=>Promise<unknown>) => {
+    const operation = customerMacStoreCodexOAuthAccount({mode,ownerId:owner.installationId,vault:ensure(),signal,
       executable:options.oauthLibraryPath??path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),
       profileRoot:path.join(profile,'protected-local-accounts','oauth-profiles'),assertOwner:live,
-      async openOAuthUrl(url,userCode){
-        if(userCode){const decision=await dialog.showMessageBox({type:'info',title:'Connect OpenAI',message:`Enter this code on the OpenAI sign-in page: ${userCode}`,buttons:['Continue','Cancel'],cancelId:1});if(decision.response!==0)throw Error('Provider sign-in cancelled')}
+      assertCredentialOwner: credentialOwner(owner),
+      async openOAuthUrl(url){
+        if(mode!=='connect')throw Error('Aglit ChatGPT login could not be refreshed');
         await live();await shell.openExternal(url);
       }});
+    return trackCredentialOperation(operation);
+  };
   return {
     list: (ownerId: string) => ensure().list(ownerId),
     listExisting: (ownerId: string) => fs.existsSync(path.join(profile, 'protected-local-accounts'))
@@ -55,6 +72,22 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       try{return projectCustomerCodexOAuthCredential(bytes)}finally{bytes.fill(0)}
     },
     async codexModels(principal: CustomerLocalOsPrincipal, signal: AbortSignal, assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
+      const failed = (stage: 'oauth-helper' | 'credential-projection' | 'model-catalog', error: unknown) => {
+        const reason = signal.aborted ? 'cancelled' : error instanceof OAuthProxyLibraryError || error instanceof CodexAccountCatalogError ? error.reason : 'unavailable';
+        const status = error instanceof OAuthProxyLibraryError || error instanceof CodexAccountCatalogError ? error.httpStatus : undefined;
+        const value = JSON.stringify({kind:'aglit-provider-refresh-failed-v1',provider:'codex',stage,reason,
+          ...(stage==='oauth-helper'?{phase:error instanceof OAuthProxyLibraryError?error.phase??'start':'start'}:{}),
+          ...(error instanceof OAuthProxyLibraryError&&error.nativeExit?{nativeExit:error.nativeExit}:{}),
+          ...(typeof status==='number'&&Number.isSafeInteger(status)&&status>=100&&status<=599?{httpStatus:status}: {})});
+        // Closed diagnostic fields only: no credential, URL, provider body,
+        // account identifier or arbitrary Error text crosses this boundary.
+        try {
+          const st=fs.lstatSync(profile);
+          if(st.isDirectory()&&!st.isSymbolicLink()&&st.uid===process.getuid?.()&&fs.realpathSync(profile)===profile)
+            fs.writeFileSync(path.join(profile,'provider-refresh-failure-'+randomUUID()+'.json'),value,{flag:'wx',mode:0o600});
+        } catch { /* Diagnostic failure never changes the account operation. */ }
+        return new Error(signal.aborted?'Codex sign-in cancelled':'Aglit ChatGPT login could not be refreshed');
+      };
       const live = async () => {
         assertRuntime(); signal.throwIfAborted();
         if (closed || principal.uid !== process.getuid?.()) throw new Error('Account access revoked');
@@ -62,20 +95,20 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       };
       await live();
       const account = this.listExisting(principal.installationId).find(value => value.provider === 'codex');
+      if(!account)throw Error('Connect OpenAI before choosing a model');
       if(isCustomerMacStoreRuntime()){
-        if(!account)throw Error('Connect OpenAI before choosing a model');
         if(pending)throw Error('Another provider connection is in progress');pending=true;
-        try{await codexOAuth(principal,'refresh',signal,live)}finally{pending=false}
+        try{await codexOAuth(principal,'refresh',signal,live)}catch(error){throw failed(error instanceof OAuthProxyCredentialProjectionError?'credential-projection':'oauth-helper',error)}finally{pending=false}
       }
       let credential:Buffer|undefined;
+      try { credential = this.credential(principal.installationId, account.id, 'codex'); }
+      catch(error){if(isCustomerMacStoreRuntime())throw failed('credential-projection',error);throw error;}
       try {
-        credential = account ? this.credential(principal.installationId, account.id, 'codex') :
-          await importExistingCustomerCodex({ home: app.getPath('home'), assertOwner: live, signal });
         const view=await readCodexAccountModels(credential,signal,live);
         if(isCustomerMacStoreRuntime()&&account){await live();ensure().updateOAuthLibraryModels(principal.installationId,account.id,'codex',view.status==='connected'?view.models.map(value=>value.id):[]);return {...view,accountId:account.id}}
         return view;
       } catch(error) {
-        if(isCustomerMacStoreRuntime()&&account){await live();ensure().updateOAuthLibraryModels(principal.installationId,account.id,'codex',[])}
+        if(isCustomerMacStoreRuntime()&&account){await live();ensure().updateOAuthLibraryModels(principal.installationId,account.id,'codex',[]);throw failed('model-catalog',error)}
         throw error;
       } finally { credential?.fill(0); }
     },
@@ -93,42 +126,15 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       if (pending) throw new Error('Another provider connection is in progress');
       pending = true;
       try {
-        return await customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
+        return await trackCredentialOperation(customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
           executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
           profileRoot: path.join(profile, 'protected-local-accounts', 'oauth-profiles'),
-          assertOwner: live,
-          async openOAuthUrl(url, userCode) {
-            if (userCode) {
-              const choice = await dialog.showMessageBox({ type: 'info', title: 'Connect model provider',
-                message: `Enter this code on the provider sign-in page: ${userCode}`,
-                buttons: ['Continue', 'Cancel'], cancelId: 1 });
-              if (choice.response !== 0) throw new Error('Provider sign-in cancelled');
-            }
+          assertOwner: live, assertCredentialOwner: credentialOwner(owner),
+          async openOAuthUrl(url) {
             await live(); await shell.openExternal(url);
           },
-        });
+        }));
       } finally { pending = false; }
-    },
-    async enrollLocalProvider(principal: CustomerLocalOsPrincipal, provider: CustomerLocalProvider, signal: AbortSignal,
-      assertScope: (owner: CustomerLocalOsPrincipal) => Promise<unknown>) {
-      const owner = Object.freeze({ ...principal });
-      const live = async () => {
-        assertRuntime();
-        if (closed || signal.aborted || owner.kind !== 'customer-local-os-v1' || owner.uid !== process.getuid?.()) throw new Error('Account import revoked');
-        await assertScope(owner);
-      };
-      await live();
-      if (!customerMacLocalProviders.includes(provider) || pending) throw new Error('Account import unavailable');
-      const accounts = ensure(), previous = accounts.list(owner.installationId).find(v => v.provider === provider);
-      if (previous) { await live(); return previous; }
-      if (provider !== 'codex') throw new Error('Connect the provider with OAuth before continuing');
-      if(isCustomerMacStoreRuntime())throw new Error('Sign in to Codex inside your mini computer');
-      pending = true; let credential: Buffer | undefined;
-      try {
-        const input = { home: app.getPath('home'), assertOwner: live, signal };
-        credential = await importExistingCustomerCodex(input);
-        await live(); return accounts.enroll(owner.installationId, provider, credential);
-      } finally { pending = false; credential?.fill(0); }
     },
     /** Called only after the native setup dialog explicitly approves sign-in. */
     async signInCodex(principal: CustomerLocalOsPrincipal, signal: AbortSignal,
@@ -161,6 +167,12 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
         return accounts.enroll(owner.installationId, 'codex', credential);
       } finally { pending = false; credential?.fill(0); }
     },
-    dispose() { closed = true; key?.fill(0); key = undefined; vault = undefined; },
+    dispose() {
+      return disposal ??= (async()=>{
+        disposing=true;
+        try { await pendingCredentialOperation?.catch(()=>undefined); }
+        finally { closed=true; key?.fill(0); key=undefined; vault=undefined; }
+      })();
+    },
   };
 }

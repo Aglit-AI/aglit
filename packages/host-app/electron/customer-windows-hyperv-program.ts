@@ -3,7 +3,7 @@ export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Sto
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
 Closed $r 'action,options,record,root'
-if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','stop','resources','grow-disk','retire-installed-image')){throw 'Known native Hyper-V operation required'}
+if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','save','stop','resources','grow-disk','retire-installed-image')){throw 'Known native Hyper-V operation required'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
 $computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
@@ -132,6 +132,15 @@ if($r.action -ceq 'inspect'){
  Result $result;exit
 }
 if($r.action -ceq 'open'){Closed $r.options 'kind';if($vm.State -notin @('Off','Saved','Running')){throw 'Stable original Hyper-V VM required'};if($vm.State -ne 'Running'){Start-VM -VM $vm|Out-Null};Result @{started=$true};exit}
+if($r.action -ceq 'save'){
+ Closed $r.options 'kind'
+ if($vm.State -notin @('Running','Saved','Off')){throw 'Stable original Hyper-V VM required before saving'}
+ $beforeSave=$vm.State.ToString()
+ if($vm.State -eq 'Running'){Save-VM -VM $vm -Confirm:$false -ErrorAction Stop|Out-Null}
+ $saved=Get-VM -Id $vm.Id -ErrorAction Stop
+ if($saved.Id -ne $vm.Id -or $saved.State.ToString() -cne $(if($beforeSave -ceq 'Off'){'Off'}else{'Saved'})){throw 'Original Hyper-V saved state remains unconfirmed'}
+ Result @{state=$saved.State.ToString()};exit
+}
 if($r.action -ceq 'stop'){Closed $r.options 'kind';if($vm.State -eq 'Running'){Stop-VM -VM $vm -Confirm:$false|Out-Null};Result @{requested=$true};exit}
 if($r.action -ceq 'resources'){
  Closed $r.options 'cpuCount,display,memoryMiB'

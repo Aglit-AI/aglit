@@ -1,5 +1,13 @@
 Repository policy: automated test files, runners and formatting tooling are removed. Do not recreate them. Older test references in runbooks are historical; use focused syntax/compilation and authenticated product checks instead. Commit hooks do not run formatters, tests or automatic typechecks.
 
+For customer macOS image capacity, measure the guest's actual Data APFS container;
+an image's logical size does not prove usable storage. The Golden Gate base has
+the main APFS container before a trailing Recovery container. Native `diskutil
+image resize` targets the last resizable partition, so its nominal 128 GB result
+cannot qualify a larger macOS disk. Preserve Recovery and the authenticated vendor
+layout unless a supported relocation or fresh-install path has passed in the real
+signed sandbox. A standalone empty-image fixture does not qualify that boundary.
+
 For workspace configuration imported by both Workers and Node ESM exports, use
 explicit JSON import attributes (`with { type: 'json' }`). TypeScript and a
 CommonJS preview can pass while the compiled workspace fails in Node. Verify
@@ -88,6 +96,8 @@ qualify browser tools or inference. Use the current mobile signing team and the
 existing opt-in App Store Connect Xcode authentication for provisioning. A
 Device Hub WebView shell showing a stopped server is not a running React Native
 app; record that failure before continuing through the physical-phone bridge.
+
+- A signed guest ZIP, valid ASAR inventory and complete native file list do not prove JavaScript dependency closure. Before signing/archive acceptance, exercise the packaged SDK exports and WebSocket library with the distributed standalone Node, resolving every executed transitive import only inside the sealed app. Keep the probe home empty and private, omit inherited Node/SDK/provider environment, and never call an SDK operation. The October 25 native guest failed before opening service ports because its copied SDK required an omitted `undici`; require the canonical packaged-module closure guard in local producers as well as release packaging. Follow this with the actual signed Electron startup and product journey; a successful module probe alone does not establish native setup or tool behavior.
 
 - After a shared setup-payload change, exercise the initial Mac **Set up mini computer** action in the actual renderer. Resuming an enrolled VM does not cover the license-bearing `create-vm` request. Development and packaged Mac handlers must parse the same versioned setup contract before allocation; native qualification observes the ordinary license acceptance instead of manufacturing it. The October 23 fresh run reproduced immediate rejection of that payload while existing-VM tool and cold-reopen checks passed.
 - A long unchanged download label is not evidence of a stalled VM setup. Check the original download process and exact private disk growth before restarting; the disk's logical size is preallocated, and allocated bytes are not a download percentage. Forward only measured percentage lines from the pinned engine's CI logger. Validate this path with a bounded official-image pull in a separate private directory, close the exact owned child, and preserve the active setup.
@@ -210,6 +220,22 @@ to the authoritative receipt contract before comparing. If `bootstrapStarted`
 is already true, read only the original guest's completed receipt and validate
 every owner/VM/image/MAC/serial/key/UUID binding; never generate a replacement key
 or replay bootstrap. An absent receipt remains a preserved recovery hold.
+
+Customer guest installation uses the bootstrap SSH phase. Compare that exact
+phase across controller, native authority and installer; changing its timeout
+without updating the strict authority rejects the enrolled transport before any
+guest installation. The signed October 25 run reproduced control timeout 8
+versus bootstrap timeout 0, then installed successfully with the matching phase.
+Retain strict host-key, identity and forwarding checks.
+
+On macOS 27 the legacy per-user TCC database is absent because Apple moved it
+into protected storage. Do not synthesize it, reset broad permissions or hardcode
+protected container IDs. Customer capture bootstrap skips its obsolete duplicate
+user-database pass while retaining the original system grant writer and exact
+client/signature checks. Apply the same customer capture-store selection to
+consent verification and watches. A successful grant receipt alone is insufficient:
+exercise the actual signed capture helper, Accessibility trust, visible product
+control and any audio stream separately. Preserve older macOS behavior.
 
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../api/runtime-api';
+import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
 import { IdentityBoundedQueue } from '../components/chat/multi-chat/identityBoundedQueue';
 import {
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
@@ -186,7 +187,10 @@ export function useRestoredDockChatState(
               !conversation ||
               conversation.id !== chat.sessionId ||
               conversation.agentId !== chat.agentId ||
-              (context?.deviceId && context.deviceId !== chat.deviceId)
+              (context?.deviceId != null && typeof context.deviceId !== 'string') ||
+              !customerHostChatDeviceMatches(
+                chat.deviceId, context?.deviceId as string | null | undefined, chat.agentId
+              )
             ) {
               checkedKeys.add(key);
               revoke(key);

@@ -299,7 +299,13 @@ export async function executeTool<
           !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
       });
 
-    if (shouldUseRemoteRuntimeApi) {
+    if (isCustomerHostGuestView()) {
+      // The hosted shell has no generic Electron invoke. Keep its tools on the
+      // original native SDK instead of treating its hostname as remote authority.
+      response = (await getRuntimeAPI().executeTool(
+        request, agentId, deviceId
+      )) as ToolExecutionResponse<ToolOutput<TToolId>>;
+    } else if (shouldUseRemoteRuntimeApi) {
       const runtimeApi = isRemoteChatMode
         ? getRuntimeAPI()
         : createPublicRemoteRuntimeAPI(normalizedProvidedAgentId ?? agentId);

@@ -169,6 +169,21 @@ export class CustomerWindowsHyperVCustody {
  async open(display:'separate'|'headless'='separate'){
   if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');const journal=await this.resourceJournal(record);if(journal){const actual=await this.resourceSnapshot(record);if(journal.state!=='settled'||journal.identitySha256!==actual.identitySha256||JSON.stringify(journal.actualValues)!==JSON.stringify(actual.values))throw Error('Resolve original Hyper-V resources before starting');}await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
  }
+ async powerState():Promise<'running'|'stopped'|'suspended'|'unavailable'>{
+  const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';
+  const result=JSON.parse(await this.execute('inspect',record));
+  return result.state==='Running'?'running':result.state==='Saved'?'suspended':result.state==='Off'?'stopped':'unavailable';
+ }
+ async save(beforeSave?:()=>Promise<unknown>){
+  const record=await this.record();if(!record||record.phase!=='setup')return;
+  await this.execute('inspect',record);await beforeSave?.();
+  if(JSON.stringify(await this.record())!==JSON.stringify(record))throw Error('Original VM changed before save');
+  const result=JSON.parse(await this.execute('save',record,undefined,90000));
+  if(Object.keys(result).join(',')!=='state'||!['Saved','Off'].includes(result.state)||JSON.stringify(await this.record())!==JSON.stringify(record))
+    throw Error('Original Hyper-V saved state remains unconfirmed');
+  const actual=JSON.parse(await this.execute('inspect',record));
+  if(actual.state!==result.state)throw Error('Original Hyper-V saved state changed before close');
+ }
  async stop(beforeStop?:()=>Promise<unknown>){const record=await this.record();if(!record)return;await this.deps.assertConsent('stop-mini-computer',record.vmId);await beforeStop?.();await this.execute('stop',record,undefined,90000);}
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}
  async growDisk(additionalBytes:number,signal:AbortSignal){

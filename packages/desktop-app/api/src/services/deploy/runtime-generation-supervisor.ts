@@ -2432,7 +2432,7 @@ export class RuntimeGenerationSupervisor {
         observeRuntimeJob: sessionId => this.observeCustomerRuntimeSessionJob(sessionId),
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
-          if (this.isClosing || !generation || (generation.status !== 'ready' && !(generation.developmentEntryPath && generation.initialSetup?.state === 'pending' && generation.lastHealth?.localGuestSafe === true)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
+          if (this.isClosing || !generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
           if (generation.developmentEntryPath && this.options.developmentEntryPath) {
             const held = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
             try { return Object.freeze({ generationId: generation.id, source: held.source }); } finally { held.close(); }
@@ -2557,10 +2557,27 @@ export class RuntimeGenerationSupervisor {
     } catch (error) { close(); throw error; }
   }
 
+  private isPendingCustomerSetupGeneration(generation: RuntimeGeneration): boolean {
+    if (!this.options.customerGuestServiceFactory || generation.initialSetup?.state !== 'pending' ||
+        generation.lastHealth?.localGuestSafe !== true) return false;
+    if (generation.developmentEntryPath) return Boolean(this.options.developmentEntryPath);
+    if (process.platform !== 'darwin' || this.options.developmentEntryPath || generation.runtimeReleasePath ||
+        generation.appPath !== this.appPath) return false;
+    const baseline = getDesktopBuildInfo();
+    return baseline?.dirty === false &&
+      generation.initialSetup.sourceCommit === baseline.gitCommit &&
+      generation.initialSetup.fingerprint === baseline.fingerprint;
+  }
+
   private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
-    if (!generation || (generation.status !== 'ready' && !(generation.developmentEntryPath && generation.initialSetup?.state === 'pending' && generation.lastHealth?.localGuestSafe === true)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
+    if (!generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
+    // Observe the admitted generation without repeating native OS probes. Prove
+    // its pending native owner when acquiring code, before granting execution.
+    if (generation.status !== 'ready' && !generation.developmentEntryPath &&
+        readCustomerGuestLocalOwner(PathManager.getUserDataPath())?.kind !== 'customer-local-guest-owner-v1')
+      throw new Error('Original customer setup owner required');
     if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
     const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
     const nativeRoot = resolveRuntimeRootForAppPath(this.appPath);
@@ -4386,13 +4403,24 @@ export class RuntimeGenerationSupervisor {
     } finally { held.close(); this.promotionInFlightGenerationId = null; }
   }
 
-  private async startInitialOrdinaryDesktopSetup(): Promise<boolean> {
-    if (this.options.developmentEntryPath || this.options.customerGuestServiceFactory ||
+  private async startInitialDesktopSetup(): Promise<boolean> {
+    if (this.options.developmentEntryPath ||
         isManagedRuntimeSupervisor() || !['darwin', 'win32'].includes(process.platform)) return false;
+    const customer = Boolean(this.options.customerGuestServiceFactory);
+    const owner = customer ? readCustomerGuestLocalOwner(PathManager.getUserDataPath()) : undefined;
+    if (customer && (process.platform !== 'darwin' || owner?.kind !== 'customer-local-guest-owner-v1')) return false;
+    const receipt = customer ? await this.storageManager.get('customer-local-guest-configuration-v1', 'agent') : undefined;
+    if (receipt && !matchesCustomerGuestLocalConfigurationReceipt(receipt, owner!))
+      throw new Error('Original customer setup configuration required');
     if (initialDesktopSetups.has(this)) return true;
+    const originalUnconfiguredCandidate = (g: RuntimeGeneration) => customer && !receipt &&
+      !g.promotedAt && !g.runtimeReleasePath && !g.developmentEntryPath &&
+      (g.appPath === this.appPath || !isPidAlive(g.pid)) &&
+      ['starting', 'failed', 'stopped'].includes(g.status);
     const hasNoQualifiedOwner = () => !this.getActiveGeneration() && !this.state.lastPromotedGeneration &&
       !this.state.rollbackGenerationId && !this.promotionInFlightGenerationId &&
-      Object.values(this.state.generations).every(g => g.initialSetup?.state === 'pending' && !isPidAlive(g.pid));
+      Object.values(this.state.generations).every(g =>
+        g.initialSetup?.state === 'pending' && !isPidAlive(g.pid) || originalUnconfiguredCandidate(g));
     if (!hasNoQualifiedOwner()) return false;
     initialDesktopSetups.add(this);
     try {
@@ -4416,10 +4444,18 @@ export class RuntimeGenerationSupervisor {
             { env: { ...process.env, AGLIT_INITIAL_DESKTOP_EXECUTABLE: executable }, stdio: 'pipe', windowsHide: true, timeout: 30_000 });
       if (signature.error || signature.status !== 0) throw new Error('Initial desktop native publisher verification failed');
       if (!hasNoQualifiedOwner()) return false;
+      const assertCustomerScope = async () => {
+        if (customer && (JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath())) !== JSON.stringify(owner) ||
+            JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(receipt)))
+          throw new Error('Original customer setup owner changed');
+      };
+      await assertCustomerScope();
       const generation = await this.spawnGeneration({
-        id: `initial-desktop-${crypto.randomBytes(16).toString('hex')}`,
+        // The original customer profile leaves only twenty bytes for socket IDs.
+        id: customer ? `setup-${crypto.randomBytes(6).toString('hex')}` : `initial-desktop-${crypto.randomBytes(16).toString('hex')}`,
         appPath: this.appPath,
       });
+      await assertCustomerScope();
       generation.initialSetup = { state: 'pending', sourceCommit: loaded.gitCommit!, fingerprint: loaded.fingerprint! };
       if (process.platform === 'win32' && signature.stdout?.toString().trim() === 'unsigned') {
         generation.initialSetup.nativeAdmission = 'unsigned-public-baseline-pending';
@@ -4429,6 +4465,7 @@ export class RuntimeGenerationSupervisor {
       this.state.activeGenerationId = generation.id;
       await this.persistStateDurably();
       this.publishActiveGenerationSdkConfig(generation, 'initial desktop setup');
+      if (customer && !receipt) await this.retireSupersededBootstrapCandidates(generation.id);
       return true;
     } finally {
       initialDesktopSetups.delete(this);
@@ -4441,10 +4478,17 @@ export class RuntimeGenerationSupervisor {
     const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
     if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
     initialDesktopSetupChecks.set(this, now());
+    // Customer startup selects the already admitted local installation. Release
+    // canaries belong to update promotion, not ordinary VM startup.
+    const customer = process.platform === 'darwin' && Boolean(this.options.customerGuestServiceFactory);
+    const configuration = customer
+      ? await this.storageManager.get('customer-local-guest-configuration-v1', 'agent') : undefined;
+    if (customer && !configuration) return;
     const assertOwner = () => {
       if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
           this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
     };
+    let phase = 'source';
     try {
       assertOwner();
       if (generation.developmentEntryPath && this.options.customerGuestServiceFactory) {
@@ -4455,26 +4499,52 @@ export class RuntimeGenerationSupervisor {
         const build = readGenerationBuildInfo(generation);
         if (build?.gitCommit !== pending.sourceCommit || build.fingerprint !== pending.fingerprint) throw new Error('Initial desktop setup source changed');
       }
+      phase = 'configuration';
+      const nativeOwner = customer ? readCustomerGuestLocalOwner(PathManager.getUserDataPath()) : undefined;
+      if (customer && (nativeOwner?.kind !== 'customer-local-guest-owner-v1' ||
+          !matchesCustomerGuestLocalConfigurationReceipt(configuration, nativeOwner)))
+        throw new Error('Original customer setup configuration required');
+      const assertCustomerScope = async () => {
+        assertOwner();
+        if (customer && (JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath())) !== JSON.stringify(nativeOwner) ||
+            JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(configuration)))
+          throw new Error('Original customer setup owner changed');
+        assertOwner();
+      };
+      await assertCustomerScope();
+      phase = 'native-baseline';
       if (process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation)) {
         await qualifyInitialWindowsDesktopBaseline(PathManager.getUserDataPath(), { sourceCommit: pending.sourceCommit, fingerprint: pending.fingerprint });
         assertOwner();
         initialDesktopNativeQualifications.add(generation);
       }
+      phase = 'basic-health';
       const health = await this.checkGenerationHealth(generation, { recoveryMode: 'none' });
-      if (!isRuntimeExecutionReady(health)) return;
-      await this.verifyNativeControlBeforePromotion(generation.id);
-      await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
-      await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
-      await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
-      assertOwner();
+      if (!isRuntimeExecutionReady(health) || customer && health.localGuestSafe !== true) return;
+      await assertCustomerScope();
+      if (!customer) {
+        phase = 'native-launch';
+        await this.verifyNativeControlBeforePromotion(generation.id);
+        phase = 'routing';
+        await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+        phase = 'tool-catalog';
+        await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
+        phase = 'capture';
+        await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
+        assertOwner();
+      }
+      phase = 'persist';
       generation.status = 'ready';
-      await this.completeDeploymentRequest(generation, 'serving');
-      assertOwner();
+      if (!customer) {
+        await this.completeDeploymentRequest(generation, 'serving');
+        assertOwner();
+      }
       delete generation.initialSetup;
       generation.promotedAt = now();
       this.state.lastPromotedGeneration = { ...generation };
       await this.persistStateDurably();
     } catch {
+      console.error('[DeploySupervisor] Initial desktop setup remains pending:', phase);
       // A first-open permission/login/native dependency hold must never kill its
       // visible original process or qualify unready code. Retry on the same owner.
       if (this.getActiveGeneration() === generation && isPidAlive(generation.pid)) {
@@ -4499,7 +4569,7 @@ export class RuntimeGenerationSupervisor {
     if (this.activeRecoveryPromise) {
       return this.activeRecoveryPromise;
     }
-    if (await this.startInitialOrdinaryDesktopSetup()) return;
+    if (await this.startInitialDesktopSetup()) return;
 
     if (options.resetRestartLimiter) {
       this.activeRestartAttempts = [];

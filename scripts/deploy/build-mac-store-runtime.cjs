@@ -27,7 +27,13 @@ const sourcePaths=[
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs',
   'packages/host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.d.cts',
   'packages/host-setup-shared/src/contracts/customer-mac-store-guest-archive.cjs','scripts/deploy/customer-mac-store-guest-archive.cjs',
+  'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.ts',
+  'packages/host-setup-shared/src/contracts/customer-development-guest-baseline.schema.json',
+  'packages/host-app/electron/customer-development-guest-baseline.ts',
+  'scripts/deploy/customer-mac-store-development-guest.cjs',
 ];
+const imageCatalogPaths=['json','cjs','d.cts'].map(ext=>'packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.'+ext);
+sourcePaths.push(...imageCatalogPaths);
 const nativeNames=['store-vm-engine','store-billing-mac/aglit-storekit.node','store-billing-mac/libAglitStoreKit.dylib'];
 const dataNames=['store-vm-engine.json',guest.archiveName,guest.descriptorName,entryName];
 function entryBytes(sourceCommit,version){
@@ -66,6 +72,21 @@ function assertCatalogHistory(source,parseBaseline){
   }
   clean(source);return current;
 }
+// Catalog entries are allocation identities. A future default change may add
+// another image, but cannot silently rewrite or remove a retained VM's source.
+function assertImageCatalogHistory(source){
+  const relative=imageCatalogPaths[0],parser=require('../../packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.cjs');
+  const current=parser.parseCustomerMacVendorImageCatalog(JSON.parse(read(path.join(repo,relative),65536)));
+  const history=execFileSync('/usr/bin/git',['--no-optional-locks','-C',repo,'log','--full-history','--format=%H','--max-count=257',source,'--',relative],{encoding:'utf8',maxBuffer:32768,timeout:5000}).trim().split('\n').filter(Boolean);
+  if(!history.length||history.length>256)failure();
+  const deadline=performance.now()+30000;
+  for(const commit of history){
+    if(performance.now()>deadline)failure();
+    const prior=parser.parseCustomerMacVendorImageCatalog(JSON.parse(execFileSync('/usr/bin/git',['--no-optional-locks','-C',repo,'show',commit+':'+relative],{maxBuffer:65536,timeout:5000})));
+    for(const image of prior.images){const admitted=current.images.find(row=>row.digest===image.digest);if(!admitted||Object.keys(image).some(key=>admitted[key]!==image[key]))failure();}
+  }
+  clean(source);return current;
+}
 function prefix(bytes,parser){
   // The engine parser normalizes LC_CODE_SIGNATURE and __LINKEDIT across Apple
   // re-signing. Apply that same algorithm to the two fixed arm64 library types.
@@ -81,15 +102,19 @@ async function build(options){
   const {output,nodeHeaders,version,guestManifestPath}=options;
   for(const file of [output,nodeHeaders,guestManifestPath])if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))failure();
   if(fs.existsSync(output))failure();privateDirectory(path.dirname(output));
-  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract(),entry=entryBytes(sourceCommit,version);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);
+  const sourceCommit=git(['rev-parse','HEAD']);clean(sourceCommit);const sourceInputs=pins(sourceCommit),parser=contract(),entry=entryBytes(sourceCommit,version);assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   // Admit the original signed guest source before creating outputs or compiling.
   // Sparse/missing or changed source must fail before spending native build work.
   const guestSource=admitCustomerMacVendorBootstrap(guestManifestPath);
   try{guestSource.assertSource();}finally{guestSource.close();}
   fs.mkdirSync(output,{mode:0o700});let prepared;
   try{
+    const imageCatalog=require('../../packages/host-setup-shared/src/contracts/customer-mac-vendor-image-catalog.cjs');
+    const swiftCatalog=path.join(output,'vendor-image-catalog.swift');
+    const swiftEntries=imageCatalog.customerMacVendorImages.map(image=>'VendorImage('+['digest','manifestBytes','compressedBytes','diskBytes','diskFileBytes','layerCount','configLayerBytes','diskFormat','minHostMajor'].map(key=>key+':'+JSON.stringify(image[key])).join(',')+')');
+    write(swiftCatalog,Buffer.from('let compiledVendorImages: [VendorImage] = ['+swiftEntries.join(',')+']\n'));
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
-      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
+      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
     require(path.join(host,'scripts/build-mac-store-billing.cjs')).build({output:path.join(output,'store-billing-mac'),nodeHeaders,arch:'arm64'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
     const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.desktop.store',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});
@@ -110,7 +135,7 @@ function admit(manifestPath,sourceCommit){
   const bytes=read(manifestPath,65536),value=JSON.parse(bytes),root=path.dirname(manifestPath);privateDirectory(root);
   if(!value||Object.keys(value).sort().join(',')!=='dataFiles,guestManifestPath,kind,nativeFiles,sourceCommit,sourceInputs,version'||value.kind!=='aglit-mac-store-runtime-build-v1'||value.sourceCommit!==sourceCommit||
     !Array.isArray(value.nativeFiles)||value.nativeFiles.length!==3||!Array.isArray(value.dataFiles)||value.dataFiles.length!==4||JSON.stringify(value.sourceInputs)!==JSON.stringify(pins(sourceCommit)))failure();
-  const parser=contract();assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);
+  const parser=contract();assertCatalogHistory(sourceCommit,parser.parseCustomerGuestBaseline);assertImageCatalogHistory(sourceCommit);
   const source=admitCustomerMacVendorBootstrap(value.guestManifestPath);
   const verifyCopied=directory=>{
     for(const [index,name] of nativeNames.entries())if(value.nativeFiles[index]?.path!==name||JSON.stringify(value.nativeFiles[index])!==JSON.stringify({path:name,...prefix(read(path.join(directory,name),8*1024**2),parser)}))failure();
@@ -133,4 +158,4 @@ if(require.main===module){
   if(args.length!==8||names.some((name,index)=>args[index*2]!==name))throw Error('Usage: build-mac-store-runtime.cjs --output <new-absolute-directory> --node-headers <existing-include-directory> --version <version> --guest-manifest <signed-manifest>');
   build({output:args[1],nodeHeaders:args[3],version:args[5],guestManifestPath:args[7]}).then(result=>console.log(JSON.stringify(result))).catch(()=>{console.error('Mac Store runtime build is unconfirmed; preserve owned outputs.');process.exitCode=1;});
 }
-module.exports={build,admit,assertCatalogHistory};
+module.exports={build,admit,assertCatalogHistory,assertImageCatalogHistory};

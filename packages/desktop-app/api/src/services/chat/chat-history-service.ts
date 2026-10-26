@@ -1,4 +1,5 @@
 import { providerMessageType } from './provider-message-type';
+import { assertCanonicalChatScope } from '../../middleware/canonical-chat-scope';
 import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
@@ -717,6 +718,8 @@ type ExtractedLLMInfo = {
 };
 
 type ConversationHydrationOptions = {
+  /** Internal only: the route's original native principal authorized this read. */
+  allowOwnedEmptySession?: boolean;
   includeMessages: boolean;
   includeToolExecutions: boolean;
   includeFullToolData: boolean;
@@ -2041,6 +2044,7 @@ export class ChatHistoryService {
       this.recentConversationCacheGeneration,
       sessionId,
       agentId?.trim() || null,
+      options.allowOwnedEmptySession === true,
       options.includeMessages ?? true,
       options.includeToolExecutions ?? true,
       options.includeFullToolData ?? false,
@@ -2090,6 +2094,7 @@ export class ChatHistoryService {
         ? DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT
         : options.toolExecutionLimit;
     const hydrationOptions: ConversationHydrationOptions = {
+      allowOwnedEmptySession: options.allowOwnedEmptySession === true,
       includeMessages: options.includeMessages ?? true,
       includeToolExecutions,
       includeFullToolData,
@@ -3092,7 +3097,21 @@ export class ChatHistoryService {
       // A task preallocates its chat before the first message; it is a valid empty chat.
       !extractedInfo.taskId
     ) {
-      return null;
+      // Dispatch can clear prewarm flags before its first timeline entry is
+      // durable. An authenticated explicit native read still owns that empty
+      // chat; recents and unqualified reads retain the existing empty filter.
+      if (!options.allowOwnedEmptySession) return null;
+      try {
+        assertCanonicalChatScope({
+          userDataPath: this.storageManager.userDataPath,
+          sessionId,
+          authorizedAgentId: agentId,
+          requirePersistedScope: true,
+          authorizedDeviceId: getLocalSessionDeviceId(),
+        });
+      } catch {
+        return null;
+      }
     }
 
     const hasUserMessages = shouldLoadMessages

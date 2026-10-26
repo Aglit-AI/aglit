@@ -34,8 +34,8 @@ export interface NativeControlProjection {
 export interface NativeControlPorts {
   publish(context: NativeControlContext, snapshot: LiveStream): Promise<void>;
   record(context: NativeControlContext, projection: NativeControlProjection): Promise<void>;
-  focusChromeTab(tabId: number): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
-  focusAppWindow?(windowId: number, appId: string): Promise<void>;
+  focusChromeTab(tabId: number, assertCurrent?: () => Promise<void>): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }>;
+  focusAppWindow?(windowId: number, appId: string, assertCurrent?: () => Promise<void>): Promise<void>;
   /** Resolve only a unique OS window for the native app selector; never choose frontmost. */
   resolveAppCaptureWindow?(appId: string, capturedWindowName?: string): Promise<{ windowId: string; windowName: string } | null>;
   resolveAppIcon?(appId: string): Promise<string | null>;
@@ -153,10 +153,37 @@ export class CodexNativeControlService {
     return [...state.targets.values()].filter(target => Boolean(target.tabId)).map(target => ({ ...target }));
   }
 
-  /** Stream bindings route focus; registry policy, not legacy ownership records, grants access. */
-  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
-    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
-    focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
+  /** Read-only routing check after the caller has authenticated its original chat. */
+  async assertFocusStream(context: NativeControlContext, streamId: string, browserOnly = false): Promise<void> {
+    const target=await this.focusTarget(context,streamId,browserOnly);
+    const directory=path.join(context.sessionPath,'native-control'),file=path.join(directory,'targets.json');
+    const parent=fs.lstatSync(directory);
+    if(!parent.isDirectory()||parent.isSymbolicLink()||parent.uid!==process.getuid?.()||
+       (parent.mode&0o077)!==0||fs.realpathSync(directory)!==directory)throw Error('Protected native focus receipt required.');
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    let bytes:Buffer;
+    try{
+      const before=fs.fstatSync(fd);
+      if(!before.isFile()||before.uid!==parent.uid||before.nlink!==1||(before.mode&0o077)!==0||
+         before.size<2||before.size>128*1024)throw Error('Protected native focus receipt required.');
+      bytes=Buffer.alloc(before.size);
+      for(let offset=0;offset<bytes.length;){const count=fs.readSync(fd,bytes,offset,bytes.length-offset,offset);
+        if(!count)throw Error('Native focus receipt changed.');offset+=count;}
+      const after=fs.fstatSync(fd),current=fs.lstatSync(file);
+      if(['dev','ino','size','mtimeMs','ctimeMs','mode','uid','nlink'].some(key=>
+         before[key as keyof fs.Stats]!==after[key as keyof fs.Stats])||current.isSymbolicLink()||
+         current.dev!==before.dev||current.ino!==before.ino)throw Error('Native focus receipt changed.');
+    }finally{fs.closeSync(fd);}
+    const targets:unknown=JSON.parse(bytes.toString('utf8'));
+    if(!Array.isArray(targets)||targets.length>128)throw Error('Bounded native focus receipt required.');
+    const matches=targets.filter(value=>value&&typeof value==='object'&&value.streamId===streamId);
+    const routing=(value:CodexNativeTarget)=>JSON.stringify(Object.entries(value)
+      .filter(([key,value])=>value!==undefined&&!['appIcon','faviconUrl'].includes(key)).sort(([a],[b])=>a.localeCompare(b)));
+    if(matches.length!==1||matches[0].canFocus!==true||routing(matches[0])!==routing(target))
+      throw Error('Original saved native focus target required.');
+  }
+
+  private async focusTarget(context: NativeControlContext, streamId: string, browserOnly: boolean): Promise<CodexNativeTarget> {
     const state = this.state(context);
     await state.queue;
     const matches = [...state.targets.values()].filter(target => target.streamId === streamId);
@@ -164,14 +191,34 @@ export class CodexNativeControlService {
     const target = matches[0];
     if (!target.canFocus) throw new Error('Native stream has no verified focus adapter.');
     if (browserOnly && !target.tabId) throw new Error('Browser focus cannot target an app.');
+    return target;
+  }
+
+  /** Saved bindings locate an exact live target; they never grant caller authority. */
+  async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
+    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
+    assertCurrent?:()=>Promise<void>,
+    focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
+    const target=await this.focusTarget(context,streamId,browserOnly);
+    const assertTargetCurrent=async()=>{
+      await assertCurrent?.();
+      if(await this.focusTarget(context,streamId,browserOnly)!==target)throw Error('Original native focus target changed.');
+    };
+    await assertTargetCurrent();
     if (target.tabId && target.appId === 'com.google.Chrome') {
-      const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId));
+      const result = focusTab?await focusTab(target):await this.ports.focusChromeTab(Number(target.tabId),assertTargetCurrent);
+      await assertTargetCurrent();
       if (!result.success) {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');
       }
     } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && (focusApp || this.ports.focusAppWindow)) {
-      try { if(focusApp)await focusApp(target);else await this.ports.focusAppWindow!(Number(target.windowId), target.appId); }
+      try {
+        await assertTargetCurrent();
+        if (focusApp) await focusApp(target);
+        else await this.ports.focusAppWindow!(Number(target.windowId), target.appId, assertTargetCurrent);
+        await assertTargetCurrent();
+      }
       catch (error) {
         if ((error as { code?: string }).code === 'native_target_unavailable') {
           await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));

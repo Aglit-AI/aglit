@@ -53,6 +53,8 @@ async function requireNativeBrowserInstallationOwner(agentId: string) {
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
+  const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
+  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
   if (process.platform === 'win32' && !fs.existsSync(path.win32.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data/Default/Preferences'))) {
@@ -81,6 +83,7 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
   if (status.browserFamily !== 'chrome' || status.extensionId !== EXTENSION ||
       typeof status.installed !== 'boolean' || typeof status.enabled !== 'boolean' || status.enabled && !status.installed)
     throw new Error('Native browser extension diagnostic identity differs.');
+  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   if (status.installed) {
     if (status.enabled) return true;
     const profiles = Array.isArray(status.profiles) ? status.profiles.filter(profile =>
@@ -169,4 +172,24 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
   installationRequested.add(requestKey);
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');
   return false;
+}
+
+/** Repeat only installation diagnostics. No page/input operation is replayed. */
+export async function awaitNativeBrowserExtension(source: string, agentId: string, assertLive: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + 15000;
+  do {
+    signal?.throwIfAborted(); await assertLive();
+    const ready = await ensureNativeBrowserExtension(source, agentId);
+    signal?.throwIfAborted(); await assertLive();
+    if (ready) return;
+    if (Date.now() >= deadline) break;
+    await new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', finish); resolve(); };
+      const timer = setTimeout(finish, Math.min(250, deadline - Date.now()));
+      signal?.addEventListener('abort', finish, { once: true });
+      if (signal?.aborted) finish();
+    });
+  } while (Date.now() < deadline);
+  signal?.throwIfAborted(); await assertLive();
+  throw new Error('Native browser extension is still starting; no browser action was executed.');
 }

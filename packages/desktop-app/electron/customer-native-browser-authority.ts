@@ -3,7 +3,8 @@ export function createCustomerNativeBrowserAuthority(deps: {
   ownerId: string; accountId: string; signal: AbortSignal;
   assertLive(): Promise<void>; assertOwner(): Promise<unknown>;
   authorizeGuestSession(sessionId: string): Promise<{ ownerId: string; sessionId: string }>;
-  credential(): Buffer;
+  credential(): Buffer|Promise<Buffer>;
+  refreshCredential?():Promise<boolean>;
 }) {
   let closed = false;
   const affinities = new Map<string, string>();
@@ -50,7 +51,8 @@ export function createCustomerNativeBrowserAuthority(deps: {
         }
       }
       await live();
-      const credential = deps.credential();
+      const request=async()=>{
+      const credential = await deps.credential();
       let account: { tokens?: { access_token?: unknown; account_id?: unknown }; auth_mode?: unknown; OPENAI_API_KEY?: unknown };
       try {
         if (credential.length < 1 || credential.length > 1024 * 1024) throw new Error('Browser account unavailable');
@@ -62,10 +64,17 @@ export function createCustomerNativeBrowserAuthority(deps: {
           typeof access !== 'string' || !access || access.length > 65536 || /[\x00-\x20\x7f]/.test(access) ||
           (accountId !== undefined && (typeof accountId !== 'string' || !accountId || accountId.length > 256 || /[\x00-\x20\x7f]/.test(accountId))))
         throw new Error('Approved ChatGPT browser account unavailable');
-      const response = await fetch(url, { method: 'GET', redirect: 'error',
+      return fetch(url, { method: 'GET', redirect: 'error',
         headers: { authorization: 'Bearer ' + access, accept: 'application/json', 'accept-encoding': 'identity',
           ...(typeof accountId === 'string' ? { 'chatgpt-account-id': accountId } : {}) },
         signal: AbortSignal.any([deps.signal, signal, AbortSignal.timeout(20000)]) });
+      };
+      let response=await request();
+      if(response.status===401&&deps.refreshCredential){
+        await response.body?.cancel();await live();
+        if(!await deps.refreshCredential())throw new Error('Original guest ChatGPT session unavailable');
+        await live();response=await request();
+      }
       const chunks: Uint8Array[] = []; let size = 0;
       if (response.body) {
         const reader = response.body.getReader();
