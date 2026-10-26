@@ -134,6 +134,7 @@ async function start() {
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   let product: CustomerHostProductConnection | undefined;
+  let connectedOnce = false;
   window.webContents.on('will-navigate', (event, target) => {
     try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN &&
         (!product || new URL(target).origin !== new URL(product.url).origin) &&
@@ -153,9 +154,10 @@ async function start() {
     }:{}),
     ...(operation?.media === 'downloaded' ? { developmentWindowsIso: path.join(resources, 'Windows11-26H2-English-x64.iso') } : {}),
     onGuestReady: async (connection,reconnecting) => { assertOwner();
-      // Native VM controls already hold the setup transaction. A reconnect uses
-      // the installed Desktop; development updates belong to normal setup entry.
-      product = reconnecting ? connection : await setup.refreshDevelopmentProductUi(connection);
+      // Native VM controls already hold the setup transaction. A later reopen
+      // keeps its installed Desktop even if another build was sealed meanwhile.
+      product = reconnecting || connectedOnce ? connection : await setup.refreshDevelopmentProductUi(connection);
+      connectedOnce = true;
       if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP); return product; },
     onGuestDisconnected: async () => { product = undefined; },
   });

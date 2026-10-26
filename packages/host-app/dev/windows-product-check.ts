@@ -212,7 +212,9 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
-    void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+240000;
+    // Reopen includes the same two-minute guest boot and eight-minute installed
+    // app bootstrap budgets. An observation deadline must not imply VM loss.
+    void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+10*60000;
     while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
       if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
     }

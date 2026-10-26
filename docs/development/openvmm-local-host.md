@@ -340,3 +340,22 @@ of the original HWND/PID, executable, app identity and real foreground window.
 The stream registry and fresh permissions still gate both paths; denied native
 results and cancellation fail without replay. The TypeScript and native verifier
 compile, but this follow-up needs installation and real foreground-switch proof.
+
+The full 18-minute observation completed all 72 ready-connection/advancing-frame
+samples. Save/reopen retained the original UUID, account SID, Secure Boot and TPM
+endorsement key; its replacement engine token was again not elevated. The scripted
+four-minute reconnect observation expired before the app became available, so that
+report remains failed and does not prove a retained-history reply after reopen.
+Sealing the next build during the hold also exposed an unwanted automatic update
+on reopen. A development Host now updates automatically only on its first
+connection; later reopen keeps the installed build unless explicitly refreshed.
+The reconnect observation retains the native boot/bootstrap budgets, up to ten
+minutes, without treating its deadline as VM loss.
+
+Windows `open-devices`, including setup's automatic open, previously created a
+second ordinary web Console window. It displayed an unrelated selected employee
+and had no original local VM connection. That extra window was closed through its
+own native window, leaving the existing development window. The shared Windows
+handler now reuses that same admitted Host window, navigating to the fixed local
+Console entry only when its original published connection is live. The changes
+compile; the next running Host must verify the single-window behavior.
