@@ -258,6 +258,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   }
   const models = modelsFor(draft.primaryProvider);
   const requiresConfigurationSave = state?.requiresConfigurationSave === true;
+  const reconnecting = !embedded && !accountsOnly && state?.vm.setupComplete === true;
   const currentStep = state?.vm.state === 'enrolled' ? requiresConfigurationSave ? 1 : state.vm.configuration || state.draft ? 3 : 1 : 0;
   const lastAvailableStep = embedded ? Math.max(2, currentStep) : state?.vm.state === 'enrolled'
     ? state.draft || state.vm.configuration ? 3 : 2 : currentStep;
@@ -278,22 +279,22 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             state?.vm.configuration?.state==='bootstrapping'||state?.vm.manuallyStopped===true||
             state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error')) return;
     automaticActivation.current = true;
-    void run('Preparing your mini computer…', () => bridge.activateVm());
-  }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state]);
+    void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm());
+  }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state, reconnecting]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
   const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', '', '', ''];
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
   const readablePhase=nativePhase==='windows-installation-stopped'?(pending?'Preparing Windows…':'Windows setup is paused.'):nativePhase==='installing-windows'?'Installing Windows…':nativePhase;
-  const progressLabel=stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
+  const progressLabel=!state?'Opening Aglit…':reconnecting?(stopping?'Stopping your mini computer…':'Reconnecting…'):stopping?'Stopping setup…':readablePhase||pending||'Preparing your mini computer…';
 
   // Active setup owns this view. Legacy recovery instructions remain available
   // only when work settles, including an idle login requirement or actual error.
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
-  const backNavigation = !accountsOnly && step > 0 && <button type="button" aria-label="Back" title="Back"
+  const backNavigation = !accountsOnly && !reconnecting && step > 0 && <button type="button" aria-label="Back" title="Back"
     className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
     disabled={busy} onClick={() => setSelectedStep(step - 1)}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -312,26 +313,26 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     </div>
   </main>;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
-  if (!embedded && step === 3 && !busy && finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+  if (!embedded && (step === 3 || reconnecting) && !busy && finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       {backNavigation}
-      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">Setup paused</h1>
+      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{reconnecting ? 'Connection paused' : 'Setup paused'}</h1>
       <SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />
       <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
-      {(!draftComplete || requiresConfigurationSave)
+      {(!draftComplete || requiresConfigurationSave) && !reconnecting
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
-            onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
+            onClick={() => bridge && void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
     </div>
   </main>;
-  if (loadingOnly) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+  if (loadingOnly || reconnecting && !finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     {backNavigation}
     <div className="w-full max-w-md space-y-6 text-center">
       <CustomerProgressRing />
-      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
+      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
       <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
-      <button className={button} disabled={!bridge || stopping || initializing && !state}
-        onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button>
+      {state && <button className={button} disabled={!bridge || stopping}
+        onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
   </main>;
   return (

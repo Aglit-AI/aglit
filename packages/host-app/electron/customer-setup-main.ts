@@ -452,6 +452,17 @@ export function mountCustomerSetup(deps: {
       const providerAccountCopies: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>> = {};
       for (const provider of customerMacLocalProviders) providerAccountCopies[provider] = await providerCopies.state(scope, current.vmId, provider);
       const codexAccountCopy = providerAccountCopies.codex;
+      let setupComplete = false;
+      if (current.state === 'enrolled' && current.vmId) {
+        const completed = await deps.storage.get(completionNamespace, 'setup-complete:' + current.vmId);
+        if (completed != null) {
+          const receipt = parseCustomerLocalNativeSetupComplete(completed);
+          setupComplete = receipt.uid === scope.uid && receipt.installationId === scope.installationId &&
+            receipt.hostBinding === scope.hostBinding && receipt.vmId === current.vmId;
+        }
+        const latest = await custody.current();
+        setupComplete &&= latest.state === 'enrolled' && latest.vmId === current.vmId;
+      }
       await assertOwner();
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
@@ -461,7 +472,7 @@ export function mountCustomerSetup(deps: {
         const fingerprint = createHash('sha256').update(runtime.error).digest('hex');
         if (fingerprint !== observedRuntimeFailure) { recordBootstrapFailure('runtime-state',new Error(runtime.error)); observedRuntimeFailure = fingerprint; }
       }
-      const vm = { ...current, runtime, codexAccountCopy, providerAccountCopies,
+      const vm = { ...current, runtime, codexAccountCopy, providerAccountCopies, setupComplete,
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };

@@ -178,6 +178,8 @@ export interface CustomerLocalSetupState {
   draft: CustomerLocalDraft | null;
   signedInAccount?: { email: string };
   vm: {
+    /** Main-owned presentation only; actual resume still validates native enrollment and health. */
+    setupComplete?: boolean;
     /** Explicit native stop intent, exposed only after the original VM is confirmed stopped. */
     manuallyStopped?: boolean;
     state: 'new' | 'creating' | 'setup' | 'enrolled';
