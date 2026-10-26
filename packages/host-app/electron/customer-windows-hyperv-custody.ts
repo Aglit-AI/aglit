@@ -20,6 +20,7 @@ import provisionScript from '../../../scripts/vm/windows/provision-windows-virtu
 
 type Record=CustomerWindowsGuestRecord&{hypervId:string|null};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const scriptPublications=new Map<string,Promise<void>>();
 /** Fresh customer computers only. Existing registered/employee VMs are never adopted. */
 export class CustomerWindowsHyperVCustody {
  private readonly root:string;
@@ -58,10 +59,21 @@ export class CustomerWindowsHyperVCustody {
   const sources={'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
   const sha=createHash('sha256').update(JSON.stringify(sources)).digest('hex');
   const folder=path.win32.join(this.root,'scripts-'+sha.slice(0,16));
+  let publication=scriptPublications.get(folder);
+  if(!publication){
+   publication=(async()=>{
+    await ensureCustomerWindowsPrivateDirectory(folder);
+    for(const [name,source] of Object.entries(sources)){
+     try{await fs.promises.writeFile(path.win32.join(folder,name),Buffer.from('\ufeff'+source),{flag:'wx',mode:0o600});}
+     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    }
+   })();
+   scriptPublications.set(folder,publication);
+  }
+  try{await publication;}finally{if(scriptPublications.get(folder)===publication)scriptPublications.delete(folder);}
   await ensureCustomerWindowsPrivateDirectory(folder);
   for(const [name,source] of Object.entries(sources)){
    const file=path.win32.join(folder,name),bytes=Buffer.from('\ufeff'+source);
-   try{await fs.promises.writeFile(file,bytes,{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
    const st=await fs.promises.lstat(file);
    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||!(await fs.promises.readFile(file)).equals(bytes))throw Error('Original fixed Hyper-V helper required');
   }

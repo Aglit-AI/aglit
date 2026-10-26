@@ -383,6 +383,8 @@ For a short desktop-video diagnosis without a model run, use `--inspect-desktop-
 
 Customer Hosts enter the native console at `/setup/local-employee`, where the same native connection state selects setup or the ready product. The public homepage is not this native entry. Windows source development serves the same entry from its local frontend bundle; native SDK authorization still comes from the original enrolled connection. Administrative managed-device and Pipeline navigation retain their existing destinations.
 
+Concurrent Windows startup reads wait for private-directory initialization and complete native-helper publication before checking them. Each waiting call still verifies the live path, DACL and exact script bytes; an existing directory with unexpected permissions remains rejected.
+
 For a bounded check of an existing configured Windows computer, append
 `--inspect-product` and use a duration of at least `600000`. The workflow keeps
 the enrolled account, connects through the real Host preload and guest SDK,
