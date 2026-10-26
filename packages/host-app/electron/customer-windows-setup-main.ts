@@ -475,7 +475,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   let disposing:Promise<void>|undefined;
   const dispose=()=>disposing??=(async()=>{closingRequests=true;await joinOwnedSetup();await disconnectGuest();platformSetup.adapter.dispose();closed=true;
-    if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;throw error;});
+    if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,
     async invokeQualification(request:unknown){
@@ -528,7 +528,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     async shutdownComputer() { await setup.vmControls.execute('stop'); },
     stopOriginalVm: () => setup.cancelAndStop(),
-    closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);}finally{if(intent!=='host-close'&&!previous)closingRequests=false;}},
+    closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
