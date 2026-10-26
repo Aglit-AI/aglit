@@ -17,6 +17,7 @@
     "deploy": "pnpm --dir packages/desktop-app run deploy",
     "package:desktop:customer": "node scripts/deploy/package-customer-mac.cjs",
     "bootstrap:managed-mac": "bash scripts/deploy/bootstrap-remote-mac-vm.sh",
+    "bootstrap:managed-mac-host": "bash scripts/deploy/bootstrap-managed-mac-host.sh",
     "bootstrap:managed-windows": "bash scripts/deploy/bootstrap-remote-windows-host.sh",
     "restore:managed-mac": "pnpm --filter @aglit-ai/host-app run vm:restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2",
     "dev:setup-aglit-dev": "node scripts/dev/setup-local-aglit-dev.js",
