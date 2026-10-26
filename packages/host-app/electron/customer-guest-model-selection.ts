@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
-import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
+import { configureCustomerGuest, customerGuestConfigurationFailure, type CustomerGuestConfigurationFailure, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 import {customerGuestAccountRotationIntentMaxBytes,parseCustomerGuestAccountRotationIntent} from '../../host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs';
 
 const selectionProgram = String.raw`
@@ -68,17 +68,17 @@ export async function startCustomerGuestModelSelection(deps: {
     return new Promise((resolve, reject) => {
       const child = spawn('/usr/bin/ssh', [...deps.sshArgs, deps.destination, guestProgram(source)], { stdio: ['pipe', 'pipe', 'pipe'] });
       children.add(child); let output = '', failed = false, kill: ReturnType<typeof setTimeout> | undefined;
-      let modelPhase=initialPhase,diagnostic='';
+      let modelPhase=initialPhase,diagnostic='';let configurationFailure:CustomerGuestConfigurationFailure|undefined;
       child.stderr.on('data',bytes=>{diagnostic+=bytes.toString();if(diagnostic.length>4096){diagnostic='';return;}
         let end:number;while((end=diagnostic.indexOf('\n'))>=0){const line=diagnostic.slice(0,end);diagnostic=diagnostic.slice(end+1);
-          try{const value=JSON.parse(line);if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-guest-model-failure-v1'&&
+          try{const value=JSON.parse(line);configurationFailure=customerGuestConfigurationFailure(value)??configurationFailure;if(Object.keys(value).sort().join(',')==='kind,phase'&&value.kind==='aglit-guest-model-failure-v1'&&
             ['admission','owner','publisher','account','selection','health'].includes(value.phase))modelPhase=value.phase;}catch{ /* Never retain raw guest output. */ }
         }});
       const stop = () => { failed = true; child.kill('SIGTERM'); kill ??= setTimeout(() => child.kill('SIGKILL'), 2000); };
       lifetime.signal.addEventListener('abort', stop, { once: true }); if (lifetime.signal.aborted) stop();
       child.on('error', stop); child.stdin.on('error', stop); child.stdout.on('data', b => { output += b; if (output.length > 4096) stop(); });
       child.once('close', code => { if (kill) clearTimeout(kill); lifetime.signal.removeEventListener('abort', stop); children.delete(child);
-        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error('Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code}})) : resolve(output); });
+        failed || code !== 0 || lifetime.signal.aborted ? reject(Object.assign(new Error(configurationFailure?.action==='browser-readiness'?'Guest browser setup verification failed':configurationFailure?'Guest employee configuration failed':'Guest model setup unavailable'),{modelFailure:{phase:modelPhase,status:code},...(configurationFailure?{configurationFailure}:{})})) : resolve(output); });
       child.stdin.end(JSON.stringify(data));
     });
   };

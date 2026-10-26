@@ -1,3 +1,4 @@
+import {customerGuestConfigurationFailure} from './customer-guest-configuration';
 import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
@@ -121,7 +122,8 @@ export function mountCustomerSetup(deps: {
       const model=modelFailure&&typeof modelFailure==='object'&&
         ['admission','owner','publisher','account','selection','health','configuration'].includes(modelFailure.phase)&&
         (modelFailure.status===null||Number.isInteger(modelFailure.status)&&modelFailure.status>=0&&modelFailure.status<=255)?{phase:modelFailure.phase,status:modelFailure.status}:undefined;
-      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {}),...(model?{model}: {})};
+      const configuration=customerGuestConfigurationFailure(error instanceof Error?Object.getOwnPropertyDescriptor(error,'configurationFailure')?.value:undefined);
+      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {}),...(model?{model}: {}),...(configuration?{configuration}: {})};
       fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});
     } catch { /* Diagnostics never replace the original setup failure. */ }
   };
