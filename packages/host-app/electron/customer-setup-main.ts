@@ -32,7 +32,6 @@ import { readCustomerGuestCompletedConfiguration } from './customer-guest-comple
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
-import { openCustomerDeviceConsole } from './customer-device-console';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
 import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
@@ -66,6 +65,7 @@ export function mountCustomerSetup(deps: {
   status(): LocalMacGuestStatus;
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
+  openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
 }) {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
@@ -562,7 +562,8 @@ export function mountCustomerSetup(deps: {
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'open-devices') {
-      return openCustomerDeviceConsole(assertOwner);
+      await deps.openProduct();
+      return { success: true };
     }
     if (fields.action === 'check-native-setup') {
       if (configurationSaving || vmOperationPending) throw new Error('Finish the current setup step first');
