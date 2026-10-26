@@ -8,7 +8,10 @@ import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './list
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
-import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
+import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
+import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
+import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -2341,6 +2344,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
 };
 
 type PendingDisplayMediaTarget = {
+  captureConsentRequestId?: string;
   streamId: string;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
@@ -2692,6 +2696,16 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
         const pendingTarget = pendingTargetMatch.target;
 
         try {
+          let nativeConsent: { assertCurrent: () => Promise<void> } | undefined;
+          if (process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1') {
+            const held = pendingTarget?.captureConsentRequestId
+              ? displayMediaConsents.get(pendingTarget.captureConsentRequestId) : undefined;
+            if (!held || pendingTargetMatch.usedFallback || held.sender.id !== webContentsId ||
+                held.frame !== request?.frame || !isOriginalCaptureHostFrame(held.sender, held.frame))
+              throw Error('Original native display request required');
+            nativeConsent = held;
+            await nativeConsent.assertCurrent();
+          }
           let selectedSource: any = await resolveDesktopDisplayMediaSource(pendingTarget);
           const source =
             !selectedSource && pendingTarget
@@ -2749,6 +2763,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
 
           const wantsAudio =
             pendingTarget?.captureSpeakerAudio === true && request?.audioRequested !== false;
+          await nativeConsent?.assertCurrent();
           console.log('[DesktopCapture] Granting getDisplayMedia request', {
             webContentsId,
             pendingTargetKey: pendingTargetMatch.key,
@@ -4313,6 +4328,100 @@ let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
 let managedDesktopHostDocumentUrl: string | null = null;
+let displayMediaConsentRuntime: ReturnType<typeof createNativeCaptureConsentRuntime> | undefined;
+const displayMediaConsentStarts = new Set<Promise<unknown>>();
+const displayMediaConsents = new Map<string, {
+  sender: any; frame: any; assertCurrent: () => Promise<void>;
+  close: (cancel: boolean) => Promise<unknown>;
+}>();
+const isOriginalCaptureHostFrame = (sender: any, frame: any): boolean => {
+  try {
+    return Boolean(sender && !sender.isDestroyed() && frame && !frame.detached &&
+      frame === sender.mainFrame && [
+        [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+        [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+      ].some(([host, documentUrl]) => host && !host.isDestroyed() && documentUrl &&
+        host.webContents === sender && frame.url === documentUrl && sender.getURL() === documentUrl));
+  } catch { return false; }
+};
+const beginCustomerDisplayMediaConsent = async (event: any, payload: {
+  streamId?: string; streamType?: string; webrtcSessionId?: string;
+} & Record<string, unknown>): Promise<string | undefined> => {
+  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1') return;
+  // Warm capture has no live signaling record and cannot acquire this capability.
+  if (payload.webrtcSessionId === undefined) return;
+  if (Object.keys(payload).some(key => !['streamId','streamType','webrtcSessionId','appId','appName',
+      'windowId','windowTitle','displayId','captureSpeakerAudio'].includes(key)))
+    throw Error('Closed native capture target required');
+  const sender = event.sender, frame = event.senderFrame;
+  if (!isOriginalCaptureHostFrame(sender, frame) || (app as any).isQuitting ||
+      typeof payload.webrtcSessionId !== 'string') throw Error('Original native capture request required');
+  const owner = readCustomerGuestLocalOwner();
+  if (owner?.kind !== 'customer-local-guest-owner-v1') throw Error('Original native capture owner required');
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const receipt = await storage.get('customer-local-guest-configuration-v1', 'agent');
+  if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner)) throw Error('Configured native capture owner required');
+  const deviceId = getLocalSessionDeviceId();
+  const service = container.resolve(RemoteDesktopWebRtcService);
+  const rtc = service.getSession(payload.webrtcSessionId);
+  if (!rtc || rtc.sessionId !== payload.webrtcSessionId || rtc.agentId !== receipt.agentId || rtc.streamId !== payload.streamId ||
+      rtc.target?.streamType !== payload.streamType ||
+      rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId !== deviceId ||
+      rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId !== deviceId)
+    throw Error('Original native signaling target required');
+  for (const key of ['appId','appName','windowId','windowTitle','displayId','captureSpeakerAudio'] as const)
+    if ((payload[key] ?? (key === 'captureSpeakerAudio' ? false : null)) !==
+        (rtc.target?.[key] ?? (key === 'captureSpeakerAudio' ? false : null)))
+      throw Error('Original native capture target required');
+  const rtcTarget = JSON.stringify([rtc.sessionId, rtc.chatSessionId, rtc.agentId, rtc.streamId, rtc.target]);
+  const assertCurrent = async () => {
+    if ((app as any).isQuitting || !isOriginalCaptureHostFrame(sender, frame) ||
+        JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
+        getLocalSessionDeviceId() !== deviceId ||
+        JSON.stringify(await storage.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(receipt))
+      throw Error('Original native capture owner changed');
+    const current = service.getSession(payload.webrtcSessionId!);
+    if (!current || JSON.stringify([current.sessionId,current.chatSessionId,current.agentId,current.streamId,current.target]) !== rtcTarget)
+      throw Error('Original native signaling target changed');
+    if (!isOriginalCaptureHostFrame(sender, frame) || JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
+      throw Error('Original native capture frame changed');
+  };
+  await assertCurrent();
+  if (displayMediaConsents.size + displayMediaConsentStarts.size >= 16) throw Error('Bounded native capture requests required');
+  const starting = (async () => {
+    const watch = await (displayMediaConsentRuntime ??= createNativeCaptureConsentRuntime()).acquire();
+    try {
+      if (!watch.ready) throw Error('Native capture consent watcher unavailable');
+      await assertCurrent(); return watch;
+    } catch (error) { await watch.stop(); throw error; }
+  })();
+  displayMediaConsentStarts.add(starting);
+  let watch: Awaited<typeof starting>;
+  try { watch = await starting; } finally { displayMediaConsentStarts.delete(starting); }
+  const requestId = randomUUID();
+  let closing: Promise<unknown> | undefined;
+  const cleanup = () => {
+    sender.removeListener('destroyed', cancel);
+    sender.removeListener('render-process-gone', cancel);
+    if (displayMediaConsents.get(requestId) === entry) displayMediaConsents.delete(requestId);
+  };
+  const entry = { sender, frame, assertCurrent, close: (cancelled: boolean) => {
+    if (!closing) closing = (async () => {
+      try {
+        if (cancelled) return await watch.stop();
+        try { await assertCurrent(); } catch { return await watch.stop(); }
+        return await watch.complete();
+      } finally { cleanup(); }
+    })();
+    return closing;
+  } };
+  const cancel = () => { void entry.close(true); };
+  displayMediaConsents.set(requestId, entry);
+  sender.once('destroyed', cancel);
+  sender.once('render-process-gone', cancel);
+  void watch.done.then(cleanup, cleanup);
+  return requestId;
+};
 const remoteDesktopHostRendererRecoveries = new Map<any,
   ReturnType<typeof attachRemoteDesktopHostRendererRecovery>>();
 const installRemoteDesktopHostRendererRecovery = (
@@ -7126,13 +7235,18 @@ const registerAppLevelIpcHandlers = () => {
         windowTitle?: string;
         displayId?: number | null;
         captureSpeakerAudio?: boolean;
+        webrtcSessionId?: string;
       }
     ) => {
       const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
       if (!streamId) {
         return { success: false, error: 'streamId is required' };
       }
+      let captureConsentRequestId: string | undefined;
+      try { captureConsentRequestId = await beginCustomerDisplayMediaConsent(event, payload!); }
+      catch { return { success: false, error: 'Original native capture consent unavailable' }; }
       pendingDisplayMediaTargetsByWebContentsId.set(event.sender.id, {
+        ...(captureConsentRequestId ? { captureConsentRequestId } : {}),
         streamId,
         streamType:
           payload?.streamType === 'desktop' ||
@@ -7160,10 +7274,23 @@ const registerAppLevelIpcHandlers = () => {
             : null;
       return {
         success: true,
+        ...(captureConsentRequestId ? { captureConsentRequestId } : {}),
         ...(getDisplayMetricsForDesktopCapture(targetDisplayId) ?? {}),
       };
     }
   );
+
+  ipcMain.removeHandler('desktop-capture:complete-display-media-request');
+  ipcMain.handle('desktop-capture:complete-display-media-request', async (event: IpcMainInvokeEvent, payload: unknown) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        Object.keys(payload).join(',') !== 'requestId' || typeof (payload as any).requestId !== 'string')
+      return { success: false };
+    const entry = displayMediaConsents.get((payload as any).requestId);
+    if (!entry || entry.sender !== event.sender || entry.frame !== event.senderFrame ||
+        !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) return { success: false };
+    await entry.close(false);
+    return { success: true };
+  });
 
   // Quit handler
   ipcMain.removeHandler('app:quit');
@@ -12997,7 +13124,12 @@ if (shouldStartElectronApp) {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       try {
-        await Promise.all(Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()));
+        await closeCustomerNativeAutomationPreparation();
+        await Promise.allSettled(Array.from(displayMediaConsentStarts));
+        await Promise.all([
+          ...Array.from(displayMediaConsents.values(), request => request.close(true)),
+          ...Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()),
+        ]);
         if (supervisedGenerationKeepAliveInterval) {
           clearInterval(supervisedGenerationKeepAliveInterval);
           supervisedGenerationKeepAliveInterval = null;

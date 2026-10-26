@@ -21,11 +21,7 @@ child.once('error',()=>{process.exitCode=1;process.stdin.destroy()});
 child.once('close',(code)=>{process.exitCode=code===0?0:1;process.stdin.destroy()});
 `;
 
-export const nativeCaptureConsentSource = String.raw`
-import * as aglitConsentFs from 'node:fs';
-import {join as aglitConsentJoin,dirname as aglitConsentDirname} from 'node:path';
-import {userInfo as aglitConsentUser} from 'node:os';
-import {spawn as aglitConsentSpawn} from 'node:child_process';
+const nativeCaptureConsentImplementation = String.raw`
 let aglitConsentCurrent;
 function aglitConsentProtected(file,uid,directory) {
  const st=aglitConsentFs.lstatSync(file);
@@ -77,29 +73,61 @@ function aglitConsentStart() {
   deadline=setTimeout(()=>{failure='deadline';stop()},38000);
  }catch{failure='launcher-failed';finish(1)}
  return {done,ready:readyPromise,get closing(){return closing||finished},
-  acquire(){refs++},async release(){
-   if(--refs===0&&!finished&&!closing){closing=true;try{if(ready)child.stdin.end('complete\n');else stop()}catch{failure='completion-failed';stop()}}
+  acquire(){refs++},async release(cancel=false){
+   if(--refs===0&&!finished&&!closing){closing=true;try{if(ready&&!cancel)child.stdin.end('complete\n');else stop()}catch{failure='completion-failed';stop()}}
    return done;
   }};
 }
-async function aglitWithNativeCaptureConsent(operation, observe) {
- let watch;
+async function aglitAcquireNativeCaptureConsent() {
+ let watch,ready=false;
  try {
   for(;;){
    if(aglitConsentCurrent?.closing){const closing=aglitConsentCurrent;await closing.done;if(aglitConsentCurrent===closing)aglitConsentCurrent=undefined;continue}
    watch=aglitConsentCurrent??=aglitConsentStart();watch.acquire();break;
   }
-  await watch.ready;
+  ready=await watch.ready;
  }catch{} // Consent observation never changes a vendor result or native error.
+ let released;
+ const release=cancel=>released??=watch?watch.release(cancel):Promise.resolve({status:'failed',reason:'launcher-unavailable'});
+ return {ready,done:watch?.done??Promise.resolve({status:'failed',reason:'launcher-unavailable'}),
+  complete:()=>release(false),stop:()=>release(true)};
+}
+async function aglitWithNativeCaptureConsent(operation, observe) {
+ const watch=await aglitAcquireNativeCaptureConsent();
  try { return await operation(); }
  finally {
-  let result={status:'failed',reason:'launcher-unavailable'};
-  if(watch)result=await watch.release();
+  const result=await watch.complete();
   try{observe?.(result)}catch{}
   try{const stamp=globalThis.nodeRepl?.setResponseMeta?.({'aglit/managedNativeCaptureConsent':result});stamp?.catch?.(()=>{})}catch{}
  }
 }
 `;
+
+export const nativeCaptureConsentSource = String.raw`
+import * as aglitConsentFs from 'node:fs';
+import {join as aglitConsentJoin,dirname as aglitConsentDirname} from 'node:path';
+import {userInfo as aglitConsentUser} from 'node:os';
+import {spawn as aglitConsentSpawn} from 'node:child_process';
+${nativeCaptureConsentImplementation}`;
+
+export type NativeCaptureConsentWatch = {
+  ready: boolean;
+  done: Promise<{ status: string; reason?: string; allowedCaptureDialogs?: number }>;
+  complete: () => Promise<{ status: string; reason?: string; allowedCaptureDialogs?: number }>;
+  stop: () => Promise<{ status: string; reason?: string; allowedCaptureDialogs?: number }>;
+};
+/** Main-process counterpart of the exact trusted Sky decorator. Only the fixed
+ * authored implementation is compiled; no caller or renderer code enters it. */
+export function createNativeCaptureConsentRuntime(): { acquire: () => Promise<NativeCaptureConsentWatch> } {
+  const { compileFunction } = require('node:vm');
+  const implementation = nativeCaptureConsentImplementation.replace('AGLIT_CONSENT_LAUNCHER',
+    JSON.stringify(nativeCaptureConsentLauncherSource));
+  const factory = compileFunction(implementation + '\nreturn {acquire:aglitAcquireNativeCaptureConsent};',
+    ['aglitConsentFs','aglitConsentJoin','aglitConsentDirname','aglitConsentUser','aglitConsentSpawn']);
+  const paths = require('node:path');
+  return factory(require('node:fs'), paths.join, paths.dirname, require('node:os').userInfo,
+    require('node:child_process').spawn);
+}
 
 /** Only backend-admitted customer wrappers embed this fixed launcher source. */
 export function customerNativeCaptureConsentSource(): string {

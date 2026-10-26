@@ -93,6 +93,7 @@ type DeepLinkNavigatePayload = {
 };
 
 type DesktopCaptureStreamLookupPayload = {
+  webrtcSessionId?: string;
   streamId?: string;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
@@ -128,6 +129,7 @@ const setDisplayMediaTargetForStream = async (
   payload?: DesktopCaptureStreamLookupPayload
 ): Promise<{
   success: boolean;
+  captureConsentRequestId?: string;
   displayBounds?: { x?: number; y?: number; width: number; height: number };
   captureWidth?: number;
   captureHeight?: number;
@@ -139,6 +141,7 @@ const setDisplayMediaTargetForStream = async (
     payload
   )) as {
     success: boolean;
+    captureConsentRequestId?: string;
     displayBounds?: { x?: number; y?: number; width: number; height: number };
     captureWidth?: number;
     captureHeight?: number;
@@ -146,6 +149,8 @@ const setDisplayMediaTargetForStream = async (
     error?: string;
   };
 };
+const completeDisplayMediaCapture = (payload: { requestId: string }): Promise<{ success: boolean }> =>
+  ipcRenderer.invoke('desktop-capture:complete-display-media-request', payload);
 
 const interceptRemoteDesktopWebRtcApiRequest = async (
   channel: string,
@@ -339,6 +344,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   } satisfies NativeChatReadBridge),
   getDesktopCaptureSourceForStream,
   setDisplayMediaTargetForStream,
+  completeDisplayMediaCapture,
 
   sendChatMessage: (args: {
     modelRequest: {
