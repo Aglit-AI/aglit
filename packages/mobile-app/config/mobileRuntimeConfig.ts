@@ -306,7 +306,11 @@ export const GOOGLE_LOGIN_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_W
 export const GOOGLE_IOS_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ||
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
-export const GOOGLE_LOGIN_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID || '';
+// Public login-only client registered for this bundle and its native callback.
+// Releases must not depend on a private env backup containing this public ID.
+export const GOOGLE_LOGIN_IOS_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID ||
+  '457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com';
 export const GOOGLE_ANDROID_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
 export const GOOGLE_ANDROID_NATIVE_CLIENT_ID =
