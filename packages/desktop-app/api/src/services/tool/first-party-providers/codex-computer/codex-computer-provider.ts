@@ -133,9 +133,29 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser',
           process.platform==='win32'?target=>{
             this.scopes.add(key);
+            const authorizeChrome=async()=>{
+              await this.authorize('p1_codex_browser',context);
+              await this.authorize('p1_codex_computer',context);
+            };
             return focusWindowsCodexChromeTab(target,
               (code,title)=>service.execute(context.agentId!,context.sessionId!,code,title,context.abortSignal),
-              ()=>this.authorize('p1_codex_computer',context),context.abortSignal);
+              async original=>{
+                this.scopes.add(`p1_codex_computer/${context.agentId}/${context.sessionId}`);
+                const initialized=await this.service.execute(context.agentId!,context.sessionId!,
+                  'await cua.getState();','Initialize the native window management client',context.abortSignal);
+                if(initialized.result.isError)throw Error('Native Chrome activation client unavailable');
+                await authorizeChrome();context.abortSignal?.throwIfAborted();
+                const activated=await this.service.execute(context.agentId!,context.sessionId!,`await (async()=>{
+                  if(cua.computer.target!=="windows")throw Error("Original Windows window client required");
+                  const inventory=await cua.computer.list_windows();
+                  const matches=inventory.filter(window=>window.id===${original.id});
+                  if(matches.length!==1)throw Error("Original Chrome window is missing or ambiguous");
+                  const window=await cua.computer.get_window({id:matches[0].id,app:matches[0].app});
+                  if(window.id!==${original.id})throw Error("Original Chrome window changed");
+                  await cua.computer.activate_window({window});
+                })()`,'Activate only the original native Chrome window',context.abortSignal);
+                if(activated.result.isError)throw Error('Native Chrome window activation unavailable');
+              },authorizeChrome,context.abortSignal);
           }:undefined);
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };

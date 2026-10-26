@@ -276,3 +276,29 @@ is still live, preserves the existing approved REPL and its existing idle timer;
 the current action is denied without replay. Cancellation, changed authority and
 other errors retain the existing termination behavior. This follow-up change
 still requires an installed-build check; neither focus nor full E2E is qualified.
+
+
+The installed `8b40bb6e1c26e16f814f9e8c39079c089098b99f` was exercised through
+the original Host SDK in session `aa05cf64-1f86-4fcf-9fd5-e56b19896def`. Its
+model turn ended cleanly with the exact nonce and no retries. Example Domain
+read/capture, Notepad input/capture/native app focus and terminal output passed.
+Chrome focus reached the native helper and returned an activation denial. The
+same live transport, created at 13:30:58 UTC, was still updating at 14:05:05 UTC
+with four acknowledged renewals, zero invalid frames and zero HTTP failures.
+The earlier scripted startup report remains failed after a guest command
+deadline; the original Host subsequently became ready without a VM restart.
+
+A separate diagnostic confirmed the guest harness exposes Windows Window2
+`list_windows`, `get_window` and `activate_window`. Activation returned its void
+result; a following attempt to inspect Chrome through the computer API was
+stopped because browser URL policy could not be established. That diagnostic
+ended. It does not prove foreground activation and was not retried.
+
+The focus adapter now locates the original signed, same-user Chrome window, asks
+the approved native computer harness to activate that exact returned window,
+and then independently verifies its HWND/PID and real foreground state before
+selecting the original browser chrome tab. Page inspection stays in the browser
+API. Browser and desktop permissions are freshly checked around the operation.
+The new helper types and TypeScript compile; the changed adapter still needs an
+installed-build foreground-switch check. No Windows input queue or global
+foreground policy is changed.
