@@ -202,3 +202,11 @@ pressure, native stopped-VM resource controls changed this same VM from 2 CPUs /
 6144 MiB to 4 CPUs / 8192 MiB. Its disk, account, UUID and VMGS were preserved.
 Another development process with a still-live recorded PID now reports power as
 unavailable, preserving the actual owner's control rather than claiming stopped.
+
+
+A source guest build must compile all workspace dependencies, including the SDK,
+before packaging. A missing SDK `dist/index.js` left Electron alive at its startup
+error dialog without an API listener; `APPDATA/Aglit AI/bootstrap.log` identified
+the missing module. The development archive producer now rejects that package.
+Action tools carry the canonical dependency-free native adapter, without an
+unused full SDK copy and its unrelated browser/remote dependencies.
