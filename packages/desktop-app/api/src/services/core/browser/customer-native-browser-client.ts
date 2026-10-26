@@ -10,6 +10,10 @@ type PrivateConnection = { baseUrl: string; token: string; connectionId: string 
   ({ version: 1 } | { version: 2; purpose: 'inference' | 'browser-only' });
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const session = /^[A-Za-z0-9._-]{1,128}$/;
+/** A local observation deadline denies the action without revoking its held REPL. */
+export class CustomerWindowsBrowserReadinessTimeout extends Error {
+  constructor() { super('Windows browser job readiness observation timed out'); this.name = 'CustomerWindowsBrowserReadinessTimeout'; }
+}
 export interface CustomerNativeBrowserClient {
   readonly proxyBaseUrl: string;
   assertLive(): Promise<void>;
@@ -60,9 +64,18 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
     const result = await boundedPrivateJson(response); assertOwner();
     if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
         JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual original Windows session revoked'); };
-  const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + customerGuestBrowserHealthPath, { redirect: 'error',
-    headers: { authorization: 'Bearer ' + connection.token, 'x-aglit-guest-session-id': sessionId }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
-    const health = await boundedPrivateJson(response); assertOwner();
+  const assertLive = async () => { await authorize();
+    // Two fresh native job observations can each require a Windows process
+    // inventory. Require their response before any action, with a bounded wait.
+    const deadline = AbortSignal.timeout(30000); let health: Awaited<ReturnType<typeof boundedPrivateJson>>;
+    try { const response = await fetch(connection.baseUrl + customerGuestBrowserHealthPath, { redirect: 'error',
+      headers: { authorization: 'Bearer ' + connection.token, 'x-aglit-guest-session-id': sessionId }, signal: AbortSignal.any([signal, deadline]) });
+      health = await boundedPrivateJson(response);
+    } catch (error) {
+      if (deadline.aborted && !signal.aborted) throw new CustomerWindowsBrowserReadinessTimeout();
+      throw error;
+    }
+    assertOwner();
     const workerProof = health ? [
       Object.keys(health).sort().join(',') === 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId',
       health.kind === 'customer-windows-guest-model-service-v1',

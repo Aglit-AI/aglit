@@ -259,3 +259,20 @@ checks the current original account binding. Global `/health` remains selected
 runtime metadata. No readiness flag, caller-supplied generation or relaxed health
 shape grants browser access. This change requires a new installed-build product
 check; it is not evidence that Chrome focus or the full E2E flow passes.
+
+
+The installed `d8dcdeed1e9c4046f5679dd6dc8e386b0e4c813d` focused run
+(`79ffff07-8aa5-4d13-96c9-ea154fd16973`) completed a clean, retry-free model
+reply, browser page/AX/capture, terminal output and advancing desktop video.
+Job-scoped readiness returned the exact ready shape with the original bindings.
+Focus still failed with an observation timeout, and its subsequent management
+check did not verify focus. The SDK later proved the job cancelled.
+
+A bounded observation measured session authority at 236 ms and job readiness at
+5892 ms. The latter performs two fresh native job/process observations and was
+close to the client's eight-second limit. Windows job readiness now has a
+30-second limit. Only that local deadline, while the original cancellation signal
+is still live, preserves the existing approved REPL and its existing idle timer;
+the current action is denied without replay. Cancellation, changed authority and
+other errors retain the existing termination behavior. This follow-up change
+still requires an installed-build check; neither focus nor full E2E is qualified.
