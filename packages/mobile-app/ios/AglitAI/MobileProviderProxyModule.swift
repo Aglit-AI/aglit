@@ -27,7 +27,7 @@ private final class ProxyCallbackStartup: @unchecked Sendable {
 }
 private struct ProxyLease {
     let namespace: String, provider: String, nonce: String, handle: String, owner: UUID
-    let port: Int
+    var port: Int
 }
 
 /** Native-only OAuth/proxy capability. Neither credentials nor its loopback bearer are exported to JS. */
@@ -72,9 +72,11 @@ final class MobileProviderProxyModule: NSObject, SFSafariViewControllerDelegate,
     }
     private static func stopOwned() throws {
         guard let current = lease else { return }
+        // Keep the handle for cleanup retries, but never reuse a stopping server.
+        lease?.port = 0; unsetenv(headerVariable)
         let result = try current.handle.withCString { try decoded(proxyStop($0)) }
         guard result["ok"] as? Bool == true else { throw failure("The previous provider is still stopping. Try again.") }
-        lease = nil; unsetenv(headerVariable)
+        lease = nil
     }
 #endif
     @objc func start(_ namespace: String, provider: String, resolver resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
