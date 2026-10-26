@@ -138,7 +138,16 @@ function applyPackagePipeline(target,directory,sourceCommit,config){
 function admittedReportTarget(config,target,state){
   if(!/^[a-f0-9]{40}$/.test(state.sha||'')||typeof state.signature!=='string')return target;
   if(git(target.directory,['rev-parse',state.sha+'^{commit}'])!==state.sha)throw Error('Original report source changed');
-  const selected={...target};applyPackagePipeline(selected,target.directory,state.sha,config);
+  const selected={...target};let signature;
+  try{signature=JSON.parse(state.signature);}catch{throw Error('Original report pipeline admission differs');}
+  const profiles=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'macNotaryProfile')):[];
+  if(selected.package==='packages/desktop-app'&&selected.platform==='darwin')delete selected.macNotaryProfile;
+  if(profiles.length){
+    const profile=profiles[0];
+    if(profiles.length!==1||Object.keys(profile).length!==1||selected.package!=='packages/desktop-app'||selected.platform!=='darwin'||typeof profile.macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile.macNotaryProfile))throw Error('Original report notarization profile invalid');
+    selected.macNotaryProfile=profile.macNotaryProfile;
+  }
+  applyPackagePipeline(selected,target.directory,state.sha,config);
   if(releaseSignature(config,selected)!==state.signature)throw Error('Original report pipeline admission differs');
   return selected;
 }
