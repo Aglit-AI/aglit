@@ -6,6 +6,7 @@ const schema=require('./local-packaged-customer-guest-input.schema.json');
 const root=path.resolve(__dirname,'../../..'),desktop=path.join(root,'packages/desktop-app');
 const native=require('../../../scripts/deploy/customer-mac-native-guest.cjs');
 const {nativeGuestTree}=require('../../../scripts/deploy/package-customer-mac-native-guest.cjs');
+const {parseInspectionFailure}=require('../../../scripts/deploy/windows-release-inspector.cjs');
 const need=value=>{if(!value)throw Error('Closed local customer guest development build required');};
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const pinned={bytes:655013584,sha256:'dc286bf5c88f464b5a310289bd2c10a67d15522eaf8cc84213bc0f9f1440fd78',sourceCommit:'65084525896783567f48eecf59a890164c393d81',baselineFingerprint:'d28d5b0940eb92f3def85ff88be397c365414403ec0e68d13cacb57554d8d6d1'};
@@ -94,8 +95,11 @@ async function build(input){
  try{
   phase='privacy';const scan=cp.spawnSync('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],{env:native.environment(),encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536,timeout:1800000});
   if(scan.error||scan.signal||scan.status!==0){
-   privacyCategory=/^Native guest privacy rejected: ([a-z][a-z0-9-]{0,63})\s*$/.exec(scan.stderr||'')?.[1]??'inspection-incomplete';
-   write(path.join(location.artifact,'privacy-rejection.json'),{kind:'aglit-local-native-guest-privacy-rejection-v1',category:privacyCategory});
+   const rejection=parseInspectionFailure(scan.stderr||'','Native guest privacy rejected');
+   privacyCategory=rejection?.category??'inspection-incomplete';
+   const member=rejection?.diagnostic?.startsWith('Release member rejection: ')?JSON.parse(rejection.diagnostic.slice('Release member rejection: '.length)):null;
+   write(path.join(location.artifact,'privacy-rejection.json'),{kind:'aglit-local-native-guest-privacy-rejection-v1',category:privacyCategory,
+    ...(member?{memberNameSha256:member.memberNameSha256,memberBytes:member.memberBytes,line:member.line}:{})});
    throw Error('Native archive privacy was not admitted');
   }
   const privacy=JSON.parse(scan.stdout);

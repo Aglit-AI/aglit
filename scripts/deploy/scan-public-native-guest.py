@@ -70,6 +70,7 @@ if __name__ == '__main__':
     try:
         main()
     except scanner.Rejected as error:
+        scanner.print_member_rejection(error)
         print('Native guest privacy rejected: ' + str(error), file=sys.stderr)
         sys.exit(1)
     except Exception:
