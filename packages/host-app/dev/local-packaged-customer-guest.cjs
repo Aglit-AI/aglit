@@ -91,7 +91,7 @@ async function build(input){
  phase='archive';frozen(value.sourceCommit);original.archive.assertCurrent();original.descriptor.assertCurrent();
  const app=path.join(location.output,'mac-arm64/Aglit AI.app');native.command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
  const admitted=appInfo(app,value.sourceCommit),tree=nativeGuestTree(app,value.sourceCommit);fs.mkdirSync(location.artifact,{mode:0o700});const archive=path.join(location.artifact,'customer-development-guest-runtime.zip');
- native.command('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',app,archive],1048576,900000);need(nativeGuestTree(app,value.sourceCommit)===tree);const held=native.hashed(archive,2147483648);
+ native.command('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noqtn','--keepParent',app,archive],1048576,900000);need(nativeGuestTree(app,value.sourceCommit)===tree);const held=native.hashed(archive,2147483648);
  try{
   phase='privacy';const scan=cp.spawnSync('/usr/bin/python3',[path.join(root,'scripts/deploy/scan-public-native-guest.py'),archive,'mac',value.sourceCommit],{env:native.environment(),encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536,timeout:1800000});
   if(scan.error||scan.signal||scan.status!==0){

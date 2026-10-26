@@ -97,7 +97,7 @@ async function packageArchive(input){
  const central=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');native.directory(central);
  const output=path.join(central,'customer-native-guest-archive-'+value.outputId);need(!fs.existsSync(output));fs.mkdirSync(output,{mode:0o700});
  const archive=path.join(output,path.posix.basename(new URL(value.url).pathname));
- native.command('/usr/bin/ditto',['-c','-k','--sequesterRsrc','--keepParent',value.appPath,archive],1048576,900000);
+ native.command('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noqtn','--keepParent',value.appPath,archive],1048576,900000);
  need(nativeGuestTree(value.appPath,value.sourceCommit)===before);native.frozen(value.toolingSourceCommit);
  fs.chmodSync(archive,0o400);const sync=fs.openSync(archive,'r');try{fs.fsyncSync(sync);}finally{fs.closeSync(sync);}
  const held=native.hashed(archive,2147483648);
