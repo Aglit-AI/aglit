@@ -89,6 +89,14 @@ completed tools and HTTP 200 alone do not prove a completed reply.
 
 ### Native Host VM development
 
+For physical-iPhone mini-computer QA, `run-ios-device.js` and store builds use
+the same `scripts/mobile/device-native-inputs.cjs` preparation for the pinned
+Codex, Vitre and OAuth libraries. A native app built without those flags cannot
+qualify browser tools or inference. Use the current mobile signing team and the
+existing opt-in App Store Connect Xcode authentication for provisioning. A
+Device Hub WebView shell showing a stopped server is not a running React Native
+app; record that failure before continuing through the physical-phone bridge.
+
 - A signed guest ZIP, valid ASAR inventory and complete native file list do not prove JavaScript dependency closure. Before signing/archive acceptance, exercise the packaged SDK exports and WebSocket library with the distributed standalone Node, resolving every executed transitive import only inside the sealed app. Keep the probe home empty and private, omit inherited Node/SDK/provider environment, and never call an SDK operation. The October 25 native guest failed before opening service ports because its copied SDK required an omitted `undici`; require the canonical packaged-module closure guard in local producers as well as release packaging. Follow this with the actual signed Electron startup and product journey; a successful module probe alone does not establish native setup or tool behavior.
 
 - After a shared setup-payload change, exercise the initial Mac **Set up mini computer** action in the actual renderer. Resuming an enrolled VM does not cover the license-bearing `create-vm` request. Development and packaged Mac handlers must parse the same versioned setup contract before allocation; native qualification observes the ordinary license acceptance instead of manufacturing it. The October 23 fresh run reproduced immediate rejection of that payload while existing-VM tool and cold-reopen checks passed.
