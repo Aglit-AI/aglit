@@ -145,6 +145,23 @@ function pendingIntents(root) {
   }
   return completed;
 }
+function buildNumberLedger(file) {
+  // deploy-ios.js reserveFreshBuildNumber authors these monotonic counters beside
+  // UUID outputs. They are retained allocation evidence, not package payloads.
+  const match = /^build-number-(\d{1,32})-(\d+\.\d+\.\d+)\.json$/.exec(path.basename(file));
+  if (!match) return false;
+  try {
+    const original = custody.read(file);
+    if (!original) return false;
+    const value = JSON.parse(original.bytes);
+    if (!value || Object.keys(value).sort().join(',') !== 'appId,build,version' ||
+        value.appId !== match[1] || value.version !== match[2] ||
+        !Number.isSafeInteger(value.build) || value.build < 1 || value.build > 9999) return false;
+    // Admit only the exact authored serialization; duplicate/unknown keys and
+    // alternate JSON representations stay unknown/live. Never rewrite counters.
+    return original.bytes.equals(Buffer.from(`${JSON.stringify({ appId: value.appId, version: value.version, build: value.build })}\n`));
+  } catch { return false; }
+}
 function smallAuditOutput(root) {
   if (!uuid.test(path.basename(root)) || !fs.lstatSync(root).isDirectory()) return false;
   const allowed = new Set(['.aglit-ios-package-upload.json', '.aglit-release-output.json', 'DistributionSummary.plist', 'ExportOptions.plist', 'Packaging.log', 'ai.aglit.mobile.NotificationService.signing.plist', 'ai.aglit.mobile.VoiceLiveActivity.signing.plist', 'ai.aglit.mobile.NotificationServiceV2.signing.plist', 'ai.aglit.mobile.VoiceLiveActivityV2.signing.plist', 'ai.aglit.mobile.signing.plist', 'compiled-resources.json']);
@@ -231,7 +248,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   try { proofs = accountingProofs(recorded); }
   catch { proofs = { producers: new Map(), owners: new Map() }; bookkeepingState = 'unavailable-all-outputs-live'; }
   const platformRoot = path.join(root, platform);
-  let entries = 0, bytes = 0n, outputs = 0, auditOnlyOutputs = 0;
+  let entries = 0, bytes = 0n, outputs = 0, auditOnlyOutputs = 0, buildNumberLedgers = 0;
   const deadline = Date.now() + 30000;
   let names = [];
   const queue = [];
@@ -240,7 +257,8 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
     names = fs.readdirSync(platformRoot);
     need(names.length <= 4096, 'Mobile output audit metadata budget reached; preserve original records for supported reconciliation');
     for (const name of names) {
-      if (platform === 'ios' && terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
+      if (platform === 'ios' && buildNumberLedger(path.join(platformRoot, name))) buildNumberLedgers++;
+      else if (platform === 'ios' && terminalAuditCustody(recorded.get(path.join(platformRoot, name)), proofs) && smallAuditOutput(path.join(platformRoot, name))) auditOnlyOutputs++;
       else outputs++;
     }
     queue.push(platformRoot);
@@ -262,7 +280,7 @@ function admission({ platform, home = os.homedir(), requireLease = false }) {
   const disk = fs.statfsSync(fs.existsSync(root) ? root : home, { bigint: true });
   const free = disk.bavail * disk.bsize;
   need(free >= reserveBytes + outputAllowanceBytes, 'Mobile build would consume the canonical 10 GB reserve; no new output admitted');
-  return { platform, logicalOutputBytes: String(bytes), outputs, auditOnlyOutputs, bookkeepingState, freeBytes: String(free), reserveBytes: String(reserveBytes), outputAllowanceBytes: String(outputAllowanceBytes), platformBudgetBytes: String(platformBudgetBytes) };
+  return { platform, logicalOutputBytes: String(bytes), outputs, auditOnlyOutputs, buildNumberLedgers, bookkeepingState, freeBytes: String(free), reserveBytes: String(reserveBytes), outputAllowanceBytes: String(outputAllowanceBytes), platformBudgetBytes: String(platformBudgetBytes) };
 }
 function nativeClosed(directoryPath, groups) {
   for (const group of groups) need(groupAbsent(group.pid), 'Original native command group remains live');

@@ -38,7 +38,17 @@ projection plus the mobile Store policy. The helper has no retirement command.
 Failed signed fallback archives require their own exact creation-time producer
 record; a later filename scan cannot adopt them.
 
-Admission separately bounds 4096 platform roots. Only small source-known iOS audit
+Admission separately bounds 4096 platform-root entries, including allocation
+ledgers. The exact private `build-number-<appId>-<marketing-version>.json`
+serialization authored by `deploy-ios.js` is counted as retained build-number
+metadata rather than a live output slot. Its closed app/version identity and
+integer build in 1–9999 must match its filename, through the existing held-file
+reader; malformed, changed, linked or unknown files remain live. The counters are
+never removed or reset, because they prevent native build-number reuse. All their
+bytes remain in the 24 GiB budget; admission reports `buildNumberLedgers`
+separately. The 64-live-output and 4096-audit-entry bounds are unchanged.
+
+Only small source-known iOS audit
 content (at most 128 entries / 8 MiB per root), with an original new producer's
 compact seal, exact receipts and fresh original native owner-occurrence
 observations, can stop consuming a live slot. Active, building, pending, unknown, changed or legacy roots remain live.
