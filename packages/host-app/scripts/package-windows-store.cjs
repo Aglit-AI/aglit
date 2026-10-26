@@ -76,4 +76,4 @@ async function main(){
  run(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','host-app-store-package','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',args.length?'local-test':'store'],env);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={main};
+module.exports={main,ICON_SCRIPT};

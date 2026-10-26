@@ -22,3 +22,16 @@ Builds and deploys require Allen’s explicit request in the current conversatio
 Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
 
 Windows Desktop imports the Host metadata in `packages/host-app/windows-store-identity.json`. Keep that exact file in its Windows release input scope and exercise the actual Electron compiler metafiles; a clean checkout alone cannot prove complete source coverage.
+
+Unsigned Windows branding must use the pinned builder's actual resource editor.
+Electron-builder 26.15.3 removed builder-util's executeAppBuilder export and uses
+app-builder-lib/out/util/resEdit internally. Call that same editor directly with
+the app's build/product versions, product strings and original icon; keep certificate
+discovery and signing disabled under the existing unsigned publication policy.
+Qualify a copy of the actual Windows executable before another full build, then
+read its version resources natively and compare every icon payload. Preserve the
+failed original package and require normal installer/ZIP and receipt verification.
+
+Register shared packaging hooks such as windows-app-branding.cjs in the canonical
+Windows release inputs. Exercise both Desktop/Host source selection and tool-input
+coverage before pushing; a helper-only fix can otherwise leave CD on the old source.

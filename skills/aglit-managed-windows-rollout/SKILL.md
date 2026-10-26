@@ -11,7 +11,7 @@ Use this skill for Windows managed-device work. Dedicated company Windows hosts/
 
 - Current OpenAI Windows host over Tailscale: `ssh allen@aglit.ai`.
 - Current `iris` guest VM: `Aglit-Windows-VM`.
-- Preferred Windows build host: `allens-window`.
+- Preferred Windows build host: `allens-windows.tailnet.ts.net`.
 - Repo path on trusted Windows build machines: `%USERPROFILE%\\Projects\\aglit-ai`.
 - Continuous sync from Mac to trusted build host: `pnpm run sync:windows` or `pnpm run sync:windows -- --rsync`.
 
@@ -239,3 +239,38 @@ A fresh Chrome profile needs a visible **Load unpacked** installation of `%APPDA
 Managed deployments from the repository root use `pnpm run deploy`. The command archives the requested committed source (default: checkout HEAD); its deployment scripts and support helpers come from that same revision. Record launcher HEAD separately. An older launcher must not overlay older scripts onto a newer release archive.
 
 Standard full releases can keep the pure JavaScript `ws` package inside `app.asar`. Validate it with a bounded Node-mode module load using the verified candidate's Electron executable and its exact staged ASAR. Do not demand an unpacked copy or borrow one from an older generation. Keep unpacked checks for native SQLite, ConPTY, Sharp and cloudflared, and retain the separate legacy-layout checks. A packed-file stat alone does not prove module loading.
+
+### Native Pipeline setup and Node runtime packaging
+
+Qualify the actual original Limited interactive session before replacing its idle
+Package CD registration. Preserve the original task XML, profile and failed outputs.
+A large inline installer repeatedly timed out; the fixed authored PowerShell file
+and bounded public setup data in its child-only environment created the genuine
+Limited task and protected state. Keep native user/session, DACL and principal
+checks. This data contains paths and the generated runner, never credentials.
+
+Use the native Windows archive tool to extract only the pinned Node executable
+when available, and invoke that executable directly for its version check. The
+normal package attempt lasted 26 minutes, including slow full ZIP extraction,
+then its five-second shell probe timed out. The corrected bundler passed in 28 seconds in the original
+Limited session. Preserve the exact required version and final vendor/privacy
+admission; allow a bounded 60-second cold Windows version probe. A fixture pass
+is separate from a sealed public installer and employee runtime acceptance.
+### Scheduled-task priority and private work records
+
+The native Windows Package CD installer must use Task Scheduler priority 4
+(Normal). Its default priority 7 launched the real Limited runner BelowNormal;
+public Desktop packaging then failed the unchanged native queue admission.
+Verify the actual child priority, original interactive SID and genuine heavy and
+finite invocation records before retrying the saved build.
+
+Windows ignores mkdir's POSIX mode. A real TEMP directory passed inherited Modify
+access for sandbox principals into a new finite owner record, which native file
+custody correctly rejected. Create only fresh invocation directories with their
+final protected user/SYSTEM DACL at native creation, bind their original parent
+and verify the resulting permissions. Preserve shared TEMP permissions and
+existing paths. Bind both authored helper files in the finite wrapper's source
+checks. The original Limited interactive fixture passed the complete unchanged
+native queue guard after this correction; malformed requests and existing output
+paths must still reject before adoption or overwrite. Packaging, publication and
+actual employee runtime acceptance remain separate checks.

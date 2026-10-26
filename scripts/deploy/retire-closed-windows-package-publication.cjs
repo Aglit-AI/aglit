@@ -42,6 +42,15 @@ function admitRecord(r,id){
   need(Array.isArray(r.outputFiles)&&r.outputFiles.length===5&&same(r.outputFiles.map(({name,size,sha256})=>({name,size,sha256})),r.assets));
   for(const row of r.outputFiles){keys(row,['name','size','sha256','identity']);need(Array.isArray(row.identity)&&row.identity.length===10&&row.identity.every(x=>typeof x==='string'&&/^-?[0-9]{1,30}$/.test(x)));}
  }else need(!Object.hasOwn(r,'outputFiles'));
+ // A verified publisher can finish and then defer copy cleanup. Its saved
+ // publication metadata is retained evidence, never retirement authority.
+ if(Object.hasOwn(r,'publication')||Object.hasOwn(r,'publishedAt')){
+  need(r.state==='cleanup-deferred'&&Object.hasOwn(r,'assets')&&fields(r.publication,schema.$defs.publication));
+  const p=r.publication;
+  need(p.package===r.packageName&&p.platform===r.platform&&p.version===r.releaseVersion&&p.sourceCommit===r.requestedSource);
+  need([`Aglit-AI/${r.packageName}-release`,`Aglit-AI/${r.packageName}-release-canary`].includes(p.repository)&&p.url===`https://github.com/${p.repository}/releases/tag/v${r.releaseVersion}`);
+  need(typeof r.publishedAt==='string'&&new RegExp(schema.$defs.publishedAt.pattern).test(r.publishedAt)&&Number.isFinite(Date.parse(r.publishedAt))&&new Date(r.publishedAt).toISOString()===r.publishedAt&&Date.parse(r.publishedAt)>=Date.parse(r.createdAt));
+ }
  if(Object.hasOwn(r,'cleanupReason'))need(typeof r.cleanupReason==='string'&&/^[a-z-]{1,80}$/.test(r.cleanupReason));
  return r.assets??r.originalAssets;
 }
@@ -75,7 +84,7 @@ function native(mode,id,operation,original,owned,expectedHost){
  const program=fs.readFileSync(path.join(__dirname,'retire-closed-windows-package-publication.ps1'));
  const bootstrap=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;if((@($r.PSObject.Properties.Name|Sort-Object)-join ',')-cne'code,request'-or$r.code-isnot[string]-or$r.request-isnot[string]){exit 1};$b=[Convert]::FromBase64String($r.code);if($b.Length-lt1-or$b.Length-gt65536){exit 1};[Console]::SetIn([IO.StringReader]::new($r.request));. ([ScriptBlock]::Create([Text.UTF8Encoding]::new($false,$true).GetString($b)))`;
  const child=spawnSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(bootstrap,'utf16le').toString('base64')],{cwd:ROOT,windowsHide:true,encoding:'utf8',timeout:900000,maxBuffer:65536,input:JSON.stringify({code:program.toString('base64'),request:JSON.stringify(request)}),env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'}});
- if(child.error||child.signal||child.status!==0||child.stderr){const match=typeof child.stderr==='string'&&/^windows-closed-copy-unavailable;phase=(request|compilation|parent|operation|identity|owner|source|census|assets|exclusive|intent|disposition|completion)\r?\n$/.exec(child.stderr);throw Error(match?'windows-closed-copy-'+match[1]+'-unavailable':'windows-closed-copy-native-unavailable');}
+ if(child.error||child.signal||child.status!==0||child.stderr){const match=typeof child.stderr==='string'&&/^windows-closed-copy-unavailable;phase=([a-z-]{1,40})\r?\n$/.exec(child.stderr);throw Error(match&&schema.$defs.native.diagnosticPhases.includes(match[1])?'windows-closed-copy-'+match[1]+'-unavailable':'windows-closed-copy-native-unavailable');}
  const result=JSON.parse(child.stdout);need(result.nativePid===child.pid&&result.handlesClosed===true&&result.stageId===id&&result.operationSha256===original.sha256);
  return result;
 }

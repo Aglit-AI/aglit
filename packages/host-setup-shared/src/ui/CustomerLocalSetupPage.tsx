@@ -197,9 +197,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
   const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
-  const draftComplete = draft.providers.length > 0 &&
+  // A stopped, configured guest cannot supply a live account/model catalogue.
+  // Its native locked selection may reconnect unchanged; activation still proves
+  // the original enrolled guest, account and model behind the setup bridge.
+  const savedSelection = state?.vm.selectionLocked === true && Boolean(state.vm.configuration?.agentId) &&
+    state.draft?.primaryProvider === draft.primaryProvider && state.draft?.model === draft.model &&
+    state.draft?.providers.join('\0') === draft.providers.join('\0');
+  const draftComplete = draft.providers.length > 0 && draft.model !== null &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
-    modelsFor(draft.primaryProvider).some(model => model === draft.model);
+    (savedSelection || modelsFor(draft.primaryProvider).some(model => model === draft.model));
   const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
   const accountPriority = (provider: CustomerLocalProvider) => accountAvailable(provider) ? 0 :
     provider === 'codex' ? state?.detectedAccounts.some(account => account.provider === provider && account.status === 'unavailable') ? 1 : 2 :
@@ -280,7 +286,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   // only when work settles, including an idle login requirement or actual error.
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
-    state?.vm.configuration?.state === 'installed');
+    state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>

@@ -47,12 +47,18 @@ public sealed class AglitNativeWindow {
   }finally{CloseHandle(process);}
  }
  static string Png(Icon icon){using(var small=new Icon(icon,new Size(32,32)))using(var bitmap=small.ToBitmap())using(var stream=new MemoryStream()){bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);return stream.Length<=65536?"data:image/png;base64,"+Convert.ToBase64String(stream.ToArray()):null;}}
- static string IconFor(AglitNativeWindow app){
-  if(app.appId.IndexOf('!')>0){IntPtr pidl;uint flags;if(SHParseDisplayName("shell:AppsFolder\\"+app.appId,IntPtr.Zero,out pidl,0,out flags)==0){try{FileInfo info;if(SHGetFileInfo(pidl,0,out info,(uint)Marshal.SizeOf(typeof(FileInfo)),0x108)!=IntPtr.Zero&&info.icon!=IntPtr.Zero){try{using(var icon=Icon.FromHandle(info.icon))return Png(icon);}finally{DestroyIcon(info.icon);}}}finally{Marshal.FreeCoTaskMem(pidl);}}}
-  IntPtr handle;if(SendMessageTimeout(new IntPtr(app.windowId),0x7F,new IntPtr(2),IntPtr.Zero,2,500,out handle)==IntPtr.Zero)handle=IntPtr.Zero;if(handle==IntPtr.Zero)handle=GetClassLongPtr(new IntPtr(app.windowId),-34);if(handle!=IntPtr.Zero){using(var icon=Icon.FromHandle(handle))return Png(icon);}
-  using(var icon=Icon.ExtractAssociatedIcon(app.executablePath))return icon==null?null:Png(icon);
+ static string ShellIcon(string appId){
+  if(String.IsNullOrEmpty(appId)||!System.Text.RegularExpressions.Regex.IsMatch(appId,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}![A-Za-z0-9][A-Za-z0-9._-]{0,255}$"))return null;
+  IntPtr pidl;uint flags;if(SHParseDisplayName("shell:AppsFolder\\"+appId,IntPtr.Zero,out pidl,0,out flags)!=0)return null;
+  try{FileInfo info;if(SHGetFileInfo(pidl,0,out info,(uint)Marshal.SizeOf(typeof(FileInfo)),0x108)==IntPtr.Zero||info.icon==IntPtr.Zero)return null;try{using(var icon=Icon.FromHandle(info.icon))return Png(icon);}finally{DestroyIcon(info.icon);}}finally{Marshal.FreeCoTaskMem(pidl);}
  }
- public static string AppIcon(string expected){string result=null;int count=0;EnumWindows((window,state)=>{if(++count>512)return false;try{var app=Read(window.ToInt64(),expected);if(app!=null)result=IconFor(app);}catch{}return result==null;},IntPtr.Zero);return result;}
+ static string IconFor(AglitNativeWindow app){
+  try{var shell=ShellIcon(app.appId);if(shell!=null)return shell;}catch{}
+  try{IntPtr handle;if(SendMessageTimeout(new IntPtr(app.windowId),0x7F,new IntPtr(2),IntPtr.Zero,2,500,out handle)==IntPtr.Zero)handle=IntPtr.Zero;if(handle==IntPtr.Zero)handle=GetClassLongPtr(new IntPtr(app.windowId),-34);if(handle!=IntPtr.Zero){using(var icon=Icon.FromHandle(handle))return Png(icon);}}catch{}
+  try{using(var icon=Icon.ExtractAssociatedIcon(app.executablePath))return icon==null?null:Png(icon);}catch{return null;}
+ }
+ public static string AppIcon(string expected){try{var shell=ShellIcon(expected);if(shell!=null)return shell;}catch{}string result=null;int count=0;EnumWindows((window,state)=>{if(++count>512)return false;try{var app=Read(window.ToInt64(),expected);if(app!=null)result=IconFor(app);}catch{}return result==null;},IntPtr.Zero);return result;}
+
 }
 '@
 if($r.operation -ceq 'window'){

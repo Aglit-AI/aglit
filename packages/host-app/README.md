@@ -18,9 +18,9 @@ launching Electron. Install the Host's development dependency closure in the
 owned worktree first. The launcher also supports its private `.dev/tooling`
 dependency installation, without sharing another checkout's writable dependencies.
 Development profiles and generated assets stay in this checkout's `.dev/`.
-For background diagnosis, append `--background --duration-ms 45000
---capture-setup`. This keeps the local setup window hidden, captures only its
-local setup renderer without input/focus, and requests normal shutdown after
+For bounded diagnosis, append `--bounded --duration-ms 45000
+--capture-setup`. The Host remains visible, captures only its
+local setup renderer without input, and requests normal shutdown after
 the bounded duration. It does not open administrative employee VMs. Without an
 explicit setup operation it does not connect to a guest. Captures and the native preflight stay inside
 the private development profile. A failed native shutdown remains a blocker.
@@ -32,15 +32,14 @@ VM boot nor Desktop/browser readiness. `--managed` remains an explicit Mac-only
 attachment to its original administrative VM; fresh Windows development does
 not adopt an employee VM.
 
-For an explicitly approved Windows development installation, `--background`
+For an explicitly approved Windows development installation, `--bounded`
 also accepts `--set-up-computer=<base64url-JSON>`. The decoded input is the same
 closed `{accepted:true,termsVersion,media}` contract as the first-party setup
 button; the current platform license version must be accepted for this VM.
-The command invokes the actual preload/IPC from the hidden setup page and writes
+The command invokes the actual preload/IPC from the visible setup page and writes
 a private `development-operation-*.json` progress record. `media:"downloaded"`
 uses `.dev/resources/Windows11-26H2-English-x64.iso`, with ordinary native digest
-verification and custody. It boots this owned VM headlessly, preserving physical
-desktop focus. Select another existing development mini computer with the normal
+verification and custody. Its desktop appears through the visible Host stream. Select another existing development mini computer with the normal
 `--aglit-mini-computer=<owned UUID>` flag. Ordinary launches do not perform setup.
 
 [Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
@@ -373,11 +372,15 @@ flowchart LR
   Poll -->|Disconnect, quit or update| Hold[Recovery suppressed]
 ```
 
-Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --background --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path uses the installed guest UI and does not require rebuilding the separate Desktop frontend. Normal source UI development still prepares the local console bundle. Each bounded run stops its own VM on normal exit.
+Windows source development now activates a distinct per-checkout Windows development package. It uses the production manifest's full-trust desktop model, restricted capabilities, native execution level, icons, and private AppData behavior. It is not a strict AppContainer sandbox and is not a Store-signed release. Native context observations must show the actual package family and private data redirection; Electron correctly remains in source mode. The first run prepares native package metadata and may need administrator approval to enable local Developer Mode. Subsequent source edits compile and restart without rebuilding the guest Desktop archive. `--compile-only` compiles without registering, activating, or elevating a package.
+
+Existing source records are migrated once from their original unpackaged encryption context into the canonical OS-private record encoding. Migration validates the original user/host and closed record, retains encrypted backups, preserves VM/account identity, and refuses unreadable ciphertext. Customer records do not require encryption availability; administrative encryption adapters remain unchanged. A damaged profile is preserved rather than adopted or reset.
+
+The current Hyper-V controller still requires an elevated native token; separating VM operations into a narrow on-demand helper is pending implementation and qualification. Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --bounded --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path uses the installed guest UI and does not require rebuilding the separate Desktop frontend. Normal source UI development still prepares the local console bundle. Each bounded run stops its own VM on normal exit.
 
 
 For a bounded check of an existing configured Windows computer, append
-`--inspect-product` and use a duration of at least `420000`. The workflow keeps
+`--inspect-product` and use a duration of at least `600000`. The workflow keeps
 the enrolled account, connects through the real Host preload and guest SDK,
 opens its own chat, and asks for a terminal echo, the Example Domain browser
 page title and a VM desktop capture. It records private `development-product-*.json` observations, bounded tool-result
@@ -387,4 +390,10 @@ reported chat, tool results and decoded video-frame progression; an exited
 process or an observation record alone does not establish success. It never
 prints account credentials or grants.
 
-Configured Windows reconnects prepare the same reviewed Codex/Chrome native assets as initial setup, without copying accounts or reinstalling Desktop. A Store update can move Codex even when model inference and desktop video remain healthy; verify browser and computer tools separately. For a cold-start diagnostic, place `{"action":"inspect-cold-start-runtime"}` in the selected private profile’s `development-command.json`, then use the same background `--resume-mini-computer` command. This fixed development-only action records current public vendor facts and startup failures, then shuts down its original VM in `finally`.
+Configured Windows reconnects prepare the same reviewed Codex/Chrome native assets as initial setup, without copying accounts or reinstalling Desktop. A Store update can move Codex even when model inference and desktop video remain healthy; verify browser and computer tools separately. For a cold-start diagnostic, place `{"action":"inspect-cold-start-runtime"}` in the selected private profile’s `development-command.json`, then use the same bounded `--resume-mini-computer` command. This fixed development-only action records current public vendor facts and startup failures, then shuts down its original VM in `finally`.
+
+For browser-focus diagnosis, the fixed development command `{"action":"inspect-native-controls"}` resumes only the selected original mini computer, reads bounded extension/bridge metadata and process-session IDs, and saves the VM in `finally`. It exports neither OAuth/bridge secrets nor Chrome page/history content. This diagnoses capability availability; only an actual successful browser focus operation establishes behavior.
+
+Local development and product checks always show the Host window, including bounded runs. The legacy `--background` spelling remains accepted only as an alias for `--bounded`; it no longer hides the Host or selects offscreen rendering. VM desktop activity is visible through the Host stream. Shell helpers retain their normal noninteractive launches.
+
+Configured reconnect must also be verified through the setup renderer without directly invoking activation from an operator. A stopped guest can have a native locked account/model selection while its live model catalogue is empty. The renderer reconnects that unchanged saved selection; new or edited choices still require the live catalogue and ordinary native validation. An installed checkpoint alone must not hide account-review controls behind an idle progress spinner.

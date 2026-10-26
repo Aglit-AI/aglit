@@ -1,3 +1,4 @@
+import {customerWindowsNativeControlsDiagnostic} from './customer-windows-native-controls-diagnostic';
 import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal';
 import {customerWindowsDevelopmentSoftwareRetirement} from './customer-windows-development-software-retirement';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
@@ -315,7 +316,7 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'='complete'):Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'='complete'):Promise<object>{
   const transferOnly=detail==='transfer';
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
@@ -323,6 +324,7 @@ export class CustomerWindowsGuestRuntime {
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
   if(detail==='runtime-fast')await this.recordDevelopmentVendorObservation(new AbortController().signal);
+  if(detail==='native-controls')return JSON.parse(await this.run(customerWindowsNativeControlsDiagnostic,{owner:v.enrollment},undefined,60000));
   if(inspectSdkDenials){
    const probe=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value

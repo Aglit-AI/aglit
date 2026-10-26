@@ -23,7 +23,7 @@ export function windowsRecordStorage(storage: CustomerWindowsStorage): CustomerW
   };
 }
 
-/** Ordinary customer setup can use its OS-private profile without DPAPI.
+/** Ordinary customer records use their verified OS-private profile, without an encryption prerequisite.
  * The envelope identifies the actual disk encoding; availability never claims
  * encryption. Existing encrypted bytes must still decrypt before replacement.
  */
@@ -40,17 +40,15 @@ export function createCustomerWindowsRecordStorage(deps: {
     encodeString(value) {
       assertPrivate();
       if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > 192 * 1024) throw Error('Bounded Windows storage record required');
-      let bytes: Buffer | undefined;
-      let encoding: 'dpapi' | 'utf8' = 'utf8';
+      // Customer records live in the verified user/SYSTEM-only profile. Keep
+      // their encoding portable across unpackaged and Store app identities.
+      // Administrative callers still use windowsRecordStorage's DPAPI adapter.
+      const bytes = Buffer.from(value, 'utf8');
       try {
-        try {
-          if (deps.encryption.isEncryptionAvailable()) { bytes = deps.encryption.encryptString(value); encoding = 'dpapi'; }
-        } catch { /* OS-private storage remains available without encryption. */ }
-        bytes ??= Buffer.from(value, 'utf8');
-        const record = parseCustomerWindowsStorageRecord({ kind: customerWindowsStorageRecord.kind, encoding, data: bytes.toString('base64') });
+        const record = parseCustomerWindowsStorageRecord({ kind: customerWindowsStorageRecord.kind, encoding: 'utf8', data: bytes.toString('base64') });
         assertPrivate();
         return Buffer.concat([prefix, Buffer.from(JSON.stringify(record), 'utf8')]);
-      } finally { bytes?.fill(0); }
+      } finally { bytes.fill(0); }
     },
     decodeString(value) {
       assertPrivate();
