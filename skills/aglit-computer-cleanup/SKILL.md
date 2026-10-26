@@ -28,3 +28,13 @@ Measure actual free bytes and relevant pressure before/after. Keep a bounded out
 | Obsolete committed captures or generated input sharing | [Tracked media](references/tracked-media.md) |
 
 Repository paths in references resolve from the owning repository; artifact-only workflows ship this entrypoint, its `references/` directory and adjacent collectors from one reviewed revision. Do not clone a repository or search a local skill catalog just to find supplied guidance. A missing required reference/helper is a packaging gap; preserve the target. Historical case measurements and targets do not replace current configuration, authorization or native checks. Load additional references only when the task crosses that boundary.
+
+Windows publication cleanup must admit the normal publisher's complete saved
+cleanup-deferred record, including its exact publication and publishedAt fields.
+Keep that closed metadata bound to the original package, version, source and
+owned release URL; it is retained evidence, never deletion authority. Require the
+same native original queue, owner closure, complete file hashes, handles and
+kernel disposition. Run the collector as the original Limited interactive user:
+an elevated SSH invocation created an Administrators-owned mutex file that its
+own private receipt reader correctly refused. Preserve old payloads and receipts;
+recover only the exact failed inspection's own closed mutex before rerunning.
