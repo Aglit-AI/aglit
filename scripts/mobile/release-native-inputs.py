@@ -38,6 +38,7 @@ def stop_signal(_number, _frame):
 def run_builder(command, log, env):
     print('Building ' + log.stem, file=sys.stderr, flush=True)
     receipt = log.with_suffix('.process.json')
+    observed_start = []
     def record(child, status=None):
         try:
             native = occurrence(child.pid)
@@ -50,7 +51,10 @@ def run_builder(command, log, env):
             absent = True
         except PermissionError:
             absent = 'unknown'
+        if not observed_start:
+            observed_start.append(native)
         saved = {'owner': OWNER, 'pid': child.pid, 'pgid': child.pid,
+                 'startedOccurrence': observed_start[0],
                  'observedOccurrence': native, 'returncode': status,
                  'observedGroupAbsent': absent,
                  'scope': 'builder process group only; separate descendant groups require native closure inventory'}
