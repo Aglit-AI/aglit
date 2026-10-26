@@ -8,8 +8,10 @@ const {createRequire}=require('node:module');
 const {compilePipelineConfig} = require('./package-pipeline-definition.cjs');
 const root = path.resolve(__dirname, '../../..');
 function yaml(directories=[]){
-  for(const load of [require,...directories.map(directory=>createRequire(path.join(directory,'package.json')))]){try{if(load('yaml/package.json').version==='2.8.4')return load('yaml');}catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}}
-  throw Error('Install the declared yaml 2.8.4 pipeline dependency');
+  const version=require('../package.json').dependencies?.yaml;
+  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('Pipeline yaml dependency requires an exact version');
+  for(const load of [require,...directories.map(directory=>createRequire(path.join(directory,'package.json')))]){try{if(load('yaml/package.json').version===version)return load('yaml');}catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}}
+  throw Error('Install the declared yaml '+version+' pipeline dependency');
 }
 function decodePipelineYaml(bytes,parserDirectories=[]) {
   if (Buffer.byteLength(bytes) > 65536) throw Error('Pipeline config exceeds 64 KiB');
