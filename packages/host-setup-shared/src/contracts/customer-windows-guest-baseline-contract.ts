@@ -158,7 +158,7 @@ function parseWindowsGuestBaseline(value:unknown,development:boolean):WindowsGue
     ...(!development?['resources/customer-fleet-public-keys.json']:[]),
     ...(legacy?['resources/app.asar.unpacked/dist-electron/runtime/git/portable-git.json',legacy.gitBinary]:[]),
     'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-windows-guest-worker.js',
-    'resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-gemini-worker.js',v.codexBinary])
+    v.codexBinary])
     if(!files.has(file.toLowerCase()))throw Error('Actual Electron/native/Chrome baseline closure unavailable');
   if((legacy&&files.get(legacy.gitBinary.toLowerCase())!.sha256!==legacy.gitSha256)||files.get(v.codexBinary.toLowerCase())!.sha256!==v.codexSha256)throw Error('Actual native tool hashes differ');
   return Object.freeze({...v,files:Object.freeze([...files.values()])});

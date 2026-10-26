@@ -174,11 +174,11 @@
     "@aglit-ai/root-workspace": "workspace:*",
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
-    "adm-zip": "^0.6.0",
+    "adm-zip": "^0.6.1",
     "fast-xml-parser": "^5.11.2",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*",
-    "yaml": "2.8.4"
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

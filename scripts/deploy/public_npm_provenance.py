@@ -108,11 +108,6 @@ def copied_literal_member(member, platform, role=None):
     elif (platform in ('mac', 'win') and member == root +
           'dist-electron/desktop-app/electron/runtime-generation-supervisor.js'):
         roles = ('undici-websocket-license-attribution',)
-    elif (platform in ('mac', 'win') and member == root +
-          'dist-electron/desktop-app/electron/customer-gemini-worker.js'):
-        roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
-                 'google-cloud-logging-bucket-add-group', 'google-cloud-logging-dataset-group',
-                 'google-cloud-logging-topic-members', 'google-gax-client-certificate-key-regex')
     elif (platform == 'win' and member == root +
           'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         roles = ('undici-websocket-license-attribution',)

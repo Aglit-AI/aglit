@@ -3486,6 +3486,7 @@ function ensureStagedCloudflaredBinary({
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
   }
 
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2026.10.4';
   const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredRoot, 'bin', binaryName);
   if (fs.existsSync(binaryPath)) {
@@ -3493,7 +3494,7 @@ function ensureStagedCloudflaredBinary({
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    if (versionResult.status === 0) {
+    if (versionResult.status === 0 && versionResult.stdout.includes(`cloudflared version ${requestedVersion} `)) {
       return;
     }
     fs.rmSync(binaryPath, { force: true });
@@ -3505,7 +3506,6 @@ function ensureStagedCloudflaredBinary({
     throw new Error(`cloudflared installer missing at ${installerCliPath}`);
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   const installResult = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
     cwd: cloudflaredRoot,
     env: {

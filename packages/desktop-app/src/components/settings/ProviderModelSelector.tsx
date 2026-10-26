@@ -62,8 +62,8 @@ export function ProviderModelSelector({
   }, [loaded, catalog, provider, model, onChange]);
   const providerOptions = useMemo(
     () => !loaded ? [] : catalog ? [{ value: 'codex' as Provider, label: ({ codex: 'ChatGPT / Codex',
-      claude: 'Claude', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', gemini: 'Gemini' } as Record<string, string>)[catalog.models[0]?.provider ?? ''] ?? 'Connected account' }] :
-      (Object.keys(PROVIDER_MODELS) as Provider[]).map(value => ({
+      claude: 'Claude', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity' } as Record<string, string>)[catalog.models[0]?.provider ?? ''] ?? 'Connected account' }] :
+      (Object.keys(PROVIDER_MODELS) as Provider[]).filter(value => value !== 'gemini').map(value => ({
         value,
         label: providerDisplayLabel(value),
         icon: (

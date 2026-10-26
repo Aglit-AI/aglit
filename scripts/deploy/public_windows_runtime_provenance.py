@@ -6,10 +6,10 @@ from pathlib import Path
 import re
 
 
-_PACKET_SHA256 = '43f91ac4b263b0f5bbb621bbe1dd282ed2a4b4d4e7fa03cfed9a49afad6e7945'
+_PACKET_SHA256 = '4560015b8d851a7f1444e55cff84e0708aa455caf984d4005e47851ad7f2ffd0'
 _SOURCES = {
     'node-windows-22.18.0': (35400406, 'c95d8a7e1c99e669cc08c9f1176e068c1f50847c37908fcb8c35b62482366511', 1),
-    'cloudflared-windows-2026.10.2': (55329336, '12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199', 1),
+    'cloudflared-windows-2026.10.4': (55344848, '411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8', 1),
     'python-windows-3.12.8-20241205': (21157986, 'd09c2c3a978c2c42fad3b4ff8563f1305e7f3a626f410f671b6732ac7ec5b817', 212),
 }
 
@@ -72,7 +72,7 @@ def records():
             if source == 'node-windows-22.18.0':
                 _need(name == 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'
                       and original == 'node-v22.18.0-win-x64/node.exe')
-            elif source == 'cloudflared-windows-2026.10.2':
+            elif source == 'cloudflared-windows-2026.10.4':
                 _need(name == 'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe'
                       and original == 'cloudflared-windows-amd64.exe')
             else:

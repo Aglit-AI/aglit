@@ -151,6 +151,7 @@ export class LocalAccountVault {
     provider: LocalAccountProvider,
     credential: Buffer
   ): LocalAccountReference {
+    if (provider === 'gemini') throw new Error('Gemini CLI is retired.');
     if (provider === 'muse' || provider === 'antigravity') throw new Error('Provider OAuth login required.');
     const models = isProvider(provider) ? this.registeredModels[provider] : undefined;
     if (!models?.length || !credential.length ||
@@ -218,11 +219,12 @@ export class LocalAccountVault {
     }
     return files.map(file => {
       const record = this.read(ownerId, file.slice(0, -5));
-      return { id: record.id, provider: record.provider, models: record.models };
+      return { id: record.id, provider: record.provider, models: record.provider === 'gemini' ? [] : record.models };
     });
   }
 
   credential(ownerId: string, accountId: string, provider: LocalAccountProvider): Buffer {
+    if (provider === 'gemini') throw new Error('Gemini CLI is retired.');
     const record = this.read(ownerId, accountId);
     if (record.provider !== provider) throw new Error('Account unavailable.');
     return this.unseal(record);

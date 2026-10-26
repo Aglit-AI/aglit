@@ -57,7 +57,7 @@ export function mountCustomerSetup(deps: {
   storage: Pick<FileStorageManager, 'get' | 'put'>;
   accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'listExisting' | 'credential' | 'signInCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
-    assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
+    assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
     selectedAccountId: string; browserAccountId?: string; existingAgentId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
   window: () => BrowserWindow | null;
   origin: string;

@@ -201,7 +201,6 @@ export function useMobileAuthSignIn(props: any) {
     googleOauthRedirectUri,
     facebookOauthRedirectUri,
     facebookAppId,
-    appleOauthRedirectUri,
     xOauthRedirectUri,
     logAppEvent,
     describeGoogleSignInError,
@@ -864,7 +863,6 @@ export function useMobileAuthSignIn(props: any) {
         provider: 'apple',
         identityToken: params.identityToken,
         authorizationCode: params.authorizationCode,
-        redirectUri: appleOauthRedirectUri,
         firstName: params.firstName,
         lastName: params.lastName,
       };
@@ -925,7 +923,6 @@ export function useMobileAuthSignIn(props: any) {
     [
       accessExpiryRef,
       apiBaseUrl,
-      appleOauthRedirectUri,
       applyAuthPayload,
       buildAuthHeaders,
       csrfTokenRef,

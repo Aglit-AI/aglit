@@ -19,9 +19,9 @@ function holdDevelopmentCustomerWorker(entryPath){
    throw Error('Private development worker manifest required');
   const value=JSON.parse(fs.readFileSync(fd,'utf8'));
   if(Object.keys(value).sort().join(',')!=='files,kind,source,sourceSha256'||value.kind!=='aglit-development-customer-worker-v1'||
-     !/^[a-f0-9]{40}$/.test(value.source)||!/^[a-f0-9]{64}$/.test(value.sourceSha256)||!Array.isArray(value.files)||value.files.length!==2)
+     !/^[a-f0-9]{40}$/.test(value.source)||!/^[a-f0-9]{64}$/.test(value.sourceSha256)||!Array.isArray(value.files)||value.files.length!==1)
    throw Error('Development worker provenance required');
-  const expected=['electron/customer-mac-guest-worker.js','electron/customer-gemini-worker.js'];
+  const expected=['electron/customer-mac-guest-worker.js'];
   for(const [index,row]of value.files.entries())if(Object.keys(row).sort().join(',')!=='bytes,path,sha256'||row.path!==expected[index]||
     !Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>64*1024**2||!/^[a-f0-9]{64}$/.test(row.sha256))throw Error('Development worker closure required');
   const assertCurrent=()=>{const current=fs.lstatSync(root);if(closed||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before)||

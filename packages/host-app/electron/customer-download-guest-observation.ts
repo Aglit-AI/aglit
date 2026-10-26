@@ -79,7 +79,7 @@ const sessionConfig=json(sessionConfigPath,2097152);
 // These durable dispatch projections do not grant authority: the runtime-local
 // native proof above separately admits the original live provider invocation.
 // Together they bind its recorded provider/model to the saved customer choice.
-const harnessProvider=['grok','gemini'].includes(selection.provider)?'codex':selection.provider;
+const harnessProvider=selection.provider==='grok'?'codex':selection.provider;
 for(const projection of [snapshot,sessionConfig])need(projection.providerSettings?.chatProvider===harnessProvider&&projection.providerSettings?.chatModel===selection.model);
 const dispatchSha256=digest(canonical({snapshot,sessionConfig}));
 const reasonRequired=Object.values(snapshot.toolIdToAgentSpecificToolContext||{}).some(x=>x&&(x.reason===true||typeof x.reason==='string'&&x.reason.trim()));

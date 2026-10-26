@@ -60,7 +60,6 @@ import {
   substituteVariables,
 } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { container } from 'tsyringe';
-import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import {
@@ -607,7 +606,6 @@ class VoiceWebSocketService {
   private invocationStarting = new Set<string>();
   private _debugSampleCount = 0;
   private _lastCapturePruneAt = 0;
-  private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
   /** Track primed voices to avoid re-priming the same voice */
   private primedVoices = new Set<string>();
   /** Per-session dedup for processWakeWordUtterance to prevent duplicate messages
@@ -655,29 +653,6 @@ class VoiceWebSocketService {
       this.normalizeRequestScopedAccessToken(req.headers['x-aglit-authorization']) ||
       queryToken
     );
-  }
-
-  /**
-   * Lazily resolve the voice interrupt handler.
-   * Validates stop/cancel intents when users barge-in during TTS.
-   */
-  private getVoiceInterruptHandler(): VoiceInterruptHandler | null {
-    if (this._voiceInterruptHandler) {
-      return this._voiceInterruptHandler;
-    }
-
-    try {
-      const { VoiceInterruptHandler: Handler } = require('./voice-interrupt-handler');
-      const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
-
-      this._voiceInterruptHandler = new Handler(AgentManagementService, ToolsProviderService);
-      return this._voiceInterruptHandler;
-    } catch (error) {
-      // Services not yet available - this is expected during early initialization
-      voiceLog('⚠️ [VoiceWS] Voice interrupt handler not available yet:', error);
-      return null;
-    }
   }
 
   private resolveApprovalPromptText(params: {

@@ -116,7 +116,7 @@
     "@codemirror/view": "6.43.15",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "@babel/core": "^7.24.9",
+    "@babel/core": "^7.29.7",
     "@babel/plugin-syntax-typescript": "^7.27.1",
     "@babel/plugin-transform-flow-strip-types": "^7.27.1",
     "@expo/ngrok": "^4.1.3",

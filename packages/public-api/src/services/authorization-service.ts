@@ -2177,7 +2177,7 @@ export class AuthorizationService {
     authorizationCode: string,
     clientId: string,
     clientSecret: string,
-    redirectUri: string
+    redirectUri?: string
   ): Promise<{
     accessToken: string;
     refreshToken?: string;
@@ -2185,18 +2185,20 @@ export class AuthorizationService {
     expiresIn: number;
   } | null> {
     try {
+      const body = new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code: authorizationCode,
+        grant_type: 'authorization_code',
+      });
+      if (redirectUri) body.set('redirect_uri', redirectUri);
+
       const response = await fetch('https://appleid.apple.com/auth/token', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: clientSecret,
-          code: authorizationCode,
-          grant_type: 'authorization_code',
-          redirect_uri: redirectUri,
-        }),
+        body,
       });
 
       if (!response.ok) {
