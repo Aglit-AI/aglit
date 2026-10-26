@@ -65,6 +65,7 @@ const denialReasons = new Map([
   ['Canonical original host VM action required', 'native_system_action_unavailable'],
   ['Scoped native completion evidence required', 'native_completion_evidence_denied'],
   ['Original native tool transport required', 'native_tool_transport_invalid'],
+  ['Original saved native focus required', 'native_focus_scope_invalid'],
   ['Actual native Codex invocation required', 'native_provider_invocation_missing'],
   ['Original native Codex invocation changed', 'native_provider_invocation_changed'],
   ['Native guest terminal policy required', 'terminal_policy_invalid'],
@@ -258,6 +259,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   let managedDeviceMetrics=false;
   let assertNativeCustomerControl:(()=>Promise<void>)|undefined;
   let assertOwnedTodoCancellation:(()=>Promise<void>)|undefined;
+  let assertOwnedNativeFocus:(()=>Promise<void>)|undefined;
   if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
@@ -307,7 +309,30 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       };
       await assertOwnedTodoCancellation();
     }
-    const nativeCustomerControl=!managed&&!ownerTodoCancellation && (
+    // A completed turn does not revoke the original operator's exact saved target.
+    // The SDK/native owner and persisted chat grant this one action, not source hints.
+    const ownerNativeFocus=!managed&&process.platform==='darwin'&&payload._meta?.source==='user'&&
+      ['p1_codex_browser','p1_codex_computer'].includes(payload.params.name)&&toolAction==='focus';
+    if(ownerNativeFocus){
+      const sessionId=payload.context?.sessionId;
+      if(params.agentId!==receipt.agentId||payload.context?.agentId!==receipt.agentId||
+         typeof sessionId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(sessionId)||
+         payload._meta?.sessionId!==sessionId||payload._meta?.conversationSessionId!==sessionId||
+         payload.profiles!==undefined||Object.keys(args).some(key=>!['action','stream_id',
+           'x_aglit_ai_tool_reason','x_aglit_ai_risk_score','__userInitiated'].includes(key))||
+         !validateGeneratedToolInput(payload.params.name,args).ok)
+        throw Error('Original saved native focus required');
+      const {getCodexNativeControlService,nativeControlContext}=await import('../services/provider/adapters/codex-native-control-mirror');
+      const context=nativeControlContext({agentId:receipt.agentId,sessionId,
+        sessionPath:path.join(storageRoot,'agents',receipt.agentId,'sessions',sessionId)});
+      assertOwnedNativeFocus=async()=>{
+        assertCanonicalChatScope({userDataPath:storageRoot,sessionId,authorizedAgentId:receipt.agentId,
+          requirePersistedScope:true,authorizedDeviceId:deviceId});
+        await getCodexNativeControlService().assertFocusStream(context,args.stream_id,payload.params.name==='p1_codex_browser');
+      };
+      await assertOwnedNativeFocus();
+    }
+    const nativeCustomerControl=!managed&&!ownerTodoCancellation&&!ownerNativeFocus && (
       ['p1_codex_browser','p1_codex_computer','p1_terminal','p1_file','p1_todo'].includes(payload.params.name) ||
       payload.params.name==='p1_system'&&['speak','wait','view_tool_result','view_action_input_schema','respond_to_user'].includes(toolAction));
     if(nativeCustomerControl){
@@ -450,6 +475,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const check=async()=>{
     await assertNativeCustomerControl?.();
     await assertOwnedTodoCancellation?.();
+    await assertOwnedNativeFocus?.();
     await phones?.scope.assertCurrent();
     if(!hasValidLocalSdkHttpAuthorization(req.headers)||getLocalSessionDeviceId()!==deviceId)throw Error('Guest SDK custody changed');
     if(fs.realpathSync(storage.userDataPath)!==storageRoot||harnessPaths.some(binding=>!binding.allowed.includes(fs.realpathSync(binding.value))))throw Error('Harness session path custody changed');

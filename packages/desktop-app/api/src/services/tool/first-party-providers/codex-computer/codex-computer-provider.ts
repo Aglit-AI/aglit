@@ -13,6 +13,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { nativeTabId } from '../../../core/browser/codex-browser-extension-service';
+import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 
 const activeProviders = new Set<CodexComputerProvider>();
@@ -130,13 +131,22 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
           throw new Error('Invalid native focus stream.');
         }
+        const native=context.metadata?.nativeConsoleAuthority as CustomerGuestConsolePrincipal|undefined;
+        const assertFocusOwner=process.platform==='darwin'&&process.env.AGLIT_LOCAL_GUEST==='1'&&context.source==='user'?async()=>{
+          if(context.abortSignal?.aborted)throw Error('Native focus cancelled.');
+          await this.authorize(name,context);
+          if(!native||native.agentId!==context.agentId||!native.canReadSession(context.sessionId!,context.agentId!))
+            throw Error('Original native Console focus authority required.');
+          await native.assertCurrent();
+        }:undefined;
+        await assertFocusOwner?.();
         const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser',
           process.platform==='win32'?target=>{
             this.scopes.add(key);
             return focusWindowsCodexChromeTab(target,
               (code,title)=>service.execute(context.agentId!,context.sessionId!,code,title,context.abortSignal),
               ()=>this.authorize('p1_codex_computer',context),context.abortSignal);
-          }:undefined);
+          }:undefined,assertFocusOwner);
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };
       }
