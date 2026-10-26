@@ -56,6 +56,7 @@ const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
 const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
 const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
+const appiumSecureServerSource = path.join(__dirname, 'appium-secure-server.mjs');
 const appiumBackendSource = path.join(__dirname, 'appium-iphone-backend.js');
 const videoSource = path.join(__dirname, 'iphone-video-source.js');
 const videoCaptureSource = path.join(__dirname, 'iphone-video-capture.swift');
@@ -115,6 +116,7 @@ function requiredRuntimeSources() {
     watchdogSource,
     reliabilitySource,
     appiumClientSource,
+    appiumSecureServerSource,
     appiumBackendSource,
     videoSource,
     videoCaptureSource,
@@ -482,6 +484,8 @@ function installRuntimeFiles({ preserveVideoRuntime = false } = {}) {
   fs.chmodSync(reliabilityTarget, 0o644);
   fs.copyFileSync(appiumClientSource, appiumClientTarget);
   fs.chmodSync(appiumClientTarget, 0o755);
+  fs.copyFileSync(appiumSecureServerSource, path.join(supportDir, 'appium-secure-server.mjs'));
+  fs.chmodSync(path.join(supportDir, 'appium-secure-server.mjs'), 0o644);
   fs.copyFileSync(appiumBackendSource, appiumBackendTarget);
   fs.chmodSync(appiumBackendTarget, 0o644);
   ensureAppiumMcpInstalled();
