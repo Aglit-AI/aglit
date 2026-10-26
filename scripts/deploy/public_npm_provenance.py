@@ -430,6 +430,8 @@ class Provenance:
         logical = name.removeprefix('Aglit AI.app/')
         if logical == 'Contents/Frameworks/libvips-cpp.8.18.3.dylib':
             return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.3.dylib'
+        if logical == 'Contents/Frameworks/libvips-cpp.8.18.7.dylib':
+            return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.7.dylib'
         return package_member(name)
 
     def prove_native_prefix(self, name, stream, length, sha256, platform, normalizer):
