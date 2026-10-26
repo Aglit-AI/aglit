@@ -818,7 +818,7 @@ async function inspectOriginalAndroidRebootPublication() {
   const base = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.aglit.mobile/edits';
   const observations = [];
   async function request(url, method = 'GET') {
-    const response = await fetch(url, {method, headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
+    const response = await fetch(url, {method, redirect: 'error', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
       signal: AbortSignal.timeout(12000), ...(method === 'POST' ? {body: '{}'} : {})});
     const chunks = []; let size = 0;
     if (response.body) {
