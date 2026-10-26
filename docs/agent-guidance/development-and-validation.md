@@ -10,6 +10,23 @@ the running development owner; do not start a second API against its profile or
 ports. Host rebuilds, native signing and notarization belong to native changes
 and release validation, not the renderer/API edit loop.
 
+### Per-edit loop
+
+1. Identify the renderer, API or native owner and capture the exact error before
+   changing it.
+2. Edit only the affected component. Reuse the existing renderer HMR or supported
+   reload of the owned API, preserving the signed helpers, account and profile.
+3. Immediately exercise one actual changed action and inspect its visible result
+   and owner logs. Fix the next observed failure without rerunning passed,
+   unaffected steps.
+4. Finish related fixes before the final signed native/full-setup acceptance
+   required for the task. Pipeline and release packaging are additional checks;
+   neither is the first functional check.
+
+Use the supported entries and signed-guest boundary below. If the backend reload
+adapter is missing, report that concrete gap; a full Host rebuild is not an
+ordinary JavaScript iteration workaround.
+
 General Desktop source entries, with their development configuration (these do
 not replace the Host-enrolled launcher):
 
