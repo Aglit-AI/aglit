@@ -105,7 +105,7 @@ export function mountCustomerSetup(deps: {
       const nativeFailure = error instanceof Error ? Object.getOwnPropertyDescriptor(error,'nativeFailure')?.value : undefined;
       const native = nativeFailure && typeof nativeFailure === 'object' &&
         ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(nativeFailure.phase) &&
-        ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-preflight','capture-consent','microphone'].includes(nativeFailure.step) &&
+        ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-consent','microphone'].includes(nativeFailure.step) &&
         (nativeFailure.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(nativeFailure.command)) &&
         (nativeFailure.status === null || Number.isInteger(nativeFailure.status) && nativeFailure.status >= 0 && nativeFailure.status <= 255) &&
         typeof nativeFailure.timedOut === 'boolean' ? {
