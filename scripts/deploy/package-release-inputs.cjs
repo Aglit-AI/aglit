@@ -215,6 +215,9 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1',
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
+ 'assets/icons/icon.ico',
+ // Watch all shipped icon assets; source paths are also bundled into the controller.
+ 'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
  'packages/desktop-app/api/src/remote-access-server.ts',

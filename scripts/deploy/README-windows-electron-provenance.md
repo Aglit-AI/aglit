@@ -1,18 +1,21 @@
 # Exact Windows Electron provenance
 
 This content proof reproduces the existing Electron-builder Windows resource
-edit. It does not normalize a candidate PE or admit an arbitrary candidate hash.
+edits, including its canonical unsigned Aglit icon and version resources. It does not normalize a candidate PE or admit an arbitrary candidate hash.
 Its scope is unsigned Electron **43.4.1 win32-x64**, app-builder-lib **26.15.3**
 with the source-pinned patch, resedit **1.7.2**, and pe-library **0.4.1**. Another
 version, extra edit, signature, fuse change, or resource layout fails closed.
 
 The fixed JSON packet pins the official Electron ZIP and unique `electron.exe`
 member by full size/SHA-256. It also pins all three npm tarballs by full
-size/SHA-256/SHA-512 SRI and every byte of the 57-module CommonJS source closure.
+size/SHA-256/SHA-512 SRI and every byte of the 58-module CommonJS source closure.
 The observed original lock digest is provenance history; current source must
 still bind the exact package SRIs, dependency edges and builder patch bytes.
 No code is loaded from installed packages, environment hooks or caller paths.
-The packet itself has a fixed digest in both helpers.
+The packet itself has a fixed digest in both helpers. Its branding policy pins
+`assets/icons/icon.ico` by size and SHA-256 and bounds the candidate to the
+official executable size plus 64 KiB. The actual source icon crosses the closed
+source envelope and binary frame; it is never read from a candidate or caller path.
 
 ## Integration ownership and required joins
 
@@ -78,12 +81,13 @@ The engine exports one async function:
 
 ```js
 proveWindowsElectron({
-  candidate,       // Buffer: exact candidate PE, 235533824 bytes
+  candidate,       // Buffer: retained exact PE, bounded by packet branding policy
   asarHeader,      // Buffer: actual raw JSON from the same closed sibling ASAR
   officialExe,    // Buffer: unique hash-verified official Electron member
   sourceLock,     // Buffer: fixed current source pnpm-lock.yaml
   builderPatch,   // Buffer: exact source-pinned builder patch
-  moduleSources,  // closed object of all 57 packet IDs -> verified Buffer bytes
+  brandingIcon,   // Buffer: actual source icon, exact packet size/SHA-256
+  moduleSources,  // closed object of all 58 packet IDs -> verified Buffer bytes
   sourceCommit,   // actual inspector source context, canonical 40-hex SHA
 })
 ```
@@ -96,19 +100,26 @@ its log capability is silent. The candidate is never written, executed, stripped
 or repaired. The generated buffer must equal **every candidate byte**, including
 all headers, sections, resources and trailing bytes. A one-byte mismatch fails.
 
+For the branding profile, only a strict `5.0.<patch>` release number with 16-bit
+components is read from the candidate. The verifier replays the exact upstream
+`util/resEdit.js` with fixed product strings and the pinned icon against the
+generated official executable. It copies no candidate resources. Every final
+byte still has to match; original outer source/version and ASAR checks remain.
+The upstream ASAR-only profile remains supported.
+
 CLI stdin is a four-byte little-endian metadata length, UTF-8 metadata JSON
 (maximum 1 MiB), then exactly these binary buffers in order: official executable,
-candidate, raw ASAR header, source lock, builder patch. Metadata has exactly:
-`version`, `sourceCommit`, `candidateBytes`, `officialExeBytes`, `asarHeaderBytes`,
-`sourceLockBytes`, `builderPatchBytes`, and `moduleSources` (canonical base64).
+candidate, raw ASAR header, source lock, builder patch, source icon. Metadata has exactly:
+`version` (2), `sourceCommit`, `candidateBytes`, `officialExeBytes`, `asarHeaderBytes`,
+`sourceLockBytes`, `builderPatchBytes`, `brandingIconBytes`, and `moduleSources` (canonical base64).
 The adapter yields this framing without creating an executable file. Unknown
 fields, missing/extra bytes, noncanonical base64 and all size mismatches fail.
 
-Stdout is one bounded JSON object (version 1,
-`aglit-public-windows-electron-byte-proof-v1`) with `sourceCommit`,
+Stdout is one bounded JSON object (version 2,
+`aglit-public-windows-electron-byte-proof-v2`) with `sourceCommit`,
 `candidateBytes`, `candidateSha256`, `asarHeaderBytes`, `asarHeaderSha256`,
 `officialMemberSha256`, `officialArchiveSha256`, `sourcePacketSha256`,
-`sourceLockSha256`, `builderPatchSha256`, and `moduleClosureSha256`. There is no
+`sourceLockSha256`, `builderPatchSha256`, `brandingIconSha256`, and `moduleClosureSha256`. There is no
 caller-selected pass flag or candidate-hash allowlist. Error output is static.
 The CLI has a 180-second child deadline; the owner must bound the entire public
 source download/stream/child operation too. Frames are at most about 508 MiB;
@@ -125,13 +136,24 @@ That measured candidate digest is historical evidence, **not** an admitted row.
 A later source cut must reproduce its actual own sibling/candidate. The fixed
 builder/hash entry files in that proof match the official npm files exactly.
 
-This source change is checked with CJS/Python syntax, exact official public
-archive/SRI/module hashes and lock/patch/source inspection. No native payload is
-reread by its author for this change. Actual invocation of this reusable engine
-and end-to-end scanner integration remain native qualification work. No test
-files/runners, production exceptions or public release actions are included.
+The original Windows builder reproduced all 235,566,592 bytes of the saved
+5.0.15260 executable with its actual sibling header (SHA-256
+`4558ca2f7ea4fd7805eb85dc9417a877e81200f051a96097fa76e54663241c7e`).
+Changed code, icon, sibling header, product resource and unknown metadata were
+rejected. These were Limited interactive native checks with unchanged originals
+and closed temporary framing files. Full canonical ZIP, installer, publication
+and employee acceptance are separate gates; this byte proof alone supplies none
+of those authorities.
 
-The native Windows archive producer and the existing Pipeline separate verifier
-use the same guardian. Standalone Python has no proof-channel fallback and fails
-closed when Windows Electron transform provenance is required. A passing source
-review or one executable proof still is not a complete artifact privacy receipt.
+The full canonical native scan of the saved 5.0.15260 Windows ZIP passed on the
+original Limited interactive builder using tooling `fb51feaaac38390aa122ef8a632864a7835ef406`
+and artifact source `bb023fb898537b0bb3308897f4f1f37146cd0bd0`. The native child
+closed successfully; its receipt digest is
+`65b342d6009cfd1c5c0e9497aa2ffc81ef266590c3d9500ec6c2e0c8bfdce616`.
+This exercises the real guardian, Python channel and same-image proof engine.
+
+Windows also admits only the exact retina tray path and same-source PNG bytes,
+with every image byte still scanned. Generated API descriptions use the existing
+exact authored-context proof on both platforms, retaining original non-email
+checks. Unknown emails, wrong contexts and plain/UTF-16 credentials still reject.
+Both source images are included in Desktop/Host Windows release inputs.
