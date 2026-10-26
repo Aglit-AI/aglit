@@ -16,14 +16,13 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
   await authorize();signal?.throwIfAborted();
   const nonce=randomUUID().replace(/-/g,''),variable='aglitChromeFocus_'+nonce,prefix='AGLIT_CHROME_FOCUS_'+nonce+':';
   const read=async(code:string,title:string)=>{
-    // Management-only responses need not carry extension-instance metadata.
-    // Bind each observation to a fresh capture of the original native tab;
-    // never accept a missing instance ID or infer it from browser routing IDs.
-    const {result}=await execute(code+'; await nodeRepl.emitImage(await (await '+variable+'.tabs.get('+JSON.stringify(String(tabId))+')).screenshot());',title);
+    // The pinned native adapter supplies the actual browser context even for
+    // read-only calls. Missing or changed identity remains a hard failure.
+    const {result}=await execute(code,title);
     if(result.isError)throw Error('Original native Chrome observation unavailable');
     const meta=nativeRecord(nativeRecord(result._meta)['codex/toolSurface']);
     if(meta.kind!=='browserUse'||meta.browserFamily!=='chrome'||String(meta.browserId)!==target.browserId||
-      meta.extensionInstanceId!==target.extensionInstanceId||String(nativeRecord(meta.screenshot).tabId)!==String(tabId))
+      meta.extensionInstanceId!==target.extensionInstanceId)
       throw Error('Original native Chrome instance could not be verified');
     const receipts=(Array.isArray(result.content)?result.content:[]).filter((v:any)=>v?.type==='text'&&typeof v.text==='string'&&v.text.startsWith(prefix));
     if(receipts.length!==1)throw Error('Original native Chrome focus receipt unavailable');

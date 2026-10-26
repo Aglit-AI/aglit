@@ -408,6 +408,12 @@ install or depend on the separate legacy Aglit browser extension. Mac retains
 its existing native Chrome focus adapter. An actual successful focus call on
 the installed guest is required to qualify either path.
 
+The reviewed Windows browser driver emits full instance identity for page
+actions but omits it from some read-only responses. Its hash-pinned adapter
+retains the original native context's instance ID in those receipts, without
+changing authentication or command guards. Missing or changed identity still
+rejects focus; do not synthesize page input to obtain preview metadata.
+
 Configured Windows reconnects prepare the same reviewed Codex/Chrome native assets as initial setup, without copying accounts or reinstalling Desktop. A Store update can move Codex even when model inference and desktop video remain healthy; verify browser and computer tools separately. For a cold-start diagnostic, place `{"action":"inspect-cold-start-runtime"}` in the selected private profile’s `development-command.json`, then use the same bounded `--resume-mini-computer` command. This fixed development-only action records current public vendor facts and startup failures, then shuts down its original VM in `finally`.
 
 For browser-focus diagnosis, the fixed development command `{"action":"inspect-native-controls"}` resumes only the selected original mini computer, reads bounded extension/bridge metadata and process-session IDs, and saves the VM in `finally`. It exports neither OAuth/bridge secrets nor Chrome page/history content. This diagnoses capability availability; only an actual successful browser focus operation establishes behavior.
