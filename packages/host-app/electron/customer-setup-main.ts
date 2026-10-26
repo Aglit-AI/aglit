@@ -27,6 +27,7 @@ import type { CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
 import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
@@ -200,14 +201,16 @@ export function mountCustomerSetup(deps: {
       try {
       const owner = await principal();
       await assertScope(enrollment.owner);
-      const completed = await readCompletedConfiguration(enrollment);
-      bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
-      let expectedCompletion = JSON.stringify(completed);
+      const storedCompletion = await readCompletedConfiguration(enrollment);
+      let expectedCompletion = JSON.stringify(storedCompletion);
       const assertLive = async () => {
         await assertScope(owner); await custody.assertLive(enrollment);
         if (JSON.stringify(await readCompletedConfiguration(enrollment)) !== expectedCompletion)
           throw Error('Mini computer enrollment receipt does not match its original identity');
       };
+      const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
+      const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
+      bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
       if (!completed) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
       const setup = await configuration.readReady();
       if (!completed) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
@@ -315,7 +318,9 @@ export function mountCustomerSetup(deps: {
       }, configuration: transport.configuration.then(async result => {
         await assertSavedSetup();
         if (signal.aborted) throw new Error('Native setup cancelled');
-        if (!completed) {
+        if (!storedCompletion) {
+          if (completed && result.agentId !== completed.agentId)
+            throw Error('Mini computer enrollment receipt does not match its original identity');
           const receipt = parseCustomerLocalNativeSetupComplete({ kind: 'customer-local-native-setup-complete-v1',
             uid: owner.uid, installationId: owner.installationId, hostBinding: owner.hostBinding,
             vmId: enrollment.options.vmId, enrollmentRevision: enrollment.revision, agentId: result.agentId });
