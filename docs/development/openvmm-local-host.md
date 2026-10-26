@@ -371,3 +371,17 @@ explicit hard limits and cancellation retain precedence. A bounded CPU sample
 found a transient PowerShell process and background scanning, not a proven
 persistent development-helper loop. No background process or security setting
 was changed. This broader recovery fix still needs an installed-build check.
+
+The `437462266db8` native Notepad focus action returned actual success through
+the harness and independent foreground check. Chrome capture/focus did not pass.
+The twelve-minute stream inspection expired and the original native job was
+subsequently observed cancelled. A cleanup-only turn then demonstrated that an
+ended stream could precede an active native job and eventual completion; the VM
+was preserved until the exact job was positively terminal and its provider process
+had exited. Cleanup of the old test document was not confirmed, so it was retained.
+
+The full inspection now explicitly follows the documented exact-tab binding and
+capture sequence and allows twenty minutes for the real tool turn. Its deadline
+still is not proof of native job completion. Seal a guest build against its exact
+clean committed source before editing the next Host inspection; preserve any owned
+future inspection edit separately rather than mixing source revisions.
