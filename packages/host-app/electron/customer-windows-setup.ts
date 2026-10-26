@@ -259,7 +259,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     enrollVm:() => exclusive(async signal => {await runtime.enrollWhenReady(signal);return {state:'enrolled' as const};}),
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
-    readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'='complete') => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials,detail),
+    readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'|'native-tabs'='complete') => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials,detail),
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');

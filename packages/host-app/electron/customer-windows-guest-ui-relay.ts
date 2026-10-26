@@ -4,7 +4,7 @@
 export const customerWindowsGuestUiRelay = String.raw`
 'use strict';
 const net=require('node:net'),fs=require('node:fs'),path=require('node:path');
-const channels=new Map();let pending='',ended=false,queued=0,scope=null;
+const channels=new Map();let pending='',ended=false,queued=0,scope=null,expiresAt=Date.now()+15*60*1000;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const ownerKeys='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId';
 const markerPath=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest','profile','native-local-owner.json');
@@ -15,7 +15,8 @@ process.stdout.on('drain',()=>{for(const s of channels.values())if(!s.aglitPause
 process.stdout.on('error',stop);process.stdin.on('error',stop);process.stdin.on('end',stop);
 function frame(v){
  if(!scope){if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==ownerKeys||v.kind!=='customer-windows-local-guest-owner-v1'||!uuid.test(v.installationId)||!uuid.test(v.guestHardwareId)||!uuid.test(v.enrollmentRevision)||v.vmId!=='aglit-'+v.guestHardwareId||! /^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding)||! /^S-1-5-21-(\d+-){3}\d+$/.test(v.guestSid))throw Error();scope=Object.freeze(v);assertScope();return;}
- if(!v||typeof v!=='object'||Array.isArray(v)||!uuid.test(v.channel)||!['open','data','end','close','pause','resume'].includes(v.kind)||Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+ if(!v||typeof v!=='object'||Array.isArray(v)||!uuid.test(v.channel)||!['open','data','end','close','pause','resume','renew-lease'].includes(v.kind)||Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+ if(v.kind==='renew-lease'){if(Date.now()>=expiresAt)throw Error();assertScope();expiresAt=Date.now()+15*60*1000;send({kind:'renewed',channel:v.channel});return;}
  let s=channels.get(v.channel);
  if(v.kind==='open'){
   assertScope();
@@ -42,5 +43,7 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{
 // disappears/changes. This is a local file assertion, not another guest process.
 setInterval(()=>{try{if(scope)assertScope();}catch{stop();}},5000).unref();
 // Native transport loss cannot leave an unbounded guest helper behind.
-setTimeout(stop,15*60*1000).unref();
+// Only the admitted native host's explicit renewal extends this deadline.
+// Ordinary traffic cannot keep an orphaned helper alive.
+setInterval(()=>{if(Date.now()>=expiresAt)stop();},1000).unref();
 `;
