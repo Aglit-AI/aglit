@@ -61,7 +61,7 @@ if (-not (Test-Path -LiteralPath $cloudflaredExe -PathType Leaf)) {
   $env:CLOUDFLARED_BIN = $cloudflaredExe
   Push-Location $cloudflaredRoot
   try {
-    node $cloudflaredInstaller bin install 2025.8.1
+    node $cloudflaredInstaller bin install 2026.10.4
     if ($LASTEXITCODE -ne 0) {
       throw "cloudflared installer exited with $LASTEXITCODE"
     }

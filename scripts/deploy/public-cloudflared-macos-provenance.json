@@ -3,10 +3,10 @@
   "platform": "mac",
   "source": {
     "vendor": "cloudflare",
-    "version": "2025.8.1",
-    "url": "https://github.com/cloudflare/cloudflared/releases/download/2025.8.1/cloudflared-darwin-arm64.tgz",
-    "bytes": 19377433,
-    "sha256": "2802da687e731e35bbf0edc86645ae6618135f0334c488dd7e0366c7f59ab1ed"
+    "version": "2026.10.4",
+    "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-darwin-arm64.tgz",
+    "bytes": 19834425,
+    "sha256": "68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f"
   },
   "file": {
     "format": "macho",
@@ -15,9 +15,9 @@
     "cpu": 16777228,
     "subtype": 0,
     "machoKind": 2,
-    "originalBytes": 39528688,
-    "originalSha256": "8d8a7a2c0114ae357919aeaf6f937244059202590d4f5e5f2c98bc10750c9344",
-    "codePrefixSha256": "7679205e6e0ba688ce04b21e3971a757d7cd80fb11c8d3e681fcacb9f0b5b069",
-    "codePrefixBytes": 39203984
+    "originalBytes": 39485008,
+    "originalSha256": "49e7963072b2ca83fb44c09f4d4a7cda52d390c0c9c6f55bac83454a5bc43910",
+    "codePrefixSha256": "1b691303d4e2323aaa6d73cddf48b5b403dfa460333d530a8a680c1cadb353df",
+    "codePrefixBytes": 39160656
   }
 }
