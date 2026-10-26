@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import type { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import type { MacStoreBillingRequest, MacStoreBillingResult } from '../../../../host-setup-shared/src/contracts/mac-store-billing';
+import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type StoreBridge = { request(input: { action: 'catalog' } | { action: 'purchase' | 'restore'; serviceTicket: string; publisherUserId: string }): Promise<{ price?: string; trialAvailable?: boolean; storeKey?: string; cancelled?: boolean }> };
@@ -116,22 +117,22 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
     const generation = scope.current;
     void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => { if (generation === scope.current) setError('Unable to open this page. Try again.'); });
   };
-  const button = 'rounded-lg border border-slate-600 px-4 py-2 text-sm font-medium text-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50';
-  return <section className="space-y-4 rounded-xl border border-slate-700/50 bg-slate-900/70 p-5 text-sm text-slate-100" aria-label="Aglit subscription">
-    <div><h3 className="font-medium">Anywhere Access</h3><p className="mt-2 max-w-prose text-xs leading-5 text-slate-400">One subscription for Mac, Windows, Android, and iOS. Sign in with the same Aglit account on every device.</p></div>
+  const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Aglit subscription">
+    <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600 dark:text-neutral-400">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p></div>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.entitled ? <div role="status">
       <p className="font-medium">{status.teamExempt ? 'Included with your team' : 'Subscription active'}</p>
-      {!status.teamExempt && status.store ? <p className="mt-1 text-xs text-slate-400">Managed through {storeNames[status.store]}. You can use it on all your devices.</p> : null}
+      {!status.teamExempt && status.store ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Managed through {storeNames[status.store]}. You can use it on all your devices.</p> : null}
     </div> : bridge ? <div className="space-y-3">
-      {catalog ? <><p className="text-lg font-medium">{catalog.price} per month</p><p className="text-xs leading-5 text-slate-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per month. ' : ''}Renews monthly unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-slate-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
-      <button className={button + ' bg-sky-700 border-sky-600'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : 'Subscribe monthly'}</button>
-    </div> : <p className="text-xs leading-5 text-slate-400">Subscribe in the Aglit iOS or Android app. Your subscription will also work here when you sign in with the same account.</p>}
-    {error ? <p role="alert" className="text-xs leading-5 text-amber-300">{error}</p> : null}
+      {catalog ? <><p className="text-lg font-medium">{catalog.price} per month</p><p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per month. ' : ''}Renews monthly unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600 dark:text-neutral-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
+      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : 'Subscribe monthly'}</button>
+    </div> : <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">Subscribe in the Aglit iOS or Android app. Your subscription will also work here when you sign in with the same account.</p>}
+    {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
     {userId ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
       <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
       {status?.store ? <a className={button} href={managementLinks[status.store]} onClick={event => follow(event, status.store!, managementLinks[status.store!])} target="_blank" rel="noreferrer">Manage subscription</a> : null}
     </div> : null}
-    <p className="flex gap-4 text-xs text-slate-400"><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
+    <p className="flex gap-4 text-xs text-neutral-600 dark:text-neutral-400"><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
   </section>;
 }
