@@ -20,7 +20,7 @@ import urllib.request
 from urllib.parse import urlsplit
 import zipfile
 
-PACKET_SHA256 = '1af8d1924bac4e83251d7e633f3559393acd7ca757358497d56354e2d7483c7b'
+PACKET_SHA256 = '86f64b4bd9ea91aa1c79e2e68636cbefa27b0ab524e89412675f816f880603d4'
 MAX_HEADER = 32 * 1024**2
 MAX_LOCK = 4 * 1024**2
 
@@ -58,8 +58,8 @@ def packet():
     raw = Path(__file__).with_name('public-electron-windows-provenance.json').read_bytes()
     _need(0 < len(raw) <= 65536 and hashlib.sha256(raw).hexdigest() == PACKET_SHA256)
     value = _json(raw)
-    _need(value['version'] == 1 and value['kind'] == 'aglit-public-windows-electron-transform-sources-v1' and
-          len(value['modules']) == 57 and len(value['packages']) == 3)
+    _need(value['version'] == 2 and value['kind'] == 'aglit-public-windows-electron-transform-sources-v2' and
+          len(value['modules']) == 58 and len(value['packages']) == 3)
     return value
 
 
@@ -197,7 +197,7 @@ def sibling_header(stream, length):
         stream.seek(old)
 
 
-def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch):
+def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon):
     """Return (bounded binary frame iterator, context) for an ADMITTED Node runtime.
 
     Caller must supply the actual same-archive sibling ASAR and independently
@@ -206,25 +206,27 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     proof JSON from a path, caller, env variable or previous process occurrence.
     """
     _need(type(source_commit) is str and re.fullmatch('[a-f0-9]{40}', source_commit) and
-          type(length) is int and length == packet()['electron']['memberBytes'])
+          type(length) is int and packet()['electron']['memberBytes'] <= length <= packet()['branding']['maximumCandidateBytes'])
     raw = sibling_header(sibling_asar, asar_length)
     _need(type(source_lock) is bytes and 0 < len(source_lock) <= MAX_LOCK and
           type(builder_patch) is bytes and len(builder_patch) == packet()['builderPatch']['bytes'] and
           hashlib.sha256(builder_patch).hexdigest() == packet()['builderPatch']['sha256'])
+    _need(type(branding_icon) is bytes and len(branding_icon) == packet()['branding']['iconBytes'] and
+          hashlib.sha256(branding_icon).hexdigest() == packet()['branding']['iconSha256'])
     lock, patch = source_lock, builder_patch
     official, modules = public_inputs()
-    metadata = {'version': 1, 'sourceCommit': source_commit, 'candidateBytes': length,
+    metadata = {'version': 2, 'sourceCommit': source_commit, 'candidateBytes': length,
                 'officialExeBytes': len(official), 'asarHeaderBytes': len(raw), 'sourceLockBytes': len(lock),
-                'builderPatchBytes': len(patch),
+                'builderPatchBytes': len(patch), 'brandingIconBytes': len(branding_icon),
                 'moduleSources': {key: base64.b64encode(body).decode('ascii') for key, body in modules.items()}}
     encoded = json.dumps(metadata, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     _need(0 < len(encoded) <= 1024**2)
     closure = [[row['id'], row['bytes'], row['sha256']] for row in packet()['modules']]
     closure_sha = hashlib.sha256(json.dumps(closure, separators=(',', ':'), ensure_ascii=True).encode('ascii')).hexdigest()
-    context = {'version': 1, 'kind': 'aglit-public-windows-electron-byte-proof-v1',
+    context = {'version': 2, 'kind': 'aglit-public-windows-electron-byte-proof-v2',
                'sourceCommit': source_commit, 'candidateBytes': length, 'asarHeaderBytes': len(raw),
                'asarHeaderSha256': hashlib.sha256(raw).hexdigest(), 'sourceLockSha256': hashlib.sha256(lock).hexdigest(),
-               'builderPatchSha256': hashlib.sha256(patch).hexdigest(), 'sourcePacketSha256': PACKET_SHA256,
+               'builderPatchSha256': hashlib.sha256(patch).hexdigest(), 'brandingIconSha256': hashlib.sha256(branding_icon).hexdigest(), 'sourcePacketSha256': PACKET_SHA256,
                'officialMemberSha256': packet()['electron']['memberSha256'],
                'officialArchiveSha256': packet()['electron']['archiveSha256'], 'moduleClosureSha256': closure_sha}
 
@@ -245,6 +247,7 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
             yield raw
             yield lock
             yield patch
+            yield branding_icon
         except Exception:
             raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None
         finally:
@@ -257,9 +260,9 @@ def _prepare_request(candidate, length, sibling_asar, asar_length, source_commit
     return frames(), context
 
 
-def prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch):
+def prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon):
     """Prepare fixed proof inputs; all public failure details remain metadata-free."""
     try:
-        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch)
+        return _prepare_request(candidate, length, sibling_asar, asar_length, source_commit, source_lock, builder_patch, branding_icon)
     except Exception:
         raise ElectronProofUnavailable('windows-electron-provenance-unavailable') from None

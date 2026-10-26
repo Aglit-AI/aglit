@@ -97,6 +97,7 @@ DOTNET_SOURCE_BLOBS = None
 OAUTH_PROXY_SOURCE_BLOBS = None
 OAUTH_PROXY_MODULE = None
 ICON_SOURCE_BLOB = None
+WINDOWS_ICON_SOURCE_BLOB = None
 TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
@@ -125,7 +126,7 @@ ICON_SOURCE_PATH = 'assets/icons/icon.icns'
 TRAY_SOURCE_PATH = 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png'
 
 def owned_source_paths():
-    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ())))
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ('assets/icons/icon.ico',))))
 
 
 def oauth_proxy():
@@ -265,7 +266,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB, TRAY_SOURCE_BLOB
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB, TRAY_SOURCE_BLOB, WINDOWS_ICON_SOURCE_BLOB
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -279,6 +280,7 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     DOTNET_SOURCE_BLOBS = None
     OAUTH_PROXY_SOURCE_BLOBS = None
     ICON_SOURCE_BLOB = None
+    WINDOWS_ICON_SOURCE_BLOB = None
     TRAY_SOURCE_BLOB = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
@@ -342,6 +344,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
+    if TARGET_PLATFORM == 'win':
+        need(type(owned_blobs) is dict and type(owned_blobs.get('assets/icons/icon.ico')) is bytes, 'source-icon-proof')
+        WINDOWS_ICON_SOURCE_BLOB = owned_blobs['assets/icons/icon.ico']
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
         ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
