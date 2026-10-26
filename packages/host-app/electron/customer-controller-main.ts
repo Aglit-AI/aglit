@@ -506,7 +506,7 @@ async function startController() {
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
     await downloadObserver.cleanup();
-    await setup?.dispose(); accounts?.dispose();
+    await setup?.dispose(); await accounts?.dispose();
   })().catch(error => { closing = undefined; throw error; });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
     .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
