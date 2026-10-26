@@ -116,6 +116,7 @@ export class CustomerMacStoreConsumer {
       }
       const next:MacStoreGuestRecord={...record,owner};await this.privateDirectory(this.directory(next));
       const live=async()=>{await this.scope(next,owner)};
+      this.deps.progress({vmId:next.vmId,phase:'Checking your mini computer…'});
       try{
         if(!next.configurationSha256){
           const closed=path.join(this.directory(next),'image-import-closed.json'),attempt=path.join(this.directory(next),'image-import-attempt.json');
@@ -130,7 +131,7 @@ export class CustomerMacStoreConsumer {
             await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes,signal:this.signal(),onOwnedChild:this.owned});
             next.state='downloading';await this.save(next);
             await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,
-              progress:downloadedBytes=>this.deps.progress({vmId:next.vmId,phase:`Downloading macOS… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
+              progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
               importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
           }
         }

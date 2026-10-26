@@ -123,7 +123,7 @@ export async function verifiedCustomerMacStoreImageBytes(vmDirectory:string,imag
  * this sandbox acquisition path. The token exists only for anonymous public pull. */
 export async function acquireCustomerMacStoreImage(options:Readonly<{
   directory:string;imageDigest:string;signal:AbortSignal;assertLive:()=>Promise<void>;
-  progress:(downloadedBytes:number)=>void;importImage:()=>Promise<void>;
+  progress:(downloadedBytes:number,phase:'download'|'verify')=>void;importImage:()=>Promise<void>;
 }>):Promise<void> {
   if(!options||!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertLive,directory,imageDigest,importImage,progress,signal')throw refused();
   const image=customerMacVendorImageForDigest(options.imageDigest),repository=image.repository.slice('ghcr.io/'.length);
@@ -160,9 +160,9 @@ export async function acquireCustomerMacStoreImage(options:Readonly<{
     for(const layer of layers){
       await directory(source);await options.assertLive();const digest=layer.digest.slice(7),file=path.join(source,digest+'.blob');
       try{
-        await verifiedFile(file,layer.size,digest);total+=layer.size;options.progress(total);continue;
+        await verifiedFile(file,layer.size,digest);total+=layer.size;options.progress(total,'verify');continue;
       }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error}
-      await transferLayer(source,layer,()=>get(`blobs/${layer.digest}`),options.signal,options.assertLive,count=>options.progress(total+count));total+=layer.size;
+      await transferLayer(source,layer,()=>get(`blobs/${layer.digest}`),options.signal,options.assertLive,count=>options.progress(total+count,'download'));total+=layer.size;
     }
     if(total!==image.compressedBytes)throw refused();await options.assertLive();await options.importImage();
   }finally{token=''}
