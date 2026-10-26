@@ -125,7 +125,8 @@ same closed packet and original UUID/SID guards. File copies reserve a new guest
 file before SFTP, then verify the complete size and SHA256. The shared setup has
 installed the Aglit application, Chrome 156.0.8078.48 and the official Store-signed
 Codex package 26.1016.6573.0 in the original interactive guest session. Authenticated
-SDK RPC, inference, tools and streaming remain under qualification.
+SDK channels now pass bidirectional traffic after restoring the installed app.
+Full inference, tools and streaming remain under qualification.
 
 The Codex package includes a packaged service. Windows rejects registration from
 the SSH service session and also from a limited interactive task. Shared setup
@@ -137,9 +138,19 @@ This does not elevate the physical Host process or create another guest account.
 Windows PowerShell uses .NET Framework: `ProcessStartInfo.StandardInputEncoding`
 is unavailable. Check actual guest APIs when adapting stream handling. The initial
 PowerShell-to-Node live stream bridge admitted the original scope but did not
-forward subsequent RPC frames. A source-development adaptation preserving shared
-admission and the canonical Node protocol is being qualified; successful scope
-admission alone does not establish a working SDK connection.
+forward subsequent RPC frames. The source-development adaptation retains shared admission and the canonical Node
+protocol. Node inherits SSH input/output after protected scope-file admission;
+redirecting its diagnostic stderr makes .NET supply the standard handles. An
+actual run opened 131 guest channels and returned 554,364 encoded bytes with zero
+invalid frames after the SDK app was restored. This is transport evidence, not
+inference or tool qualification.
+
+Cold reconnect must restart the installed Aglit app as well as Codex and Chrome.
+The previous native-app-only resume left port 49117 without a listener. Reusing
+`resumeInstalledSharedApplication` reopened the original user's app and restored
+that listener, without importing another account or changing saved configuration.
+The same original TPM endorsement-key hash, SID and UUID were measured again on
+the 2026-10-26T08:58:02.5000000Z cold boot with Secure Boot enabled.
 
 ```mermaid
 flowchart LR
@@ -177,3 +188,17 @@ remoting protocol and is a larger change than reusing the SSH adapter.
 References: [Pipette](https://openvmm.dev/guide/dev_guide/tests/pipette.html),
 [Microsoft Hyper-V sockets](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/make-integration-service),
 [SSH over VSocket pattern](https://libvirt.org/ssh-proxy.html).
+
+
+The first complete operator run established actual terminal marker output and
+native Notepad input, capture and focus. Browser calls rejected the selected
+Windows worker, a model interruption occurred, and the 12-minute observation
+ended without a final reply. Desktop video did not advance; a 2x2 publisher
+initialization frame must never count as desktop-stream acceptance. Qualification
+remains incomplete. The original session was subsequently observed as cancelled.
+
+After that run reported sustained saturation on both virtual CPUs and memory
+pressure, native stopped-VM resource controls changed this same VM from 2 CPUs /
+6144 MiB to 4 CPUs / 8192 MiB. Its disk, account, UUID and VMGS were preserved.
+Another development process with a still-live recorded PID now reports power as
+unavailable, preserving the actual owner's control rather than claiming stopped.

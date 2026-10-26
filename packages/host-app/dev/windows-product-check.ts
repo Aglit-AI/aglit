@@ -6,6 +6,15 @@ import {buildRemoteBrowserRoutePath} from '../../types/src/generated/runtime-api
 import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
+type DesktopVideoSample={width:number;height:number;frames:number|null};
+// The publisher sends a 2x2 initialization frame before a desktop capture exists.
+function desktopVideo(sample:DesktopVideoSample|undefined):sample is DesktopVideoSample&{frames:number}{
+ return Boolean(sample&&sample.width>2&&sample.height>2&&sample.frames!==null);
+}
+function advancingDesktopVideo(before:DesktopVideoSample[],after:DesktopVideoSample[]):boolean{
+ return after.some((sample,index)=>desktopVideo(sample)&&desktopVideo(before[index])&&sample.frames>before[index].frames!);
+}
+
 /** One bounded native-binding and exact-tab focus check through the real tool. */
 function nativeFocusBindingQuery(nonce:string){
  return `Use your browser tool to open https://example.com and read its title. Omit the optional visible setting for Chrome. Read the documented native browser API first. In a separate browser execute call, bind that exact observed tab using cua.getTab(observedTabId,{browser:observedBrowserId}); assign its returned Tab object to a variable. Use only those actual observed IDs, never another tab. In the following separate browser execute call, read that bound tab's documented getAXState method. In another separate execute call, capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()). Do not navigate, focus, close, or change any other tab, use CDP, or install another extension. Then invoke the browser tool focus action on that same observed native stream and report its actual result; do not use a workaround if it fails. After that use the browser management capability to read the original tab and original window, and emit nodeRepl.write(${JSON.stringify(nonce+'_BROWSER_FOCUS:')}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused})) with the actual returned objects. Only the exact observed tab may be focused. Do not attempt a workaround if an operation is unavailable. Use the terminal tool to print ${nonce}. Reply with ${nonce}, the page title and actual observed focus flags. Do not speak or play audio, read credentials, or interact with the physical host. All activity stays inside this mini computer.`;
@@ -103,11 +112,11 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
    const video='[...document.querySelectorAll("video")].filter(item=>item.getClientRects().length).map(item=>({width:item.videoWidth,height:item.videoHeight,frames:item.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
    const until=Date.now()+90000;let advancing=false;
    while(Date.now()<until){
-    const before=await native(video) as Array<{frames:number|null}>;
+    const before=await native(video) as DesktopVideoSample[];
     await new Promise(resolve=>setTimeout(resolve,1500));
     const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
     evidence.videoBefore=before;evidence.videoAfter=after;
-    if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){advancing=true;break;}
+    if(advancingDesktopVideo(before,after)){advancing=true;break;}
    }
    evidence.renderer=await native('({path:location.pathname,text:document.body.innerText.slice(-12000),videos:document.querySelectorAll("video").length,frames:document.querySelectorAll("iframe").length,viewerSteps:(window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps??[]).slice(-20).map(item=>({step:item.step,peer:item.peerConnectionState,ice:item.peerIceConnectionState,httpStatus:item.httpStatus,errorCode:item.errorCode}))})');
    evidence.initialVideo={before:evidence.videoBefore,after:evidence.videoAfter,advancing};
@@ -148,9 +157,9 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   const video='[...document.querySelectorAll("video")].filter(video=>video.getClientRects().length).map(video=>({width:video.videoWidth,height:video.videoHeight,readyState:video.readyState,time:video.currentTime,frames:video.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
   evidence.videoBefore=await native(video);await new Promise(resolve=>setTimeout(resolve,1500));evidence.videoAfter=await native(video);
   evidence.phase='host-capture';save();evidence.screenshot=await capture();
-  const before=evidence.videoBefore as Array<{frames:number|null}>,after=evidence.videoAfter as Array<{frames:number|null}>;
+  const before=evidence.videoBefore as DesktopVideoSample[],after=evidence.videoAfter as DesktopVideoSample[];
   const stream=evidence.stream as {status:number|null;ended:boolean;error:boolean;timedOut:boolean};
-  evidence.acceptance={computer:(evidence.toolExecutions as Array<{computerCapture:boolean}>).some(tool=>tool.computerCapture),chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true,terminal:(evidence.toolExecutions as Array<{terminalMarker:boolean}>).some(tool=>tool.terminalMarker),browser:(evidence.toolExecutions as Array<{browserTitle:boolean}>).some(tool=>tool.browserTitle),desktopStream:after.some((video,index)=>video.frames!==null&&before[index]?.frames!==null&&video.frames>(before[index]?.frames??video.frames))};
+  evidence.acceptance={computer:(evidence.toolExecutions as Array<{computerCapture:boolean}>).some(tool=>tool.computerCapture),chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true,terminal:(evidence.toolExecutions as Array<{terminalMarker:boolean}>).some(tool=>tool.terminalMarker),browser:(evidence.toolExecutions as Array<{browserTitle:boolean}>).some(tool=>tool.browserTitle),desktopStream:advancingDesktopVideo(before,after)};
   if(toolReply){
     const prefix=nonce+'_BROWSER_FOCUS:';
     const receipts=tools.filter((tool:any)=>(tool.toolExecutionContext?.resolvedToolId??tool.toolId??tool.toolName??tool.name)==='p1_codex_browser'&&completedTool(tool)).flatMap((tool:any)=>(tool.result?.content??[]).filter((item:any)=>item.type==='text'&&typeof item.text==='string'&&item.text.startsWith(prefix)));
@@ -184,7 +193,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     let firstFrame=false;
     while(Date.now()<firstFrameDeadline){
       const videos=await native(video) as Array<{width:number;height:number;frames:number|null}>;
-      if(videos.some(item=>item.width>0&&item.height>0&&item.frames!==null&&item.frames>0)){firstFrame=true;break;}
+      if(videos.some(item=>desktopVideo(item)&&item.frames>0)){firstFrame=true;break;}
       await new Promise(resolve=>setTimeout(resolve,2000));
     }
     if(!firstFrame){evidence.renderer=await native('({readyState:document.readyState,visibility:document.visibilityState,title:document.title,videoElements:document.querySelectorAll("video").length,frameElements:document.querySelectorAll("iframe").length,connectingDesktop:document.body.textContent.includes("Connecting to interactive desktop"),reconnecting:document.body.textContent.includes("Reconnecting"),headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');save();throw Error('Desktop video did not produce a visible first frame');}
@@ -194,7 +203,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       await new Promise(resolve=>setTimeout(resolve,15000));
       if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Native connection dropped during stream observation');
       const videos=await native(video) as Array<{width:number;height:number;frames:number|null;time:number}>;
-      const current=videos.find(item=>item.width>0&&item.height>0&&item.frames!==null);
+      const current=videos.find(desktopVideo);
       if(!current||samples.length&&current.frames!<=samples[samples.length-1].frames)throw Error('Desktop frames stopped advancing');
       samples.push({frames:current.frames!,time:current.time});save();
     }
@@ -222,7 +231,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       const before=await native(video) as Array<{width:number;height:number;frames:number|null}>;
       await new Promise(resolve=>setTimeout(resolve,1500));
       const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
-      if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){
+      if(advancingDesktopVideo(before,after)){
         evidence.reopenedVideo={before,after};reopenedVideo=true;break;
       }
     }

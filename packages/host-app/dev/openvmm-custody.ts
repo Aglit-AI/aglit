@@ -57,7 +57,20 @@ export class CustomerWindowsHyperVCustody implements CustomerWindowsCustody {
  async ownedPaths(){const r=await this.ownerRecord();return{root:this.root,machine:path.join(this.root,'machines',r.installationId),image:JSON.parse(fs.readFileSync(path.join(this.root,'media.json'),'utf8')).path};}
  async savedState(){const r=await this.record();return r?{state:r.phase,vmId:r.vmId}:{state:'new' as const};}
  async canResumeCreation(){return Boolean(await this.record());}
- async inspect():Promise<{state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'}>{const r=await this.record();return r?{state:'setup',vmId:r.vmId,runtime:live.get(this.root)?.exitCode===null?'running':'stopped'}:{state:'new'};}
+ async inspect():Promise<{state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'}>{
+  const r=await this.record();if(!r)return{state:'new'};
+  if(live.get(this.root)?.exitCode===null)return{state:'setup',vmId:r.vmId,runtime:'running'};
+  const unknown={state:'setup' as const,vmId:r.vmId},file=path.join(this.root,'machines',r.installationId,'running.json');
+  if(fs.existsSync(file)){
+   const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>4096)return unknown;
+   let value:any;try{value=JSON.parse(fs.readFileSync(file,'utf8'));}catch{return unknown;}
+   if(Object.keys(value??{}).sort().join(',')!=='pid,sshPort,vmId,vncPort'||value.vmId!==r.vmId||!Number.isSafeInteger(value.pid)||value.pid<1||value.pid>0xffffffff)return unknown;
+   // A live PID cannot prove this process owns the engine. It only protects
+   // resources from a second owner claiming the VM is stopped.
+   try{process.kill(value.pid,0);return unknown;}catch(error){if((error as NodeJS.ErrnoException).code!=='ESRCH')return unknown;}
+  }
+  return{state:'setup',vmId:r.vmId,runtime:'stopped'};
+ }
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{return (await this.inspect()).runtime??'unavailable';}
  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal,retry=false){
   await this.native();
@@ -133,7 +146,7 @@ export class CustomerWindowsHyperVCustody implements CustomerWindowsCustody {
 
  async open(display:'separate'|'headless'='separate'){await (this.opening??=this.openOriginal(display).finally(()=>{this.opening=undefined;}));}
  private async openOriginal(_display:'separate'|'headless'){
-  await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs'),initialized=path.join(paths.machine,'vmgs-initialized.json');
+  await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs'),initialized=path.join(paths.machine,'vmgs-initialized.json');
   const firmware=assets.engine==='native-tpm'?['--uefi','firmware='+path.join(this.assets,'MSVM.fd')]:['--vtl2','--igvm','firmware='+path.join(this.assets,'openhcl-x64.bin')+',personality=openhcl'];
   const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+vmgs+(fs.existsSync(initialized)?'':',fmt'),'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.join(paths.machine,'system.vhdx')+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.join(paths.machine,'openhcl.log'),'--guest-shutdown-action','exit'];
   // The installer is always read-only and never reattached after enrollment.
