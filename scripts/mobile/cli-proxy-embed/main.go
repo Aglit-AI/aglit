@@ -34,6 +34,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -168,6 +169,11 @@ func aglit_proxy_start(accountDir, providerValue, nonceValue *C.char) *C.char {
 	authDir:=filepath.Join(directory,"auth");if !privateDirectory(authDir) {listener.Close();return refused("protected-auth-directory-required")}
 	cfg:=&config.Config{Host:"127.0.0.1",Port:listener.Addr().(*net.TCPAddr).Port,AuthDir:authDir,CommercialMode:true}
 	cfg.APIKeys=[]string{nonce};cfg.MaxRequestBodyBytes=4*1024*1024
+	// The SDK checks for a configured secret before its loopback-password check.
+	secretHash,err:=bcrypt.GenerateFromPassword([]byte(nonce),bcrypt.DefaultCost)
+	if err!=nil {listener.Close();return refused("native-management-secret-unavailable")}
+	cfg.RemoteManagement.SecretKey=string(secretHash)
+	cfg.RemoteManagement.AllowRemote=false
 	cfg.RemoteManagement.DisableControlPanel=true
 	data,err:=yaml.Marshal(cfg);if err!=nil {listener.Close();return refused("native-config-unavailable")}
 	file,err:=os.OpenFile(i.configPath,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600)
