@@ -3,19 +3,22 @@ import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
 import {randomUUID,createHash} from 'node:crypto';
-import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
+import {spawn,type ChildProcess,type ChildProcessWithoutNullStreams} from 'node:child_process';
+import type {Writable} from 'node:stream';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,type CustomerWindowsGuestDependencies,type CustomerWindowsGuestRecord,type CustomerWindowsCustody} from './customer-windows-guest-custody';
 import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
 import {openVmmGuestUiProgram} from './customer-windows-openvmm-ui-program';
 import {openCustomerWindowsOpenVmmAssets} from './customer-windows-openvmm-assets';
+import {bootCustomerWindowsOpenVmmBlankDisk} from './customer-windows-openvmm-first-boot';
 import {customerVmResourceLimits,parseCustomerVmResources,type CustomerVmResourceState,type CustomerVmResources} from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {parseComputerSetupResources,type ComputerSetupResources} from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import sshBootstrap from './customer-windows-openvmm-guest-ssh.ps1';
 import originalAnswerCleanup from './customer-windows-openvmm-answer-cleanup.ps1';
 const answerMedia=require('./customer-windows-openvmm-answer-media.cjs');
-const live=new Map<string,ChildProcessWithoutNullStreams>();
+type OwnedEngine=ChildProcess&{stdin:Writable};
+const live=new Map<string,OwnedEngine>();
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Settings={kind:'aglit-openvmm-development-v1'|'aglit-windows-openvmm-v1';user:CustomerWindowsGuestUser;sshPort:number;vncPort:number;prepared:boolean;installed:boolean;resources:CustomerVmResources;revision:number};
 async function digest(file:string){const h=createHash('sha256');for await(const b of fs.createReadStream(file))h.update(b);return h.digest('hex');}
@@ -141,34 +144,75 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   relay.stderr.on('data',bytes=>{const text=bytes.toString('utf8');for(const match of text.matchAll(/OpenVmmUi(?:NodeStage|Phase)=([a-z-]{1,40})/g))console.log(JSON.stringify({kind:'aglit-openvmm-ui-stage-v1',stage:match[1]}));for(const match of text.matchAll(/OpenVmmUiFailure=([A-Za-z][A-Za-z0-9_]{0,127}):([0-9]+)/g))console.error(JSON.stringify({kind:'aglit-openvmm-ui-failure-v1',nativeClass:match[1],line:Number(match[2])}));});return relay;
  }
 
- async open(display:'separate'|'headless'='separate'){await (this.opening??=this.openOriginal(display).finally(()=>{this.opening=undefined;}));}
- private async inspectNativeCommandControl(c:ChildProcessWithoutNullStreams,vmId:string){
+ async open(display:'separate'|'headless'='separate',signal?:AbortSignal){signal?.throwIfAborted();await (this.opening??=this.openOriginal(display,signal).finally(()=>{this.opening=undefined;}));}
+ private async inspectNativeCommandControl(c:OwnedEngine,vmId:string){
   await this.native();const owner=await this.ownerRecord();
-  if(owner.vmId!==vmId||live.get(this.root)!==c||c.exitCode!==null)throw Error('Original live development engine required');
+  if(owner.vmId!==vmId||live.get(this.root)!==c||c.exitCode!==null||!c.stdout||!c.stderr)throw Error('Original live development engine required');
+  const stdout=c.stdout,stderr=c.stderr;
   // A fixed help command is read-only. Observe the actual engine response;
   // neither a CLI flag nor a saved receipt proves native command availability.
   const available=await new Promise<boolean>(resolve=>{
    let observed='',settled=false;
-   const finish=(value:boolean)=>{if(settled)return;settled=true;clearTimeout(timer);c.stdout.off('data',read);c.stderr.off('data',read);c.off('close',closed);c.stdin.off('error',closed);resolve(value);};
+   const finish=(value:boolean)=>{if(settled)return;settled=true;clearTimeout(timer);stdout.off('data',read);stderr.off('data',read);c.off('close',closed);c.stdin.off('error',closed);resolve(value);};
    const read=(bytes:Buffer)=>{observed+=bytes.toString('utf8');if(observed.length>65536){finish(false);return;}if(observed.includes('save-snapshot')&&/\bquit\b/.test(observed))finish(true);};
    const closed=()=>finish(false),timer=setTimeout(()=>finish(false),5000);
-   c.stdout.on('data',read);c.stderr.on('data',read);c.once('close',closed);c.stdin.once('error',closed);
+   stdout.on('data',read);stderr.on('data',read);c.once('close',closed);c.stdin.once('error',closed);
    c.stdin.write('help\n',error=>{if(error)finish(false);});
   });
   await this.native();if((await this.ownerRecord()).vmId!==vmId||live.get(this.root)!==c||c.exitCode!==null)throw Error('Original inspected engine changed');
   fs.writeFileSync(path.join(this.root,'development-native-command-control-'+randomUUID()+'.json'),JSON.stringify({kind:'aglit-openvmm-native-command-control-v1',vmId,enginePid:c.pid,observedAt:new Date().toISOString(),available}),{flag:'wx',mode:0o600});
   console.log(JSON.stringify({kind:'aglit-openvmm-native-command-control-v1',available}));
  }
- private async openOriginal(_display:'separate'|'headless'){
-  await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');
-  const firmware=['--uefi','firmware='+assets.firmware];
+ private async openOriginal(_display:'separate'|'headless',signal?:AbortSignal){
+  signal?.throwIfAborted();await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');signal?.throwIfAborted();
+  const disk=path.join(paths.machine,'system.vhdx'),original=fs.lstatSync(disk,{bigint:true}),firstBoot=s.prepared&&!s.installed&&original.size===4194304n;
+  const recordBytes=fs.readFileSync(path.join(this.root,'current.json')),settingsBytes=fs.readFileSync(path.join(this.root,'settings.json'));
+  if(JSON.stringify(JSON.parse(recordBytes.toString()))!==JSON.stringify(r)||JSON.stringify(JSON.parse(settingsBytes.toString()))!==JSON.stringify(s))throw Error('Original first-boot metadata changed');
+  let diskFd:number|undefined,directLogFd:number|undefined;
+  if(firstBoot){diskFd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const held=fs.fstatSync(diskFd,{bigint:true}),header=Buffer.alloc(8);if(held.dev!==original.dev||held.ino!==original.ino||held.size!==4194304n||held.nlink!==1n||fs.readSync(diskFd,header,0,8,0)!==8||header.toString('ascii')!=='vhdxfile'){fs.closeSync(diskFd);throw Error('Original blank VHDX required');}}
+  try{
+  // Retry default devices even when a previous blank boot saved failed entries.
+  // Existing VMGS/TPM state is retained; installed/nonblank boots are unchanged.
+  const firmware=['--uefi','firmware='+assets.firmware+(firstBoot?',default_boot_always_attempt':'')];
   const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+vmgs,'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.join(paths.machine,'system.vhdx')+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.join(paths.machine,'openhcl.log'),'--guest-shutdown-action','exit'];
   // The installer is always read-only and never reattached after enrollment.
   if(!s.installed)args.push('--disk','file:'+paths.image+',dvd,on=scsi0','--disk','file:'+path.join(paths.machine,'answer.iso')+',dvd,on=scsi0');
   args.push('--vmbus-vsock-path','openvmm-v1.sock');
-  const c=spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'}),runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});live.set(this.root,c);const log=fs.createWriteStream(path.join(paths.machine,'engine.log'),{flags:'a',mode:0o600});c.stdout.pipe(log,{end:false});c.stderr.pipe(log,{end:false});c.once('close',code=>{if(live.get(this.root)===c)live.delete(this.root);log.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>{c.removeListener('error',fail);if(c.exitCode!==null)reject(Error('OpenVMM launch failed; inspect private engine log'));else resolve();},2500);const fail=(e:Error)=>{clearTimeout(timer);reject(e);};c.once('error',fail);});fs.writeFileSync(runningFile,runningJson,{mode:0o600});if(this.development&&process.argv.includes('--inspect-openvmm-control'))await this.inspectNativeCommandControl(c,r.vmId);
+  if(firstBoot)args.push('--paused');
+  const logPath=path.join(paths.machine,'engine.log');
+  if(firstBoot)directLogFd=fs.openSync(logPath,fs.constants.O_CREAT|fs.constants.O_RDWR|fs.constants.O_APPEND,0o600);
+  // The OS writes first-boot output directly: a blocked Electron event loop must
+  // not delay the Worker's native resume/failure observations.
+  const c:OwnedEngine=firstBoot?spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:['pipe',directLogFd!,directLogFd!]}):spawn(assets.engine,args,{cwd:this.deps.profile,windowsHide:true,stdio:'pipe'});
+  const runningFile=path.join(paths.machine,'running.json'),runningJson=JSON.stringify({pid:c.pid,vmId:r.vmId,sshPort:s.sshPort,vncPort:s.vncPort});
+  let launchFailure:Error|undefined;c.once('error',error=>{launchFailure=error;});c.stdin.on('error',()=>{});live.set(this.root,c);
+  const log=firstBoot?undefined:fs.createWriteStream(logPath,{flags:'a',mode:0o600});if(log){c.stdout!.pipe(log,{end:false});c.stderr!.pipe(log,{end:false});}
+  c.once('close',code=>{if(live.get(this.root)===c)live.delete(this.root);log?.end();fs.writeFileSync(path.join(paths.machine,'engine-exit.json'),JSON.stringify({pid:c.pid,exitCode:code,at:Date.now()}),{mode:0o600});try{const st=fs.lstatSync(runningFile);if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<512&&fs.readFileSync(runningFile,'utf8')===runningJson)fs.unlinkSync(runningFile);}catch{};});
+  if(c.pid)fs.writeFileSync(runningFile,runningJson,{mode:0o600});
+  if(firstBoot){
+   const assertBlank=()=>{
+    // The fresh native ACL/process/peer proof precedes Resume. This short lease
+    // uses only held identity and change-time guards, never another PowerShell.
+    if(live.get(this.root)!==c||c.exitCode!==null||launchFailure||diskFd===undefined)throw Error('Original first-boot owner changed');
+    const held=fs.fstatSync(diskFd,{bigint:true}),named=fs.lstatSync(disk,{bigint:true});
+    if(!held.isFile()||held.nlink!==1n||named.isSymbolicLink()||held.dev!==original.dev||held.ino!==original.ino||held.dev!==named.dev||held.ino!==named.ino||fs.realpathSync(disk).toLowerCase()!==disk.toLowerCase()||!fs.readFileSync(path.join(this.root,'current.json')).equals(recordBytes)||!fs.readFileSync(path.join(this.root,'settings.json')).equals(settingsBytes))throw Error('Original first-boot disk or metadata changed');
+    return held.size===4194304n;
+   };
+   const logIdentity=fs.fstatSync(directLogFd!,{bigint:true});
+   const readEngineLog=()=>{
+    const held=fs.fstatSync(directLogFd!,{bigint:true}),named=fs.lstatSync(logPath,{bigint:true});
+    if(!held.isFile()||held.nlink!==1n||named.isSymbolicLink()||held.dev!==logIdentity.dev||held.ino!==logIdentity.ino||held.dev!==named.dev||held.ino!==named.ino||held.size>67108864n)throw Error('Original held engine log changed');
+    const length=Math.min(16384,Number(held.size)),bytes=Buffer.alloc(length);if(fs.readSync(directLogFd!,bytes,0,length,Number(held.size)-length)!==length)throw Error('Original held engine log unavailable');return bytes.toString('utf8');
+   };
+   const result=await bootCustomerWindowsOpenVmmBlankDisk({child:c,enginePath:assets.engine,profile:this.deps.profile,sid:r.sid,port:s.vncPort,assertBlank,diskIdentity:original,recordBytes,settingsBytes,readEngineLog,signal});
+   console.log(JSON.stringify({kind:'aglit-openvmm-first-boot-v1',pulses:result.pulses,diskWritten:result.diskWritten}));
+  }else{
+   await new Promise<void>((resolve,reject)=>setTimeout(()=>launchFailure||c.exitCode!==null?reject(Error('OpenVMM launch failed; inspect private engine log')):resolve(),2500));
+  }
+  if(!firstBoot&&this.development&&process.argv.includes('--inspect-openvmm-control'))await this.inspectNativeCommandControl(c,r.vmId);
+  }finally{if(directLogFd!==undefined)fs.closeSync(directLogFd);if(diskFd!==undefined)fs.closeSync(diskFd);}
  }
- async startHeadless(signal:AbortSignal){signal.throwIfAborted();await this.open('headless');}
+ async startHeadless(signal:AbortSignal){signal.throwIfAborted();await this.open('headless',signal);}
  async waitForGuestDesktop(signal:AbortSignal){const deadline=Date.now()+25*60*1000;while(Date.now()<deadline){signal.throwIfAborted();if(await this.readControlState()!=='running')throw Error('OpenVMM guest stopped during installation');try{const r=await this.ownerRecord();await this.runGuestProgram(this.settings().user,'',"[Console]::Write('ready')",{},{guestHardwareId:r.vmId,guestSid:null},15000,signal);return;}catch{signal.throwIfAborted();}await new Promise(r=>setTimeout(r,2000));}throw Error('OpenVMM Windows installation did not finish');}
  async stop(beforeStop?:()=>Promise<unknown>){await this.native();const r=await this.record();if(!r)return;const c=live.get(this.root);if(!c||c.exitCode!==null)return;await this.deps.assertConsent('stop-mini-computer',r.vmId);await beforeStop?.();await this.runGuestProgram(this.settings().user,'',"& shutdown.exe /s /t 0;[Console]::Write('shutdown-requested')",{},{guestHardwareId:r.vmId,guestSid:null},30000);await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Graceful OpenVMM shutdown remains unconfirmed')),75000);c.once('close',()=>{clearTimeout(timer);resolve();});if(c.exitCode!==null){clearTimeout(timer);resolve();}});}
  async readResources():Promise<CustomerVmResourceState>{await this.ownerRecord();const s=this.settings();return{values:s.resources,limits:this.limits(),stopped:(await this.readControlState())==='stopped',editable:true,revision:s.revision};}
