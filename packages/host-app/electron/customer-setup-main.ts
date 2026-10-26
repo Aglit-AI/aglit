@@ -202,7 +202,12 @@ export function mountCustomerSetup(deps: {
       stage = 'accounts';
       const copiedAccounts = new Map<CustomerLocalProvider, string>();
       const pendingProviders: CustomerLocalProvider[] = [];
-      for (const provider of setup.providers) {
+      // Grok remains the selected model account; native browser control uses
+      // the independent ChatGPT session authorized by activation. Transfer it
+      // through the same durable custody receipt, even when it is not an AI choice.
+      const transferProviders: readonly CustomerLocalProvider[] = setup.primaryProvider === 'grok'
+        ? [...new Set<CustomerLocalProvider>([...setup.providers, 'codex'])] : setup.providers;
+      for (const provider of transferProviders) {
         const state = await providerCopies.state(owner, enrollment.options.vmId, provider);
         const accountId = state === 'ready' ? await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) : null;
         if (accountId) copiedAccounts.set(provider, accountId); else pendingProviders.push(provider);
@@ -246,6 +251,7 @@ export function mountCustomerSetup(deps: {
         }
       }
       const copiedAccountId = copiedAccounts.get('codex');
+      if (setup.primaryProvider === 'grok' && !copiedAccountId) throw new Error('Browser account handoff unavailable');
       stage = 'prerequisites';
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
@@ -269,7 +275,7 @@ export function mountCustomerSetup(deps: {
       if (!selectedAccountId) throw new Error('Selected AI account unavailable');
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
-        ...(setup.providers.includes('codex') && copiedAccountId ? {browserAccountId: copiedAccountId} : {}), employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
+        ...(copiedAccountId ? {browserAccountId: copiedAccountId} : {}), employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
       const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
         {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},producerSourceCommit,since,...(viewer?{viewer}:{})}),
         request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
