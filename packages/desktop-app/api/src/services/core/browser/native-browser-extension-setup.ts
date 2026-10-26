@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createConnection } from 'node:net';
 import { promisify } from 'node:util';
 import { container } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
@@ -53,6 +54,8 @@ async function requireNativeBrowserInstallationOwner(agentId: string) {
 // The same device-local dependency setup is used in Dev and packaged production.
 // Invoked only after native-control eligibility, never by an MCP tool input.
 export async function ensureNativeBrowserExtension(source: string, agentId: string): Promise<boolean> {
+  const enrolled = process.env.AGLIT_LOCAL_GUEST === '1' || process.env.AGLIT_MANAGED_DEVICE === '1';
+  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   const diagnostic = path.join(source, '.tmp/bundled-marketplaces/openai-bundled/plugins/chrome/scripts/check-extension-installed.js');
   if (!fs.existsSync(diagnostic)) throw new Error('Native browser extension diagnostics are missing; complete browser setup.');
   if (process.platform === 'win32' && !fs.existsSync(path.win32.join(process.env.LOCALAPPDATA || '', 'Google/Chrome/User Data/Default/Preferences'))) {
@@ -81,6 +84,7 @@ export async function ensureNativeBrowserExtension(source: string, agentId: stri
   if (status.browserFamily !== 'chrome' || status.extensionId !== EXTENSION ||
       typeof status.installed !== 'boolean' || typeof status.enabled !== 'boolean' || status.enabled && !status.installed)
     throw new Error('Native browser extension diagnostic identity differs.');
+  if (enrolled) await requireNativeBrowserInstallationOwner(agentId);
   if (status.installed) {
     if (status.enabled) return true;
     const profiles = Array.isArray(status.profiles) ? status.profiles.filter(profile =>
@@ -169,4 +173,71 @@ print(json.dumps({'installationRequested':True,'changed':changed}))`;
   installationRequested.add(requestKey);
   console.info('[NativeBrowserSetup] Official extension installation requested; browser connection still requires verification.');
   return false;
+}
+
+/** Configuration-owned observation only. An enabled extension can precede its
+ * native host. A socket connection is a startup gate, never tool acceptance or
+ * permission to act. The trusted vendor discovery still performs its handshake
+ * in the original approved native turn. */
+export async function customerNativeBrowserBackendListening(): Promise<boolean> {
+  if (process.platform !== 'darwin') return true;
+  const directory = '/tmp/codex-browser-use';
+  let names: string[]; let original: fs.Stats;
+  const deadline = Date.now() + 1500;
+  try {
+    const st = fs.lstatSync(directory); original = st;
+    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== os.userInfo().uid || (st.mode & 0o022) ||
+        fs.realpathSync(directory) !== path.join(fs.realpathSync('/tmp'), 'codex-browser-use'))
+      throw new Error('Native browser backend ownership differs.');
+    names = fs.readdirSync(directory);
+    if (names.length > 64) throw new Error('Native browser backend capacity differs.');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  for (const name of names) {
+    if (Date.now() >= deadline) break;
+    if (!name || name.length > 160 || /[\/\\\x00-\x1f\x7f]/.test(name)) continue;
+    const file = path.join(directory, name);
+    let before: fs.Stats;
+    try { before = fs.lstatSync(file); } catch { continue; }
+    if (!before.isSocket() || before.isSymbolicLink() || before.uid !== os.userInfo().uid ||
+        (before.mode & 0o022) || fs.realpathSync(file) !== path.join(fs.realpathSync(directory), name)) continue;
+    const connected = await new Promise<boolean>(resolve => {
+      const socket = createConnection(file);
+      let settled = false;
+      const finish = (ready: boolean) => { if (!settled) { settled = true; clearTimeout(timer); socket.destroy(); resolve(ready); } };
+      const timer = setTimeout(() => finish(false), Math.max(1, Math.min(250, deadline - Date.now())));
+      socket.once('connect', () => finish(true)); socket.once('error', () => finish(false)); socket.once('close', () => finish(false));
+    });
+    if (connected) {
+      try { const current = fs.lstatSync(file), parent = fs.lstatSync(directory);
+        if (current.dev === before.dev && current.ino === before.ino && current.uid === before.uid && current.isSocket() &&
+            !current.isSymbolicLink() && !(current.mode & 0o022) && parent.isDirectory() && !parent.isSymbolicLink() &&
+            parent.uid === os.userInfo().uid && parent.dev === original.dev && parent.ino === original.ino && !(parent.mode & 0o022) &&
+            fs.realpathSync(directory) === path.join(fs.realpathSync('/tmp'), 'codex-browser-use')) return true;
+      } catch { /* A disappearing/replaced socket never qualifies. */ }
+    }
+  }
+  return false;
+}
+
+/** Repeat only installation diagnostics. No page/input operation is replayed. */
+export async function awaitNativeBrowserExtension(source: string, agentId: string, assertLive: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + 15000;
+  do {
+    signal?.throwIfAborted(); await assertLive();
+    const ready = await ensureNativeBrowserExtension(source, agentId);
+    signal?.throwIfAborted(); await assertLive();
+    if (ready) return;
+    if (Date.now() >= deadline) break;
+    await new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', finish); resolve(); };
+      const timer = setTimeout(finish, Math.min(250, deadline - Date.now()));
+      signal?.addEventListener('abort', finish, { once: true });
+      if (signal?.aborted) finish();
+    });
+  } while (Date.now() < deadline);
+  signal?.throwIfAborted(); await assertLive();
+  throw new Error('Native browser extension is still starting; no browser action was executed.');
 }

@@ -1,3 +1,4 @@
+import { nativeBrowserDiscoveryReadinessSource } from '../native-startup-readiness-source';
 import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -317,6 +318,14 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
       'aglitNativeAuraFetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})');
     adapted = replaceOnce(adapted, supported.site,
       'async fetchBlocked(e,r){let n=await aglitNativeAuraFetch(r.endpoint,{method:"GET"});');
+  }
+  if (hash === '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4') {
+    // Exact reviewed macOS browser entry. Keep discovery inside the vendor's
+    // original session/turn authorization; only its read-only lookups may wait.
+    adapted = replaceOnce(adapted, 'export{ylt as classifyError,blt as handleRpc};',
+      nativeBrowserDiscoveryReadinessSource +
+      'async function aglitBrowserReadyRpc(input){return aglitBrowserDiscoveryReady(blt,input)}' +
+      'export{ylt as classifyError,aglitBrowserReadyRpc as handleRpc};');
   }
   // The reviewed six references resolve WASM and documentation beside the vendor
   // source. Keep that asset base while leaving the vendor source untouched.

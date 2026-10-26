@@ -9,7 +9,7 @@ import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareCustomerDevelopmentBrowserRuntime } from './browser/codex-browser-auth-relay';
-import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
+import { awaitNativeBrowserExtension } from './browser/native-browser-extension-setup';
 import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
@@ -360,7 +360,7 @@ export class CodexComputerService {
     timer.unref();
   }
 
-  private async start(agentId: string, sessionId: string): Promise<Runtime> {
+  private async start(agentId: string, sessionId: string, signal?: AbortSignal): Promise<Runtime> {
     const configured = process.env.AGLIT_LOCAL_GUEST === '1' ? resolveCustomerGuestNativePluginAssets()
       : process.env.AGLIT_CODEX_NATIVE_PLUGIN_SOURCE?.trim();
     if (process.env.AGLIT_LOCAL_GUEST === '1' && !configured)
@@ -391,8 +391,9 @@ export class CodexComputerService {
         relayBaseUrl = customerBrowser.proxyBaseUrl;
     }
     const windowsCapture = !this.browserOnly && process.platform === 'win32';
+    const macReadiness = !this.browserOnly && process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1';
     const skyDiagnostics = !this.browserOnly && process.env.AGLIT_NATIVE_SKY_DIAGNOSTICS === '1';
-    if (localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) {
+    if (localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture || macReadiness) {
       const plugins = path.join(home, '.tmp/plugins');
       try {
         if (fs.lstatSync(plugins).isSymbolicLink()) {
@@ -408,7 +409,7 @@ export class CodexComputerService {
     }
     for (const relative of ['.tmp/plugins', '.tmp/bundled-marketplaces/openai-bundled',
       'plugins/cache/openai-bundled/computer-use', 'plugins/cache/openai-bundled/unified-computer-use']) {
-      if ((localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture) && relative === '.tmp/plugins') continue;
+      if ((localBrowser || relayBaseUrl || skyDiagnostics || windowsCapture || macReadiness) && relative === '.tmp/plugins') continue;
       const from = path.join(source, relative), to = path.join(home, relative);
       if (!fs.existsSync(from)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
@@ -417,14 +418,18 @@ export class CodexComputerService {
     }
     const quoted = JSON.stringify(path.join(home, '.tmp', 'bundled-marketplaces', 'openai-bundled'));
     const affinityId = `nb1_${Date.now()}_${randomUUID()}`;
-    if (localBrowser || customerBrowser) await ensureNativeBrowserExtension(source, agentId);
+    if (localBrowser || customerBrowser) {
+      try { await awaitNativeBrowserExtension(source, agentId, async () => {
+        signal?.throwIfAborted(); await customerBrowser?.assertLive();
+      }, signal); } catch (error) { customerCancellation?.abort(); throw error; }
+    }
     const browserRuntime = relayBaseUrl
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
     if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
-    const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics
-      ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : 'diagnostics') : undefined);
+    const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics || macReadiness
+      ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : macReadiness ? 'mac-readiness' : 'diagnostics') : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
       `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
@@ -557,7 +562,7 @@ export class CodexComputerService {
     let entry = this.runtimes.get(key);
     if (!entry) {
       if (this.runtimes.size >= 8) throw new Error('Native runtime capacity reached; close an idle runtime.');
-      entry = this.start(agentId, sessionId); this.runtimes.set(key, entry);
+      entry = this.start(agentId, sessionId, signal); this.runtimes.set(key, entry);
     }
     let runtime: Runtime;
     try { runtime = await entry; } catch (error) { this.runtimes.delete(key); throw error; }
@@ -601,6 +606,12 @@ export class CodexComputerService {
         });
         if (process.env.AGLIT_NATIVE_CONTROL_DIAGNOSTICS === '1') {
           const meta = result?._meta;
+          const startup = meta?.['aglit/nativeStartupReadiness'];
+          if (startup && Object.keys(startup).sort().join(',') === 'attempt,reason,surface' &&
+              ['browser','desktop'].includes(startup.surface) && Number.isInteger(startup.attempt) && startup.attempt >= 1 && startup.attempt <= 4 &&
+              ['backend-pending','transport-pending','permission-pending','permission-denied','sender-denied','version-mismatch','startup-failed'].includes(startup.reason))
+            this.diagnostic(runtime, 'native-startup-readiness', startup);
+
           this.diagnostic(runtime, 'native-sky-binding', {
             decoratorLoaded: meta?.['aglit/nativeSkyDiagnosticsLoaded'] === true,
             causeMetadataPresent: Boolean(meta?.['aglit/nativeSkyStartupDiagnostic']),

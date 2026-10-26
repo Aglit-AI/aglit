@@ -1,3 +1,4 @@
+import { nativeMacTransportReadinessSource } from '../native-startup-readiness-source';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -34,13 +35,14 @@ export async function handleRpc(input) {
 `;
 
 const REVIEWED_SERVICE = '5b2fa2f0e19c8401a9be8c71be17008d88049ab107972c1e4a5cb615f4ef5993';
-export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diagnostics' | 'windows-capture'): {
+export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diagnostics' | 'windows-capture' | 'mac-readiness'): {
   config: string; marketplacePath: string;
 } {
-  const windowsCapture = mode === 'windows-capture';
+  const windowsCapture = mode === 'windows-capture', macReadiness = mode === 'mac-readiness';
+  if (macReadiness && process.platform !== 'darwin') throw new Error('Native macOS readiness runtime required.');
   if (windowsCapture && process.platform !== 'win32') throw new Error('Native Windows capture runtime required.');
-  const directoryName = windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diagnostics';
-  const marketplaceName = windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diag';
+  const directoryName = macReadiness ? 'aglit-native-mac-readiness' : windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diagnostics';
+  const marketplaceName = macReadiness ? 'aglit-native-mac-readiness' : windowsCapture ? 'aglit-native-windows-capture' : 'aglit-native-sky-diag';
   const bundled = path.join(source, '.tmp/bundled-marketplaces/openai-bundled');
   const manifestText = fs.readFileSync(path.join(bundled,
     'plugins/unified-computer-use/.codex-plugin/plugin.json'), 'utf8');
@@ -68,8 +70,17 @@ export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diag
   }
   const original = fs.realpathSync(path.join(roots[0],
     '@oai/sky/dist/project/cua/sky_js/src/service.js'));
-  if (createHash('sha256').update(fs.readFileSync(original)).digest('hex') !== (windowsCapture ? '789e3daf847da27432a816f51493a0ad452f36b67b40b99713c87bf662adb07d' : REVIEWED_SERVICE)) {
+  if (createHash('sha256').update(fs.readFileSync(original)).digest('hex') !== (windowsCapture || macReadiness ? '789e3daf847da27432a816f51493a0ad452f36b67b40b99713c87bf662adb07d' : REVIEWED_SERVICE)) {
     throw new Error('Native diagnostic service version has not been reviewed.');
+  }
+  const macClient = path.join(path.dirname(original), 'targets/mac/client.js');
+  if (macReadiness) {
+    for (const [leaf, expected] of [
+      ['client.js', '71134f10354fe9f7be23a62df52789908a8592151685286a7965b297a81cef8f'],
+      ['native-pipe.js', '51a1138a0f0d7f01fe5d4d0a4f0753c67b2c3f3ed55c7540c26d182274e116f4'],
+      ['errors.js', '9dd27e4cf0ea4456b3ad472fab8cbbe093ad1184d0cb25a8c05e738ee00cfd43'],
+    ]) if (createHash('sha256').update(fs.readFileSync(path.join(path.dirname(macClient), leaf))).digest('hex') !== expected)
+      throw new Error('Native macOS transport version has not been reviewed.');
   }
   // Reviewed Windows clients preserve native get_window_state identity and raw frames.
   const reviewedWindowsClients = new Set([
@@ -99,7 +110,14 @@ export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diag
     try { fs.writeFileSync(fd, contents); } finally { fs.closeSync(fd); }
   };
   const wrapper = path.join(directory, 'sky-service.mjs');
-  write(wrapper, windowsCapture ? WINDOWS_CAPTURE_SERVICE.replace('ORIGINAL_URL', JSON.stringify(pathToFileURL(original).href)) : `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
+  write(wrapper, macReadiness ? `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
+import { client } from ${JSON.stringify(pathToFileURL(macClient).href)};
+${nativeMacTransportReadinessSource}
+export async function handleRpc(input) {
+  if (input?.type === 'setup' || input?.type === 'execute') await aglitMacStartupReady(client);
+  return original(input);
+}
+` : windowsCapture ? WINDOWS_CAPTURE_SERVICE.replace('ORIGINAL_URL', JSON.stringify(pathToFileURL(original).href)) : `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
 import { homedir, userInfo } from 'node:os';
 let count = 0;
 export async function handleRpc(input) {
