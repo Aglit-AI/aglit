@@ -58,7 +58,7 @@
     "native": {
       "keys": ["mode", "stageId", "operation", "operationSha256", "toolingRoot", "sourceFiles", "typeSource", "requesterPid", "node", "expectedHost"],
       "modes": ["inspect", "apply", "fresh", "inspect-missing", "reconcile-missing", "recheck-missing", "inspect-orphaned", "apply-orphaned"],
-      "diagnosticPhases": ["request", "compilation", "parent", "operation", "identity", "owner", "source", "census", "assets", "assets-pointer-directory", "assets-pointer-privacy", "assets-pointer-inventory", "assets-pointer-file", "assets-originals", "exclusive", "intent", "disposition", "completion"],
+      "diagnosticPhases": ["request", "compilation", "parent", "operation", "identity", "owner", "source", "census", "assets", "assets-pointer-directory", "assets-pointer-privacy", "pointer-acl-open", "pointer-acl-scope", "pointer-acl-trustees", "pointer-acl-rules", "assets-pointer-inventory", "assets-pointer-file", "assets-originals", "exclusive", "intent", "disposition", "completion"],
       "policy": "closed-original-windows-copy-v1",
       "orphanedPolicy": "closed-windows-copy-original-build-absent-v1"
     },
