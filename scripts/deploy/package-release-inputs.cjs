@@ -216,7 +216,8 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
  'assets/icons/icon.ico',
- 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png',
+ // Watch all shipped icon assets; source paths are also bundled into the controller.
+ 'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
  'packages/desktop-app/api/src/remote-access-server.ts',
