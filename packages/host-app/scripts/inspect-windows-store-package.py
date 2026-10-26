@@ -75,20 +75,21 @@ def main():
         kernel.LockResource.argtypes = [ctypes.c_void_p]
         kernel.LockResource.restype = ctypes.c_void_p
         kernel.FreeLibrary.argtypes = [ctypes.c_void_p]
-        module = kernel.LoadLibraryExW(str(native / "resources/store-billing/AglitStoreBilling.exe"), None, 2)
-        need(module, "Native billing PE resource required")
-        try:
-            resource = kernel.FindResourceW(module, 1, 24)
-            need(resource, "Native billing execution manifest required")
-            size = kernel.SizeofResource(module, resource)
-            need(0 < size < 65536, "Bounded native billing manifest required")
-            pe_manifest = ET.fromstring(ctypes.string_at(kernel.LockResource(kernel.LoadResource(module, resource)), size))
-            level = pe_manifest.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
-            need(level is not None and level.get("level") == "asInvoker" and level.get("uiAccess") == "false", "Native billing must not request elevation")
-        finally:
-            kernel.FreeLibrary(module)
+        for executable in ("Aglit AI.exe", "resources/store-billing/AglitStoreBilling.exe"):
+            module = kernel.LoadLibraryExW(str(native / executable), None, 2)
+            need(module, "Actual native PE resource required")
+            try:
+                resource = kernel.FindResourceW(module, 1, 24)
+                need(resource, "Native execution manifest required")
+                size = kernel.SizeofResource(module, resource)
+                need(0 < size < 65536, "Bounded native execution manifest required")
+                pe_manifest = ET.fromstring(ctypes.string_at(kernel.LockResource(kernel.LoadResource(module, resource)), size))
+                level = pe_manifest.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
+                need(level is not None and level.get("level") == "asInvoker" and level.get("uiAccess") == "false", "Native Host and billing must not request elevation")
+            finally:
+                kernel.FreeLibrary(module)
         capabilities = document.find("p:Capabilities", ns)
-        need(capabilities is not None and len(capabilities) == 2 and sorted((node.tag, node.get("Name")) for node in capabilities) == sorted(("{"+ns["rescap"]+"}Capability", value) for value in ("runFullTrust", "allowElevation")), "Closed native Host capabilities required")
+        need(capabilities is not None and len(capabilities) == 1 and [(node.tag, node.get("Name")) for node in capabilities] == [("{"+ns["rescap"]+"}Capability", "runFullTrust")], "Closed standard-user Host capability required")
         family = document.find("p:Dependencies/p:TargetDeviceFamily", ns)
         need(family is not None and family.get("Name") == "Windows.Desktop" and family.get("MinVersion") == "10.0.22000.0", "Windows 11 desktop package required")
     print(json.dumps({"kind": "aglit-native-windows-store-byte-inspection-v1", "payloadFiles": len(payload), "payloadBytes": sum(row[0] for row in payload.values()), "storeSigned": False, "installed": False}))

@@ -1,5 +1,6 @@
 import os from 'node:os';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { shell } from 'electron';
 import path from 'node:path';
 
 export const customerWindowsNativeProbe = String.raw`
@@ -69,16 +70,12 @@ async function queryCustomerWindowsNativeFacts(): Promise<CustomerWindowsNativeF
   return Object.freeze(v);
 }
 
-/** Native action after a visible setup consent; Windows owns its feature/UAC UI. */
+/** Fixed Settings handoff after visible consent. Windows owns feature changes;
+ * the standard-user Host never starts an elevated optionalfeatures process. */
 export async function openCustomerWindowsFeatures(assertConsent: () => Promise<void>): Promise<void> {
   customerWindowsPowerShell();
   await assertConsent();
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(path.win32.join(process.env.SystemRoot!, 'System32','optionalfeatures.exe'), [],
-      { windowsHide: false, detached: true, stdio: 'ignore' });
-    child.once('error', () => reject(new Error('Windows Features could not be opened')));
-    child.once('spawn', () => { child.unref(); resolve(); });
-  });
+  await shell.openExternal('ms-settings:optionalfeatures');
 }
 
 /** Select from actual host capability; never change Windows boot/security settings. */

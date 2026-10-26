@@ -59,6 +59,9 @@
         },
         "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": {
           "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS": {
+          "$ref": "#/$defs/input"
         }
       }
     }
@@ -152,7 +155,8 @@
           "inputs": {
             "required": [
               "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST",
-              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE"
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE",
+              "AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS"
             ]
           }
         }
@@ -162,7 +166,8 @@
           "inputs": {
             "properties": {
               "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": false,
-              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false,
+              "AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS": false
             }
           }
         }
