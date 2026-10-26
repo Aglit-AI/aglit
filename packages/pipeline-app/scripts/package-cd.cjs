@@ -66,7 +66,7 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch', 'macNotaryProfile'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
@@ -77,6 +77,7 @@ function configAt(file) {
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
     if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => stage === 'build' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy; build is reserved');
     if(target.nativeBuildInput!==undefined&&(typeof target.nativeBuildInput!=='string'||!path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput)))throw Error('nativeBuildInput must be an absolute package input descriptor path');
+    if(target.macNotaryProfile!==undefined&&(target.package!=='packages/desktop-app'||target.platform!=='darwin'||typeof target.macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target.macNotaryProfile)))throw Error('macNotaryProfile must name an existing Keychain profile for a Mac Desktop target');
     if(config.report?.runner&&(target.platform!==packageCdRunner.platform||!Object.hasOwn(packageCdRunner.targets,target.id)||target.package!=='packages/'+packageCdRunner.targets[target.id].split('/')[1]||target.stages.some(stage=>!packageCdRunner.stages.includes(stage))))throw Error('Target is outside the fixed queue credential scope');
     ids.add(target.id); directories.add(path.resolve(target.directory));
   }
@@ -101,7 +102,7 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
@@ -110,6 +111,12 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
   if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
+  // A target's public profile name overrides a stale launcher only for this
+  // child. Credentials and sibling package environments remain in native custody.
+  if(macNotaryProfile!==undefined){
+    if(process.platform!=='darwin'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/desktop-app'||args[2]!=='run'||typeof macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(macNotaryProfile))throw Error('Mac Desktop notarization profile scope changed');
+    env.APPLE_NOTARY_PROFILE=macNotaryProfile;
+  }
   const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();
 }
@@ -458,7 +465,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -599,7 +606,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
-      });
+      },target.macNotaryProfile);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
@@ -680,7 +687,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'deploying'; state.stage = stage; persist();
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId,undefined,target.macNotaryProfile), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
