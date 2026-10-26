@@ -310,3 +310,33 @@ command expired at the shorter combined deadline even though the same installed
 app later became ready. The response still must freshly match every original
 identity and private enrollment field; there is no cached proof or retry of
 installation side effects. A new cold-start check remains required.
+
+The `83ab73a81342` cold start reached the connected Host, advancing 1024×768
+video and an authenticated SDK tool turn. Fresh native observations retained
+the original VM UUID, account SID and TPM endorsement-key hash. The physical
+OpenVMM process token was not elevated. This establishes startup and identity
+continuity; tool focus, the sustained hold and save/reopen acceptance remain open.
+
+For physical-desktop PowerShell flashes, trace the actual parent before changing
+guest setup or transport. A bounded trace matched one visible process's complete
+command hash to the unrelated `Aglit-Package-CD` Task Scheduler action. Adding
+`-WindowStyle Hidden` to that existing local action preserved its encoded payload,
+limited interactive user and one-minute trigger; the next scheduled process used
+the hidden flag. The Task Scheduler `Hidden` setting controls task visibility,
+not console visibility. Existing Host probe launchers already requested hidden
+windows. Do not kill user terminals or disable a build task to hide its window.
+
+That installed-build turn ended cleanly without retries. Browser read/capture,
+Notepad input/capture, terminal output, repeated replies and desktop video passed.
+Chrome focus instead hit the deferred recovery cancellation at 45 seconds; the
+return-to-Notepad focus used the legacy helper and also failed. Neither focus
+operation passed merely because the tab stayed readable. The sustained hold is
+running independently of those failures.
+
+Windows Codex focus now has a bounded 180-second deferred recovery budget when
+no shorter hard timeout is configured. Native app focus uses the same approved
+Windows harness as Chrome activation, followed by read-only native verification
+of the original HWND/PID, executable, app identity and real foreground window.
+The stream registry and fresh permissions still gate both paths; denied native
+results and cancellation fail without replay. The TypeScript and native verifier
+compile, but this follow-up needs installation and real foreground-switch proof.

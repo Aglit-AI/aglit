@@ -1802,6 +1802,14 @@ export class AgentManagementService {
       return null;
     }
 
+    // Windows native focus performs fresh browser/desktop identity observations
+    // around harness activation. The ordinary 45-second recovery cancels that
+    // sequence before verification; retain a finite budget and normal cancellation.
+    if (process.platform === 'win32' && toolArgs?.action === 'focus' &&
+      (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer')) {
+      return 180_000;
+    }
+
     // A deferred execution must always have a bounded recovery path. The provider-facing
     // response has already returned at this point, so leaving the execution registered forever
     // strands retired runtime generations and retains the tool/provider resources they own.

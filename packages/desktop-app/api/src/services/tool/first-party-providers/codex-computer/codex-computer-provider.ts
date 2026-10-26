@@ -14,6 +14,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-extension-service';
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
+import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
 
 const activeProviders = new Set<CodexComputerProvider>();
 export async function disposeAllCodexComputerProviders(): Promise<void> {
@@ -130,6 +131,26 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
           throw new Error('Invalid native focus stream.');
         }
+        const activateOriginalWindow=async(original:{id:number;pid:number},authorizeWindow:()=>Promise<void>)=>{
+          this.scopes.add(`p1_codex_computer/${context.agentId}/${context.sessionId}`);
+          await authorizeWindow();context.abortSignal?.throwIfAborted();
+          const initialized=await this.service.execute(context.agentId!,context.sessionId!,
+            'await cua.getState();','Initialize the native window management client',context.abortSignal);
+          if(initialized.result.isError||nativeRecord(initialized.result._meta).nativeApprovalDenied!==undefined)
+            throw Error('Native window activation client unavailable');
+          await authorizeWindow();context.abortSignal?.throwIfAborted();
+          const activated=await this.service.execute(context.agentId!,context.sessionId!,`await (async()=>{
+            if(cua.computer.target!=="windows")throw Error("Original Windows window client required");
+            const inventory=await cua.computer.list_windows();
+            const matches=inventory.filter(window=>window.id===${original.id});
+            if(matches.length!==1)throw Error("Original native window is missing or ambiguous");
+            const window=await cua.computer.get_window({id:matches[0].id,app:matches[0].app});
+            if(window.id!==${original.id})throw Error("Original native window changed");
+            await cua.computer.activate_window({window});
+          })()`,'Activate only the original native window',context.abortSignal);
+          if(activated.result.isError||nativeRecord(activated.result._meta).nativeApprovalDenied!==undefined)
+            throw Error('Native window activation unavailable');
+        };
         const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser',
           process.platform==='win32'?target=>{
             this.scopes.add(key);
@@ -139,25 +160,19 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
             };
             return focusWindowsCodexChromeTab(target,
               (code,title)=>service.execute(context.agentId!,context.sessionId!,code,title,context.abortSignal),
-              async original=>{
-                this.scopes.add(`p1_codex_computer/${context.agentId}/${context.sessionId}`);
-                const initialized=await this.service.execute(context.agentId!,context.sessionId!,
-                  'await cua.getState();','Initialize the native window management client',context.abortSignal);
-                if(initialized.result.isError||nativeRecord(initialized.result._meta).nativeApprovalDenied!==undefined)
-                  throw Error('Native Chrome activation client unavailable');
-                await authorizeChrome();context.abortSignal?.throwIfAborted();
-                const activated=await this.service.execute(context.agentId!,context.sessionId!,`await (async()=>{
-                  if(cua.computer.target!=="windows")throw Error("Original Windows window client required");
-                  const inventory=await cua.computer.list_windows();
-                  const matches=inventory.filter(window=>window.id===${original.id});
-                  if(matches.length!==1)throw Error("Original Chrome window is missing or ambiguous");
-                  const window=await cua.computer.get_window({id:matches[0].id,app:matches[0].app});
-                  if(window.id!==${original.id})throw Error("Original Chrome window changed");
-                  await cua.computer.activate_window({window});
-                })()`,'Activate only the original native Chrome window',context.abortSignal);
-                if(activated.result.isError||nativeRecord(activated.result._meta).nativeApprovalDenied!==undefined)
-                  throw Error('Native Chrome window activation unavailable');
-              },authorizeChrome,context.abortSignal);
+              original=>activateOriginalWindow(original,authorizeChrome),authorizeChrome,context.abortSignal);
+          }:undefined,
+          process.platform==='win32'?async target=>{
+            const authorizeApp=()=>this.authorize('p1_codex_computer',context);
+            await authorizeApp();context.abortSignal?.throwIfAborted();
+            const before=await resolveNativeWindowsApp(Number(target.windowId),target.appId);
+            if(!before)throw Object.assign(Error('Original native Windows app is unavailable.'),{code:'native_target_unavailable'});
+            await activateOriginalWindow({id:before.windowId,pid:before.pid},authorizeApp);
+            await authorizeApp();context.abortSignal?.throwIfAborted();
+            const after=await resolveNativeWindowsApp(before.windowId,target.appId,true);
+            context.abortSignal?.throwIfAborted();
+            if(!after||after.pid!==before.pid||after.executablePath!==before.executablePath||after.appId!==before.appId)
+              throw Error('Original native Windows app foreground could not be verified.');
           }:undefined);
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };
