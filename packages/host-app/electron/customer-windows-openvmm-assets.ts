@@ -33,7 +33,10 @@ export function parseCustomerWindowsOpenVmmAssets(value:unknown):Readonly<Custom
  }
  return Object.freeze({kind:'aglit-windows-openvmm-assets-v1',sourceCommit:value.sourceCommit,engineSourceCommit:windowsOpenVmmEngineSource,files:Object.freeze(files)});
 }
-const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+// NTFS change-time advances when Windows loads the engine image even though its
+// bytes and identity remain unchanged. Check those bytes on every admission;
+// creation-time, file identity, size and modification-time must also stay fixed.
+const stamp=(s:fs.Stats)=>[s.dev,s.ino,s.nlink,s.size,s.mtimeMs,s.birthtimeMs].join(':');
 export function openCustomerWindowsOpenVmmAssets(resourceRoot=process.resourcesPath){
  if(process.platform!=='win32'||process.arch!=='x64'||!isCustomerHostRuntime())throw Error('Installed Windows x64 Host required');
  const root=resourceRoot,held:{file:string;fd:number;stamp:string;sha256:string}[]=[];
