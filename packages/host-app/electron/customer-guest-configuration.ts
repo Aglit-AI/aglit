@@ -19,11 +19,24 @@ export async function configureCustomerGuest(deps: {
   assertLive: () => Promise<void>; assertOwner: () => Promise<unknown>;
   ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string;
   provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity'; model: string; beforeConfigure?: () => Promise<void>;
+  /** Original completed native Host receipt only; never a renderer-selected agent. */
+  existingAgentId?: string;
 }): Promise<{ agentId: string }> {
   const rpc = deps.rpc;
   const local = deps.localInstallationId !== undefined;
   if (local ? deps.localInstallationId !== deps.ownerId || !/^[0-9a-f-]{36}$/.test(deps.localInstallationId!) : !deps.ownerEmail)
     throw new Error('Native guest ownership unavailable');
+  if (deps.existingAgentId !== undefined) {
+    const agentId = deps.existingAgentId;
+    if (typeof agentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(agentId))
+      throw new Error('Original configured employee is unavailable; reconnect this mini computer.');
+    deps.signal.throwIfAborted();
+    if (deps.isClosed()) throw new Error('Mini computer connection was cancelled.');
+    await deps.assertLive(); await deps.assertOwner();
+    deps.signal.throwIfAborted();
+    if (deps.isClosed()) throw new Error('Mini computer connection was cancelled.');
+    return { agentId };
+  }
   const sdk = `const file=path.join(root,'ipc/sdk-ipc.json');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let cfg;try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==process.getuid()||(st.mode&63)||st.size>16384)throw Error();cfg=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}if(typeof cfg.token!=='string'||!cfg.token)throw Error();`+configurationFailureProgram;
   while (!deps.isClosed() && !deps.signal.aborted) {
     await deps.assertLive(); await deps.assertOwner();
@@ -46,24 +59,9 @@ export async function configureCustomerGuest(deps: {
       if ((local ? result.local_installation_id !== deps.localInstallationId : result.ownerId !== deps.ownerId) || !/^[0-9a-f-]{36}$/.test(result.agentId))
         throw new Error('Guest configuration unavailable');
       await deps.assertOwner(); await deps.assertLive();
-      // Installation can take minutes after configuration. Do not retain the
-      // one-use grant or expose chat while the official extension is pending.
-      while (!deps.isClosed() && !deps.signal.aborted) {
-        await deps.assertOwner(); await deps.assertLive();
-        const output = await rpc(guestPrelude + sdk + `let res;try{res=await fetch('http://127.0.0.1:49117/customer-guest/configuration',{method:'POST',headers:{'content-type':'application/json','x-aglit-sdk-authorization':cfg.token},body:JSON.stringify({action:'browser-readiness'}),signal:AbortSignal.timeout(15000)});}catch(error){if(error?.name!=='TimeoutError')throw error;process.stdout.write(JSON.stringify({ready:false}));return}if(res.status===503){process.stdout.write(JSON.stringify({ready:false}));return}if(!res.ok)await failConfigurationRequest(res,'browser-readiness');const status=await res.json();if(Object.keys(status).join(',')!=='ready'||typeof status.ready!=='boolean')throw Error();process.stdout.write(JSON.stringify(status));` + guestEnd, {});
-        const status = JSON.parse(output);
-        await deps.assertOwner(); await deps.assertLive();
-        deps.signal.throwIfAborted();
-        if (deps.isClosed()) break;
-        if (status.ready === true) return { agentId: result.agentId as string };
-        await new Promise<void>(resolve => {
-          const resume = () => { clearTimeout(timer); deps.signal.removeEventListener('abort', resume); resolve(); };
-          const timer = setTimeout(resume, 2000);
-          deps.signal.addEventListener('abort', resume, { once: true });
-          if (deps.signal.aborted) resume();
-        });
-      }
-      throw new Error('Mini computer browser setup was cancelled.');
+      deps.signal.throwIfAborted();
+      if (deps.isClosed()) throw new Error('Mini computer configuration was cancelled.');
+      return { agentId: result.agentId as string };
     }
     await new Promise<void>(resolve => {
       const resume = () => { clearTimeout(timer); deps.signal.removeEventListener('abort', resume); resolve(); };

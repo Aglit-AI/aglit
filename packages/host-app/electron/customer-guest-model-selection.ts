@@ -41,11 +41,11 @@ modelPhase='account';for(const [provider,accountId]of selectedAccounts){
 const receipt=accountReceipt(provider,accountId);
 const auth=path.join(process.env.HOME,'.'+provider,provider==='claude'?'.credentials.json':provider==='gemini'?'oauth_creds.json':'auth.json'),b=privateRead(auth,1048576);
 try{if(crypto.createHash('sha256').update(b).digest('hex')!==receipt.sha)throw Error();
-if(provider==='claude'&&JSON.parse(b.toString('utf8')).kind!=='aglit-oauth-library-credential-v1'){const dir=path.join(root,'claude');try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==owner.guestUid||(st.mode&63)||fs.realpathSync(dir)!==dir)throw Error();const target=path.join(dir,'.credentials.json');try{const old=privateRead(target,1048576);try{if(!old.equals(b))throw Error()}finally{old.fill(0)}}catch(e){if(e.code!=='ENOENT')throw e;fs.writeFileSync(target,b,{flag:'wx',mode:384})}}
+if(provider==='claude'&&JSON.parse(b.toString('utf8')).kind!=='aglit-oauth-library-credential-v1'){const dir=path.join(root,'claude');if(!resumeExistingSelection){try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==owner.guestUid||(st.mode&63)||fs.realpathSync(dir)!==dir)throw Error();const target=path.join(dir,'.credentials.json');try{const old=privateRead(target,1048576);try{if(!old.equals(b))throw Error()}finally{old.fill(0)}}catch(e){if(e.code!=='ENOENT'||resumeExistingSelection)throw e;fs.writeFileSync(target,b,{flag:'wx',mode:384})}}
 }finally{b.fill(0)}}
 modelPhase='selection';const value=requestedSelection;const file=selectionFile;
-try{const old=readJson(file);if(JSON.stringify(old)!==JSON.stringify(value))throw Error()}catch(e){if(e.code!=='ENOENT')throw e}
-const temp=file+'.'+crypto.randomUUID();try{fs.writeFileSync(temp,JSON.stringify(value),{flag:'wx',mode:384});fs.renameSync(temp,file)}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}
+let selectionExists=false;try{const old=readJson(file);if(JSON.stringify(old)!==JSON.stringify(value))throw Error();selectionExists=true}catch(e){if(e.code!=='ENOENT'||resumeExistingSelection)throw e}
+if(!selectionExists){const temp=file+'.'+crypto.randomUUID();try{fs.writeFileSync(temp,JSON.stringify(value),{flag:'wx',mode:384});fs.renameSync(temp,file)}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}}
 if(JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
 if(!recoverPending)await waitForHealth(value,file);
 if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();process.stdout.write('selected');`;
@@ -55,9 +55,11 @@ if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.st
 export async function startCustomerGuestModelSelection(deps: {
   enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
   assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
-  selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string;
+  selectedAccountId: string; browserAccountId?: string; existingAgentId?: string; employeeName: string; systemPrompt: string; model: string;
 }) {
   await deps.assertLive(); await deps.assertOwner();
+  if (deps.existingAgentId !== undefined && (typeof deps.existingAgentId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(deps.existingAgentId)))
+    throw new Error('Original configured employee is unavailable; reconnect this mini computer.');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination)) throw new Error('Original private guest transport required');
   const lifetime = new AbortController(); let closed = false;
   const children = new Set<ReturnType<typeof spawn>>();
@@ -93,7 +95,7 @@ export async function startCustomerGuestModelSelection(deps: {
   lifetime.signal.addEventListener('abort', () => { void close().catch(() => undefined); }, { once: true });
   const owner = deps.enrollment.owner;
   const configuration = (async () => {
-    const response = await modelRpc(guestPrelude + "let modelPhase='admission';try{" + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase})+'\\n');throw Error()}" + guestEnd, {
+    const response = await modelRpc(guestPrelude + "let modelPhase='admission';const resumeExistingSelection="+JSON.stringify(deps.existingAgentId!==undefined)+";try{" + selectionProgram + "}catch{process.stderr.write(JSON.stringify({kind:'aglit-guest-model-failure-v1',phase:modelPhase})+'\\n');throw Error()}" + guestEnd, {
       installationId: owner.installationId, hostBinding: owner.hostBinding, vmId: deps.enrollment.options.vmId,
       enrollmentRevision: deps.enrollment.revision, provider: deps.provider, accountId: deps.selectedAccountId,
       model: deps.model, ...(deps.browserAccountId ? { browserAccountId: deps.browserAccountId } : {}),
