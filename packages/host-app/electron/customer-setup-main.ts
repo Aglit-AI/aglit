@@ -93,7 +93,8 @@ export function mountCustomerSetup(deps: {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
   const profile = deps.profile ?? app.getPath('userData');
-  const recordBootstrapFailure = (stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' | 'model-configuration', error: unknown) => {
+  let observedRuntimeFailure: string | undefined;
+  const recordBootstrapFailure = (stage: 'activation' | 'runtime-state' | 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' | 'model-configuration', error: unknown) => {
     try {
       const st = fs.lstatSync(profile);
       if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || st.mode & 0o077 || fs.realpathSync(profile) !== profile) return;
@@ -314,7 +315,8 @@ export function mountCustomerSetup(deps: {
         !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
       throw new Error('Customer setup requires its own local window');
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
-    return executeRequest(request);
+    try { return await executeRequest(request); }
+    catch (error) { if (action === 'activate-vm') recordBootstrapFailure('activation',error); throw error; }
   };
   // Source-held native composition shares the exact validated action branches;
   // it never manufactures an IPC event or relaxes the renderer's frame checks.
@@ -383,7 +385,12 @@ export function mountCustomerSetup(deps: {
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
-      const vm = { ...current, runtime: deps.status(), codexAccountCopy, providerAccountCopies,
+      const runtime = deps.status();
+      if (runtime.state === 'error' && typeof runtime.error === 'string') {
+        const fingerprint = createHash('sha256').update(runtime.error).digest('hex');
+        if (fingerprint !== observedRuntimeFailure) { recordBootstrapFailure('runtime-state',new Error(runtime.error)); observedRuntimeFailure = fingerprint; }
+      }
+      const vm = { ...current, runtime, codexAccountCopy, providerAccountCopies,
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
