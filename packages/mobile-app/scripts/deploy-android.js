@@ -807,6 +807,79 @@ async function resolveGooglePlayAccessToken() {
   return getGoogleServiceAccountAccessToken(account);
 }
 
+// Exact original-guest recovery observation. This never uploads, changes a
+// track or commits. Reuse the normal operator credential reader in memory.
+async function inspectOriginalAndroidRebootPublication() {
+  const incident = require('../../../scripts/deploy/agle-android-reboot-case.json');
+  if (process.platform !== 'darwin' || process.getuid() !== 501 || os.homedir() !== '/Users/admin') {
+    throw new Error('Original Android recovery native user required');
+  }
+  const token = await resolveGooglePlayAccessToken();
+  const base = 'https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.aglit.mobile/edits';
+  const observations = [];
+  async function request(url, method = 'GET') {
+    const response = await fetch(url, {method, headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
+      signal: AbortSignal.timeout(12000), ...(method === 'POST' ? {body: '{}'} : {})});
+    const chunks = []; let size = 0;
+    if (response.body) {
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const {value, done} = await reader.read(); if (done) break;
+          size += value.byteLength;
+          if (size > 1048576) { await reader.cancel(); throw new Error('Android recovery provider response exceeds bound'); }
+          chunks.push(Buffer.from(value));
+        }
+      } finally { reader.releaseLock(); }
+    }
+    const text = Buffer.concat(chunks, size).toString('utf8');
+    let body; try { body = text ? JSON.parse(text) : null; } catch { throw new Error('Android recovery provider response invalid'); }
+    observations.push({route: url.slice(base.length), method, status: response.status, sha256: crypto.createHash('sha256').update(text).digest('hex')});
+    return {status: response.status, body};
+  }
+  for (const suffix of ['', '/bundles', '/tracks/internal']) {
+    const result = await request(`${base}/${incident.edit}${suffix}`);
+    if (result.status !== 400 || result.body?.error?.status !== 'FAILED_PRECONDITION' ||
+        typeof result.body.error.message !== 'string' || !/expired/i.test(result.body.error.message)) {
+      throw new Error('Original Android edit is not verified expired');
+    }
+  }
+  const created = await request(base, 'POST');
+  if (created.status !== 200 || !/^[0-9]{1,32}$/.test(created.body?.id || '') || created.body.id === incident.edit) {
+    throw new Error('Android inspection edit unavailable');
+  }
+  const edit = created.body.id;
+  let checked = false;
+  try {
+    const bundles = await request(`${base}/${edit}/bundles`);
+    const tracks = await request(`${base}/${edit}/tracks`);
+    if (bundles.status !== 200 || !bundles.body || Object.keys(bundles.body).some(k => !['kind', 'bundles'].includes(k)) ||
+        !Array.isArray(bundles.body.bundles) || bundles.body.bundles.length > 4096 ||
+        bundles.body.bundles.some(b => !Number.isSafeInteger(b.versionCode) || b.versionCode >= incident.versionCode) ||
+        tracks.status !== 200 || !Array.isArray(tracks.body?.tracks) || tracks.body.tracks.length > 256) {
+      throw new Error('Android committed artifact inventory unavailable or changed');
+    }
+    for (const track of tracks.body.tracks) {
+      if (typeof track.track !== 'string' || !Array.isArray(track.releases || []) || (track.releases || []).length > 256) {
+        throw new Error('Android committed track inventory invalid');
+      }
+      for (const release of track.releases || []) {
+        if (!Array.isArray(release.versionCodes) || release.versionCodes.some(code => !/^[1-9][0-9]{0,9}$/.test(String(code)) || Number(code) >= incident.versionCode)) {
+          throw new Error('Android artifact is committed or track inventory unknown');
+        }
+      }
+    }
+    checked = true;
+  } finally {
+    const removed = await request(`${base}/${edit}`, 'DELETE');
+    if (removed.status !== 204) throw new Error('Android inspection edit cleanup unconfirmed');
+  }
+  if (!checked) throw new Error('Android publication observation incomplete');
+  return {kind: 'aglit-original-android-reboot-publication-v1', source: incident.source, edit: incident.edit,
+    artifactSha256: incident.artifactSha256, versionCode: incident.versionCode, originalEditExpired: true,
+    artifactNotCommitted: true, inspectionEditDeleted: true, checkedAt: new Date().toISOString(), observations};
+}
+
 function androidVersionCode(value) {
   if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) > 2100000000) {
     throw new Error('Invalid Android versionCode');
@@ -1469,4 +1542,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { validateQaBuildArgs, verifiedBundleCode, androidVersionCode, reserveFreshVersionCode, main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };
+module.exports = { inspectOriginalAndroidRebootPublication, validateQaBuildArgs, verifiedBundleCode, androidVersionCode, reserveFreshVersionCode, main, bumpVersion, buildAAB, buildAPK, submitToGooglePlay };
