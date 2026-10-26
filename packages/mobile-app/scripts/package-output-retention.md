@@ -87,6 +87,15 @@ bytes still count. An interrupted intent/claim, reappearing log, unknown file,
 IPA, archive, symbol bundle, upload or selection stays protected/live. There is no
 recursive deletion, directory retirement or automatic interrupted-intent settlement.
 
+Local selection inspection admits the authored private
+`.deploy-state/mobile-versions/<40-hex-source>/{ios,android}.json` subtree through
+`mobile-release-version.cjs`'s canonical allocation reader. Directory membership,
+held file identities and bytes join the same bounded pin snapshot. Unknown nested
+state, links, malformed allocations or changed history remain protected. The
+native failed-log guard invokes this same read-only reader instead of duplicating
+allocation/version rules; it requires the existing Node runtime on the original
+host PATH.
+
 The standalone `--preview` and normal collector use the same policy; native
 `failed-preview`/`failed-retire` are internal actions of the adjacent custody
 helper. Only those failed-log actions accept `--source-root <original-checkout>`

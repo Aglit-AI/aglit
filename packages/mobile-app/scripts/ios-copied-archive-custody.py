@@ -280,17 +280,17 @@ def two_newer_failed(core,context):
     need(len(newer)>=2,'Keep two newer original completed failed attempts')
 
 def failed_local_pins(core,root,output):
-    state=root/'.deploy-state';core.canon(state);names=sorted(os.listdir(state));need(len(names)<=256,'Bounded complete local release state required');result=[]
-    for name in names:
-        raw,native=native_file(core,state/name,512*1024);value=strict(raw);pending=[value];count=0
-        while pending:
-            count+=1;need(count<=4096,'Bounded local release references required');value=pending.pop()
-            if isinstance(value,str):need(str(output)not in value,'Selected, rollback or direct QA output protected')
-            elif isinstance(value,dict):pending.extend(value.values())
-            elif isinstance(value,list):pending.extend(value)
-        result.append((name,digest(raw),native))
-    need(sorted(os.listdir(state))==names,'Local release state membership changed')
-    return result
+    # Reuse the canonical reader, including authored nested mobile allocations;
+    # do not fork version policy or silently skip unfamiliar selection state.
+    reader=Path(__file__).with_name('package-output-retention.cjs');before=held_source(reader)
+    program="const r=require(process.argv[1]);process.stdout.write(JSON.stringify(r.localPins({directory:process.argv[3],artifact:process.argv[3]+'/AglitAI.ipa'},process.argv[2])))"
+    result=core.capture(['node','-e',program,str(reader),str(root),str(output)],30,2*1024**2)
+    need(result.returncode==0 and not result.stderr and held_source(reader)==before,'Canonical complete mobile release pins unavailable')
+    rows=strict(result.stdout);need(isinstance(rows,list)and 0<len(rows)<=4096,'Bounded complete local release pins required')
+    seen=set()
+    for row in rows:
+        need(isinstance(row,dict)and set(row)=={'file','stableIdentity','sha256'}and isinstance(row['file'],str)and row['file']not in seen and isinstance(row['stableIdentity'],str)and SHA.fullmatch(row['sha256'])and Path(row['file']).is_relative_to(root/'.deploy-state'),'Exact canonical local release pin observation required');seen.add(row['file'])
+    return rows
 
 def failed_source(core,root):
     def git(*args):

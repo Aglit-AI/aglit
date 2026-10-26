@@ -370,12 +370,16 @@ function processExists(pid) {
 }
 function localPins(item, sourceRoot) {
   const root = path.join(sourceRoot, '.deploy-state'); directory(root);
-  const names = fs.readdirSync(root).sort(); need(names.length <= 256, 'Mobile local selection inventory incomplete');
-  const evidence = [];
-  for (const name of names) {
-    const file = path.join(root, name), s = fs.lstatSync(file);
-    // Unknown nested state cannot establish absence of direct QA/release pins.
-    need(s.isFile() && !s.isSymbolicLink() && s.size > 0 && s.size <= 512 * 1024 && s.uid === process.getuid(), 'Unknown local release state protected');
+  const evidence = []; let entries = 0;
+  function names(file, privateOnly = false) {
+    const before = directory(file, privateOnly), children = fs.readdirSync(file).sort();
+    need((entries += children.length + 1) <= 4096, 'Mobile local selection inventory incomplete');
+    evidence.push({ file, stableIdentity: stableStamp(before), sha256: sha(Buffer.from(JSON.stringify(children))) });
+    return children;
+  }
+  function inspect(file) {
+    const s = fs.lstatSync(file);
+    need(s.isFile() && !s.isSymbolicLink() && s.nlink === 1 && s.size > 0 && s.size <= 512 * 1024 && s.uid === process.getuid() && !(s.mode & 0o022), 'Unknown local release state protected');
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     let bytes;
     try { const before = stamp(fs.fstatSync(fd, { bigint: true })); bytes = fs.readFileSync(fd); need(before === stamp(fs.fstatSync(fd, { bigint: true })) && before === stamp(fs.lstatSync(file, { bigint: true })), 'Local release state changed'); evidence.push({ file, stableIdentity: stableStamp(fs.fstatSync(fd, { bigint: true })), sha256: sha(bytes) }); }
@@ -388,7 +392,26 @@ function localPins(item, sourceRoot) {
       if (typeof entry === 'string') need(!entry.includes(item.directory) && !entry.includes(item.artifact), 'Current, rollback or direct local release reference protected');
       else if (entry && typeof entry === 'object') pending.push(...Object.values(entry));
     }
+    return sha(bytes);
   }
+  const top = names(root); need(top.length <= 256, 'Mobile local selection inventory incomplete');
+  for (const name of top) {
+    const file = path.join(root, name);
+    if (name !== 'mobile-versions') { inspect(file); continue; }
+    // This one nested directory is authored by mobile-version-allocation.cjs.
+    // Unknown nesting still fails closed; use its canonical policy reader.
+    for (const source of names(file, true)) {
+      need(/^[a-f0-9]{40}$/.test(source), 'Unknown mobile allocation source protected');
+      const sourceDirectory = path.join(file, source), platforms = names(sourceDirectory, true);
+      need(platforms.length > 0 && platforms.length <= 2 && platforms.every(value => ['ios.json', 'android.json'].includes(value)), 'Unknown mobile allocation entries protected');
+      for (const leaf of platforms) {
+        const allocationFile = path.join(sourceDirectory, leaf), digest = inspect(allocationFile);
+        const allocation = require('../../../scripts/deploy/mobile-release-version.cjs').readVersionAllocation(sourceRoot, source, leaf.slice(0, -5));
+        need(allocation && allocation.file === allocationFile && allocation.held.sha256 === digest, 'Original mobile allocation changed');
+      }
+    }
+  }
+  need(fs.readdirSync(root).sort().join('\0') === top.join('\0'), 'Local release state membership changed');
   return evidence;
 }
 async function observeStore(client, item) {
@@ -541,4 +564,4 @@ async function main() {
   console.log(JSON.stringify(selected.length ? await reconcile({ ...options, id: selected[1] }) : await collect(options)));
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { admission, collect, reconcile, groupAbsent, policy, observeStore, originalArchiveOwner, sealCopiedArchive };
+module.exports = { admission, collect, reconcile, groupAbsent, policy, observeStore, originalArchiveOwner, sealCopiedArchive, localPins };
