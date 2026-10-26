@@ -36,22 +36,22 @@ function normalizeCustomerCodexCredential(credential: Buffer): Buffer {
 
 /** Only called after native user consent. Fixed path; no renderer paths or keychain enumeration. */
 async function importExistingProviderFile(options: {
-  home: string; provider: 'codex' | 'grok' | 'gemini' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
+  home: string; provider: 'codex' | 'grok' | 'claude'; assertOwner: () => Promise<unknown>; signal: AbortSignal;
 }): Promise<Buffer> {
   let credential: Buffer | undefined;
   let handle: number | undefined;
   try {
     await options.assertOwner();
-    if (process.platform !== 'darwin' || options.signal.aborted || !path.isAbsolute(options.home))
+    if (!['codex', 'grok', 'claude'].includes(options.provider) || process.platform !== 'darwin' || options.signal.aborted || !path.isAbsolute(options.home))
       throw new Error('Provider login unavailable');
     const home = fs.realpathSync(options.home);
-    const directory = path.join(home, { codex: '.codex', grok: '.grok', gemini: '.gemini', claude: '.claude' }[options.provider]);
+    const directory = path.join(home, { codex: '.codex', grok: '.grok', claude: '.claude' }[options.provider]);
     const directoryStat = fs.lstatSync(directory);
     if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink() ||
         directoryStat.uid !== process.getuid?.() || (directoryStat.mode & 0o022) !== 0 ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
-    const file = path.join(directory, options.provider === 'claude' ? '.credentials.json' : options.provider === 'gemini' ? 'oauth_creds.json' : 'auth.json');
+    const file = path.join(directory, options.provider === 'claude' ? '.credentials.json' : 'auth.json');
     handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(handle);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
@@ -73,7 +73,6 @@ async function importExistingProviderFile(options: {
       throw new Error('Provider login unavailable');
     if (options.provider === 'codex') assertChatGPTCredential(credential);
     else if (options.provider === 'claude') assertClaudeCredential(credential);
-    else if (options.provider === 'gemini') normalizeCustomerGeminiCredential(credential).fill(0);
     else normalizeGrokCredential(credential);
     await options.assertOwner();
     if (options.signal.aborted) throw new Error('Provider login cancelled');
@@ -163,31 +162,6 @@ export async function importExistingCustomerGrok(options: {
 }): Promise<Buffer> {
   const original = await importExistingProviderFile({ ...options, provider: 'grok' });
   try { return Buffer.from(JSON.stringify(normalizeGrokCredential(original))); }
-  finally { original.fill(0); }
-}
-
-export function normalizeCustomerGeminiCredential(credential: Buffer): Buffer {
-  if (!credential.length || credential.length > 65536) throw new Error('Gemini login unavailable');
-  const parsed = JSON.parse(credential.toString('utf8'));
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
-      typeof parsed.access_token !== 'string' || !parsed.access_token ||
-      typeof parsed.refresh_token !== 'string' || !parsed.refresh_token ||
-      !Number.isFinite(parsed.expiry_date) || (parsed.type !== undefined && parsed.type !== 'authorized_user') ||
-      parsed.private_key || parsed.api_key || parsed.GEMINI_API_KEY || parsed.GOOGLE_API_KEY)
-    throw new Error('Gemini login unavailable');
-  return Buffer.from(JSON.stringify({ access_token: parsed.access_token, refresh_token: parsed.refresh_token,
-    expiry_date: parsed.expiry_date,
-    ...(typeof parsed.scope === 'string' ? { scope: parsed.scope } : {}),
-    ...(typeof parsed.token_type === 'string' ? { token_type: parsed.token_type } : {}),
-    ...(typeof parsed.id_token === 'string' ? { id_token: parsed.id_token } : {}),
-  }));
-}
-
-export async function importExistingCustomerGemini(options: {
-  home: string; assertOwner: () => Promise<unknown>; signal: AbortSignal;
-}): Promise<Buffer> {
-  const original = await importExistingProviderFile({ ...options, provider: 'gemini' });
-  try { return normalizeCustomerGeminiCredential(original); }
   finally { original.fill(0); }
 }
 

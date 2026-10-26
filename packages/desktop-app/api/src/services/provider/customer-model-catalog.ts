@@ -47,7 +47,7 @@ export function mountCustomerModelCatalog(deps: {
           const models = data.data.map(value => {
             const model = object(value);
             if (!model || typeof model.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model.id) ||
-                seen.has(model.id) || !['codex', 'grok', 'muse', 'antigravity', 'claude', 'gemini'].includes(model.owned_by as string)) throw unavailable();
+                seen.has(model.id) || !['codex', 'grok', 'muse', 'antigravity', 'claude'].includes(model.owned_by as string)) throw unavailable();
             seen.add(model.id);
             return Object.freeze({ id: model.id, provider: model.owned_by as string,
               name: typeof model.name === 'string' && model.name.trim() && model.name.length <= 200 ? model.name : model.id });

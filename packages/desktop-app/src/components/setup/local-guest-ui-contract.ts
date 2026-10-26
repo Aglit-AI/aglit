@@ -19,7 +19,7 @@ export const mapUnmanagedDraftToLocalGuestInput = (
     throw new Error('Skill import is unavailable during local configuration.');
   }
   const executionTarget = draft.executionTarget;
-  if (draft.provider !== 'codex' && draft.provider !== 'grok' && draft.provider !== 'gemini' && draft.provider !== 'claude') {
+  if (draft.provider !== 'codex' && draft.provider !== 'grok' && draft.provider !== 'claude') {
     throw new Error('Unsupported local provider');
   }
   if (executionTarget !== 'vm') {
