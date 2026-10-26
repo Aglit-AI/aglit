@@ -130,8 +130,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           const original=await custody.ownerRecord();
           await custody.open(deps.backgroundVm?'headless':'separate');
           await runtime.waitForEnrollment(signal);
-          await runtime.resumeNativeApplications(signal);
-          // Reconnect only; do not repeat account import, app install or configuration.
+          await runtime.resumeInstalledSharedApplication(signal);
+          // Reopen the pinned installed app and native tools in the original user session.
+          // The shared bootstrap preserves account import and saved configuration.
           for (;;) {
             deps.assertControlActive?.();
             if (signal.aborted) throw Error('Original VM start cancelled');
@@ -324,7 +325,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
       await runtime.waitForEnrollment(signal);
-      if(await configured()){reportActivation('Connecting browser and computer tools…');await runtime.resumeNativeApplications(signal);}
+      if(await configured()){reportActivation('Connecting browser and computer tools…');await runtime.resumeInstalledSharedApplication(signal);}
     }),
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),

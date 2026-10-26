@@ -4,11 +4,16 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
 import { CustomerWindowsInferenceCustody } from '../../../../../electron/customer-windows-inference-custody';
+import { customerGuestBrowserHealthPath } from '../../../../../electron/customer-guest-service-contract';
 
 type PrivateConnection = { baseUrl: string; token: string; connectionId: string } &
   ({ version: 1 } | { version: 2; purpose: 'inference' | 'browser-only' });
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const session = /^[A-Za-z0-9._-]{1,128}$/;
+/** A local observation deadline denies the action without revoking its held REPL. */
+export class CustomerWindowsBrowserReadinessTimeout extends Error {
+  constructor() { super('Windows browser job readiness observation timed out'); this.name = 'CustomerWindowsBrowserReadinessTimeout'; }
+}
 export interface CustomerNativeBrowserClient {
   readonly proxyBaseUrl: string;
   assertLive(): Promise<void>;
@@ -59,14 +64,34 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
     const result = await boundedPrivateJson(response); assertOwner();
     if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
         JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual original Windows session revoked'); };
-  const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + '/health', { redirect: 'error',
-    headers: { authorization: 'Bearer ' + connection.token }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
-    const health = await boundedPrivateJson(response); assertOwner();
-    if (!health || Object.keys(health).sort().join(',') !== 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId' ||
-        health.kind !== 'customer-windows-guest-model-service-v1' || health.brokerReady !== true || health.ok !== true || health.authMode !== 'customer-local-owner' || health.nativeBrowser !== true ||
-        health.connectionId !== connection.connectionId || ['installationId', 'vmId', 'enrollmentRevision'].some(k => health[k] !== owner[k as keyof typeof owner]) ||
-        !uuid.test(health.accountId) || !['codex', 'grok', 'claude'].includes(health.provider) || typeof health.model !== 'string' || !/^[A-Za-z0-9._:/-]{1,128}$/.test(health.model) ||
-        JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual selected Windows browser worker unavailable');
+  const assertLive = async () => { await authorize();
+    // Two fresh native job observations can each require a Windows process
+    // inventory. Require their response before any action, with a bounded wait.
+    const deadline = AbortSignal.timeout(30000); let health: Awaited<ReturnType<typeof boundedPrivateJson>>;
+    try { const response = await fetch(connection.baseUrl + customerGuestBrowserHealthPath, { redirect: 'error',
+      headers: { authorization: 'Bearer ' + connection.token, 'x-aglit-guest-session-id': sessionId }, signal: AbortSignal.any([signal, deadline]) });
+      health = await boundedPrivateJson(response);
+    } catch (error) {
+      if (deadline.aborted && !signal.aborted) throw new CustomerWindowsBrowserReadinessTimeout();
+      throw error;
+    }
+    assertOwner();
+    const workerProof = health ? [
+      Object.keys(health).sort().join(',') === 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId',
+      health.kind === 'customer-windows-guest-model-service-v1',
+      health.brokerReady === true && health.ok === true,
+      health.authMode === 'customer-local-owner',
+      health.nativeBrowser === true,
+      health.connectionId === connection.connectionId,
+      ['installationId', 'vmId', 'enrollmentRevision'].every(k => health[k] === owner[k as keyof typeof owner]),
+      uuid.test(health.accountId) && ['codex', 'grok', 'claude'].includes(health.provider),
+      typeof health.model === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(health.model),
+      JSON.stringify(read()) === JSON.stringify(connection),
+    ] : [false];
+    const rejectedProof = workerProof.indexOf(false);
+    // A fixed proof index identifies an actual admission failure without logging
+    // the private connection, account, SDK token or enrollment values.
+    if (rejectedProof >= 0) throw new Error('Actual selected Windows browser worker unavailable (proof ' + rejectedProof + ')');
     await authorize(); };
   const assertConnection = () => { assertOwner(); if (JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Original Windows broker connection replaced'); };
   return Object.freeze({ connection, assertOwner, assertConnection, authorize, assertLive });

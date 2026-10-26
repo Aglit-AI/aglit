@@ -155,7 +155,8 @@ export class CodexNativeControlService {
 
   /** Stream bindings route focus; registry policy, not legacy ownership records, grants access. */
   async focusStream(context: NativeControlContext, streamId: string, browserOnly = false,
-    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>): Promise<NativeRecord> {
+    focusTab?:(target:Readonly<CodexNativeTarget>)=>Promise<{success:boolean;error?:string;targetUnavailable?:boolean}>,
+    focusApp?:(target:Readonly<CodexNativeTarget>)=>Promise<void>): Promise<NativeRecord> {
     const state = this.state(context);
     await state.queue;
     const matches = [...state.targets.values()].filter(target => target.streamId === streamId);
@@ -169,8 +170,8 @@ export class CodexNativeControlService {
         if (result.targetUnavailable) await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));
         throw new Error(result.error ?? 'Native browser focus failed.');
       }
-    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && this.ports.focusAppWindow) {
-      try { await this.ports.focusAppWindow(Number(target.windowId), target.appId); }
+    } else if (!target.tabId && /^[1-9]\d*$/.test(target.windowId) && (focusApp || this.ports.focusAppWindow)) {
+      try { if(focusApp)await focusApp(target);else await this.ports.focusAppWindow!(Number(target.windowId), target.appId); }
       catch (error) {
         if ((error as { code?: string }).code === 'native_target_unavailable') {
           await this.ports.publish(context, this.snapshot({ ...context, nativeCaptureTransport: true }, target, Date.now(), undefined, true));

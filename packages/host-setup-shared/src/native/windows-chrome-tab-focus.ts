@@ -2,7 +2,13 @@
  * installation, arbitrary executable or browser permission changes. */
 export const windowsChromeTabFocusProgram=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
-$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$focusRequest=[Console]::In.ReadToEnd()|ConvertFrom-Json
+if($focusRequest.operation -cnotin @('locate','select') -or (@($focusRequest.PSObject.Properties.Name|Sort-Object)-join ',') -cne $(if($focusRequest.operation -ceq 'locate'){'operation,plan'}else{'nativeWindow,operation,plan'})){throw 'Closed native Chrome focus request required'}
+if($focusRequest.operation -ceq 'select'){
+ $w=$focusRequest.nativeWindow
+ if((@($w.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'id,pid' -or ($w.id -isnot [int] -and $w.id -isnot [long]) -or $w.id -lt 1 -or $w.id -gt 9007199254740991 -or ($w.pid -isnot [int] -and $w.pid -isnot [long]) -or $w.pid -lt 1 -or $w.pid -gt 4294967295){throw 'Original native Chrome window observation required'}
+}
+$r=$focusRequest.plan
 if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bounds,count,position' -or $r.count -isnot [int] -or $r.count -lt 1 -or $r.count -gt 4096 -or $r.position -isnot [int] -or $r.position -lt 1 -or $r.position -gt $r.count){throw 'Closed native Chrome focus observations required'}
 if((@($r.bounds.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'height,left,top,width'){throw 'Original Chrome window bounds required'}
 foreach($key in @('left','top','width','height')){if($r.bounds.$key -isnot [int] -or [Math]::Abs($r.bounds.$key) -gt 65536){throw 'Bounded original Chrome geometry required'}}
@@ -24,9 +30,6 @@ public static class AglitChromeTabFocus{
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
  [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out Rect rect);
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")]static extern bool BringWindowToTop(IntPtr window);
- [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr window);
- [DllImport("user32.dll",SetLastError=true)]static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wp,IntPtr lp,uint flags,uint timeout,out IntPtr result);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr window,System.Text.StringBuilder name,int capacity);
  public static List<ChromeFocusWindow> Windows(){
   var result=new List<ChromeFocusWindow>();
@@ -52,28 +55,39 @@ public static class AglitChromeTabFocus{
   return GetWindowThreadProcessId(handle,out pid)!=0&&pid==window.pid&&(!focused||GetForegroundWindow()==handle)&&IsWindowVisible(handle)&&GetWindowRect(handle,out rect)&&
    Math.Abs(rect.left-left)<=8&&Math.Abs(rect.top-top)<=8&&Math.Abs(rect.right-rect.left-width)<=8&&Math.Abs(rect.bottom-rect.top-height)<=8;
  }
- public static ChromeFocusReceipt Select(uint[] allowed,int left,int top,int width,int height,int position,int count){
+ static ChromeFocusWindow Original(uint[] allowed,int left,int top,int width,int height,int position,int count,out SelectionItemPattern selection,out AutomationElement tab){
   var pids=new HashSet<uint>(allowed);var windows=Windows().FindAll(w=>pids.Contains(w.pid)&&Math.Abs(w.left-left)<=8&&Math.Abs(w.top-top)<=8&&Math.Abs(w.width-width)<=8&&Math.Abs(w.height-height)<=8);
   if(windows.Count!=1||!Same(windows[0],left,top,width,height,false))throw new InvalidOperationException("Original Chrome window is missing or ambiguous");
   var original=windows[0];var matches=new List<AutomationElement>();int budget=2048;
   Find(AutomationElement.FromHandle(new IntPtr(original.id)),position,count,matches,0,ref budget);
   if(matches.Count!=1||!Same(original,left,top,width,height,false)||Property(matches[0],30152)!=position||Property(matches[0],30153)!=count)throw new InvalidOperationException("Original native tab is missing or ambiguous");
   object pattern;if(!matches[0].TryGetCurrentPattern(SelectionItemPattern.Pattern,out pattern))throw new InvalidOperationException("Native tab selection is unavailable");
-  var selection=(SelectionItemPattern)pattern;
-  var handle=new IntPtr(original.id);BringWindowToTop(handle);bool requested=SetForegroundWindow(handle);
-  // Cross-thread activation is asynchronous. Synchronize with the original
-  // window's queue without attaching input queues or synthesizing input.
-  IntPtr ignored;if(SendMessageTimeout(handle,0,IntPtr.Zero,IntPtr.Zero,2,5000,out ignored)==IntPtr.Zero)throw new InvalidOperationException("Original Chrome activation did not complete");
-  if(!Same(original,left,top,width,height,true))throw new InvalidOperationException(requested?"Original Chrome window focus failed":"Original Chrome activation request was denied");
+  tab=matches[0];selection=(SelectionItemPattern)pattern;return original;
+ }
+ public static ChromeFocusReceipt Locate(uint[] allowed,int left,int top,int width,int height,int position,int count){
+  SelectionItemPattern selection;AutomationElement tab;var original=Original(allowed,left,top,width,height,position,count,out selection,out tab);
+  return new ChromeFocusReceipt{kind="aglit-native-chrome-tab-window-v1",windowId=original.id,pid=original.pid,position=position,count=count,selected=selection.Current.IsSelected};
+ }
+ public static ChromeFocusReceipt Select(uint[] allowed,int left,int top,int width,int height,int position,int count,long expectedId,uint expectedPid){
+  SelectionItemPattern selection;AutomationElement tab;var original=Original(allowed,left,top,width,height,position,count,out selection,out tab);
+  // Activation belongs to the approved native computer harness. Verify its
+  // exact original window before selecting any browser chrome element.
+  if(original.id!=expectedId||original.pid!=expectedPid)throw new InvalidOperationException("Original Chrome window changed");
+  for(int i=0;i<20&&!Same(original,left,top,width,height,true);i++)Thread.Sleep(50);
+  if(!Same(original,left,top,width,height,true))throw new InvalidOperationException("Original Chrome window focus failed");
   if(!selection.Current.IsSelected)selection.Select();
   for(int i=0;i<20&&!selection.Current.IsSelected;i++)Thread.Sleep(50);
-  if(!selection.Current.IsSelected||!Same(original,left,top,width,height,true)||Property(matches[0],30152)!=position||Property(matches[0],30153)!=count)throw new InvalidOperationException("Native tab selection changed");
+  if(!selection.Current.IsSelected||!Same(original,left,top,width,height,true)||Property(tab,30152)!=position||Property(tab,30153)!=count)throw new InvalidOperationException("Native tab selection changed");
   return new ChromeFocusReceipt{windowId=original.id,pid=original.pid,position=position,count=count,selected=true};
  }
 }
 "@
 $windowPids=@([AglitChromeTabFocus]::Windows()|ForEach-Object{$_.pid}|Select-Object -Unique)
 $allowed=@(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"|Where-Object{[uint32]$_.ProcessId -in $windowPids -and $_.ExecutablePath -ieq $chrome -and $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId}|ForEach-Object{if((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -ceq $sid){[uint32]$_.ProcessId}})
-$result=[AglitChromeTabFocus]::Select([uint32[]]$allowed,$r.bounds.left,$r.bounds.top,$r.bounds.width,$r.bounds.height,$r.position,$r.count)
+$result=if($focusRequest.operation -ceq 'locate'){
+ [AglitChromeTabFocus]::Locate([uint32[]]$allowed,$r.bounds.left,$r.bounds.top,$r.bounds.width,$r.bounds.height,$r.position,$r.count)
+}else{
+ [AglitChromeTabFocus]::Select([uint32[]]$allowed,$r.bounds.left,$r.bounds.top,$r.bounds.width,$r.bounds.height,$r.position,$r.count,[long]$focusRequest.nativeWindow.id,[uint32]$focusRequest.nativeWindow.pid)
+}
 $result|ConvertTo-Json -Compress
 `;

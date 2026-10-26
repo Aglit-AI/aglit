@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {parseWindowsChromeTabFocusPlan} from '../../../../../../host-setup-shared/src/contracts/windows-chrome-tab-focus';
+import {parseWindowsChromeTabFocusPlan,parseWindowsChromeTabFocusRequest,type WindowsChromeTabFocusRequest,type WindowsNativeChromeWindow} from '../../../../../../host-setup-shared/src/contracts/windows-chrome-tab-focus';
 import {windowsChromeTabFocusProgram} from '../../../../../../host-setup-shared/src/native/windows-chrome-tab-focus';
 import {withWindowsHideSpawn} from '../../../utils/subprocess';
 import {nativeRecord,type CodexNativeTarget,type NativeRecord} from '../../core/browser/codex-browser-extension-service';
@@ -9,6 +9,7 @@ type Execute=(code:string,title:string)=>Promise<{result:NativeRecord}>;
 /** The provider supplies its original registry context and rechecks BOTH browser
  * and desktop permissions. Target IDs and observations grant no authority. */
 export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarget>,execute:Execute,
+  activateWindow:(window:Readonly<WindowsNativeChromeWindow>)=>Promise<void>,
   authorize:()=>Promise<void>,signal?:AbortSignal):Promise<{success:boolean;error?:string}>{
   const tabId=Number(target.tabId);
   if(process.platform!=='win32'||target.appId!=='com.google.Chrome'||!Number.isSafeInteger(tabId)||tabId<=0||
@@ -63,29 +64,39 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
   const observed=checked(await read(planCode(true),'Focus the original Chrome window'));
   if(observed.windowId!==before.windowId||observed.plan.position!==before.plan.position||observed.plan.count!==before.plan.count)throw Error('Original native Chrome tab layout changed');
   const plan=observed.plan;
-  await authorize();signal?.throwIfAborted();
   const env={...process.env};for(const name of Object.keys(env))if(name.toLowerCase()==='psmodulepath')delete env[name];
-  const raw=await new Promise<string>((resolve,reject)=>{
-    const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-      ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-STA','-EncodedCommand',Buffer.from(windowsChromeTabFocusProgram,'utf16le').toString('base64')],
-      withWindowsHideSpawn({env,timeout:30000,maxBuffer:4096,signal}), (error,stdout,stderr)=>{
-        if(!error){resolve(String(stdout));return;}
-        // Report only closed native stages, never raw PowerShell output, page
-        // text, paths or credentials. Preserve the original hard failure.
-        const stages=['Original interactive desktop required','Original Google Chrome publisher required',
-          'Original Chrome window is missing or ambiguous','Original native tab is missing or ambiguous',
-          'Native tab selection is unavailable','Original Chrome window focus failed','Native tab selection changed',
-          'Original Chrome activation did not complete','Original Chrome activation request was denied'];
-        const stage=stages.find(value=>String(stderr).includes(value));
-        reject(Error(stage??(error.killed?'Native Chrome focus helper exceeded its deadline':'Native Chrome tab selection could not be verified')));
-      });
-    child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify(plan));
-  });
-  const native=JSON.parse(raw);
-  if(Object.keys(native).sort().join(',')!=='count,kind,pid,position,selected,windowId'||native.kind!=='aglit-native-chrome-tab-focus-v1'||
-    native.selected!==true||native.position!==plan.position||native.count!==plan.count||
-    !Number.isSafeInteger(native.windowId)||native.windowId<=0||!Number.isSafeInteger(native.pid)||native.pid<=0)
-    throw Error('Native Chrome focus result unavailable');
+  const nativeRequest=async(input:WindowsChromeTabFocusRequest)=>{
+    const request=parseWindowsChromeTabFocusRequest(input);
+    await authorize();signal?.throwIfAborted();
+    const raw=await new Promise<string>((resolve,reject)=>{
+      const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+        ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-STA','-EncodedCommand',Buffer.from(windowsChromeTabFocusProgram,'utf16le').toString('base64')],
+        withWindowsHideSpawn({env,timeout:30000,maxBuffer:4096,signal}), (error,stdout,stderr)=>{
+          if(!error){resolve(String(stdout));return;}
+          // Report only closed native stages, never raw PowerShell output, page
+          // text, paths or credentials. Preserve the original hard failure.
+          const stages=['Original interactive desktop required','Original Google Chrome publisher required',
+            'Original Chrome window is missing or ambiguous','Original native tab is missing or ambiguous',
+            'Native tab selection is unavailable','Original Chrome window focus failed','Native tab selection changed',
+            'Original Chrome window changed'];
+          const stage=stages.find(value=>String(stderr).includes(value));
+          reject(Error(stage??(error.killed?'Native Chrome focus helper exceeded its deadline':'Native Chrome tab selection could not be verified')));
+        });
+      child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify(request));
+    });
+    const native=JSON.parse(raw);
+    if(Object.keys(native).sort().join(',')!=='count,kind,pid,position,selected,windowId'||
+      native.kind!==(request.operation==='locate'?'aglit-native-chrome-tab-window-v1':'aglit-native-chrome-tab-focus-v1')||
+      typeof native.selected!=='boolean'||(request.operation==='select'&&native.selected!==true)||native.position!==plan.position||native.count!==plan.count||
+      !Number.isSafeInteger(native.windowId)||native.windowId<=0||!Number.isSafeInteger(native.pid)||native.pid<=0||native.pid>0xffffffff)
+      throw Error('Native Chrome focus result unavailable');
+    return native;
+  };
+  const original=await nativeRequest({operation:'locate',plan});
+  await authorize();signal?.throwIfAborted();
+  await activateWindow({id:original.windowId,pid:original.pid});
+  const native=await nativeRequest({operation:'select',plan,nativeWindow:{id:original.windowId,pid:original.pid}});
+  if(native.windowId!==original.windowId||native.pid!==original.pid)throw Error('Original native Chrome window changed');
   await authorize();signal?.throwIfAborted();
   const after=await read(`await (async()=>{
     const management=await ${variable}.capabilities.get("management");

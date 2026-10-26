@@ -12,3 +12,23 @@ export function parseWindowsChromeTabFocusPlan(value:unknown):WindowsChromeTabFo
     throw Error('Closed native Chrome focus observations required');
   return {position:v.position,count:v.count,bounds:{...v.bounds}};
 }
+
+export type WindowsNativeChromeWindow = { id:number; pid:number };
+export type WindowsChromeTabFocusRequest =
+  {operation:'locate';plan:WindowsChromeTabFocusPlan} |
+  {operation:'select';plan:WindowsChromeTabFocusPlan;nativeWindow:WindowsNativeChromeWindow};
+/** A native observation selects a window; it never grants control. */
+export function parseWindowsChromeTabFocusRequest(value:unknown):WindowsChromeTabFocusRequest{
+  const v=value as WindowsChromeTabFocusRequest;
+  if(!v||typeof v!=='object'||Array.isArray(v)||
+    (v.operation!=='locate'&&v.operation!=='select')||
+    Object.keys(v).sort().join(',')!==(v.operation==='locate'?'operation,plan':'nativeWindow,operation,plan'))
+    throw Error('Closed native Chrome focus request required');
+  const plan=parseWindowsChromeTabFocusPlan(v.plan);
+  if(v.operation==='locate')return {operation:'locate',plan};
+  const w=v.nativeWindow;
+  if(!w||typeof w!=='object'||Array.isArray(w)||Object.keys(w).sort().join(',')!=='id,pid'||
+    !Number.isSafeInteger(w.id)||w.id<=0||!Number.isSafeInteger(w.pid)||w.pid<=0||w.pid>0xffffffff)
+    throw Error('Original native Chrome window observation required');
+  return {operation:'select',plan,nativeWindow:{id:w.id,pid:w.pid}};
+}

@@ -1802,6 +1802,15 @@ export class AgentManagementService {
       return null;
     }
 
+    // Cold Windows native control and focus perform fresh identity observations
+    // before the harness action. The ordinary 45-second recovery can cancel the
+    // first browser call and discard its REPL bindings before it finishes.
+    // Retain a finite budget, explicit hard limits and normal cancellation.
+    if (process.platform === 'win32' && ['execute','capture','focus'].includes(toolArgs?.action) &&
+      (toolId === 'p1_codex_browser' || toolId === 'p1_codex_computer')) {
+      return 180_000;
+    }
+
     // A deferred execution must always have a bounded recovery path. The provider-facing
     // response has already returned at this point, so leaving the execution registered forever
     // strands retired runtime generations and retains the tool/provider resources they own.

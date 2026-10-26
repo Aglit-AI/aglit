@@ -10,7 +10,7 @@ import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import type { NativeRecord } from './browser/codex-browser-extension-service';
 import { prepareCodexBrowserAuthRelay, prepareCodexBrowserLocalRuntime, prepareCustomerDevelopmentBrowserRuntime } from './browser/codex-browser-auth-relay';
 import { ensureNativeBrowserExtension } from './browser/native-browser-extension-setup';
-import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession } from './browser/customer-native-browser-client';
+import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession, CustomerWindowsBrowserReadinessTimeout } from './browser/customer-native-browser-client';
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
 
@@ -570,7 +570,12 @@ export class CodexComputerService {
     const operation = runtime.queue.catch(() => {}).then(async () => {
       if (runtime.customerBrowser) {
         try { await runtime.customerBrowser.assertLive(); }
-        catch (error) { this.runtimes.delete(key); this.terminate(runtime); throw error; }
+        catch (error) {
+          // A timed-out observation grants no execution. Preserve the already
+          // approved REPL and its existing idle deadline; do not replay input.
+          if (signal?.aborted || !(error instanceof CustomerWindowsBrowserReadinessTimeout)) { this.runtimes.delete(key); this.terminate(runtime); }
+          throw error;
+        }
       }
       if (signal?.aborted) {
         if (!runtime.lastTurn) { this.runtimes.delete(key); this.terminate(runtime); }
