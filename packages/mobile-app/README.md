@@ -75,6 +75,8 @@ EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 ```
 
 - `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` is optional and falls back to the Web client ID. Set it when you have a dedicated Android OAuth client so `expo run:android` and Google sign-in on physical devices use the correct package fingerprint.
+- The public iOS Google login client is bundled in `mobileRuntimeConfig.ts`, matching the native callback scheme and backend login audience. `EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID` can override it; it must remain a dedicated login client with a matching native callback. A missing field in an OS Keychain or Aglit Labs env backup must not leave the shipped iOS login unconfigured.
+- Native Apple sign-in has no redirect URI. Its code exchange uses the verified bundle audience and omits `redirect_uri`; browser Apple sign-in retains its Services ID and registered web callback.
 - Mobile error logs are forwarded to the public telemetry endpoint (`EXPO_PUBLIC_API_BASE_URL/telemetry`) and are production-only by default (`EXPO_PUBLIC_ENVIRONMENT=production` plus `EXPO_PUBLIC_DATADOG_LOGS_ENABLED=1`).
 - Sensitive values (emails, local file paths, UUIDs, tokens/secrets) are redacted before mobile error logs are sent.
 
