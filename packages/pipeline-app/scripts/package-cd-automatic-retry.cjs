@@ -6,8 +6,11 @@ const capacitySchema=require('./package-cd-capacity-wait.schema.json');
 const signatureHash=value=>createHash('sha256').update(value).digest('hex');
 
 function recordedCapacityWait(state,value=state.capacityWait) {
+  const keys=value&&typeof value==='object'?Object.keys(value).sort().join(','):'';
+  const beforeSpawn=value?.commandStarted===false;
+  const expected=[...capacitySchema.required,...(beforeSpawn?['commandStarted']:[])].sort().join(',');
   return Boolean(value&&typeof value==='object'&&!Array.isArray(value)&&
-    Object.keys(value).sort().join(',')===capacitySchema.required.slice().sort().join(',')&&
+    keys===expected&&
     value.version===capacitySchema.properties.version.const&&capacitySchema.properties.reason.enum.includes(value.reason)&&
     typeof value.sourceCommit==='string'&&new RegExp(capacitySchema.properties.sourceCommit.pattern).test(value.sourceCommit)&&
     typeof value.signatureSha256==='string'&&new RegExp(capacitySchema.properties.signatureSha256.pattern).test(value.signatureSha256)&&
@@ -16,13 +19,15 @@ function recordedCapacityWait(state,value=state.capacityWait) {
     state.sha===value.sourceCommit&&state.failedAt===value.failedAt&&typeof state.signature==='string'&&signatureHash(state.signature)===value.signatureSha256);
 }
 
-/** Only storage.run's validated capacity frame and positively closed wrapper
- * can create this record. A bare exit 75 is not a disk admission decision. */
+/** Only storage.run's no-child admission failure or its validated capacity
+ * frame and positively closed wrapper can create this record. */
 function capacityWaitRecord(state,error) {
-  if(error.packageCommandStarted!==true||error.packageCommandClosed!==true||error.nativeClosureUnconfirmed===true||
-    error.packageCommandExitCode!==75||error.packageCommandSignal!==null||
+  const beforeSpawn=error.packageCommandStarted===false&&error.packageCommandPreSpawn===true&&
+    error.packageCommandExitCode===undefined&&error.packageCommandSignal===undefined;
+  const wrapper=error.packageCommandStarted===true&&error.packageCommandExitCode===75&&error.packageCommandSignal===null;
+  if((!beforeSpawn&&!wrapper)||error.packageCommandClosed!==true||error.nativeClosureUnconfirmed===true||
     !capacitySchema.properties.reason.enum.includes(error.capacityReason)||typeof state.signature!=='string')return undefined;
-  const value={version:1,reason:error.capacityReason,sourceCommit:state.sha,signatureSha256:signatureHash(state.signature),failedAt:state.failedAt};
+  const value={version:1,reason:error.capacityReason,sourceCommit:state.sha,signatureSha256:signatureHash(state.signature),failedAt:state.failedAt,...(beforeSpawn?{commandStarted:false}:{})};
   return recordedCapacityWait(state,value)?value:undefined;
 }
 
@@ -64,9 +69,11 @@ function automaticRetryDecision({state,target,signature,sourceCommit,intervalSec
     const steps=[{id:'build',script:target.buildScript??'build'},...target.stages.map(id=>({id,script:id==='default'?'deploy':'deploy:'+id}))];
     if(execution.run.sourceCommit!==sourceCommit||execution.run.pipelineId!==runnerId+':'+target.id||JSON.stringify(execution.steps.map(({id,script})=>({id,script})))!==JSON.stringify(steps))return {due:false};
     const latest=execution.attempts.filter(attempt=>attempt.stepId===stage).sort((a,b)=>b.attempt-a.attempt)[0];
-    if(!latest||latest.status!=='blocked'||latest.exitCode===null&&latest.signal===null||latest.completedAt===null||Date.parse(latest.completedAt)>failedAt)return {due:false};
-    ordinal=latest.attempt;
-    capacityDeferred=capacityWait&&latest.exitCode===75&&latest.signal===null;
+    const beforeSpawn=capacityWait&&state.capacityWait.commandStarted===false;
+    if(!latest){if(!beforeSpawn)return {due:false};}
+    else if(latest.status!=='blocked'||!beforeSpawn&&latest.exitCode===null&&latest.signal===null||latest.completedAt===null||Date.parse(latest.completedAt)>failedAt)return {due:false};
+    ordinal=latest?.attempt??1;
+    capacityDeferred=beforeSpawn||capacityWait&&latest.exitCode===75&&latest.signal===null;
   }
   if(!scripts.includes(script)&&!capacityDeferred)return {due:false};
   const delayMs=capacityDeferred?intervalSeconds*1000:Math.max(intervalSeconds*1000,Math.min(3600000,60000*2**Math.min(6,ordinal-1)));

@@ -80,7 +80,7 @@ function assertCapacity(config) {
 async function run(command, args, options, config, beforeStart, onOutput, forwardOutput = true) {
   if(typeof forwardOutput!=='boolean'||!forwardOutput&&typeof onOutput!=='function')throw Error('Private output capture requires its bounded consumer');
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
-  let admission = assertCapacity(config);
+  let admission;
   let result,outcome;
   let child, pressure, spawnFailure, spawnCloseDeadline, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
   const groupAlive = () => {
@@ -104,6 +104,7 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   };
   let stop;
   try {
+    admission = assertCapacity(config);
     stop = budget.watch(config, error => {
       pressureAt = Date.now();
       pressure = Object.assign(error, { capacityReason: error.capacityReason || 'inventory' });
@@ -157,8 +158,11 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
     error.packageCommandStarted = Boolean(child?.pid);
     // An exited wrapper with a still-live native group cannot admit a retry.
     if (child?.pid && closed && process.platform !== 'win32' && groupAlive()) error.nativeClosureUnconfirmed = true;
-    error.packageCommandClosed = closed && error.nativeClosureUnconfirmed !== true;
-    if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false });
+    // A reserve refusal before spawn owns no package process. The watcher
+    // still closes in finally; an unconfirmed watcher overrides this outcome.
+    const beforeSpawn = !child && !ready && error.capacityReason === 'low-space' && error.nativeClosureUnconfirmed !== true;
+    error.packageCommandClosed = (closed || beforeSpawn) && error.nativeClosureUnconfirmed !== true;
+    if (!child && !ready) throw Object.assign(error, { capacityReason: error.capacityReason || 'inventory', packageCommandStarted: false, packageCommandPreSpawn: beforeSpawn });
     throw error;
   } finally {
     clearTimeout(escalation); clearTimeout(abort); clearTimeout(spawnCloseDeadline);
