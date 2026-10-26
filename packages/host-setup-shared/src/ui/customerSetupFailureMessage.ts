@@ -5,7 +5,7 @@ const publicMessages = {
   SETUP_VALIDATION_FAILED: 'Aglit couldn’t verify the setup details. Reopen Aglit and retry setup. Your mini computer is preserved.',
   SETUP_ENROLLMENT_RECOVERY_REQUIRED: 'Aglit couldn’t recover the original setup record. Your mini computer is preserved. Keep it and contact support to continue setup.',
   SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
-  SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
+  SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft needs confirmation before downloading Windows. Continue with Microsoft inside Aglit, or choose Use downloaded Windows.',
   SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
   SETUP_MEMORY_REQUIRED: 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.',
   SETUP_MEMORY_CHECK_FAILED: 'Couldn’t check available memory. Try again after other mini computers finish starting.',

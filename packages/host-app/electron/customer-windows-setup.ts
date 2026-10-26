@@ -2,6 +2,7 @@ import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
 import { acquireCustomerWindowsIso,rememberCustomerWindowsIso } from './customer-windows-iso';
+import type {CustomerWindowsIsoDownload} from './customer-windows-iso';
 import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from './customer-host-platform';
 import {createCustomerWindowsCustody} from './customer-windows-custody';
 import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
@@ -33,6 +34,7 @@ export interface CustomerWindowsSetupDependencies {
   assertRuntime(): void;
   assertConsent(action:'prepare-windows'|'create-mini-computer'|'open-mini-computer'|'stop-mini-computer'|'install-windows-in-mini-computer'|'bootstrap-mini-computer'|'change-mini-computer-description',vmId?:string):Promise<void>;
   selectWindowsIso(): Promise<string|null>;
+  downloadWindowsIso?(signal:AbortSignal):Promise<CustomerWindowsIsoDownload>;
   /** Main-only independently admitted vendor media; no renderer path selector. */
   installationMedia?:CustomerHostInstallationMediaAdapter;
   /** Native shell.openExternal, only this factory's fixed Microsoft HTTPS page. */
@@ -75,6 +77,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       }) : await acquireCustomerWindowsIso({
         profile: deps.profile, assertRuntime: deps.assertRuntime, assertLive: async () => { await live(); },
         signal: operation!.signal, progress: bytes => { downloadedBytes = bytes; deps.onDownloadProgress?.(bytes); },
+        download:deps.downloadWindowsIso,
       });
       return file ? {path:file,sha256:CUSTOMER_WINDOWS_ISO_SHA256} : null;
     }});
@@ -131,7 +134,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
         if (command !== 'stop') {
           const original=await custody.ownerRecord();
-          await custody.open(deps.backgroundVm?'headless':'separate');
+          await custody.open(deps.backgroundVm?'headless':'separate',signal);
           await runtime.waitForEnrollment(signal);
           await runtime.resumeInstalledSharedApplication(signal);
           // Reopen the pinned installed app and native tools in the original user session.
@@ -227,7 +230,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       await openCustomerWindowsFeatures(()=>deps.assertConsent('prepare-windows'));
       return {started:true};
     }),
-    openWindowsDownload: async () => { await live(); await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL); },
+    openWindowsDownload: () => exclusive(async signal => {
+      await live();
+      if(!deps.downloadWindowsIso){await deps.openExternal(CUSTOMER_WINDOWS_DOWNLOAD_URL);return;}
+      downloadingWindows=true;downloadedBytes=0;reportActivation('Downloading and verifying Windows…');
+      try{
+        await acquireCustomerWindowsIso({profile:deps.profile,assertRuntime:deps.assertRuntime,assertLive:async()=>{await live();},signal,
+          progress:bytes=>{downloadedBytes=bytes;deps.onDownloadProgress?.(bytes);},download:deps.downloadWindowsIso});
+        reportActivation('Windows installer verified');
+      }finally{downloadingWindows=false;}
+    }),
     canResumeCreation:()=>custody.canResumeCreation(),
     createVm:(media: 'automatic' | 'downloaded' = 'automatic', resources?: ComputerSetupResources) => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
@@ -252,7 +264,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const guestState=await runtime.state(),prepared=await custody.hasPreparedInstallation();
       if(guestState==='unprepared'){if(prepared)throw Error('Original installation credentials required');await runtime.prepare(signal);}
       else if(!prepared)await runtime.resumeUnattendedPreparation(signal);
-      progress('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
+      progress('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
       // The create action owns installation through real guest integration and
       // enrollment. The renderer shows progress and can cancel this operation;
       // users do not need to guess when Windows is ready and click Connect.
@@ -327,7 +339,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     openVm:() => exclusive(async signal => {
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
-      reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate');
+      reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
       await runtime.waitForEnrollment(signal);
       if(await configured()){reportActivation('Connecting browser and computer tools…');await runtime.resumeInstalledSharedApplication(signal);}
     }),

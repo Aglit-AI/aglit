@@ -22,6 +22,7 @@ import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
+import {openCustomerWindowsIsoDownload} from './customer-windows-iso-download';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
@@ -226,6 +227,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
     installationMedia,
+    downloadWindowsIso:signal=>openCustomerWindowsIsoDownload({window:assertWindow,signal}),
     selectWindowsIso: async () => {
       if (deps.developmentWindowsIso) { assertWindow(); return deps.developmentWindowsIso; }
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
