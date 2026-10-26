@@ -124,9 +124,10 @@ OWNED_SOURCE_PATHS = (
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
 ICON_SOURCE_PATH = 'assets/icons/icon.icns'
 TRAY_SOURCE_PATH = 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png'
+WINDOWS_TRAY_MEMBER = 'resources/assets/icons/aglit-trayTemplate@2x.png'
 
 def owned_source_paths():
-    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ('assets/icons/icon.ico',))))
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ('assets/icons/icon.ico', TRAY_SOURCE_PATH))))
 
 
 def oauth_proxy():
@@ -347,6 +348,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     if TARGET_PLATFORM == 'win':
         need(type(owned_blobs) is dict and type(owned_blobs.get('assets/icons/icon.ico')) is bytes, 'source-icon-proof')
         WINDOWS_ICON_SOURCE_BLOB = owned_blobs['assets/icons/icon.ico']
+        need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes and 0 < len(owned_blobs[TRAY_SOURCE_PATH]) <= 2 * 1024**2 and
+             owned_blobs[TRAY_SOURCE_PATH].startswith(b'\x89PNG\r\n\x1a\n'), 'source-tray-proof')
+        TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
     if TARGET_PLATFORM == 'mac':
         need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
         ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
@@ -464,6 +468,16 @@ def inspect_portable_git_entry(name, stream, length):
     return digest
 
 def inspect_tray_entry(name, stream, length):
+    if TARGET_PLATFORM == 'win':
+        if name != WINDOWS_TRAY_MEMBER:
+            return None, None
+        need(type(TRAY_SOURCE_BLOB) is bytes and 0 < length == len(TRAY_SOURCE_BLOB) <= 2 * 1024**2 and
+             count < MAX_ENTRIES and total + length <= MAX_TOTAL, 'public-tray-source-proof')
+        body = stream.read(length + 1)
+        need(type(body) is bytes and body == TRAY_SOURCE_BLOB, 'public-tray-source-proof')
+        # The fixed retina filename is public; every actual image byte retains
+        # the original privacy rules, after exact same-source byte comparison.
+        return scan_stream(io.BytesIO(body), length), None
     if TARGET_PLATFORM != 'mac' or name not in (
             'Aglit AI.app/Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
             'Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
@@ -762,6 +776,13 @@ def tray_resource():
 
 
 def tray_name_sources(name):
+    if TARGET_PLATFORM == 'win':
+        if name != WINDOWS_TRAY_MEMBER:
+            return []
+        need(type(TRAY_SOURCE_BLOB) is bytes and 0 < len(TRAY_SOURCE_BLOB) <= 2 * 1024**2 and
+             TRAY_SOURCE_BLOB.startswith(b'\x89PNG\r\n\x1a\n'), 'public-tray-source-proof')
+        return [{'kind': 'file', 'sourceCommit': SOURCE_COMMIT, 'sourcePath': TRAY_SOURCE_PATH,
+                 'sourceBlobSha256': hashlib.sha256(TRAY_SOURCE_BLOB).hexdigest()}]
     if TARGET_PLATFORM != 'mac':
         return []
     try:
