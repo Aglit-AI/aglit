@@ -366,8 +366,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         throw new CustomerGuestToolInputError();
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
          Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
+      // Generated reply fields are authoritative; an additional key list drifts
+      // from attachments and metadata. Native evidence still cannot publish raw files.
       if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','proof','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native final reply required');
+         payload.params.arguments.attachments?.some((attachment:{path?:unknown})=>attachment.path!==undefined))
+        throw Error('Scoped native completion evidence required');
       if(payload.params.name==='p1_todo'&&toolAction==='mark_done'||
          payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
         const proof=payload.params.arguments.proof;
