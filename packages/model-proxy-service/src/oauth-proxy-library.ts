@@ -19,6 +19,16 @@ export type OAuthProxyAccountView = {
   issue?: 'provider-setup-required';
   defaultModel?: string | null;
 };
+export class OAuthProxyLibraryError extends Error {
+  nativeExit?: {code: number | null; signal: 'SIGTRAP' | 'SIGKILL' | 'SIGTERM' | 'SIGABRT' | 'SIGSEGV' | 'SIGBUS' | 'SIGILL' | null};
+  constructor(readonly reason: 'unavailable' | 'http' | 'transport' | 'invalid-response' = 'unavailable',
+    readonly httpStatus?: number, readonly phase?: 'start' | 'credential-import' | 'refresh' | 'credential-read') {
+    super('OAuth provider connection unavailable');
+  }
+}
+export class OAuthProxyCredentialProjectionError extends OAuthProxyLibraryError {
+  constructor() { super('invalid-response', undefined, 'credential-read'); }
+}
 const providers = {
   codex: { channel: 'codex', route: 'codex-auth-url', hosts: ['auth.openai.com'] },
   grok: { channel: 'xai', route: 'xai-auth-url', hosts: ['auth.x.ai', 'accounts.x.ai'] },
@@ -29,7 +39,10 @@ const providers = {
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-const failure = () => new Error('OAuth provider connection unavailable');
+const failure = (reason?: OAuthProxyLibraryError['reason'], httpStatus?: number, phase?: OAuthProxyLibraryError['phase']) =>
+  new OAuthProxyLibraryError(reason, httpStatus, phase);
+const phaseFailure = (error: unknown, phase: NonNullable<OAuthProxyLibraryError['phase']>) =>
+  error instanceof OAuthProxyLibraryError ? error.phase ? error : failure(error.reason, error.httpStatus, phase) : failure('unavailable', undefined, phase);
 const stamp = (s: fs.Stats) => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.uid, s.mode, s.nlink].join(':');
 
 /** Function inputs are objects. Carry that root constraint into composition
@@ -85,6 +98,7 @@ function objectToolParameters(schema: unknown, depth = 0): unknown {
 export async function startOAuthProxyLibrary(deps: {
   provider: OAuthProxyProvider; executable: string; profileRoot: string; signal: AbortSignal;
   assertOwner(): Promise<unknown>;
+  assertCredentialOwner?(): Promise<unknown>;
   persistCredential(bytes: Buffer): Promise<void>;
   credential?: Buffer;
 }) {
@@ -133,6 +147,8 @@ export async function startOAuthProxyLibrary(deps: {
   let active = true, closing: Promise<void> | undefined, loginState: string | undefined;
   let oauthAuthorized = false, loginPending = false;
   let persisted: string | undefined, flushPending: Promise<void> | undefined;
+  let refreshPending: Promise<void> | undefined;
+  let refreshUncertain = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   const live = async () => {
     if (!active || lifetime.signal.aborted || deps.signal.aborted) throw failure();
@@ -169,7 +185,7 @@ export async function startOAuthProxyLibrary(deps: {
     } finally { fs.closeSync(fd); }
   };
   const flush = (): Promise<void> => flushPending ??= (async () => {
-    await deps.assertOwner();
+    await (deps.assertCredentialOwner ?? deps.assertOwner)();
     const bytes = privateCredential();
     if (!bytes) return;
     try {
@@ -182,11 +198,13 @@ export async function startOAuthProxyLibrary(deps: {
         finally { sealedInput.fill(0); }
       }
     } finally { bytes.fill(0); }
-  })().finally(() => { flushPending = undefined; });
+  })().catch(error => { throw phaseFailure(error, 'credential-read'); }).finally(() => { flushPending = undefined; });
   let port: number;
   const config = path.join(directory, 'config.json');
+  let preparingPhase: 'start' | 'credential-import' = 'start';
   try {
   if (deps.credential) {
+    preparingPhase = 'credential-import';
     if (!deps.credential.length || deps.credential.length > 1048576) throw failure();
     const envelope = object(JSON.parse(deps.credential.toString('utf8')));
     if (!envelope || Object.keys(envelope).sort().join(',') !== 'auth,kind,provider' ||
@@ -198,6 +216,7 @@ export async function startOAuthProxyLibrary(deps: {
       persisted = hash(bytes); oauthAuthorized = true;
     } finally { bytes.fill(0); }
   }
+  preparingPhase = 'start';
   port = await new Promise<number>((resolve, reject) => {
     const probe = net.createServer(); probe.once('error', reject);
     probe.listen(0, '127.0.0.1', () => { const address = probe.address();
@@ -211,24 +230,37 @@ export async function startOAuthProxyLibrary(deps: {
     observability: { logs: { debug: false, 'logging-to-file': false, 'request-log': false, 'error-logs-max-files': 0 },
       usage: { 'usage-statistics-enabled': false } },
   }), { flag: 'wx', mode: 0o600 });
-  } catch { removeDirectory(); throw failure(); }
+  } catch (error) { removeDirectory(); throw phaseFailure(error, preparingPhase); }
   const child = spawn(deps.executable, ['-config', config, '-local-model'], {
     cwd: directory, shell: false, stdio: 'ignore',
     env: { HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory, TMPDIR: directory,
       PATH: process.platform === 'win32' ? (process.env.SystemRoot ?? 'C:\\Windows') + '\\System32' : '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
   });
   let exited = false;
+  let nativeExit: OAuthProxyLibraryError['nativeExit'];
   child.on('error', () => { lifetime.abort(); });
-  const stopped = new Promise<void>(resolve => child.once('close', () => { exited = true; lifetime.abort(); resolve(); }));
+  const stopped = new Promise<void>(resolve => child.once('close', (code, signal) => {
+    exited = true;
+    nativeExit = {code:typeof code==='number'&&Number.isSafeInteger(code)&&code>=0&&code<=255?code:null,
+      signal: ['SIGTRAP','SIGKILL','SIGTERM','SIGABRT','SIGSEGV','SIGBUS','SIGILL'].includes(signal??'')?signal as NonNullable<OAuthProxyLibraryError['nativeExit']>['signal']:null};
+    lifetime.abort(); resolve();
+  }));
   const close = () => closing ??= (async () => {
-    active = false; lifetime.abort(); if (timer) clearInterval(timer);
+    active = false; if (timer) clearInterval(timer);
+    // A refresh may rotate upstream tokens even after UI cancellation. Join the
+    // same helper's transaction and persist it before ending its native custody.
+    await refreshPending?.catch(() => undefined);
+    lifetime.abort();
     await browserLogin?.close();
     if (callbackServer) { callbackServer.closeAllConnections(); await new Promise<void>(resolve => callbackServer!.close(() => resolve())); callbackServer = undefined; }
     deps.signal.removeEventListener('abort', abort);
     if (!exited) child.kill('SIGTERM');
     const kill = setTimeout(() => { if (!exited) child.kill('SIGKILL'); }, 2000);
-    try { await stopped; await flushPending; if (!deps.signal.aborted) await flush(); }
-    finally { clearTimeout(kill); removeDirectory(); }
+    try {
+      await stopped; await flushPending;
+      if (!deps.signal.aborted || deps.assertCredentialOwner) await flush();
+      if (!refreshUncertain) removeDirectory();
+    } finally { clearTimeout(kill); }
   })();
   const abort = () => { void close().catch(() => undefined); };
   deps.signal.addEventListener('abort', abort, { once: true }); if (deps.signal.aborted) abort();
@@ -236,26 +268,31 @@ export async function startOAuthProxyLibrary(deps: {
     await live();
     const controller = new AbortController(), stop = () => controller.abort();
     lifetime.signal.addEventListener('abort', stop, { once: true }); caller?.addEventListener('abort', stop, { once: true });
-    const timeout = setTimeout(stop, management || route === '/v1/models' ? 15000 : 300000);
+    // Pinned Codex refresh allows 3 x 30s plus 1s/2s retry waits. Its startup
+    // scheduler may own the same auth lock first; allow both transactions to
+    // settle rather than killing the helper at the ordinary 15s API deadline.
+    const timeout = setTimeout(stop, route === '/v0/management/auth-files/refresh' ? 210000 : management || route === '/v1/models' ? 15000 : 300000);
     if (lifetime.signal.aborted || caller?.aborted) stop();
     const release = () => { controller.abort(); clearTimeout(timeout); lifetime.signal.removeEventListener('abort', stop); caller?.removeEventListener('abort', stop); };
     try {
       const response = await fetch(`http://127.0.0.1:${port}${route}`, { ...init, redirect: 'error', signal: controller.signal,
         headers: { authorization: 'Bearer ' + (management ? managementKey : apiKey), 'content-type': 'application/json' } });
       return { response, release };
-    } catch { release(); throw failure(); }
+    } catch { release(); throw failure('transport'); }
   };
   const json = async (route: string, init?: RequestInit, management = true): Promise<Record<string, unknown>> => {
     const result = await request(management ? '/v0/management' + route : route, management, init);
     try {
-      if (!result.response.ok || Number(result.response.headers.get('content-length') ?? 0) > 1048576) throw failure();
-      const reader = result.response.body?.getReader(); if (!reader) throw failure();
+      if (!result.response.ok) throw failure('http', result.response.status);
+      if (Number(result.response.headers.get('content-length') ?? 0) > 1048576) throw failure('invalid-response');
+      const reader = result.response.body?.getReader(); if (!reader) throw failure('invalid-response');
       const chunks: Buffer[] = []; let size = 0;
       try {
         for (;;) { const next = await reader.read(); if (next.done) break;
-          size += next.value.byteLength; if (size > 1048576) throw failure(); chunks.push(Buffer.from(next.value)); }
+          size += next.value.byteLength; if (size > 1048576) throw failure('invalid-response'); chunks.push(Buffer.from(next.value)); }
         const bytes = Buffer.concat(chunks);
-        try { const value = object(JSON.parse(bytes.toString('utf8'))); if (!value) throw failure(); return value; }
+        try { const value = object(JSON.parse(bytes.toString('utf8'))); if (!value) throw failure('invalid-response'); return value; }
+        catch { throw failure('invalid-response'); }
         finally { bytes.fill(0); }
       } finally { for (const bytes of chunks) bytes.fill(0); await reader.cancel().catch(() => undefined); }
     } finally { result.release(); await result.response.body?.cancel().catch(() => undefined); }
@@ -357,7 +394,7 @@ export async function startOAuthProxyLibrary(deps: {
     for (let i = 0; ; i++) {
       await live();
       try { await json('/auth-files'); break; }
-      catch { if (Date.now() >= startupDeadline || i >= 60 || exited) throw failure(); await new Promise(resolve => setTimeout(resolve, 250)); }
+      catch (error) { if (Date.now() >= startupDeadline || i >= 60 || exited) throw phaseFailure(error,'start'); await new Promise(resolve => setTimeout(resolve, 250)); }
     }
     let checking = false;
     timer = setInterval(() => {
@@ -366,6 +403,24 @@ export async function startOAuthProxyLibrary(deps: {
     }, 1000);
     return {
       models,
+      refreshCredential() {
+        return refreshPending ??= (async () => {
+          await live();
+          const data = await json('/auth-files');
+          if (!Array.isArray(data.files) || data.files.length !== 1) throw failure('invalid-response');
+          const account = object(data.files[0]);
+          if (!account || account.provider !== providers[deps.provider].channel || typeof account.name !== 'string' ||
+              !/^[^/\\\x00-\x1f]{1,250}\.json$/.test(account.name)) throw failure('invalid-response');
+          // Pinned 8.0.39 ForceRefreshAuth is synchronous and commits the token
+          // file before returning. Do not race its background refresh scheduler.
+          const result = await json('/auth-files/refresh', { method: 'POST', body: JSON.stringify({name: account.name}) });
+          if (result.ok !== true) throw failure('invalid-response');
+          await flush();
+        })().catch(error => {
+          if (error instanceof OAuthProxyLibraryError && error.reason === 'transport') refreshUncertain = true;
+          throw phaseFailure(error, 'refresh');
+        }).finally(() => { refreshPending = undefined; });
+      },
       persistRefresh: async () => { await live(); await flush(); },
       async beginLogin() {
         if (customerOAuthDeviceOnlyProviders.some(provider => provider === deps.provider) || loginPending || loginState || browserLogin) throw failure();
@@ -506,5 +561,9 @@ export async function startOAuthProxyLibrary(deps: {
       },
       close,
     };
-  } catch { await close().catch(() => undefined); throw failure(); }
+  } catch (error) {
+    const diagnostic=phaseFailure(error,'start');
+    if(exited&&nativeExit)diagnostic.nativeExit=nativeExit;
+    await close().catch(() => undefined); throw diagnostic;
+  }
 }

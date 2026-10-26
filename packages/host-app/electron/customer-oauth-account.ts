@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
+import {OAuthProxyCredentialProjectionError} from '../../model-proxy-service/src/oauth-proxy-library';
 import type { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
 import { customerOAuthProviders, customerOAuthUnsupportedProviders, customerOAuthDeviceOnlyProviders, type CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
@@ -10,6 +11,7 @@ type OAuthAccountDependencies = {
   provider: CustomerOAuthProvider|'codex'; mode: 'connect' | 'refresh'; ownerId: string;
   vault: LocalAccountVault; executable: string; profileRoot: string; signal: AbortSignal;
   assertOwner(): Promise<unknown>;
+  assertCredentialOwner?(): Promise<unknown>;
   openOAuthUrl(url: string): Promise<void>;
 };
 export async function customerOAuthAccount(deps:OAuthAccountDependencies & {provider:CustomerOAuthProvider}) {
@@ -41,8 +43,12 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     ? deps.vault.credential(deps.ownerId, account.id, deps.provider) : undefined;
   let replaced = false;
   let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
+  const validateCodexCredential = (bytes: Buffer) => {
+    try { const projected = projectCustomerCodexOAuthCredential(bytes); projected.fill(0); }
+    catch { throw new OAuthProxyCredentialProjectionError(); }
+  };
   try {
-    if(deps.provider==='codex'&&credential){const projected=projectCustomerCodexOAuthCredential(credential);projected.fill(0)}
+    if(deps.provider==='codex'&&credential)validateCodexCredential(credential);
     // A failed refresh must not leave the last catalog selectable as if the
     // account had just been checked successfully.
     if (deps.mode === 'refresh' && account)
@@ -50,8 +56,8 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     fs.mkdirSync(deps.profileRoot, { mode: 0o700, recursive: true });
     library = await startOAuthProxyLibrary({ ...deps, credential,
       async persistCredential(bytes) {
-        await deps.assertOwner();
-        if(deps.provider==='codex'){const projected=projectCustomerCodexOAuthCredential(bytes);projected.fill(0)}
+        await (deps.assertCredentialOwner ?? deps.assertOwner)();
+        if(deps.provider==='codex')validateCodexCredential(bytes);
         if (account) {
           deps.vault.rotate(deps.ownerId, account.id, deps.provider, bytes);
           if (deps.mode === 'connect' && !replaced)
@@ -61,6 +67,8 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
         replaced = true;
       },
     });
+    if (deps.provider === 'codex' && deps.mode === 'refresh' && credential)
+      await library.refreshCredential();
     if (deps.mode === 'connect') {
       const login = await library.beginLogin();
       await deps.assertOwner(); deps.signal.throwIfAborted();
