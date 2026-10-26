@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "kind": "aglit-public-windows-electron-transform-sources-v1",
+  "version": 2,
+  "kind": "aglit-public-windows-electron-transform-sources-v2",
   "electron": {
     "version": "43.4.1",
     "platform": "win32-x64",
@@ -322,6 +322,11 @@
       "id": "resedit/dist/version.js",
       "bytes": 107,
       "sha256": "8835a77b1596c7f3e9678edb1eaf43147896afbe7d34f5d652ac16ecb4c666fc"
+    },
+    {
+      "id": "app-builder-lib/out/util/resEdit.js",
+      "bytes": 2846,
+      "sha256": "02ddb3dee119c3f8aaf6a427e7fea8b2765a61778e5db6f5e02df1cbb5b16cde"
     }
   ],
   "builderPatch": {
@@ -332,5 +337,14 @@
   "observedSourceLock": {
     "sourceCommit": "029825d4f4d2378e28c54d31429b3228fb2c33cb",
     "sha256": "0d37f4ee1cfa9194b7a1c1fdd5f7b045d4037b4868e9a037f15c645e894c416f"
+  },
+  "branding": {
+    "iconSource": "assets/icons/icon.ico",
+    "iconBytes": 69490,
+    "iconSha256": "8a7a47d7906a72424a00a6970ad4863f40331164541251d8dc537a4933beed2e",
+    "productName": "Aglit Mini Computer",
+    "major": 5,
+    "minor": 0,
+    "maximumCandidateBytes": 235599360
   }
 }
