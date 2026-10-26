@@ -1,5 +1,6 @@
 import type { CustomerLocalDraft, CustomerLocalSetupState } from './customer-local-setup-contract';
 import type { CustomerHostVmControlState } from './customer-host-vm-control';
+import {customerHostStartupAction,type CustomerHostStartupCheckpoint} from './customer-host-vm-lifecycle';
 import type { CustomerHostVmLifecycleAdapter } from './customer-host-vm-lifecycle';
 import type { CustomerHostEnvironment } from './customer-host-environment';
 
@@ -41,6 +42,8 @@ export interface CustomerHostPlatformAdapter {
   /** Allocate a separate identity/profile/disk; never reset an existing computer. */
   createComputer(signal: AbortSignal): Promise<CustomerHostComputer>;
   getSetupState(computerId: string, signal: AbortSignal): Promise<CustomerLocalSetupState>;
+  /** Native durable record only. This selects a flow; it never grants VM access. */
+  getStartupCheckpoint?(computerId:string,signal:AbortSignal):Promise<CustomerHostStartupCheckpoint>;
   saveConfiguration(computerId: string, draft: CustomerLocalDraft, signal: AbortSignal): Promise<void>;
   /** Prefer an existing guest login. Never replace credentials already copied there. */
   hasCodexLogin(computerId: string, signal: AbortSignal): Promise<boolean>;
@@ -65,6 +68,8 @@ export interface CustomerHostPlatformAdapter {
 export type CustomerHostBootstrapAdapter<Result = void> =
   Pick<CustomerHostPlatformAdapter, 'hasCodexLogin' | 'signInCodex'> & {
     bootstrapComputer(computerId: string, signal: AbortSignal): Promise<Result>;
+    getStartupCheckpoint?(computerId:string,signal:AbortSignal):Promise<CustomerHostStartupCheckpoint>;
+    resumeComputer?(computerId:string,signal:AbortSignal):Promise<Result>;
   };
 
 export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHostBootstrapAdapter<Result>,
@@ -72,6 +77,10 @@ export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHos
   progress: (phase: CustomerHostSetupProgress) => void = () => {}): Promise<Result> {
   signal.throwIfAborted();
   if (!computerId) throw Error('Original native computer required');
+  if(adapter.getStartupCheckpoint&&customerHostStartupAction(await adapter.getStartupCheckpoint(computerId,signal))==='resume'){
+    signal.throwIfAborted();if(!adapter.resumeComputer)throw Error('Original native resume capability required');
+    progress('connecting');const result=await adapter.resumeComputer(computerId,signal);signal.throwIfAborted();return result;
+  }
   const signedIn = await adapter.hasCodexLogin(computerId, signal);
   signal.throwIfAborted();
   if (!signedIn) {
@@ -87,7 +96,7 @@ export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHos
   return result;
 }
 
-export type CustomerHostSetupProgress = 'signing-in' | 'bootstrapping' | 'ready' | 'needs-attention';
+export type CustomerHostSetupProgress = 'connecting' | 'signing-in' | 'bootstrapping' | 'ready' | 'needs-attention';
 export interface CustomerHostSetupResult {
   readonly computerId: string;
   readonly state: 'ready' | 'needs-attention';
@@ -123,7 +132,19 @@ export async function finishCustomerHostComputerSetup(adapter: CustomerHostPlatf
   signal.throwIfAborted();
   let setup = await adapter.getSetupState(computerId, signal);
   signal.throwIfAborted();
-  if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
+  const configuration=setup.vm.configuration;
+  const checkpoint:CustomerHostStartupCheckpoint=adapter.getStartupCheckpoint?await adapter.getStartupCheckpoint(computerId,signal):configuration?.agentId&&['installed','ready'].includes(configuration.state)
+    ?{state:'configured',agentId:configuration.agentId}
+    :configuration||setup.vm.setupComplete?{state:'uncertain'}:{state:'new'};
+  signal.throwIfAborted();
+  if(customerHostStartupAction(checkpoint)==='resume'){
+    if(!ready(setup)&&!canOpenCustomerHostProduct(setup)){
+      await adapter.startComputer(computerId,signal);
+      signal.throwIfAborted();setup=await adapter.getSetupState(computerId,signal);signal.throwIfAborted();
+    }
+    if(checkpoint.state!=='configured'||setup.vm.configuration?.agentId!==checkpoint.agentId||!canOpenCustomerHostProduct(setup))
+      throw Error('The original mini computer could not reconnect; its apps, accounts and history were preserved');
+  } else if (!ready(setup) && !canOpenCustomerHostProduct(setup)) {
     await bootstrapCustomerHostComputer(adapter, computerId, signal, progress);
     setup = await adapter.getSetupState(computerId, signal);
     signal.throwIfAborted();

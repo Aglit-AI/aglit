@@ -4,6 +4,7 @@ import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type Admitte
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
+import {customerHostStartupAction} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
@@ -210,10 +211,11 @@ export function mountCustomerSetup(deps: {
       };
       const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
       const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
+      const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
       bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
-      if (!completed) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
       const setup = await configuration.readReady();
-      if (!completed) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
+      if (initialSetup) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (!setup.primaryProvider || !setup.model) throw new Error('Save your AI choices before finishing setup');
@@ -281,7 +283,7 @@ export function mountCustomerSetup(deps: {
       const copiedAccountId = copiedAccounts.get('codex');
       if (setup.primaryProvider === 'grok' && !copiedAccountId) throw new Error('Browser account handoff unavailable');
       stage = 'prerequisites';
-      const native = completed ? { guidedSteps: [] } : await bootstrapCustomerGuestNative({ enrollment,
+      const native = !initialSetup ? { guidedSteps: [] } : await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
         // The saved first-party setup chooses this fixed guest bootstrap. Genuine
@@ -551,12 +553,7 @@ export function mountCustomerSetup(deps: {
             throw new Error('The mini computer keeps its existing provider session');
         };
         await assertBeforeCopy();
-        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in with ChatGPT',
-          message: 'Sign in with ChatGPT for your mini computer?',
-          detail: 'Aglit opens OpenAI’s browser sign-in to create an independent session for your mini computer. The new session stays encrypted inside Aglit until you approve connecting it to the mini computer, which then manages its refresh. Existing logins in other apps stay unchanged.',
-          buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
-        await assertOwner();
-        if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
+        controller.signal.throwIfAborted();
         const account = await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
         await assertBeforeCopy(); await providerCopies.recordHostSession(scope, 'codex', account.id);
         await assertOwner();
@@ -649,6 +646,19 @@ export function mountCustomerSetup(deps: {
           controller.signal.throwIfAborted();
         };
         return await bootstrapCustomerHostComputer({
+          getStartupCheckpoint:async id=>{
+            await assertComputer(id);
+            const value=await deps.storage.get(completionNamespace,'setup-complete:'+id);
+            await assertComputer(id);
+            if(value==null)return current.configuration?{state:'uncertain' as const}:{state:'new' as const};
+            const receipt=parseCustomerLocalNativeSetupComplete(value);
+            if(receipt.uid!==scope.uid||receipt.installationId!==scope.installationId||receipt.hostBinding!==scope.hostBinding||receipt.vmId!==id)
+              throw Error('Mini computer enrollment receipt does not match its original identity');
+            // Full native enrollment revision/account/health admission happens
+            // again inside startGuest; this durable record grants no VM access.
+            return{state:'configured' as const,agentId:receipt.agentId};
+          },
+          resumeComputer:async(id,signal)=>{await assertComputer(id);const options=await custody.options();signal.throwIfAborted();return deps.startGuest(options);},
           hasCodexLogin: async id => {
             await assertComputer(id);
             if (await providerCopies.state(scope, id, 'codex') !== 'not-copied') return true;
