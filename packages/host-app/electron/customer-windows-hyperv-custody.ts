@@ -76,9 +76,16 @@ export class CustomerWindowsHyperVCustody {
    let output='';let bytes=0;let failed=false;
    const timer=setTimeout(()=>{failed=true;child.kill();},timeout);
    child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024**2){failed=true;child.kill();}else output+=chunk.toString();});
-   let diagnostic='';child.stderr.on('data',chunk=>{if(diagnostic.length<16384)diagnostic+=chunk.toString();});child.stdin.on('error',()=>{});
+   let diagnostic='',reportedFallback=false;
+   child.stderr.on('data',chunk=>{
+    if(diagnostic.length<16384)diagnostic+=chunk.toString();
+    if(action==='copy'&&process.env.NODE_ENV==='development'&&!reportedFallback){
+     const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic),errorId=/NativeBaselineCopyErrorId=([A-Za-z0-9_.,:-]{1,180})/.exec(diagnostic);
+     if(fallback&&errorId){reportedFallback=true;console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2]),nativeErrorId:errorId[1]}));}
+    }
+   });child.stdin.on('error',()=>{});
    child.once('error',()=>{clearTimeout(timer);reject(Error('Native Hyper-V operation unavailable'));});
-   child.once('close',code=>{clearTimeout(timer);if(code===0&&action==='copy'&&process.env.NODE_ENV==='development'){const transfer=/NativeBaselineTransfer=(hyper-v-file-service|powershell-direct)/.exec(diagnostic);if(transfer)console.log(JSON.stringify({kind:'development-guest-baseline-transfer',transport:transfer[1]}));const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic);if(fallback)console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2])}));}if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
+   child.once('close',code=>{clearTimeout(timer);if(code===0&&action==='copy'&&process.env.NODE_ENV==='development'){const transfer=/NativeBaselineTransfer=(hyper-v-file-service|powershell-direct)/.exec(diagnostic);if(transfer)console.log(JSON.stringify({kind:'development-guest-baseline-transfer',transport:transfer[1]}));const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic);if(fallback&&!reportedFallback)console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2])}));}if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
    child.stdin.end(JSON.stringify({action,root:this.root,record,options}));
   });
   signal?.throwIfAborted();return result;
