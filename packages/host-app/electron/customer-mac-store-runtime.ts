@@ -119,6 +119,16 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
   const outcome=await closed;importingIds.delete(vmId);clearTimeout(timer);options.signal.removeEventListener('abort',abort);
   let passed=false;
   try{
+    if(!invalid&&!spawnError&&!canceled&&!options.signal.aborted&&outcome.code!==0&&outcome.signal===null&&!stderrBytes){
+      let failure:Error|undefined;
+      try{const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));
+        if(event.pid===child.pid&&event.phase==='refused'){
+          if(event.code==='MAS_VM_STORAGE_REQUIRED')failure=Error('More Mac storage is needed to continue setup');
+          if(event.code==='MAS_VM_DISK_GROWTH_FAILED')failure=Error('Mini computer disk expansion failed; original setup is preserved');
+        }
+      }catch{ /* Only a closed native event may select a public explanation. */ }
+      if(failure)throw failure;
+    }
     if(invalid||spawnError||canceled||options.signal.aborted||outcome.code!==0||outcome.signal!==null||stderrBytes)throw denied();
     const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));
     if(event.phase!=='image-ready'||event.pid!==child.pid)throw denied();
