@@ -34,14 +34,20 @@ function runAltool(candidate,credential,validate=false){
  const args=altoolArguments(candidate,credential,validate);
  return new Promise((resolve,reject)=>{
   const child=spawn('/usr/bin/xcrun',args,{stdio:['ignore','pipe','pipe'],env:{...process.env,API_PRIVATE_KEYS_DIR:path.dirname(credential.keyPath)}});
-  let bytes=0,stdout='',stderr='',stopped=false;
-  const stop=()=>{stopped=true;child.kill('SIGTERM');};
-  const timer=setTimeout(stop,20*60*1000),signals=['SIGINT','SIGTERM'];for(const signal of signals)process.once(signal,stop);
-  for(const [stream,name]of [[child.stdout,'stdout'],[child.stderr,'stderr']])stream.on('data',chunk=>{bytes+=chunk.length;if(bytes>1048576)stop();else if(name==='stdout')stdout+=chunk.toString('utf8');else stderr+=chunk.toString('utf8');});
-  child.once('error',()=>{stopped=true;});
-  child.once('close',(status,signal)=>{clearTimeout(timer);for(const name of signals)process.off(name,stop);
+  let bytes=0,stdout='',stderr='',stopped=false,killTimer,closeDeadline,settled=false;
+  const signals=['SIGINT','SIGTERM'];
+  const cleanup=()=>{clearTimeout(timer);clearTimeout(killTimer);clearTimeout(closeDeadline);for(const signal of signals)process.off(signal,stop);child.off('error',stop);for(const [stream,handler]of consumers)stream.off('data',handler);};
+  const failure=()=>Error('Apple native validation/upload did not confirm success; preserve its original intent');
+  const stop=()=>{if(stopped)return;stopped=true;try{child.kill('SIGTERM');}catch{/* Close remains authoritative. */}
+   if(child.pid){killTimer=setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},5000);
+    closeDeadline=setTimeout(()=>{if(settled)return;settled=true;cleanup();child.stdout.destroy();child.stderr.destroy();child.unref();reject(Object.assign(failure(),{nativeClosureUnconfirmed:true}));},10000);}
+  };
+  const timer=setTimeout(stop,20*60*1000);for(const signal of signals)process.once(signal,stop);
+  const consumers=[[child.stdout,'stdout'],[child.stderr,'stderr']].map(([stream,name])=>{const consume=chunk=>{bytes+=chunk.length;if(bytes>1048576)stop();else if(!stopped){if(name==='stdout')stdout+=chunk.toString('utf8');else stderr+=chunk.toString('utf8');}};stream.on('data',consume);return [stream,consume];});
+  child.once('error',stop);
+  child.once('close',(status,signal)=>{cleanup();if(settled)return;settled=true;
    // Some altool releases exit zero with an error object. Never print provider output.
-   if(stopped||signal||!altoolSucceeded(status,stdout,stderr))reject(Error('Apple native validation/upload did not confirm success; preserve its original intent'));
+   if(stopped||signal||!altoolSucceeded(status,stdout,stderr))reject(failure());
    else resolve();
   });
  });
@@ -62,7 +68,7 @@ async function upload({candidate,directory,verify,request,command,onObservation=
   need(initial===null);await command(true);await verify();await admitStore(request,candidate);
   need(await observeBuild(request,candidate)===null);
   files.exclusive(intentFile,binding); // Durable no-replay boundary, before provider mutation.
-  try{await command(false);}catch{files.exclusive(path.join(directory,'upload-unconfirmed.json'),JSON.stringify({checkedAt:Date.now(),state:'unknown'})+'\n');throw Error('Mac App Store upload outcome is unknown; status-only inspection is required');}
+  try{await verify();await command(false);}catch{files.exclusive(path.join(directory,'upload-unconfirmed.json'),JSON.stringify({checkedAt:Date.now(),state:'unknown'})+'\n');throw Error('Mac App Store upload outcome is unknown; status-only inspection is required');}
  }
  for(let attempt=0;attempt<attempts;attempt++){
   await verify();const observed=attempt===0&&initial?initial:await observeBuild(request,candidate);

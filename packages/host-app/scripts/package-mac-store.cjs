@@ -24,16 +24,28 @@ function descriptor(pin){
 function requireSigningCredentials(credentials,environment=process.env){
  for(const name of ['AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD','AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD'])if(!(environment[name]||credentials[name])?.trim())throw Error('Mac App Store signing requires both signing and login keychain credentials in the original private release credential file; no build started');
 }
+const profileStamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].map(String).join(':');
+function readProfile(pin){
+ const before=fs.lstatSync(pin.path,{bigint:true}),bytes=require('../../../scripts/deploy/pipeline-operator-config.cjs').readOperatorFile(pin.path,{bound:true,optional:false,maximumBytes:1048576});
+ need(files.hash(bytes)===pin.sha256&&profileStamp(before)===profileStamp(fs.lstatSync(pin.path,{bigint:true})));
+ return {bytes,stamp:profileStamp(before)};
+}
+function unchangedProfile(pin,original){const current=readProfile(pin);need(current.stamp===original.stamp&&current.bytes.equals(original.bytes));}
 function nativeBuild(work,pin){
  need(process.platform==='darwin'&&process.arch==='arm64'&&path.dirname(work)===path.join(root,'.deploy-state/mac-app-store'));
- const {value}=descriptor(pin),version=value.marketingVersion;
+ const {original,value}=descriptor(pin),version=value.marketingVersion,profile=readProfile(value.profile);
  need(execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim()==='');
  const env={...process.env,NODE_ENV:'production',AGLIT_PACKAGE_RELEASE_VERSION:version,AGLIT_MAC_STORE_MODE:'distribution',AGLIT_MAC_STORE_BUILD_NUMBER:value.buildNumber,AGLIT_MAC_STORE_PROFILE:value.profile.path,AGLIT_MAC_STORE_INSTALLER_IDENTITY:value.installerIdentity};
- for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
+ for(const key of ['AGLIT_MAC_STORE_DEVELOPMENT_GUEST_RESOURCES','AGLIT_CUSTOMER_MAC_GUEST_ARCHIVE','AGLIT_CUSTOMER_SETUP_SOURCE','AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_ENTRY_MANIFEST','AGLIT_CUSTOMER_CONTROLLER_BUILD','AGLIT_CUSTOMER_OUTPUT_DIR','AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY','AGLIT_MAC_STORE_RUNTIME_MANIFEST','CSC_LINK','CSC_KEY_PASSWORD','CSC_IDENTITY_AUTO_DISCOVERY','CSC_NAME','NODE_PATH','NODE_OPTIONS'])delete env[key];
+ // Use the same code-owned v2 input names as native admission. The runtime
+ // creates this release's entry before the controller compiler consumes it.
+ for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
  const runtime=path.join(work,'runtime'),controller=path.join(work,'controller'),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
- const run=args=>{const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log],timeout:30*60*1000,killSignal:'SIGTERM'});need(!result.error&&result.status===0&&!result.signal);};
+ // A sync deadline must not wait on a child ignoring TERM. Failure returns to
+ // the existing outer heavy-lease owner, which drains its entire native group.
+ const run=args=>{files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log],timeout:30*60*1000,killSignal:'SIGKILL'});need(!result.error&&result.status===0&&!result.signal);files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);};
  run(['scripts/deploy/build-mac-store-runtime.cjs','--output',runtime,'--node-headers',value.nodeHeaders,'--version',version,'--guest-manifest',env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST]);
  Object.assign(env,{AGLIT_MAC_STORE_RUNTIME_MANIFEST:path.join(runtime,'runtime-build.json'),AGLIT_CUSTOMER_ENTRY_MANIFEST:path.join(runtime,'customer-host-entry.json'),AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:oauth});
  run(['packages/host-app/scripts/build.cjs',controller]);run(['scripts/dev/stage-oauth-proxy.mjs',oauth]);
@@ -44,8 +56,7 @@ function nativeBuild(work,pin){
 async function publishMacAppStore({source,nativeAdmission}){
  need(process.platform==='darwin'&&process.arch==='arm64'&&nativeAdmission?.macAppStore);
  const pin=nativeAdmission.macAppStore,{original,value}=descriptor(pin);
- const profile=require('../../../scripts/deploy/pipeline-operator-config.cjs').readOperatorFile(value.profile.path,{bound:true,optional:false,maximumBytes:1048576});
- need(files.hash(profile)===value.profile.sha256);
+ const profileSnapshot=readProfile(value.profile),profile=profileSnapshot.bytes;
  const key=files.read(value.appStoreConnect.keyPath);need(key);
  const parent=path.join(root,'.deploy-state/mac-app-store');await files.privateDirectory(parent,true);
  const work=path.join(parent,value.marketingVersion+'-'+value.buildNumber),recordFile=path.join(work,'build-complete.json');
@@ -71,9 +82,12 @@ async function publishMacAppStore({source,nativeAdmission}){
  const held=await files.holdAssets(path.dirname(saved.candidate.file),[path.basename(saved.candidate.file)],4*1024**3);
  try{
  need(held.assets[0].sha256===saved.candidate.sha256);
- const verify=async()=>{held.assertUnchanged();files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
- const request=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
- const result=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command:validate=>uploader.runAltool(saved.candidate,value.appStoreConnect,validate),onObservation:value=>console.log(JSON.stringify(value))});
+ const custody=async()=>{held.assertUnchanged();files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);unchangedProfile(value.profile,profileSnapshot);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');};
+ const verify=async()=>{await custody();artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
+ const appleRequest=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
+ const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
+ const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
+ const result=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command,onObservation:value=>console.log(JSON.stringify(value))});
  console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,...result,submittedForReview:false,released:false}));
  }finally{held.close();}
 }
@@ -81,4 +95,4 @@ if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===4&&args[0]==='--native-build'&&/^[a-f0-9]{64}$/.test(args[3]));nativeBuild(args[1],{path:args[2],sha256:args[3]});}
  catch{console.error('Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={parseRelease,requireSigningCredentials,publishMacAppStore};
+module.exports={parseRelease,requireSigningCredentials,readProfile,unchangedProfile,nativeBuild,publishMacAppStore};
