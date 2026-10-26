@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ensureConfiguredNativeBrowserExtension, customerNativeBrowserBackendListening, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
+import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -51,8 +51,7 @@ export class CustomerGuestConfigurationService {
         receipt.ownerEmail === owner.principal.ownerEmail && /^[0-9a-f-]{36}$/.test(receipt.agentId);
     if (!receipt || !bound()) throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
     let ready: boolean;
-    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId) &&
-      await customerNativeBrowserBackendListening(); }
+    try { ready = await ensureConfiguredNativeBrowserExtension(receipt.agentId); }
     catch (error) {
       // A failed native attempt is a recovery state, never pending progress.
       // Return a closed error; do not expose native stderr or alter restrictions.
