@@ -1337,6 +1337,34 @@ def customer_guest_capture_scope(home=None, uid=None):
     return owner_file, owner_bytes, app, requirement
 
 
+def customer_capture_consent_launcher_grant(app):
+    """Initial setup only: the protected prompt resolver runs beneath this Node."""
+    owner_file, owner_bytes, original_app, _ = customer_guest_capture_scope()
+    if app != original_app or not app.is_dir() or app.resolve() != app:
+        raise RuntimeError('Original installed customer consent launcher required')
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
+         '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(app)], timeout=None)
+    node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
+    before = node.lstat()
+    stamp = lambda item: (item.st_dev, item.st_ino, item.st_uid, item.st_gid, item.st_mode,
+                          item.st_nlink, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != 501 or before.st_mode & 0o022
+            or node.resolve() != node):
+        raise RuntimeError('Original installed customer consent launcher required')
+    run(['/usr/bin/codesign', '--verify', '--strict', '-R',
+         '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(node)])
+    customer_bootstrap_launcher_ancestor(node)
+    details = run(['/usr/bin/codesign', '-dr', '-', str(node)])
+    designated = next(line.split('designated => ', 1)[1]
+                      for line in (details.stdout + details.stderr).splitlines() if 'designated => ' in line)
+    with tempfile.NamedTemporaryFile() as blob:
+        run(['/usr/bin/csreq', '-r=' + designated, '-b', blob.name])
+        requirement = Path(blob.name).read_bytes()
+    if not requirement or stamp(node.lstat()) != stamp(before) or owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer consent launcher changed during admission')
+    return ('kTCCServiceAccessibility', str(node), requirement)
+
+
 def bootstrap_customer_guest_permissions():
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
@@ -1351,6 +1379,10 @@ def bootstrap_customer_guest_permissions():
         _, renderer_requirement = signing_details(find_renderer_helper(app), RENDERER_HELPER_BUNDLE_ID, "8DVJD3J343")
         grants += [(service, client, req) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)
                    for client, req in ((APP_BUNDLE_ID, main_requirement), (RENDERER_HELPER_BUNDLE_ID, renderer_requirement))]
+        # The installer temporarily restores this row after its vendor-policy UI.
+        # First setup must retain the exact signed Node's AX permission for the
+        # protected, owner-checked consent resolver used by both runtime paths.
+        grants.append(customer_capture_consent_launcher_grant(app))
     else:
         # Source launchd runs the real watcher under this pinned official Node.
         # TCC attributes children to that launcher, not the requested helper.
@@ -1375,6 +1407,9 @@ def bootstrap_customer_guest_permissions():
     helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
     source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
+    # Match the managed/Tart first-setup cleanup after installing its resolver.
+    # Existing native grants and exact original VM admission remain mandatory.
+    resolve_managed_capture_prompts(include_native_codex=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
@@ -1655,7 +1690,7 @@ def main():
         owner_file, owner_bytes, _, requirement = customer_guest_capture_scope()
         verify_permissions(customer_capture_tcc_database(),
                            [("kTCCServiceScreenCapture", HELPER_BUNDLE_ID, requirement)])
-        result = resolve_managed_capture_prompts(customer_capture=True)
+        result = resolve_managed_capture_prompts(include_native_codex=True, customer_capture=True)
         if owner_file.read_bytes() != owner_bytes:
             raise RuntimeError("Customer capture enrollment changed")
         print(json.dumps({"success": True, **result}))

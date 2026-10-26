@@ -599,7 +599,10 @@ export class CodexComputerService {
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
-        if (!runtime.browserOnly) captureConsent = watchManagedCaptureConsent();
+        // Enrolled customer Sky services own the same trusted Node consent caller
+        // inside both registry and selected-provider paths. Physical managed Macs
+        // retain their existing resolver and must not gain customer VM authority.
+        if (!runtime.browserOnly && process.env.AGLIT_LOCAL_GUEST !== '1') captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },

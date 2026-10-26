@@ -1,4 +1,6 @@
 import { nativeMacTransportReadinessSource } from '../native-startup-readiness-source';
+import { customerNativeCaptureConsentSource } from '../../../../../../host-setup-shared/src/contracts/native-capture-consent-source';
+import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -33,6 +35,35 @@ export async function handleRpc(input) {
   return result;
 }
 `;
+
+/** Exact installed vendor modules; both registry and selected Codex service use
+ * this decorator. No session, turn, app action or vendor authority is invented. */
+export function customerCodexMacSkyServiceSource(moduleRoot: string): string | undefined {
+  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1' ||
+      readCustomerGuestLocalOwner()?.kind !== 'customer-local-guest-owner-v1') return;
+  const original = fs.realpathSync(path.join(moduleRoot, '@oai/sky/dist/project/cua/sky_js/src/service.js'));
+  const client = path.join(path.dirname(original), 'targets/mac/client.js');
+  for (const [file, expected] of [
+    [original, '789e3daf847da27432a816f51493a0ad452f36b67b40b99713c87bf662adb07d'],
+    [client, '71134f10354fe9f7be23a62df52789908a8592151685286a7965b297a81cef8f'],
+    [path.join(path.dirname(client), 'native-pipe.js'), '51a1138a0f0d7f01fe5d4d0a4f0753c67b2c3f3ed55c7540c26d182274e116f4'],
+    [path.join(path.dirname(client), 'errors.js'), '9dd27e4cf0ea4456b3ad472fab8cbbe093ad1184d0cb25a8c05e738ee00cfd43'],
+  ]) if (createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== expected)
+    throw new Error('Native macOS consent service version has not been reviewed.');
+  return `import {handleRpc as original} from ${JSON.stringify(pathToFileURL(original).href)};
+export * from ${JSON.stringify(pathToFileURL(original).href)};
+import {client} from ${JSON.stringify(pathToFileURL(client).href)};
+${nativeMacTransportReadinessSource}
+${customerNativeCaptureConsentSource()}
+export async function handleRpc(input) {
+  if(input?.type!=='setup'&&input?.type!=='execute')return original(input);
+  return aglitWithNativeCaptureConsent(async()=>{
+    await aglitMacStartupReady(client);
+    return original(input);
+  });
+}
+`;
+}
 
 const REVIEWED_SERVICE = '5b2fa2f0e19c8401a9be8c71be17008d88049ab107972c1e4a5cb615f4ef5993';
 export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diagnostics' | 'windows-capture' | 'mac-readiness'): {
@@ -110,7 +141,7 @@ export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diag
     try { fs.writeFileSync(fd, contents); } finally { fs.closeSync(fd); }
   };
   const wrapper = path.join(directory, 'sky-service.mjs');
-  write(wrapper, macReadiness ? `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
+  write(wrapper, macReadiness ? customerCodexMacSkyServiceSource(roots[0]) ?? `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
 import { client } from ${JSON.stringify(pathToFileURL(macClient).href)};
 ${nativeMacTransportReadinessSource}
 export async function handleRpc(input) {

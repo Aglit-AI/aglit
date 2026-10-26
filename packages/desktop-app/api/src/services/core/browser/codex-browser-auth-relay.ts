@@ -1,4 +1,5 @@
 import { nativeBrowserDiscoveryReadinessSource } from '../native-startup-readiness-source';
+import { customerCodexMacSkyServiceSource } from '../desktop/codex-sky-diagnostics';
 import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -350,7 +351,11 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   const generatedService = path.join(directory, 'browser-service.mjs');
   writeOwnedFile(generatedService, (local ? '' : relaySource(origin!, options.affinityId, relay?.customerHeaders)) + adapted);
   env.CODEX_HOME = options.home;
-  env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
+  const skySource = customerCodexMacSkyServiceSource(moduleRoots[0]);
+  const skyService = path.join(directory, 'sky-service.mjs');
+  if (skySource) writeOwnedFile(skyService, skySource);
+  env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService,
+    ...(skySource ? { sky: skyService } : {}) });
   env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);
   const marketplace = path.join(directory, 'marketplace');
   const plugin = path.join(marketplace, 'plugins/unified-computer-use');
