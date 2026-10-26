@@ -67,6 +67,10 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
   if(!isAdmittedCustomerMacStoreRuntime(admission)||!options||!['imageDigest,mode,onOwnedChild,signal','imageDigest,mode,onOwnedChild,preparedCompressedBytes,signal'].includes(Object.keys(options).sort().join(','))||!['image','resume'].includes(options.mode)||options.mode==='resume'&&options.preparedCompressedBytes!==undefined||options.preparedCompressedBytes!==undefined&&(!Number.isSafeInteger(options.preparedCompressedBytes)||options.preparedCompressedBytes<0||options.preparedCompressedBytes>customerMacVendorImageForDigest(options.imageDigest).compressedBytes)||options.signal.aborted)throw denied();
   const directory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',vmId);
   const request={kind:'aglit-mac-store-image-capacity-request-v1',vmId,vmDirectory:directory,imageDigest:options.imageDigest};validateCustomerMacFactorySourceValue(request,engineSchema.$defs.imageCapacityRequest);
+  // An existing VM needs no image download or installation reserve. Its native
+  // resume operation reports any actual storage failure without blocking a
+  // preserved allocation merely because the host has less than 10 GB free.
+  if(options.mode==='resume')return;
   const child=spawn(admission.helper,['--image-capacity'],{env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:['pipe','pipe','pipe']});
   let output=Buffer.alloc(0),invalid=false,expired=false,stderrBytes=0;const abort=()=>{expired=true;child.stdin.end()};
   options.signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,30000);
@@ -84,7 +88,7 @@ export async function assertCustomerMacStoreImageCapacity(admission:Readonly<Adm
       throw failure;
     }
     const value=parseFactoryJson(output.toString('utf8').trim()) as {pid:number;importantUsageBytes:number;requiredBytes:number;imageDigest:string};validateCustomerMacFactorySourceValue(value,engineSchema.$defs.imageCapacityResult);
-    if(value.pid!==child.pid||value.imageDigest!==options.imageDigest)throw denied();const required=options.mode==='resume'?10000000000:value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
+    if(value.pid!==child.pid||value.imageDigest!==options.imageDigest)throw denied();const required=value.requiredBytes-(options.preparedCompressedBytes??0);if(value.importantUsageBytes<required)throw Error('More Mac storage is needed to continue setup');
   }finally{output.fill(0)}
 }
 
