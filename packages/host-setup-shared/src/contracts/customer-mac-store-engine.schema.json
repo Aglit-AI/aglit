@@ -346,7 +346,9 @@
             "MAS_VM_CUSTODY_REQUIRED",
             "MAS_VM_CONFIGURATION_INVALID",
             "MAS_VM_START_FAILED",
-            "MAS_VM_SUSPEND_FAILED"
+            "MAS_VM_SUSPEND_FAILED",
+            "MAS_VM_DISK_GROWTH_FAILED",
+            "MAS_VM_STORAGE_REQUIRED"
           ]
         }
       },
@@ -731,7 +733,7 @@
         "requiredBytes": {
           "enum": [
             86392647081,
-            94132268774
+            172132268774
           ]
         },
         "imageDigest": {
@@ -769,7 +771,7 @@
           "then": {
             "properties": {
               "requiredBytes": {
-                "const": 94132268774
+                "const": 172132268774
               }
             }
           }

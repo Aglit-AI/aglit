@@ -10,6 +10,7 @@ enum EngineFailure: String, Error {
     case input = "MAS_VM_INPUT_INVALID", context = "MAS_VM_CONTEXT_REQUIRED"
     case custody = "MAS_VM_CUSTODY_REQUIRED", configuration = "MAS_VM_CONFIGURATION_INVALID"
     case start = "MAS_VM_START_FAILED", suspend = "MAS_VM_SUSPEND_FAILED"
+    case diskGrowth = "MAS_VM_DISK_GROWTH_FAILED", storage = "MAS_VM_STORAGE_REQUIRED"
 }
 func require(_ condition: Bool, _ error: EngineFailure = .input) throws {
     if !condition { throw error }
@@ -287,6 +288,79 @@ func vendorImage(_ digest: String?) throws -> VendorImage {
     try require(ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= image.minHostMajor,.configuration)
     return image
 }
+// Allocation policy is separate from the authenticated vendor image size.
+// Only a brand-new ASIF import grows; existing and saved VMs never enter here.
+func freshDiskBytes(_ image: VendorImage) -> Int64 { image.diskFormat == "asif" ? 128_000_000_000 : image.diskBytes }
+
+func diskImageCommand(_ arguments: [String], live: () throws -> Void) throws -> Data {
+    let process = Process(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath:"/usr/sbin/diskutil"); process.arguments = arguments
+    process.environment = ["PATH":"/usr/bin:/bin:/usr/sbin:/sbin"]
+    process.standardInput = FileHandle.nullDevice; process.standardOutput = output; process.standardError = FileHandle.nullDevice
+    let fd = output.fileHandleForReading.fileDescriptor
+    try require(fcntl(fd,F_SETFL,fcntl(fd,F_GETFL) | O_NONBLOCK) == 0,.diskGrowth)
+    defer { try? output.fileHandleForReading.close(); try? output.fileHandleForWriting.close() }
+    try live()
+    do { try process.run() } catch { throw EngineFailure.diskGrowth }
+    var bytes = Data(), failure: Error?, stopping: TimeInterval?
+    let deadline = ProcessInfo.processInfo.systemUptime + 120
+    func drain() throws {
+        var buffer = [UInt8](repeating:0,count:4096)
+        while true {
+            let count = Darwin.read(fd,&buffer,buffer.count)
+            if count == 0 || count < 0 && [EAGAIN,EWOULDBLOCK].contains(errno) { return }
+            if count < 0 && errno == EINTR { continue }
+            try require(count > 0 && bytes.count + count <= 65536,.diskGrowth)
+            bytes.append(contentsOf:buffer.prefix(count))
+        }
+    }
+    while process.isRunning {
+        if failure == nil { do { try live(); try drain() } catch { failure = error } }
+        let now = ProcessInfo.processInfo.systemUptime
+        if failure != nil || now >= deadline {
+            if failure == nil { failure = EngineFailure.diskGrowth }
+            if let at = stopping { if now - at >= 5 { _ = kill(process.processIdentifier,SIGKILL) } }
+            else { stopping = now; _ = kill(process.processIdentifier,SIGTERM) }
+        }
+        usleep(25_000)
+    }
+    // Join the exact utility even on cancellation; its exit never grants VM admission.
+    process.waitUntilExit()
+    if let failure { throw failure }
+    try drain(); try live()
+    try require(process.terminationReason == .exit && process.terminationStatus == 0,.diskGrowth)
+    return bytes
+}
+
+func growFreshAsifDisk(_ fd: Int32, path: String, image: VendorImage, live: () throws -> Void) throws {
+    guard image.diskFormat == "asif" else { return }
+    var original = stat(); try require(fstat(fd,&original) == 0,.custody)
+    func current() throws {
+        try live(); var held = stat(), named = stat()
+        try require(fstat(fd,&held) == 0 && lstat(path,&named) == 0 && held.st_dev == original.st_dev && held.st_ino == original.st_ino && named.st_dev == original.st_dev && named.st_ino == original.st_ino && held.st_uid == getuid() && held.st_nlink == 1 && held.st_mode & S_IFMT == S_IFREG && held.st_mode & 0o077 == 0 && held.st_size > 0 && held.st_size <= 1_099_511_627_776,.custody)
+    }
+    func logicalBytes() throws -> Int64 {
+        let bytes = try diskImageCommand(["image","info","--plist",path],live:current)
+        let parsed: Any
+        do { parsed = try PropertyListSerialization.propertyList(from:bytes,format:nil) } catch { throw EngineFailure.diskGrowth }
+        guard let value = parsed as? [String:Any], value["Image Format"] as? String == "ASIF", let size = value["Size Info"] as? [String:Any], let total = size["Total Bytes"] as? NSNumber, CFGetTypeID(total) != CFBooleanGetTypeID(), total.doubleValue == Double(total.int64Value), total.int64Value > 0 else { throw EngineFailure.diskGrowth }
+        return total.int64Value
+    }
+    // diskutil takes its own image lock and refuses even info while our advisory
+    // disk lock is held. Retain the original descriptor and fresh namespace;
+    // no configuration/saved state may exist during this joined lock handoff.
+    try current(); try require(flock(fd,LOCK_UN) == 0,.custody)
+    do {
+        try require(try logicalBytes() == image.diskBytes,.diskGrowth)
+        _ = try diskImageCommand(["image","resize","--size",String(freshDiskBytes(image)),path],live:current)
+        try require(try logicalBytes() == freshDiskBytes(image),.diskGrowth)
+    } catch {
+        try require(flock(fd,LOCK_EX | LOCK_NB) == 0,.custody)
+        throw error
+    }
+    try require(flock(fd,LOCK_EX | LOCK_NB) == 0,.custody)
+    try current(); try require(fsync(fd) == 0,.diskGrowth)
+}
 func imageCapacity(_ request:[String:String]) throws {
     try parentContext(); let image = try vendorImage(request["imageDigest"])
     guard let vmId = request["vmId"], let directory = request["vmDirectory"] else { throw EngineFailure.input }
@@ -294,7 +368,7 @@ func imageCapacity(_ request:[String:String]) throws {
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
-    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
+    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":freshDiskBytes(image) + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
 }
 
@@ -335,7 +409,7 @@ func recoverFailedImport(_ request: [String:String]) throws {
     try require(names.isSubset(of:["source","bootstrap","disk.img","nvram.bin","image-import-attempt.json","image-import-closed.json","image-import-recovery","image-import-recovery-attempt.json"]) && names.intersection(["disk.img","nvram.bin"]) == Set(files.keys),.custody)
     var held: [Held] = []; defer { for file in held { close(file.fd) } }
     for leaf in files.keys.sorted() {
-        let file = try Held(directory + "/" + leaf,writable:true,maximum:leaf == "disk.img" ? image.diskFileBytes : 134_217_728)
+        let file = try Held(directory + "/" + leaf,writable:true,maximum:leaf == "disk.img" ? max(image.diskFileBytes,freshDiskBytes(image)) : 134_217_728)
         held.append(file); try require(fileCustodyStamp(file.original) == files[leaf] && flock(file.fd,LOCK_EX | LOCK_NB) == 0,.custody)
     }
     // Tiny exclusive history preserves both original attempts. A partial outcome
@@ -378,7 +452,10 @@ func importVendorImage(_ request: [String:String]) throws {
     try require(bytes.count == image.manifestBytes && digest(bytes) == image.digest,.configuration)
     guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], let layers = value["layers"] as? [[String:Any]], layers.count == image.layerCount else { throw EngineFailure.configuration }
     let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-    try require((capacity ?? 0) >= image.diskBytes + 10_000_000_000,.configuration)
+    try require((capacity ?? 0) >= freshDiskBytes(image) + 10_000_000_000,.storage)
+    for leaf in ["configuration.json","state.json","state.vzvmsave"] {
+        var missing = stat(); try require(lstat(directory + "/" + leaf,&missing) != 0 && errno == ENOENT,.custody)
+    }
     let diskPath = directory + "/disk.img", disk = open(diskPath,O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW,0o600)
     try require(disk >= 0,.custody); defer { close(disk) }
     try require(flock(disk,LOCK_EX | LOCK_NB) == 0,.custody)
@@ -418,6 +495,12 @@ func importVendorImage(_ request: [String:String]) throws {
         try blob.unchanged(); try manifest.unchanged(); try live()
     }
     try require(offset == image.diskFileBytes && totalCompressed == image.compressedBytes && fsync(disk) == 0,.configuration)
+    try growFreshAsifDisk(disk,path:diskPath,image:image) {
+        try live(); try manifest.unchanged()
+        for leaf in ["configuration.json","state.json","state.vzvmsave"] {
+            var missing = stat(); try require(lstat(directory + "/" + leaf,&missing) != 0 && errno == ENOENT,.custody)
+        }
+    }
     guard let hardware else { throw EngineFailure.configuration }
     var random = [UInt8](repeating:0,count:5); try require(SecRandomCopyBytes(kSecRandomDefault,random.count,&random) == errSecSuccess,.configuration)
     let mac = ([UInt8(2)] + random).map { String(format:"%02x",$0) }.joined(separator:":")

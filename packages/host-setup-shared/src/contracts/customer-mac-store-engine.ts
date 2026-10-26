@@ -55,7 +55,7 @@ export function parseMacStoreEngineEvent(value:unknown):Readonly<MacStoreEngineE
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==(failure?'code,kind,phase,pid':'kind,phase,pid')||
     v.kind!=='aglit-mac-store-engine-event-v1'||!Number.isSafeInteger(v.pid)||v.pid<2||v.pid>2147483647||
     !['oauth-library-ready','image-recovered','image-ready','context-ready','starting','restoring','running','suspended','stopped','failed','refused'].includes(v.phase)||
-    (failure&&!(typeof v.code==='string'&&['MAS_VM_INPUT_INVALID','MAS_VM_CONTEXT_REQUIRED','MAS_VM_CUSTODY_REQUIRED','MAS_VM_CONFIGURATION_INVALID','MAS_VM_START_FAILED','MAS_VM_SUSPEND_FAILED'].includes(v.code))))
+    (failure&&!(typeof v.code==='string'&&['MAS_VM_INPUT_INVALID','MAS_VM_CONTEXT_REQUIRED','MAS_VM_CUSTODY_REQUIRED','MAS_VM_CONFIGURATION_INVALID','MAS_VM_START_FAILED','MAS_VM_SUSPEND_FAILED','MAS_VM_DISK_GROWTH_FAILED','MAS_VM_STORAGE_REQUIRED'].includes(v.code))))
     throw Error('Closed native App Store engine event required');
   return Object.freeze({...v});
 }
