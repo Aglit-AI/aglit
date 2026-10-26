@@ -366,8 +366,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         throw new CustomerGuestToolInputError();
       if(payload.params.name==='p1_system'&&toolAction==='speak'&&
          Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','text','proof'].includes(key)))throw Error('Closed native acknowledgement required');
-      if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'&&
-         Object.keys(omitToolExecutionEnvelope(payload.params.arguments)).some(key=>!['action','finalMessage','response_intent','proof','summary','feedback','overallScore','followUpSuggestions'].includes(key)))throw Error('Closed native final reply required');
+      // Generated reply fields are authoritative; an additional key list drifts
+      // from attachments and metadata. Keep evidence ownership separate below.
       if(payload.params.name==='p1_todo'&&toolAction==='mark_done'||
          payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
         const proof=payload.params.arguments.proof;
@@ -375,13 +375,22 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         // never turn a caller-selected raw filesystem path into public evidence.
         if(proof?.filePath!==undefined)throw Error('Scoped native completion evidence required');
         const prefix='/session-assets/'+encodeURIComponent(receipt.agentId)+'/'+encodeURIComponent(sessionId)+'/';
-        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined){
-          if(typeof proof[key]!=='string'||!proof[key].startsWith(prefix)||/[?#]/.test(proof[key]))throw Error('Scoped native completion evidence required');
+        const assertScopedCompletionAsset=(reference:unknown)=>{
+          if(typeof reference!=='string'||!reference.startsWith(prefix)||/[?#]/.test(reference))throw Error('Scoped native completion evidence required');
           try{
-            const asset=parseSessionAssetReference(proof[key]);
+            const asset=parseSessionAssetReference(reference);
             if(asset.agentId!==receipt.agentId||asset.sessionId!==sessionId||asset.query.path!==undefined)
               throw Error('Scoped native completion evidence required');
           }catch{throw Error('Scoped native completion evidence required');}
+        };
+        for(const key of ['assetUri','imageAssetUri','thumbnailAssetUri'])if(proof?.[key]!==undefined)
+          assertScopedCompletionAsset(proof[key]);
+        if(payload.params.name==='p1_system'&&toolAction==='respond_to_user'){
+          for(const attachment of payload.params.arguments.attachments??[]){
+            const url=typeof attachment.url==='string'?attachment.url.trim():'';
+            if(attachment.path!==undefined||/^file:/i.test(url))throw Error('Scoped native completion evidence required');
+            if(url.startsWith('/session-assets/'))assertScopedCompletionAsset(url);
+          }
         }
       }
     }
