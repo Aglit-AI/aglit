@@ -93,7 +93,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  await esbuild.build({entryPoints:[path.join(root,'src/preload.ts')],outfile:path.join(output,'setup-preload.cjs'),bundle:true,define:sourceUiDefine,platform:'node',format:'cjs',external:['electron']});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
- if(process.platform==='win32'&&!accountsOnly&&!resume)await require('./prepare-development-console.cjs')();
+ if(process.platform==='win32'&&!accountsOnly)await require('./prepare-development-console.cjs')();
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
