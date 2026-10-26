@@ -13,6 +13,7 @@ import {acquireCustomerCodexSession,parseCustomerCodexSessionCredential,Customer
 import {acquireCustomerGrokSession,CustomerGrokLegacySessionError,type CustomerGrokSession} from './customer-grok-session';
 import {customerGuestAccountRotation} from './customer-guest-account-rotation';
 import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
+import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permission-migration';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
@@ -101,6 +102,7 @@ export async function createCustomerMacGuestModelWorker(deps: {
     finally { bytes.fill(0); }
   }
   const browserAccount = selection.browserAccountId ? account('codex', selection.browserAccountId) : undefined;
+  await ensureCustomerGuestCapturePermissions({profile:expected,owner,geminiWorkerPath:deps.geminiWorkerPath,signal:deps.signal,assertLive:live});
   const codexAccount=selection.provider==='codex'?selected:browserAccount;
   const codexAccountId=selection.provider==='codex'?selection.accountId:selection.browserAccountId;
   let codexSession:CustomerCodexSession|undefined;

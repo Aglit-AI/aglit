@@ -1365,6 +1365,107 @@ def customer_capture_consent_launcher_grant(app):
     return ('kTCCServiceAccessibility', str(node), requirement)
 
 
+def customer_capture_permission_source():
+    return globals().get("_customer_admitted_source", None) or Path(__file__).read_bytes()
+
+
+def customer_capture_permission_receipt(owner_file, owner_bytes, app):
+    """Private completion binds exact source and canonical Node; never a new grant."""
+    owner = json.loads(owner_bytes)
+    if (not isinstance(owner, dict) or set(owner) != {'kind', 'installationId', 'hostBinding', 'vmId', 'guestUid', 'enrollmentRevision'}
+            or owner['kind'] != 'customer-local-guest-owner-v1' or owner['guestUid'] != os.getuid()
+            or not re.fullmatch(r'customer-mac:[a-f0-9]{64}', owner['hostBinding'])
+            or not re.fullmatch(r'aglit-[a-f0-9-]{36}', owner['vmId'])
+            or any(not re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', owner[key])
+                   for key in ('installationId', 'enrollmentRevision'))):
+        raise RuntimeError('Original customer capture receipt owner required')
+    node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
+    info = node.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner['guestUid'] or info.st_nlink != 1
+            or info.st_mode & 0o022 or node.resolve() != node):
+        raise RuntimeError('Canonical customer capture receipt Node required')
+    identity = {key: str(getattr(info, 'st_' + key)) for key in
+                ('dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns')}
+    return {'kind': 'customer-native-capture-permissions-v1', 'owner': owner,
+            'resolverSha256': hashlib.sha256(customer_capture_permission_source()).hexdigest(), 'node': identity}
+
+
+def read_customer_capture_permission_receipt(owner_file, owner_bytes):
+    target = owner_file.parent / 'native-capture-permissions-v1.json'
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 8192 or target.resolve() != target):
+            raise RuntimeError('Private customer capture permission receipt required')
+        data = os.read(fd, 8193)
+        after = os.fstat(fd)
+        fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+        if any(getattr(info, key) != getattr(after, key) or getattr(info, key) != getattr(target.lstat(), key) for key in fields):
+            raise RuntimeError('Customer capture permission receipt changed')
+        value = json.loads(data)
+        if (not isinstance(value, dict) or set(value) != {'kind', 'owner', 'resolverSha256', 'node'}
+                or value['kind'] != 'customer-native-capture-permissions-v1' or value['owner'] != json.loads(owner_bytes)
+                or not isinstance(value['resolverSha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', value['resolverSha256'])
+                or not isinstance(value['node'], dict) or set(value['node']) != {'dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns'}
+                or any(not isinstance(item, str) or not re.fullmatch(r'[0-9]{1,24}', item) for item in value['node'].values())):
+            raise RuntimeError('Original customer capture permission receipt required')
+        return value
+    finally:
+        os.close(fd)
+
+
+def write_customer_capture_permission_receipt(owner_file, owner_bytes, app):
+    previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    if previous == expected:
+        return
+    target = owner_file.parent / 'native-capture-permissions-v1.json'
+    fd, temporary = tempfile.mkstemp(prefix='.capture-permissions-', dir=str(owner_file.parent))
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(json.dumps(expected, sort_keys=True).encode())
+            handle.flush(); os.fsync(handle.fileno())
+        if (owner_file.read_bytes() != owner_bytes or read_customer_capture_permission_receipt(owner_file, owner_bytes) != previous
+                or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+            raise RuntimeError('Customer capture permission custody changed before commit')
+        os.replace(temporary, target)
+        directory = os.open(owner_file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def upgrade_customer_capture_permissions():
+    # Called once by the admitted selected worker, never a runtime tool or reopen
+    # bootstrap. Only the exact canonical Node AX row and protected resolver change.
+    owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    source = customer_capture_permission_source()
+    grant = customer_capture_consent_launcher_grant(app)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer capture enrollment changed before upgrade')
+    result = grant_system_permissions(Path('/Library/Application Support/com.apple.TCC/TCC.db'), [grant])
+    if result['changed']:
+        subprocess.run(['sudo', '-n', '/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False, timeout=10)
+        reload_user_tccd()
+    install_native_capture_consent_helper(base64.b64encode(source).decode('ascii'))
+    if (owner_file.read_bytes() != owner_bytes
+            or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+        raise RuntimeError('Customer capture enrollment changed during upgrade')
+    write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    print(json.dumps({'success': True, 'mode': 'customer-capture-upgrade', 'changed': True}))
+
+
 def bootstrap_customer_guest_permissions():
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
@@ -1405,13 +1506,15 @@ def bootstrap_customer_guest_permissions():
     verify_permissions(capture_db, capture)
     native_grant_epoch = max(latest_native_grant_epoch(capture_db, capture), system.get("nativeGrantEpoch", 0))
     helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
-    source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
+    source = base64.b64encode(customer_capture_permission_source()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
     # Match the managed/Tart first-setup cleanup after installing its resolver.
     # Existing native grants and exact original VM admission remain mandatory.
     resolve_managed_capture_prompts(include_native_codex=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
+    if app.is_dir():
+        write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
                       "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
                       "nativeHelperRefresh": helper_refresh}))
@@ -1636,6 +1739,7 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--customer-capture-upgrade", action="store_true")
     parser.add_argument("--guest-keepawake-only", action="store_true")
     parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
     parser.add_argument("--settle-customer-first-login-only", action="store_true")
@@ -1673,6 +1777,11 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.customer_capture_upgrade:
+        if len(sys.argv) != 2:
+            parser.error("customer capture upgrade requires its own fixed mode")
+        upgrade_customer_capture_permissions()
+        return
     if args.guest_keepawake_only:
         if len(sys.argv) != 2:
             parser.error("guest keep-awake setup requires its own mode")
