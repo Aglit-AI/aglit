@@ -90,6 +90,10 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   const connection=await native('window.electronAPI.customerHost.getConnectionState()');
   if(connection?.state!=='ready')throw Error('Live native Desktop connection required');
   evidence.connectionState=connection.state;evidence.phase='chat';save();
+  // Preserve the actual connected UI before a long model/tool run, so a bad
+  // frontend load cannot hide behind an otherwise working native API.
+  evidence.connectedUi=await native('({path:location.pathname,title:document.title,headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');
+  evidence.connectedScreenshot=await capture('-connected');save();
   if(inspectNativeTabs){evidence.phase='native-tabs';save();evidence.nativeTabs=await inspectNativeTabs();evidence.phase='chat';save();}
   const agents=await request('listAgents');
   if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
