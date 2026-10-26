@@ -150,7 +150,11 @@ const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copie
  const elevation=preparedElevateHelpers.get(root);if(elevation){if(elevation.helper.copied.get(elevation.appOutDir)!==elevation.preparation)throw Error('Original elevation helper preparation changed');verifyElevateHelper(root,elevation.bytes);}
  const actual=fs.readdirSync(root).sort(),allowed=[...new Set(['app.asar',...(elevation?['elevate.exe']:[]),...publicResources.map(v=>v[0].split('/')[0])])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
-module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
+// pnpm's hoisted layout keeps Electron above this workspace. Bind the exact
+// installed version to the frozen Host importer rather than a package range.
+const electronVersion=own('electron/package.json').version,electronPin=own('yaml').parse(read(path.join(repo,'pnpm-lock.yaml'),16*1024**2)).importers?.['packages/host-app']?.devDependencies?.electron?.version;
+if(!/^\d+\.\d+\.\d+$/.test(electronVersion)||electronVersion!==electronPin)throw Error('Frozen installed Host Electron version required');
+module.exports={appId:'ai.aglit.desktop',productName:'Aglit Mini Computer',executableName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,electronVersion,
  // Copy managed archives without compression's per-worker memory allocation.
  ...(managed?{compression:'store'}:{}),
  extraMetadata:{version:entry.version},directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
