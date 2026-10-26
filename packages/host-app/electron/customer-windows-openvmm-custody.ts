@@ -162,11 +162,11 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  }
  private async openOriginal(_display:'separate'|'headless',signal?:AbortSignal){
   signal?.throwIfAborted();await this.native();const r=await this.ownerRecord(),s=this.settings(),paths=await this.ownedPaths();if(live.get(this.root)?.exitCode===null)return;if(await this.readControlState()!=='stopped')throw Error('Original development owner must release the engine');this.booting=true;await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',r.vmId);const assets=await this.assetsVerified();const vmgs=path.join(paths.machine,'state.vmgs');signal?.throwIfAborted();
-  const disk=path.join(paths.machine,'system.vhdx'),original=fs.lstatSync(disk),firstBoot=s.prepared&&!s.installed&&original.size===4194304;
+  const disk=path.join(paths.machine,'system.vhdx'),original=fs.lstatSync(disk,{bigint:true}),firstBoot=s.prepared&&!s.installed&&original.size===4194304n;
   const recordBytes=fs.readFileSync(path.join(this.root,'current.json')),settingsBytes=fs.readFileSync(path.join(this.root,'settings.json'));
   if(JSON.stringify(JSON.parse(recordBytes.toString()))!==JSON.stringify(r)||JSON.stringify(JSON.parse(settingsBytes.toString()))!==JSON.stringify(s))throw Error('Original first-boot metadata changed');
   let diskFd:number|undefined;
-  if(firstBoot){diskFd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const held=fs.fstatSync(diskFd),header=Buffer.alloc(8);if(held.dev!==original.dev||held.ino!==original.ino||held.size!==4194304||held.nlink!==1||fs.readSync(diskFd,header,0,8,0)!==8||header.toString('ascii')!=='vhdxfile'){fs.closeSync(diskFd);throw Error('Original blank VHDX required');}}
+  if(firstBoot){diskFd=fs.openSync(disk,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const held=fs.fstatSync(diskFd,{bigint:true}),header=Buffer.alloc(8);if(held.dev!==original.dev||held.ino!==original.ino||held.size!==4194304n||held.nlink!==1n||fs.readSync(diskFd,header,0,8,0)!==8||header.toString('ascii')!=='vhdxfile'){fs.closeSync(diskFd);throw Error('Original blank VHDX required');}}
   try{
   const firmware=['--uefi','firmware='+assets.firmware];
   const args=['--single-process','--hypervisor','whp','--hv',...firmware,'--processors',String(s.resources.cpuCount),'--memory',s.resources.memoryMiB+'M','--tpm','--secure-boot','--secure-boot-template','windows','--vmgs','file:'+vmgs,'--smbios','type=1,manufacturer=Microsoft Corporation,product=Virtual Machine,uuid='+r.vmId,'--vmbus-scsi','id=scsi0','--disk','file:'+path.join(paths.machine,'system.vhdx')+',on=scsi0','--net','consomme','--gfx','--vnc-port',String(s.vncPort),'--com1','null','--com3','file='+path.join(paths.machine,'openhcl.log'),'--guest-shutdown-action','exit'];
@@ -181,12 +181,19 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
   if(c.pid)fs.writeFileSync(runningFile,runningJson,{mode:0o600});
   if(firstBoot){
    const assertBlank=()=>{
-    this.deps.assertRuntime();if(live.get(this.root)!==c||c.exitCode!==null||launchFailure||diskFd===undefined)throw Error('Original first-boot owner changed');
-    const held=fs.fstatSync(diskFd),named=fs.lstatSync(disk);
-    if(!held.isFile()||held.nlink!==1||named.isSymbolicLink()||held.dev!==original.dev||held.ino!==original.ino||held.dev!==named.dev||held.ino!==named.ino||fs.realpathSync(disk).toLowerCase()!==disk.toLowerCase()||!fs.readFileSync(path.join(this.root,'current.json')).equals(recordBytes)||!fs.readFileSync(path.join(this.root,'settings.json')).equals(settingsBytes))throw Error('Original first-boot disk or metadata changed');
-    return held.size===4194304;
+    // The fresh native ACL/process/peer proof precedes Resume. This short lease
+    // uses only held identity and change-time guards, never another PowerShell.
+    if(live.get(this.root)!==c||c.exitCode!==null||launchFailure||diskFd===undefined)throw Error('Original first-boot owner changed');
+    const held=fs.fstatSync(diskFd,{bigint:true}),named=fs.lstatSync(disk,{bigint:true});
+    if(!held.isFile()||held.nlink!==1n||named.isSymbolicLink()||held.dev!==original.dev||held.ino!==original.ino||held.dev!==named.dev||held.ino!==named.ino||fs.realpathSync(disk).toLowerCase()!==disk.toLowerCase()||!fs.readFileSync(path.join(this.root,'current.json')).equals(recordBytes)||!fs.readFileSync(path.join(this.root,'settings.json')).equals(settingsBytes))throw Error('Original first-boot disk or metadata changed');
+    return held.size===4194304n;
    };
-   const result=await bootCustomerWindowsOpenVmmBlankDisk({child:c,enginePath:assets.engine,sid:r.sid,port:s.vncPort,assertBlank,signal});
+   const securityStamp=()=>[this.deps.profile,this.root,paths.machine].map(directory=>{
+    const stat=fs.lstatSync(directory,{bigint:true});
+    if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory).toLowerCase()!==directory.toLowerCase())throw Error('Original first-boot profile changed');
+    return[stat.dev,stat.ino,stat.mode,stat.birthtimeNs,stat.ctimeNs].map(String).join(':');
+   }).join('|');
+   const result=await bootCustomerWindowsOpenVmmBlankDisk({child:c,enginePath:assets.engine,profile:this.deps.profile,sid:r.sid,port:s.vncPort,assertBlank,securityStamp,signal});
    console.log(JSON.stringify({kind:'aglit-openvmm-first-boot-v1',pulses:result.pulses,diskWritten:result.diskWritten}));
   }else{
    await new Promise<void>((resolve,reject)=>setTimeout(()=>launchFailure||c.exitCode!==null?reject(Error('OpenVMM launch failed; inspect private engine log')):resolve(),2500));
