@@ -9,6 +9,7 @@
     "reason": { "enum": ["low-space"] },
     "sourceCommit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
     "signatureSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-    "failedAt": { "type": "string", "format": "date-time" }
+    "failedAt": { "type": "string", "format": "date-time" },
+    "commandStarted": { "const": false }
   }
 }

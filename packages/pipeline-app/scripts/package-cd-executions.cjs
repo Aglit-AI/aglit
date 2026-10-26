@@ -70,7 +70,8 @@ function executionRecorder({state,target,runnerId,persist,publishRun,publishLog}
         const closed=error?error.packageCommandClosed===true&&!error.nativeClosureUnconfirmed:true;
         log?.finish(closed);attempt.completedAt=now();
         attempt.exitCode=Number.isInteger(code)?code:null;attempt.signal=attempt.exitCode===null&&typeof signal==='string'?signal:null;
-        attempt.status=attempt.exitCode===0?'succeeded':attempt.exitCode!==null||attempt.signal!==null?'blocked':'unknown';
+        const beforeSpawn=closed&&error?.packageCommandStarted===false&&error?.packageCommandPreSpawn===true;
+        attempt.status=attempt.exitCode===0?'succeeded':attempt.exitCode!==null||attempt.signal!==null||beforeSpawn?'blocked':'unknown';
         save();changed(true);
       });
       try{const result=await execute(begin,(name,bytes)=>safe(()=>log?.feed(name,bytes)));finish(result);return result;}
