@@ -24,6 +24,8 @@ function parse(bytes){
  return value;
 }
 function readNativeCommandClosure(config,target,state,original){
+ const desktopReboot=require('./package-cd-desktop-reboot-closure.cjs').readDesktopRebootClosure(config,target,state,original);
+ if(desktopReboot)return desktopReboot;
  const reboot=require('./package-cd-android-reboot-closure.cjs').readAndroidRebootClosure(config,target,state,original);
  if(reboot)return reboot;
  const capacity=state.sha==='a1d01d4b4ed9bdb3d8ae71ccb4e8b9fdca77d1f1';
