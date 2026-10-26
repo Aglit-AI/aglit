@@ -9416,7 +9416,7 @@ async function initializeServices() {
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
-          if (isCustomerVmOnlyHost()) {
+          if (isCustomerVmOnlyHost() || req.path === '/setup/local-employee') {
             // Vite's relative asset URLs need an origin root for nested setup/auth
             // pages; /setup/assets is intentionally outside the host allowlist.
             const html = fs.readFileSync(indexPath, 'utf8');
