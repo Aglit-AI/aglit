@@ -31,3 +31,7 @@ discovery and signing disabled under the existing unsigned publication policy.
 Qualify a copy of the actual Windows executable before another full build, then
 read its version resources natively and compare every icon payload. Preserve the
 failed original package and require normal installer/ZIP and receipt verification.
+
+Register shared packaging hooks such as windows-app-branding.cjs in the canonical
+Windows release inputs. Exercise both Desktop/Host source selection and tool-input
+coverage before pushing; a helper-only fix can otherwise leave CD on the old source.
