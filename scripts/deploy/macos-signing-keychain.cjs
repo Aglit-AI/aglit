@@ -59,20 +59,31 @@ function runSecurityTool(args, { allowFail = false } = {}) {
   return `${result.stdout || ''}${result.stderr || ''}`;
 }
 
-function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn, requirePrivatePasswords = false } = {}) {
-  const credentials = loadReleaseCredentials();
-  if (requirePrivatePasswords && ['AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD', 'AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD'].some(name => !normalizeOptionalString(credentials[name]))) {
-    throw Error('Controller credential recovery requires both passwords in the original private release credential file; use the original GUI deployer session.');
+function unlockExistingManagedKeychains(keychains) {
+  const unlock = spawnSync('/usr/bin/python3', [
+    path.join(__dirname, 'managed-macos-unlock-keychains.py'),
+  ], { input: JSON.stringify(keychains), encoding: 'utf8', timeout: 75_000 });
+  if (unlock.error || unlock.status !== 0) {
+    throw new Error('Managed macOS keychain unlock failed; existing signing access preserved.');
   }
-  const keychainPath = requirePrivatePasswords
-    ? expandHomePath(credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN || path.join(os.homedir(), 'Library/Keychains/aglit-signing.keychain-db'))
-    : resolveManagedMacCodeSignKeychainPath(credentials);
-  if (requirePrivatePasswords && (keychainPath !== path.join(os.homedir(), 'Library/Keychains/aglit-signing.keychain-db') || !fs.existsSync(keychainPath))) throw Error('Original managed signing keychain unavailable; use the original GUI deployer session.');
+}
+
+function unlockManagedMacLoginKeychain() {
+  const credentials = loadReleaseCredentials();
+  const password = normalizeOptionalString(credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD);
+  const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+  if (!password || !fs.existsSync(loginKeychainPath)) throw Error('Controller credential recovery requires the login password in the original private release credential file and the original login keychain.');
+  unlockExistingManagedKeychains([{ path: loginKeychainPath, password }]);
+}
+
+function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn } = {}) {
+  const credentials = loadReleaseCredentials();
+  const keychainPath = resolveManagedMacCodeSignKeychainPath(credentials);
   if (!keychainPath) {
     return null;
   }
 
-  const password = requirePrivatePasswords ? credentials.AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD : resolveManagedMacCodeSignKeychainPassword(credentials);
+  const password = resolveManagedMacCodeSignKeychainPassword(credentials);
   if (!password) {
     log(`Using managed macOS signing keychain: ${keychainPath}`);
     log(
@@ -85,27 +96,21 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
   // credential stays on stdin; the original deploy process owns actual signing.
   const keychains = [{ path: keychainPath, password }];
   const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
-  if (requirePrivatePasswords && !fs.existsSync(loginKeychainPath)) throw Error('Original login keychain unavailable; use the original GUI deployer session.');
   if (path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
       loginKeychainPath !== keychainPath && fs.existsSync(loginKeychainPath)) {
     keychains.unshift({
       path: loginKeychainPath,
-      password: requirePrivatePasswords ? credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD : normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
+      password: normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
         normalizeOptionalString(credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
         normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
         normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) || password,
     });
   }
-  const unlock = spawnSync('/usr/bin/python3', [
-    path.join(__dirname, 'managed-macos-unlock-keychains.py'),
-  ], { input: JSON.stringify(keychains), encoding: 'utf8', timeout: 75_000 });
-  if (unlock.error || unlock.status !== 0) {
-    throw new Error('Managed macOS keychain unlock failed; existing signing access preserved.');
-  }
+  unlockExistingManagedKeychains(keychains);
   // Preserve the existing key-item ACLs and partition lists. Signing itself
   // remains the authority on whether the configured key permits this operation.
   log(`Managed macOS signing keychain unlocked: ${keychainPath}`);
   return keychainPath;
 }
 
-module.exports = { prepareManagedMacSigningKeychain, runSecurityTool };
+module.exports = { prepareManagedMacSigningKeychain, unlockManagedMacLoginKeychain, runSecurityTool };

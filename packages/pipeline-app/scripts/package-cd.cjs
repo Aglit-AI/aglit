@@ -39,8 +39,8 @@ function controllerDeployToken() {
     // One recovery for a positively locked original keychain, never a fallback
     // credential or periodic permission prompt. Fresh normal lookup is required.
     credentialRecoveryAttempted=true;
-    try{require('../../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain({requirePrivatePasswords:true,log:()=>{}});}
-    catch{const message='Controller login keychain remains locked; check both passwords in the original private release credential file from the original GUI deployer session. No access permissions were changed.';console.error(message);throw Error(message);}
+    try{require('../../../scripts/deploy/macos-signing-keychain.cjs').unlockManagedMacLoginKeychain();}
+    catch{const message='Controller login keychain remains locked; check the login password in the original private release credential file from the original GUI deployer session. No access permissions were changed.';console.error(message);throw Error(message);}
     try{return lookup();}catch(error){console.error('Controller credential lookup still unavailable after one native unlock; use the original GUI deployer session. No further unlock attempts will run in this controller process.');throw error;}
   }
 }
