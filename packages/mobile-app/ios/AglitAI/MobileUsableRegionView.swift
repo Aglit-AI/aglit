@@ -31,16 +31,7 @@ class MobileUsableRegionView: UIView {
 
   private func publishGeometry() {
     guard bounds.width > 0, bounds.height > 0 else { return }
-    var regions: [CGRect] = []
-    if #available(iOS 27.1, *) {
-      // Frames already include the system's margins and use this view's coordinates.
-      let divisions = reservedRegions(kind: .division, options: .includeInactive)
-      // Ordinary phones retain their existing safe-area layout. Presence of a
-      // division, including an inactive fold, identifies the adaptive surface.
-      if !divisions.isEmpty {
-        regions = (divisions.filter(\.isActive) + reservedRegions(kind: .occlusion)).map(\.frame)
-      }
-    }
+    let regions = AglitAdaptiveReservedRegionFrames(self).map(\.cgRectValue)
     let anchor = preferredCenter.map {
       CGPoint(x: bounds.minX + $0.x * bounds.width, y: bounds.minY + $0.y * bounds.height)
     }

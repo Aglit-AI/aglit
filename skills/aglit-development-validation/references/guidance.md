@@ -242,6 +242,12 @@ resolved binary. Agle selects Xcode's compiler, whose resolved executable is
 Do not require Command Line Tools when an existing Apple-signed Xcode toolchain
 is selected. Keep new compiler module caches in the owned build namespace.
 
+Resolve authored Xcode source references and typecheck affected native sources
+against the actual release SDK before full Pipeline packaging. Swift `#available`
+is a runtime check; it does not hide newer API symbols absent from the build SDK.
+Use a real SDK compilation guard, preserving the newer behavior when the SDK
+declares it, and keep focused compiler caches in the owned task namespace.
+
 For strictly allowlisted native Mac worker environments, account for Darwin's
 injected `__CF_USER_TEXT_ENCODING`: validate its bounded hexadecimal format and
 native UID, while continuing to reject unrelated aliases. An explicitly supplied
