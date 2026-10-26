@@ -9,3 +9,7 @@ export class CustomerWindowsHyperVCustody extends CustomerWindowsOpenVmmCustody 
   assertDevelopment(){if(process.env.NODE_ENV!=='development')throw Error('Windows source development required');},
  });}
 }
+
+export function createCustomerWindowsCustody(deps:CustomerWindowsGuestDependencies){
+ return{engine:'openvmm' as const,custody:new CustomerWindowsHyperVCustody(deps)};
+}

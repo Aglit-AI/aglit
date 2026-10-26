@@ -342,14 +342,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
         <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Set up your mini computer</h2>
-        {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'Windows 11 Pro is required to set up a mini computer on Windows.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 Pro computer.'}</p>}
+        {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'This existing Hyper-V mini computer requires its original Windows 11 Pro host.' : state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
-          <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : 'Turn on Hyper-V in Windows Features. Windows may ask you to restart afterward.'}</p>
+          <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Turn on Windows Hypervisor Platform in Windows Features. Windows may ask you to restart afterward.' : 'This existing mini computer needs Hyper-V enabled on its original Windows host.'}</p>
           {state.platform.preparation === 'enable-windows-feature' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.prepareWindows())}>Open Windows settings</button>}
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation === 'ready' && state.engine !== 'ready' && <div className="space-y-3">
-          <p>Enable Hyper-V, included with Windows 11 Pro. Windows may ask you to restart.</p>
-          <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
+          <p>{state.platform.vmEngine === 'openvmm' ? 'Enable Windows Hypervisor Platform, then restart Windows if requested.' : 'This existing mini computer needs Hyper-V on its original Windows host.'}</p>
+          <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Opening Windows settings…', () => bridge.installVmEngine())}>Open Windows settings</button>
         </div>}
         {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">
           <p className="text-sm leading-6 text-[#475467]">We’ll download Windows from Microsoft and prepare your mini computer. Each one needs a valid Windows license.</p>

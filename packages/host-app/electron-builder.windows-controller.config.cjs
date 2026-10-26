@@ -39,7 +39,7 @@ if(managed&&process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL!==undefined)throw Err
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
 if(!/^\d+\.\d+\.\d+$/.test(releaseVersion)||releaseVersion.split('.').some(part=>Number(part)>65535)||entry.version!==releaseVersion||controller.manifest.version!==entry.version)throw Error('Controller release source/version differ');
-if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
+if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST,process.env.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const baselinePath=managed?null:input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=managed?null:read(baselinePath,3*1024**2);
 const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
 if(!managed&&baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
@@ -62,6 +62,7 @@ const updateNames=['install-shared-host-controller.ps1','current-customer-host-p
 assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(fs.readFileSync(path.join(repo,relative),'utf8'))),[
  ...updateNames.map(name=>'scripts/deploy/'+name),
  'scripts/tools/aglit-codex-signed-proxy.js',
+ ...(!managed?['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/host-app/native/openvmm-vsock-proxy.cs','packages/host-app/native/openvmm-vsock-relay.cs','packages/host-app/schema/windows-openvmm-assets.schema.json']:[]),
  ...templates.map(row=>'packages/host-app/electron/'+row.name),
 ]);
 const updateResources=updateNames.map(name=>{const from=path.join(repo,'scripts/deploy',name),bytes=read(from,262144);if(!bytes.equals(require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':scripts/deploy/'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:262144})))throw Error('Native update installer differs from frozen source');assertPublicHostBytes(bytes);return['host-update/'+name,from,bytes];});
@@ -92,8 +93,33 @@ if(storeMode){
  }
  billingResources.push(['store-billing/AglitStoreBilling.exe',file,bytes]);
 }
-const publicResources=[...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
-const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,4*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
+const openVmmResources=[];
+if(!managed){
+ for(const name of ['packages/host-app/scripts/build-windows-openvmm-assets.cjs','packages/host-app/scripts/windows-openvmm-pins.cjs','packages/host-app/schema/windows-openvmm-assets.schema.json']){
+  const bytes=read(path.join(repo,name),1048576),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+name],{windowsHide:true,maxBuffer:1048576});
+  if(!bytes.equals(frozen))throw Error('Frozen native OpenVMM producer source required');
+ }
+ const descriptorPath=input('AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS'),descriptor=JSON.parse(read(descriptorPath,16384));
+ const valid=new(require('ajv/dist/2020').default)({strict:true}).compile(require('./schema/windows-openvmm-assets.schema.json'));
+ if(!valid(descriptor))throw Error('Closed pinned OpenVMM build inputs required');
+ const sourceRoot=path.dirname(descriptorPath),pins=require('./scripts/windows-openvmm-pins.cjs');
+ admitWindowsDirectory(sourceRoot,true);
+ const sources=Object.fromEntries(Object.keys(pins.files).map(name=>[name,path.join(sourceRoot,descriptor.files[name].path)]));
+ // Reuse only independently pinned upstream bytes. Compile the first-party
+ // helpers again from this Host's frozen source instead of trusting a receipt.
+ const nativeOutput=path.join(path.dirname(controller.app),'openvmm-'+require('node:crypto').randomUUID());
+ const installed=require('./scripts/build-windows-openvmm-assets.cjs').buildWindowsOpenVmmAssets({root:repo,output:nativeOutput,sourceCommit:entry.sourceCommit,sources,notices:path.join(sourceRoot,descriptor.files.notices.path)});
+ const installedPath=path.join(nativeOutput,'windows-openvmm-assets.json');
+ openVmmResources.push(['windows-openvmm-assets.json',installedPath,read(installedPath,16384)]);
+ for(const row of Object.values(installed.files)){
+  const from=path.join(nativeOutput,row.path),bytes=read(from,128*1024**2);
+  if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Actual native OpenVMM output changed');
+  openVmmResources.push([row.path,from,bytes]);
+ }
+}
+const publicResources=[...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const resourceLimit=name=>name.startsWith('windows-openvmm/')?128*1024**2:4*1024**2;
+const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
 const verifyElevateHelper=(root,expected)=>{const file=path.join(root,'elevate.exe'),bytes=read(file,4*1024**2);
  if(expected&&!bytes.equals(expected))throw Error('Prepared Windows elevation helper changed');
@@ -112,7 +138,12 @@ const prepareElevateHelper=async context=>{
   preparedElevateHelpers.set(root,{bytes:verifyElevateHelper(root,previous?.bytes),helper,preparation,appOutDir:context.appOutDir});
  }
 };
-const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),4*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
+const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),resourceLimit(name));if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
+ if(!managed){
+  const expected=openVmmResources.filter(([name])=>name.startsWith('windows-openvmm/')).map(([name])=>name.slice('windows-openvmm/'.length)).sort();
+  const nativeRoot=path.join(root,'windows-openvmm'),actual=fs.readdirSync(nativeRoot).flatMap(name=>name==='openssh'?fs.readdirSync(path.join(nativeRoot,name)).map(child=>name+'/'+child):[name]).sort();
+  if(actual.join(',')!==expected.join(','))throw Error('Closed native OpenVMM resources required');
+ }
  if(storeMode&&fs.readdirSync(path.join(root,'store-billing')).join(',')!=='AglitStoreBilling.exe')throw Error('Closed native Store billing resources required');
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
  if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');

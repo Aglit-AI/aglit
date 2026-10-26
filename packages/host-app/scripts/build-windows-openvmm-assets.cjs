@@ -12,18 +12,20 @@ const read=(file,maximum,singleLink=true)=>{
 function buildWindowsOpenVmmAssets(options){
  if(!options||typeof options!=='object'||Array.isArray(options)||Object.keys(options).sort().join(',')!=='notices,output,root,sourceCommit,sources')throw Error('Closed OpenVMM build options required');
  const {root,output,sourceCommit,sources,notices}=options;
+ if(require('adm-zip/package.json').version!=='0.6.1'||require('ajv/package.json').version!=='8.20.0')throw Error('Pinned OpenVMM resource build dependencies required');
  if(process.platform!=='win32'||process.arch!=='x64'||typeof sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(sourceCommit)||typeof output!=='string'||!path.isAbsolute(output)||path.resolve(output)!==output||fs.existsSync(output)||!sources||Object.keys(sources).sort().join(',')!==Object.keys(pins.files).sort().join(','))throw Error('New pinned native Windows OpenVMM build required');
  const validate=new (require('ajv/dist/2020').default)({strict:true}).compile(require('../schema/windows-openvmm-assets.schema.json'));
  const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../../scripts/deploy/customer-controller-windows-custody.cjs');
  const inputs=Object.entries(pins.files).map(([key,pin])=>{const bytes=read(sources[key],128*1024**2);if(hash(bytes)!==pin.sha256)throw Error('Pinned OpenVMM build bytes required: '+key);return{key,name:pin.name,bytes};});
- const helperInputs=[['proxy','packages/host-app/native/openvmm-vsock-proxy.cs'],['relay','packages/host-app/dev/openvmm-vsock-relay.cs']].map(([key,name])=>{
+ const helperInputs=[['proxy','packages/host-app/native/openvmm-vsock-proxy.cs'],['relay','packages/host-app/native/openvmm-vsock-relay.cs']].map(([key,name])=>{
   const file=path.join(root,name),bytes=read(file,1024**2),frozen=execFileSync('git',['show',sourceCommit+':'+name],{cwd:root,windowsHide:true,maxBuffer:1024**2});
   if(!bytes.equals(frozen))throw Error('Frozen native OpenVMM helper source required');return{key,file,name,sha256:hash(bytes)};
  });
  const noticeBytes=read(notices,4*1024**2),zip=new (require('adm-zip'))(inputs.find(row=>row.key==='sshArchive').bytes);
  const zipEntry=name=>{const entries=zip.getEntries().filter(row=>row.entryName==='OpenSSH-Win64/'+name);if(entries.length!==1||entries[0].isDirectory||entries[0].header.size<1||entries[0].header.size>32*1024**2)throw Error('Fixed Microsoft OpenSSH archive entry required');return entries[0].getData();};
  const clients=['ssh.exe','sftp.exe','ssh-keygen.exe','libcrypto.dll'].map((name,i)=>({key:['ssh','sftp','keygen','crypto'][i],name:'openssh/'+name,bytes:zipEntry(name)}));
- const combinedNotices=Buffer.concat([noticeBytes,Buffer.from('\n\nMicrosoft OpenSSH distribution\n\n'),zipEntry('LICENSE.txt'),Buffer.from('\n'),zipEntry('NOTICE.txt')]);
+ const sshNotices=Buffer.concat([Buffer.from('\n\nMicrosoft OpenSSH distribution\n\n'),zipEntry('LICENSE.txt'),Buffer.from('\n'),zipEntry('NOTICE.txt')]);
+ const combinedNotices=noticeBytes.subarray(-sshNotices.length).equals(sshNotices)?noticeBytes:Buffer.concat([noticeBytes,sshNotices]);
  // Windows servicing keeps its compiler as a hard link. This is a fixed OS
  // build tool, not a packaged input; every copied resource still requires one link.
  const compiler=path.join(process.env.SystemRoot,'Microsoft.NET/Framework64/v4.0.30319/csc.exe');read(compiler,32*1024**2,false);

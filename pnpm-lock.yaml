@@ -1095,6 +1095,12 @@ importers:
       '@electron/notarize':
         specifier: ^3.1.1
         version: 3.1.1(supports-color@10.2.2)
+      adm-zip:
+        specifier: 0.6.1
+        version: 0.6.1
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       electron:
         specifier: ^43.4.1
         version: 43.4.1(supports-color@10.2.2)

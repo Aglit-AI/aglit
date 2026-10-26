@@ -1,10 +1,11 @@
 import {parseCustomerMacHostPlatform,type CustomerMacHostPlatform} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import { readCustomerWindowsNativeFacts,customerWindowsProSupported,type CustomerWindowsNativeFacts } from './customer-windows-native';
+import type {CustomerWindowsVmEngine} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 export type CustomerHostPlatform =
   | CustomerMacHostPlatform
-  | { supported: true; os: 'windows'; vmEngine: 'hyper-v'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' }
+  | { supported: true; os: 'windows'; vmEngine: CustomerWindowsVmEngine; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' }
   | { supported: false; os: 'mac' | 'windows' | 'other'; reason: 'intel-mac' | 'unsupported-os' | 'verification-unavailable' | 'windows-11-required' | 'windows-11-pro-required' | 'unsupported-windows-architecture' | 'windows-hypervisor-unavailable' };
 
 /** Native eligibility, not a claim that the VM engine or guest is installed/ready. */
@@ -21,8 +22,15 @@ export async function inspectCustomerHostPlatform(macStoreRuntime?:Readonly<Admi
 }
 
 /** Presentation from one native observation; mutations recheck native custody. */
-export function customerWindowsHostPlatform(facts:CustomerWindowsNativeFacts):CustomerHostPlatform {
+export function customerWindowsHostPlatform(facts:CustomerWindowsNativeFacts,engine:CustomerWindowsVmEngine='openvmm'):CustomerHostPlatform {
  if (!facts.client || facts.build < 22000) return {supported:false,os:'windows',reason:'windows-11-required'};
- if (!customerWindowsProSupported(facts)) return {supported:false,os:'windows',reason:'windows-11-pro-required'};
- return {supported:true,os:'windows',vmEngine:'hyper-v',preparation:facts.hypervState!==1?'enable-windows-feature':!facts.hypervisorPresent?(facts.firmwareVirtualization?'restart-windows':'enable-virtualization'):'ready'};
+ if (engine==='hyper-v'&&!customerWindowsProSupported(facts)) return {supported:false,os:'windows',reason:'windows-11-pro-required'};
+ if(engine==='openvmm'&&facts.whpState===1&&facts.hypervisorPresent&&!facts.whpUsable)return{supported:false,os:'windows',reason:'windows-hypervisor-unavailable'};
+ const enabled=engine==='openvmm'?facts.whpState===1:facts.hypervState===1;
+ return {supported:true,os:'windows',vmEngine:engine,preparation:!enabled?'enable-windows-feature':!facts.hypervisorPresent?(facts.firmwareVirtualization?'restart-windows':'enable-virtualization'):'ready'};
+}
+
+export function customerWindowsEngineReady(facts:CustomerWindowsNativeFacts,engine:CustomerWindowsVmEngine):boolean {
+ const platform=customerWindowsHostPlatform(facts,engine);
+ return platform.supported&&platform.os==='windows'&&platform.preparation==='ready';
 }

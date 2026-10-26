@@ -2,9 +2,9 @@ import type {CustomerHostInstallationMediaAdapter} from '../../host-setup-shared
 import type { ComputerSetupResources } from '../../host-setup-shared/src/contracts/customer-computer-resources';
 import path from 'node:path';
 import { acquireCustomerWindowsIso } from './customer-windows-iso';
-import { customerWindowsHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
-import {CustomerWindowsHyperVCustody} from './customer-windows-hyperv-custody';
-import { readCustomerWindowsNativeFacts, customerWindowsProSupported, openCustomerWindowsFeatures } from './customer-windows-native';
+import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from './customer-host-platform';
+import {createCustomerWindowsCustody} from './customer-windows-custody';
+import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
 import {CustomerWindowsGuestRuntime,type CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import type {CustomerWindowsStorage} from './customer-windows-record-storage';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
@@ -59,7 +59,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     owner ??= {sid:facts.sid,hostBinding:facts.hostBinding};
     return facts;
   };
-  const custody = new CustomerWindowsHyperVCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
+  const {custody,engine:vmEngine} = createCustomerWindowsCustody({profile:deps.profile,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');},
     assertConsent:async (action,vmId) => {
       if (nativeVmControl && (action === 'open-mini-computer' || action === 'stop-mini-computer')) { await live(); return; }
       await deps.assertConsent(action,vmId);
@@ -78,7 +78,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   const runtime=new CustomerWindowsGuestRuntime({developmentApplication:deps.developmentApplication,custody,storage:deps.protectedStorage,assertRuntime:() => {deps.assertRuntime();if(nativeVmControl)deps.assertControlActive?.();if(operation?.signal.aborted)throw new Error('Mini computer setup cancelled');}});
   let configuration:CustomerWindowsSetupState['vm']['configuration'];
   const engineState = async ():Promise<CustomerWindowsSetupState['engine']> => {
-    try {const facts=await live();return customerWindowsProSupported(facts)&&facts.hypervState===1?'ready':'missing';}
+    try {const facts=await live();return customerWindowsEngineReady(facts,vmEngine)?'ready':'missing';}
     catch{return 'verification-unavailable';}
   };
   const exclusive = async <T>(action:(signal:AbortSignal)=>Promise<T>):Promise<T> => {
@@ -168,8 +168,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     progress: () => activationPhase,
     async getState():Promise<CustomerWindowsSetupState> {
       const facts = await live();
-      const platform = customerWindowsHostPlatform(facts);
-      const engine = customerWindowsProSupported(facts)&&facts.hypervState===1?'ready' as const:'missing' as const;
+      const platform = customerWindowsHostPlatform(facts,vmEngine);
+      const engine = customerWindowsEngineReady(facts,vmEngine)?'ready' as const:'missing' as const;
       const admitted = platform.supported && platform.os === 'windows' && platform.preparation === 'ready' && engine === 'ready';
       const saved=admitted ? await custody.inspect() : await custody.savedState();
       const guestState=saved.state==='setup' ? await runtime.state() : 'unprepared';
@@ -219,7 +219,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     prepareWindows:() => exclusive(async () => openCustomerWindowsFeatures(() => deps.assertConsent('prepare-windows'))),
     installEngine:() => exclusive(async () => {
-      if(!customerWindowsProSupported(await live()))throw Error('Windows 11 Pro is required for mini computer setup');
+      const platform=customerWindowsHostPlatform(await live(),vmEngine);if(!platform.supported)throw Error('Supported native Windows virtualization required');
       await openCustomerWindowsFeatures(()=>deps.assertConsent('prepare-windows'));
       return {started:true};
     }),
@@ -227,7 +227,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     canResumeCreation:()=>custody.canResumeCreation(),
     createVm:(media: 'automatic' | 'downloaded' = 'automatic', resources?: ComputerSetupResources) => exclusive(async signal => {
       if (media !== 'automatic' && media !== 'downloaded') throw Error('Unknown Windows installer source');
-      if (!customerWindowsProSupported(await live())) throw new Error('Windows 11 Pro is required for mini computer setup');
+      const platform=customerWindowsHostPlatform(await live(),vmEngine);if(!platform.supported)throw Error('Supported native Windows virtualization required');
       const progress=reportActivation;
       progress('Checking your computer…');
       imageSource = media;

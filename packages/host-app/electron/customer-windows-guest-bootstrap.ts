@@ -4,6 +4,7 @@ import windowsNativeChromeProfileSource from '../../../scripts/deploy/initialize
 import {createHash} from 'node:crypto';
 import { customerWindowsCodexPackage } from './customer-windows-codex-package';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerWindowsNativeAppConnection} from './customer-windows-native-app-connection';
 import {customerNativePublicAssetsSource,customerNativePublicAssetsGuardCount,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});
@@ -63,29 +64,19 @@ if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Princ
  $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
  Register-ScheduledTask -TaskName $vendorTaskName -Action $action -Principal $principal|Out-Null
 }
-Start-ScheduledTask -TaskName $vendorTaskName
 $pluginManifest=Join-Path $vendorPackage.InstallLocation 'app\resources\plugins\openai-bundled\plugins\unified-computer-use\.codex-plugin\plugin.json'
 $pluginVersion=[string](Get-Content -LiteralPath $pluginManifest -Raw|ConvertFrom-Json).version
 if($pluginVersion -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Actual native plugin version required'}
 $vendorPipeFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$pluginVersion+'\.mcp.json')
-# The existing owned guest invocation supplies cancellation and child cleanup.
-# A slow first launch is not a separate setup deadline.
+${customerWindowsNativeAppConnection}
+# A healthy original native service needs no app activation on reconnect.
+$nativeReady=Test-AglitNativeComputerConnection $vendorPipeFile $vendorPackage.InstallLocation $sid.Value
+if(!$nativeReady){Start-ScheduledTask -TaskName $vendorTaskName}
 $nativeDeadline=[DateTime]::UtcNow.AddSeconds(90)
-for(;;){
- $nativeReady=$false
- if(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf){
-  $pipeItem=Get-Item -LiteralPath $vendorPipeFile -Force
-  if(($pipeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $pipeItem.Length -gt 65536){throw 'Bounded native app configuration required'}
-  $pipeConfig=Get-Content -LiteralPath $vendorPipeFile -Raw|ConvertFrom-Json
-  $pipePath=[string]$pipeConfig.mcpServers.cua_repl.env.SKY_CUA_NATIVE_PIPE_DIRECTORY
-  if($pipePath -cmatch '^\\\\\.\\pipe\\(codex-computer-use-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$'){
-   $pipe=New-Object IO.Pipes.NamedPipeClientStream('.', $Matches[1], [IO.Pipes.PipeDirection]::InOut)
-   try{$pipe.Connect(250);$nativeReady=$pipe.IsConnected}catch [TimeoutException]{}catch [IO.IOException]{}finally{$pipe.Dispose()}
-  }
- }
- if($nativeReady){break}
+while(!$nativeReady){
  if([DateTime]::UtcNow -ge $nativeDeadline){throw 'Native app connection unavailable'}
  Start-Sleep -Milliseconds 500
+ $nativeReady=Test-AglitNativeComputerConnection $vendorPipeFile $vendorPackage.InstallLocation $sid.Value
 }
 # Launch the admitted native app before preparing its live browser transport.
 # Only public signed vendor resources enter profile/codex-home/.codex.

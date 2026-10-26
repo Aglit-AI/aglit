@@ -129,6 +129,7 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
     throw new Error('Native Windows app installation receipt unavailable');
   return { ...v } as CustomerWindowsApplicationBootstrap;
 }
+export type CustomerWindowsVmEngine='openvmm'|'hyper-v';
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   resourceOffer?: ComputerSetupResourceOffer;
@@ -137,7 +138,7 @@ export interface CustomerLocalSetupState {
   requiresConfigurationSave?: boolean;
   providerChoicesEditable?: boolean;
   platform: CustomerMacHostPlatform |
-    { supported: true; os: 'windows'; vmEngine: 'hyper-v'; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
+    { supported: true; os: 'windows'; vmEngine: CustomerWindowsVmEngine; preparation: 'ready' | 'enable-virtualization' | 'enable-windows-feature' | 'restart-windows' } |
     { supported: false; os: 'mac' | 'windows' | 'other'; reason: string };
   engine?: 'missing' | 'ready' | 'verification-unavailable';
   detectedAccounts: CustomerLocalDetection[];
