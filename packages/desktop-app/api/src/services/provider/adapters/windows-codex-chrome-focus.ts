@@ -16,10 +16,14 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
   await authorize();signal?.throwIfAborted();
   const nonce=randomUUID().replace(/-/g,''),variable='aglitChromeFocus_'+nonce,prefix='AGLIT_CHROME_FOCUS_'+nonce+':';
   const read=async(code:string,title:string)=>{
-    const {result}=await execute(code,title);
+    // Management-only responses need not carry extension-instance metadata.
+    // Bind each observation to a fresh capture of the original native tab;
+    // never accept a missing instance ID or infer it from browser routing IDs.
+    const {result}=await execute(code+'; await nodeRepl.emitImage(await (await '+variable+'.tabs.get('+JSON.stringify(String(tabId))+')).screenshot());',title);
     if(result.isError)throw Error('Original native Chrome observation unavailable');
     const meta=nativeRecord(nativeRecord(result._meta)['codex/toolSurface']);
-    if(String(meta.browserId)!==target.browserId||meta.extensionInstanceId!==target.extensionInstanceId)
+    if(meta.kind!=='browserUse'||meta.browserFamily!=='chrome'||String(meta.browserId)!==target.browserId||
+      meta.extensionInstanceId!==target.extensionInstanceId||String(nativeRecord(meta.screenshot).tabId)!==String(tabId))
       throw Error('Original native Chrome instance could not be verified');
     const receipts=(Array.isArray(result.content)?result.content:[]).filter((v:any)=>v?.type==='text'&&typeof v.text==='string'&&v.text.startsWith(prefix));
     if(receipts.length!==1)throw Error('Original native Chrome focus receipt unavailable');
@@ -27,7 +31,7 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
   };
   const initialized=await execute('var '+variable+' = await cua.getBrowser();','Identify the original Chrome browser');
   if(initialized.result.isError)throw Error('Original native Chrome browser unavailable');
-  const planCode=(prepare:boolean)=>`(async()=>{
+  const planCode=(prepare:boolean)=>`await (async()=>{
     const browser=${variable};
     if(String(browser.browserId)!==${JSON.stringify(target.browserId)})throw Error("Original browser changed");
     const management=await browser.capabilities.get("management");
@@ -74,7 +78,7 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
     !Number.isSafeInteger(native.windowId)||native.windowId<=0||!Number.isSafeInteger(native.pid)||native.pid<=0)
     throw Error('Native Chrome focus result unavailable');
   await authorize();signal?.throwIfAborted();
-  const after=await read(`(async()=>{
+  const after=await read(`await (async()=>{
     const management=await ${variable}.capabilities.get("management");
     const tab=await management.tabs.get(${tabId}),window=await management.windows.get(${observed.windowId});
     nodeRepl.write(${JSON.stringify(prefix)}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused}));
