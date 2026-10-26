@@ -4478,14 +4478,17 @@ export class RuntimeGenerationSupervisor {
     const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
     if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
     initialDesktopSetupChecks.set(this, now());
-    // Agent configuration precedes model/tool qualification. An unconfigured
-    // guest is waiting for setup, not a failed tool execution to retry.
-    if (this.options.customerGuestServiceFactory &&
-        !await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) return;
+    // Customer startup selects the already admitted local installation. Release
+    // canaries belong to update promotion, not ordinary VM startup.
+    const customer = process.platform === 'darwin' && Boolean(this.options.customerGuestServiceFactory);
+    const configuration = customer
+      ? await this.storageManager.get('customer-local-guest-configuration-v1', 'agent') : undefined;
+    if (customer && !configuration) return;
     const assertOwner = () => {
       if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
           this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
     };
+    let phase = 'source';
     try {
       assertOwner();
       if (generation.developmentEntryPath && this.options.customerGuestServiceFactory) {
@@ -4496,26 +4499,52 @@ export class RuntimeGenerationSupervisor {
         const build = readGenerationBuildInfo(generation);
         if (build?.gitCommit !== pending.sourceCommit || build.fingerprint !== pending.fingerprint) throw new Error('Initial desktop setup source changed');
       }
+      phase = 'configuration';
+      const nativeOwner = customer ? readCustomerGuestLocalOwner(PathManager.getUserDataPath()) : undefined;
+      if (customer && (nativeOwner?.kind !== 'customer-local-guest-owner-v1' ||
+          !matchesCustomerGuestLocalConfigurationReceipt(configuration, nativeOwner)))
+        throw new Error('Original customer setup configuration required');
+      const assertCustomerScope = async () => {
+        assertOwner();
+        if (customer && (JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath())) !== JSON.stringify(nativeOwner) ||
+            JSON.stringify(await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(configuration)))
+          throw new Error('Original customer setup owner changed');
+        assertOwner();
+      };
+      await assertCustomerScope();
+      phase = 'native-baseline';
       if (process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation)) {
         await qualifyInitialWindowsDesktopBaseline(PathManager.getUserDataPath(), { sourceCommit: pending.sourceCommit, fingerprint: pending.fingerprint });
         assertOwner();
         initialDesktopNativeQualifications.add(generation);
       }
+      phase = 'basic-health';
       const health = await this.checkGenerationHealth(generation, { recoveryMode: 'none' });
-      if (!isRuntimeExecutionReady(health)) return;
-      await this.verifyNativeControlBeforePromotion(generation.id);
-      await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
-      await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
-      await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
-      assertOwner();
+      if (!isRuntimeExecutionReady(health) || customer && health.localGuestSafe !== true) return;
+      await assertCustomerScope();
+      if (!customer) {
+        phase = 'native-launch';
+        await this.verifyNativeControlBeforePromotion(generation.id);
+        phase = 'routing';
+        await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+        phase = 'tool-catalog';
+        await this.verifyCandidateMcp(generation.id, undefined, 'candidate');
+        phase = 'capture';
+        await this.verifyDesktopCaptureReadyBeforePromotion(generation.id, null);
+        assertOwner();
+      }
+      phase = 'persist';
       generation.status = 'ready';
-      await this.completeDeploymentRequest(generation, 'serving');
-      assertOwner();
+      if (!customer) {
+        await this.completeDeploymentRequest(generation, 'serving');
+        assertOwner();
+      }
       delete generation.initialSetup;
       generation.promotedAt = now();
       this.state.lastPromotedGeneration = { ...generation };
       await this.persistStateDurably();
     } catch {
+      console.error('[DeploySupervisor] Initial desktop setup remains pending:', phase);
       // A first-open permission/login/native dependency hold must never kill its
       // visible original process or qualify unready code. Retry on the same owner.
       if (this.getActiveGeneration() === generation && isPidAlive(generation.pid)) {
