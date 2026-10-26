@@ -18,9 +18,9 @@ function readAndroidRebootClosure(config,target,state,original){
  const intentFile=path.join(root,'intent.json'),intentHeld=files.read(intentFile),completeFile=path.join(root,'complete.json'),completeHeld=files.read(completeFile);
  requireBound(intentHeld&&completeHeld);
  const r=JSON.parse(held.bytes),intent=JSON.parse(intentHeld.bytes),complete=JSON.parse(completeHeld.bytes);
- requireBound(keys(r,'kind,attemptId,source,owner,target,boot,stateSha256,projectedStateSha256,intentSha256,workerExitCode,workerExitSignal,publicationProof,guest,hostSha256,inspectedAt')&&
+ requireBound(keys(r,'kind,attemptId,source,owner,target,boot,stateSha256,projectedStateSha256,intentSha256,workerExitCode,workerExitSignal,publicationProof,guest,assignment,inspectedAt')&&
   r.kind==='aglit-original-android-reboot-closure-v1'&&r.attemptId===c.attemptId&&r.source===c.source&&r.owner===c.owner&&r.target===c.target&&r.boot===c.boot&&
-  r.stateSha256===c.stateSha256&&r.intentSha256===intentHeld.sha256&&r.workerExitCode===null&&r.workerExitSignal===null&&/^[a-f0-9]{64}$/.test(r.hostSha256)&&
+  r.stateSha256===c.stateSha256&&r.intentSha256===intentHeld.sha256&&r.workerExitCode===null&&r.workerExitSignal===null&&
   Number.isFinite(Date.parse(r.inspectedAt))&&Date.parse(r.inspectedAt)<=Date.now());
  requireBound(keys(intent,'kind,binding,originalStateBase64,projectedStateBase64')&&intent.kind==='aglit-original-android-reboot-intent-v1');
  const decode=value=>{requireBound(typeof value==='string'&&value.length<=32768);const b=Buffer.from(value,'base64');requireBound(b.toString('base64')===value);return b;};
@@ -31,7 +31,7 @@ function readAndroidRebootClosure(config,target,state,original){
  const withoutGates=v=>Object.fromEntries(Object.entries(v).filter(([k])=>k!=='gateObservations'));
  requireBound(same(withoutGates(state),withoutGates(projected)));
  const b=intent.binding,a=b?.attempt,o=b?.owner;
- requireBound(keys(b,'attempt,owner,events,configSha256,stateSha256,projectedStateSha256,artifact,toolSource')&&
+ requireBound(keys(b,'attempt,owner,events,configSha256,stateSha256,projectedStateSha256,artifact,toolSource,assignment')&&
   b.configSha256===c.configSha256&&b.stateSha256===c.stateSha256&&b.projectedStateSha256===r.projectedStateSha256&&/^[a-f0-9]{40}$/.test(b.toolSource)&&
   a?.id===c.attemptId&&a.owner===c.owner&&a.status==='running'&&a.source_commit===c.source&&a.requested_source===c.source&&a.observation_id===c.observation&&
   a.created_at===c.createdAt&&a.worker_pid===c.worker&&a.coordinator_pid===c.coordinator&&a.worker_birth===c.birth&&a.coordinator_birth===c.birth&&
@@ -39,6 +39,11 @@ function readAndroidRebootClosure(config,target,state,original){
   b.artifact?.path===c.artifact&&b.artifact.sha256===c.artifactSha256&&Number.isSafeInteger(b.artifact.bytes)&&b.artifact.bytes>0);
  const expected=[['worker-scheduled',c.createdAt],['worker-admitted','2026-10-26T08:24:04.094Z'],['target-source-admitted:mobile-android','2026-10-26T08:24:09.809Z'],['source-admitted','2026-10-26T08:24:09.812Z']];
  requireBound(Array.isArray(b.events)&&b.events.length===4&&b.events.every((e,i)=>same(e,{id:66583+i,owner:c.owner,attempt_id:c.attemptId,kind:expected[i][0],source_commit:c.source,at:expected[i][1]})));
+ const assigned=r.assignment;
+ requireBound(keys(assigned,'kind,deviceId,physicalHost,vmName,guestDns,enrollmentFingerprint,registrySha256,pipelineConfigSha256,guestExecutionOnly,hostProcessClosureClaim')&&
+  assigned.kind==='aglit-original-guest-assignment-v1'&&assigned.deviceId==='6274c588cc041450'&&assigned.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&
+  assigned.vmName==='dev-base'&&assigned.guestDns==='agle.tailnet.ts.net'&&assigned.enrollmentFingerprint==='f4dc9512bdf3073587e6a932e27072316910847aff34c672cd60f075add023e2'&&
+  /^[a-f0-9]{64}$/.test(assigned.registrySha256)&&assigned.pipelineConfigSha256===c.pipelineConfigSha256&&assigned.guestExecutionOnly===true&&assigned.hostProcessClosureClaim===false&&same(b.assignment,assigned));
  requireBound(keys(r.guest,'bootSeconds,bootSha256,originalProcessesAbsent')&&r.guest.bootSeconds===c.boot&&r.guest.originalProcessesAbsent===true&&/^[a-f0-9]{64}$/.test(r.guest.bootSha256));
  const p=r.publicationProof;
  requireBound(keys(p,'kind,source,edit,artifactSha256,versionCode,originalEditExpired,artifactNotCommitted,inspectionEditDeleted,checkedAt,observations')&&

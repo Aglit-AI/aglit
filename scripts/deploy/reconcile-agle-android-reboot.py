@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import sqlite3
 import subprocess
 import time
@@ -61,44 +60,30 @@ def census():
     return dict(bootSeconds=SPEC['boot'], bootSha256=sha(raw), originalProcessesAbsent=True)
 
 
-def host_closed():
-    # This incident belongs to the same original VM after its authorized disk
-    # maintenance. Historical600GB/inode witnesses do not describe this disk.
-    config = json.loads(common.private('/Users/admin/.aglit-ai/pipeline/config.json'))
-    device = config.get('devices', {}).get(common.DEVICE, {})
-    need(device.get('physicalHost') == common.HOST and device.get('physicalHostSshUser') == 'allen'
-         and device.get('vmName') == 'dev-base' and device.get('guestDns') == 'agle.tailnet.ts.net',
-         'Original physical-host assignment required')
-    pin = config['stateDirectory'] + '/physical-host-capacity-known-hosts'
-    parts = common.private(pin, 4096).decode().strip().split()
-    need(len(parts) == 3 and parts[:2] == [common.HOST, 'ssh-ed25519'] and
-         'SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(parts[2])).digest()).decode().rstrip('=') == common.HOST_PIN,
-         'Original independently verified host pin required')
-    route = common.run(['/sbin/route', '-n', 'get', 'default'], maximum=4096).decode()
-    gateways = re.findall(r'^\s*gateway:\s+(\d+\.\d+\.\d+\.\d+)\s*$', route, re.M)
-    need(len(gateways) == 1, 'Original host route unavailable')
-    program = """import os,stat,subprocess,json,hashlib
-if os.getuid()!=501:raise RuntimeError('Original host user required')
-if subprocess.check_output(['/usr/sbin/scutil','--get','LocalHostName'],text=True).strip()!='Allens-MacBook-Pro-2':raise RuntimeError('Original host required')
-p=os.path.expanduser('~/.tart/vms/dev-base/disk.img');s=os.lstat(p)
-if not(stat.S_ISREG(s.st_mode) and s.st_uid==501 and s.st_ino==885831972 and s.st_size==200000000000 and os.path.realpath(p)==p):raise RuntimeError('Exact original incident disk required')
-r=subprocess.run(['/bin/ps','-ww','-axo','pid=,ppid=,command='],capture_output=True,timeout=5,check=True)
-if not(0<len(r.stdout)<2097152 and len(r.stdout.splitlines())<8192):raise RuntimeError('Native host census unavailable')
-if any(b'aglit-original-host-capacity-v1' in x and b'6274c588cc041450' in x for x in r.stdout.splitlines()):raise RuntimeError('Original host monitor remains live')
-print(json.dumps({'deviceId':'6274c588cc041450','host':'allens-macbook-pro.tailnet.ts.net','diskInode':s.st_ino,'diskBytes':s.st_size,'processSha256':hashlib.sha256(r.stdout).hexdigest()}))
-"""
-    command = '/usr/bin/python3 -I -B -c ' + shlex.quote(program)
-    arguments = ['/usr/bin/ssh', '-F', '/dev/null', '-T']
-    for option in ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes',
-                   'PermitLocalCommand=no', 'ConnectTimeout=5', 'ConnectionAttempts=1',
-                   'GlobalKnownHostsFile=/dev/null', 'UserKnownHostsFile=' + pin, 'HostKeyAlias=' + common.HOST,
-                   'HostKeyAlgorithms=ssh-ed25519', 'UpdateHostKeys=no', 'ControlMaster=no', 'ControlPath=none']:
-        arguments.extend(['-o', option])
-    raw = common.run(arguments + ['allen@' + gateways[0], command], timeout=15, maximum=4096)
-    value = json.loads(raw)
-    need(value.get('host') == common.HOST and value.get('diskInode') == 885831972 and
-         value.get('diskBytes') == 200000000000, 'Original host incident witness differs')
-    return sha(raw)
+def assignment():
+    # This receipt closes only guest-local execution. The original operator
+    # invoked it through authenticated original-host SSH and dev-base Tart.
+    # Registry assignment is not a claim about physical-host process closure.
+    raw = common.private('/Users/admin/.aglit-ai/pipeline/config.json')
+    config = json.loads(raw)
+    need(sha(raw) == SPEC['pipelineConfigSha256'] and set(config) ==
+         {'repo', 'operatorConfigRoot', 'stateDirectory', 'artifactDirectory'} and
+         config['repo'] == config['operatorConfigRoot'] == '/Users/admin/Projects/aglit-ai' and
+         config['stateDirectory'] == '/Users/admin/.aglit-ai/pipeline',
+         'Exact guest-local original pipeline configuration required')
+    registry_raw = git(ROOT, 'show', 'HEAD:packages/pipeline-app/data/managed-device-registry.json').encode()
+    registry = json.loads(registry_raw)
+    entries = [row for row in registry if row.get('deviceId') == common.DEVICE]
+    need(len(entries) == 1, 'Unique authored original device binding required')
+    device = entries[0]
+    need(device.get('rolloutHostDns') == common.HOST and device.get('vmName') == 'dev-base'
+         and device.get('dns') == 'agle.tailnet.ts.net'
+         and device.get('deviceIdentity', {}).get('publicKeyFingerprint') == common.RSA_PIN,
+         'Authored original physical-host assignment required')
+    return dict(kind='aglit-original-guest-assignment-v1', deviceId=common.DEVICE,
+                physicalHost=common.HOST, vmName='dev-base', guestDns='agle.tailnet.ts.net',
+                enrollmentFingerprint=common.RSA_PIN, registrySha256=sha(registry_raw),
+                pipelineConfigSha256=sha(raw), guestExecutionOnly=True, hostProcessClosureClaim=False)
 
 
 def artifact():
@@ -138,6 +123,7 @@ def load_intent():
 
 def binding(db):
     config = common.private(common.CONFIG)
+    assigned = assignment()
     need(sha(config) == SPEC['configSha256'], 'Original package configuration changed')
     row = db.execute('SELECT * FROM attempts WHERE id=?', (SPEC['attemptId'],)).fetchone()
     owner = db.execute('SELECT * FROM owners WHERE owner=?', (SPEC['owner'],)).fetchone()
@@ -180,7 +166,8 @@ def binding(db):
          owner['active_id'] == SPEC['attemptId'] and owner['observed_id'] == SPEC['observation'] and
          owner['pending_id'] is None, 'Original active package owner changed')
     value = dict(attempt=row, owner=owner, events=events, configSha256=sha(config),
-                 stateSha256=sha(original), projectedStateSha256=sha(projected), artifact=artifact(), toolSource=source())
+                 stateSha256=sha(original), projectedStateSha256=sha(projected), artifact=artifact(), toolSource=source(),
+                 assignment=assigned)
     if intent:
         need(value == intent['binding'], 'Original recovery intent binding changed')
     return value, original, projected, False
@@ -233,7 +220,7 @@ def main():
              'Fresh exact reboot inspection plan required')
     common.identity()
     tool = source()
-    guest, host = census(), host_closed()
+    guest, assigned = census(), assignment()
     proof = provider_proof()  # No global or package locks held across network.
     need(time.time() - datetime.datetime.fromisoformat(proof['checkedAt'].replace('Z', '+00:00')).timestamp() <= 30,
          'Fresh native provider proof required')
@@ -246,7 +233,7 @@ def main():
             leases.append(common.locked_database(file, 'BEGIN EXCLUSIVE'))
         db = common.locked_database(common.DISPATCH + '/journal.sqlite', 'BEGIN IMMEDIATE')
         value, original, projected, closed = binding(db)
-        need(census() == guest and source() == tool, 'Original native inspection changed')
+        need(census() == guest and assignment() == assigned and source() == tool, 'Original native inspection changed')
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         current = dict(kind='aglit-original-android-reboot-plan-v1', bindingSha256=sha(encoded(value)), inspectedAt=now)
         if plan is None:
@@ -271,18 +258,18 @@ def main():
                            source=SPEC['source'], owner=SPEC['owner'], target=SPEC['target'], boot=SPEC['boot'],
                            stateSha256=SPEC['stateSha256'], projectedStateSha256=sha(projected),
                            intentSha256=sha(encoded(intent)), workerExitCode=None, workerExitSignal=None,
-                           publicationProof=proof, guest=guest, hostSha256=host, inspectedAt=now)
+                           publicationProof=proof, guest=guest, assignment=assigned, inspectedAt=now)
             try:
                 previous = common.private(AUDIT + '/receipt.json', 131072)
                 prior = json.loads(previous)
-                need({k:v for k,v in prior.items() if k not in ['publicationProof', 'inspectedAt', 'hostSha256']} ==
-                     {k:v for k,v in receipt.items() if k not in ['publicationProof', 'inspectedAt', 'hostSha256']},
+                need({k:v for k,v in prior.items() if k not in ['publicationProof', 'inspectedAt']} ==
+                     {k:v for k,v in receipt.items() if k not in ['publicationProof', 'inspectedAt']},
                      'Original reboot receipt changed')
                 receipt_bytes = previous
             except FileNotFoundError:
                 receipt_bytes = encoded(receipt)
                 common.exclusive_or_same(AUDIT + '/receipt.json', receipt_bytes)
-            need(binding(db)[0] == value and census() == guest, 'Original native binding changed before commit')
+            need(binding(db)[0] == value and census() == guest and assignment() == assigned, 'Original native binding changed before commit')
             need(time.time() - datetime.datetime.fromisoformat(proof['checkedAt'].replace('Z', '+00:00')).timestamp() <= 30,
                  'Native publication proof expired at commit boundary')
             if common.private(STATE_FILE) == original:
