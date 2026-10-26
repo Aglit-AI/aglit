@@ -34,6 +34,7 @@ export class CustomerHostStartupRecoveryError extends Error {
   constructor(){super('The original mini computer setup checkpoint needs recovery; its apps, accounts and history were preserved');}
 }
 export function customerHostStartupAction(checkpoint:CustomerHostStartupCheckpoint):'setup'|'resume' {
+  if(!checkpoint||typeof checkpoint!=='object'||Array.isArray(checkpoint))throw new CustomerHostStartupRecoveryError();
   if(checkpoint.state==='new'&&Object.keys(checkpoint).join(',')==='state')return 'setup';
   if(checkpoint.state==='configured'&&Object.keys(checkpoint).sort().join(',')==='agentId,state'&&
       typeof checkpoint.agentId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(checkpoint.agentId))return 'resume';

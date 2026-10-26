@@ -81,6 +81,7 @@ export async function bootstrapCustomerHostComputer<Result>(adapter: CustomerHos
     signal.throwIfAborted();if(!adapter.resumeComputer)throw Error('Original native resume capability required');
     progress('connecting');const result=await adapter.resumeComputer(computerId,signal);signal.throwIfAborted();return result;
   }
+  signal.throwIfAborted();
   const signedIn = await adapter.hasCodexLogin(computerId, signal);
   signal.throwIfAborted();
   if (!signedIn) {
