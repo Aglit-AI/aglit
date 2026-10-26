@@ -199,9 +199,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
   const providerDeviceOnly = (provider: CustomerLocalProvider | null) => customerOAuthDeviceOnlyProviders.some(value => value === provider);
   const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
-  const draftComplete = draft.providers.length > 0 &&
+  // A stopped, configured guest cannot supply a live account/model catalogue.
+  // Its native locked selection may reconnect unchanged; activation still proves
+  // the original enrolled guest, account and model behind the setup bridge.
+  const savedSelection = state?.vm.selectionLocked === true && Boolean(state.vm.configuration?.agentId) &&
+    state.draft?.primaryProvider === draft.primaryProvider && state.draft?.model === draft.model &&
+    state.draft?.providers.join('\0') === draft.providers.join('\0');
+  const draftComplete = draft.providers.length > 0 && draft.model !== null &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
-    modelsFor(draft.primaryProvider).some(model => model === draft.model);
+    (savedSelection || modelsFor(draft.primaryProvider).some(model => model === draft.model));
   const accountAvailable = (provider: CustomerLocalProvider) => !providerUnsupported(provider) && state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available') === true;
   const accountPriority = (provider: CustomerLocalProvider) => accountAvailable(provider) ? 0 :
     provider === 'codex' ? state?.detectedAccounts.some(account => account.provider === provider && account.status === 'unavailable') ? 1 : 2 :
@@ -287,7 +293,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   // only when work settles, including an idle login requirement or actual error.
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
-    state?.vm.configuration?.state === 'installed');
+    state?.vm.configuration?.state === 'installed' && draftComplete && !requiresConfigurationSave);
   const backNavigation = !accountsOnly && step > 0 && <button type="button" aria-label="Back" title="Back"
     className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
     disabled={busy} onClick={() => setSelectedStep(step - 1)}>

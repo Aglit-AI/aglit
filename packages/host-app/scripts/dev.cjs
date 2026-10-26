@@ -10,18 +10,19 @@ const compileAt=args.indexOf('--compile-only');let compileOnly=compileAt>=0;
 if(compileOnly)args.splice(compileAt,1);
 const inspectAt=args.indexOf('--inspect-setup'),inspectSetup=inspectAt>=0;
 if(inspectSetup)args.splice(inspectAt,1);
-const backgroundAt=args.indexOf('--background'),background=backgroundAt>=0;
+if(args.includes('--background')&&args.includes('--bounded'))throw Error('Choose one bounded development flag');
+const backgroundAt=args.findIndex(value=>value==='--bounded'||value==='--background'),background=backgroundAt>=0;
 if(background)args.splice(backgroundAt,1);
 const showAt=args.indexOf('--show-host'),showHost=showAt>=0;
-if(showHost){args.splice(showAt,1);if(!background)throw Error('Use --show-host with background VM development');}
+if(showHost)args.splice(showAt,1);
 const captureAt=args.indexOf('--capture-setup'),capture=captureAt>=0;
 if(capture)args.splice(captureAt,1);
 let duration=60000;
 const durationAt=args.indexOf('--duration-ms');
 if(durationAt>=0){const value=args[durationAt+1];if(!/^[0-9]+$/.test(value??''))throw Error('Bounded development duration required');duration=Number(value);args.splice(durationAt,2);}
-if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --background [--duration-ms 20000..3600000] [--capture-setup]');
+if(!Number.isSafeInteger(duration)||duration<20000||duration>3600000||(capture&&!background)||(durationAt>=0&&!background))throw Error('Use --bounded [--duration-ms 20000..3600000] [--capture-setup]');
 const resumeAt=args.indexOf('--resume-mini-computer'),resume=resumeAt>=0;
-if(resume){args.splice(resumeAt,1);if(process.platform!=='win32'||!background)throw Error('Resume requires background Windows development');}
+if(resume){args.splice(resumeAt,1);if(process.platform!=='win32'||!background)throw Error('Resume requires bounded Windows development');}
 const refreshAt=args.indexOf('--refresh-development-application'),refreshApplication=refreshAt>=0;
 if(refreshApplication)args.splice(refreshAt,1);
 const stabilityAt=args.indexOf('--inspect-connection-stability'),inspectStability=stabilityAt>=0;
@@ -42,7 +43,7 @@ let accountCopyArgument;
 const accountCopyAt=args.findIndex(argument=>argument.startsWith('--allow-test-account-copy='));
 if(accountCopyAt>=0){accountCopyArgument=args.splice(accountCopyAt,1)[0];if(process.platform!=='win32'||!background||!/^--allow-test-account-copy=[a-f0-9-]{36}$/.test(accountCopyArgument))throw Error('Scoped background test consent required');}
 const newAt=args.indexOf('--new-mini-computer'),newComputer=newAt>=0;
-if(newComputer){args.splice(newAt,1);if(process.platform!=='win32'||!background)throw Error('New Windows test computers require background development');}
+if(newComputer){args.splice(newAt,1);if(process.platform!=='win32'||!background)throw Error('New Windows test computers require bounded development');}
 let miniComputer;
 for(let i=0;i<args.length;i++){if(args[i]==='--fresh-setup'){profileId=randomUUID();continue;}if(args[i]==='--profile-id'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i+1]??'')){profileId=args[++i];continue;}if(args[i]==='--no-memory-guard'){continue;}if(args[i]==='--accounts-only'){accountsOnly=true;continue;}if(args[i]==='--paused'){paused=true;continue;}if(args[i]==='--build-only'){compileOnly=true;continue;}if(args[i]==='--fresh'){fresh=true;continue;}if(args[i]==='--managed'){fresh=false;continue;}if(args[i]==='--existing-vm-cpus'&&/^[1-9][0-9]?$/.test(args[i+1]??'')){existingVmCpus=args[++i];continue;}if(args[i]==='--resources'&&path.isAbsolute(args[i+1]??'')){resources=args[++i];continue;}if(args[i].startsWith('--aglit-mini-computer=')&&!miniComputer&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(args[i].slice(22))){miniComputer=args[i];continue;}throw Error('Usage: dev [--managed] [--resources absolute-helper-directory] [--aglit-mini-computer=owned-uuid]');}
 if(existingVmCpus&&(!fresh||process.platform!=='darwin'))throw Error('CPU editing applies only to the isolated Mac development VM');
@@ -57,7 +58,8 @@ fs.mkdirSync(output,{recursive:true,mode:0o700});
 const tooling=path.join(output,'tooling/node_modules');
 const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 (async()=>{
- if(!compileOnly&&await require('./elevate-windows-development.cjs')(output,__filename,process.argv.slice(2)))return;
+ const needsNativeElevation=!fs.existsSync(path.join(output,'windows-store-development/registration.json'));
+ if(!compileOnly&&needsNativeElevation&&await require('./elevate-windows-development.cjs')(output,__filename,process.argv.slice(2)))return;
  require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh&&process.platform==='darwin'?'true':'false'};
@@ -71,7 +73,9 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
- await esbuild.build({entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})});
+ const nativeCompiler={entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
+ await esbuild.build(nativeCompiler);
+ if(process.platform==='win32')await esbuild.build({...nativeCompiler,entryPoints:[path.join(root,'dev/windows-storage-migration.ts')],outfile:path.join(output,'windows-storage-migration.cjs')});
 
  const browserAlias={...alias};
  for(const name of ['react','react-dom'])browserAlias[name]=path.dirname(fs.realpathSync(resolve(name+'/package.json')));
@@ -88,7 +92,9 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
- const child=spawn(electron,[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(showHost?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])],{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
+ const nativeArgs=[path.join(output,'main.cjs'),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
+ if(process.platform==='win32'){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs);}finally{esbuild.stop();}return;}
+ const child=spawn(electron,nativeArgs,{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
  child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

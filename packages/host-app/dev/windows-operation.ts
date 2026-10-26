@@ -11,7 +11,7 @@ const flag = '--set-up-computer=';
 export function windowsDevelopmentOperation(argv: readonly string[]): ComputerSetupInput | undefined {
   const selected = argv.filter(argument => argument.startsWith(flag));
   if (!selected.length) return;
-  if (selected.length !== 1 || app.isPackaged || process.platform !== 'win32' || !backgroundDevelopment) throw Error('One background Windows development setup operation required');
+  if (selected.length !== 1 || app.isPackaged || process.platform !== 'win32' || !backgroundDevelopment) throw Error('One bounded Windows development setup operation required');
   const encoded = selected[0].slice(flag.length);
   if (!/^[A-Za-z0-9_-]{16,1024}$/.test(encoded)) throw Error('Closed Windows development setup operation required');
   const bytes = Buffer.from(encoded, 'base64url');
@@ -19,12 +19,12 @@ export function windowsDevelopmentOperation(argv: readonly string[]): ComputerSe
   return parseComputerSetupInput(JSON.parse(bytes.toString('utf8')), 'windows');
 }
 
-/** Invoke the real first-party preload/IPC from the exact hidden setup page.
+/** Invoke the real first-party preload/IPC from the exact visible setup page.
  * The command requires explicit versioned license acceptance; it supplies no
  * VM identity, account, host path or native permission override.
  */
 export async function runWindowsDevelopmentOperation(window: BrowserWindow, profile: string, entry: string, input: ComputerSetupInput) {
-  if (app.isPackaged || !backgroundDevelopment || (window.isVisible() && !process.argv.includes('--show-host')) || window.webContents.getURL() !== entry) throw Error('Original bounded development setup required');
+  if (app.isPackaged || !backgroundDevelopment || window.webContents.getURL() !== entry) throw Error('Original bounded development setup required');
   const file = path.join(profile, 'development-operation-' + randomUUID() + '.json');
   const record = (phase: string, details: object = {}) => fs.writeFileSync(file, JSON.stringify({ kind: 'aglit-windows-development-operation-v1', phase, ...details }), { mode: 0o600 });
   record('creating');
@@ -40,13 +40,14 @@ export async function runWindowsDevelopmentOperation(window: BrowserWindow, prof
 
 /** Reconnect through the same native preload used by setup's Continue button. */
 export async function resumeWindowsDevelopmentComputer(window: BrowserWindow, profile: string, entry: string) {
-  if (app.isPackaged || !backgroundDevelopment || window.isVisible() || window.webContents.getURL() !== entry) throw Error('Hidden native development resume required');
+  if (app.isPackaged || !backgroundDevelopment || window.webContents.getURL() !== entry) throw Error('Bounded native development resume required');
   const file = path.join(profile, 'development-resume-' + randomUUID() + '.json');
   const record = (phase: string, detail?: string) => fs.writeFileSync(file, JSON.stringify({kind:'aglit-windows-development-resume-v1',phase,...(detail?{detail}:{})}), {mode:0o600});
   record('connecting');
   try {
     const state = await window.webContents.executeJavaScript('window.electronAPI.customerSetup.getState()');
     if (state?.vm?.state !== 'enrolled') throw Error('Existing enrolled development computer required');
+    record('connecting',JSON.stringify({selectionLocked:state.vm.selectionLocked===true,configured:Boolean(state.vm.configuration?.agentId),modelAccounts:state.modelAccounts?.length??0,savedModel:typeof state.draft?.model==='string'}));
     // The renderer automatically resumes an enrolled computer. Observe that
     // real continuation rather than racing it with a second activation.
     const at = process.argv.indexOf('--duration-ms');
