@@ -106,7 +106,22 @@ try {
  # Partial payload sets and unknown names preserve every remaining copy.
  Need ($present.Count-eq0-or(@($present|Sort-Object)-join "`n")-ceq(@($names|Sort-Object)-join "`n"))
  if($script:orphaned){Need ($present.Count-eq$names.Count)}
- if($workspace){$allowed=@('artifacts','publication-input.json','publication-authority.json','publication-verification-result.json','publication-writer-result.json','publication-verification-child.json','publication-child.json','timing-summary.json','timings.jsonl');foreach($name in $workspace.Names()){Need ($name-cin$allowed)}}
+ if($workspace){
+  $allowed=@('artifacts','publication-input.json','publication-authority.json','publication-verification-result.json','publication-writer-result.json','publication-verification-child.json','publication-child.json','timing-summary.json','timings.jsonl')
+  # The normal publisher retains one small pointer directory after upload. Keep
+  # it and its exact public manifest held; only the copied payload is retired.
+  $schemaPath=Join-Path $r.toolingRoot 'scripts\deploy\retire-closed-windows-package-publication.schema.json'
+  $definition=[IO.File]::ReadAllText($schemaPath)|ConvertFrom-Json;$pointerPolicy=$definition.'$defs'.publishedPlatformPointer;$pointers=0
+  foreach($name in $workspace.Names()){
+   if($name-cin$allowed){continue}
+   Need ($op.state-ceq'cleanup-deferred'-and$op.publication.published-eq$true-and$name-cmatch$pointerPolicy.directoryPattern)
+   $pointers++;Need ($pointers-le$pointerPolicy.maximumDirectories)
+   $pointerPath=Join-Path $op.workspace $name;$pointer=Hold $pointerPath $true $false $true
+   Need ((@($pointer.Names())-join ',')-ceq$pointerPolicy.file)
+   $binding=@($op.assets|Where-Object {$_.name-ceq$pointerPolicy.file});Need ($binding.Count-eq1-and$binding[0].size-gt0-and$binding[0].size-le65536)
+   $pointerFile=Hold (Join-Path $pointerPath $pointerPolicy.file) $false $false $true;Need ($pointerFile.Digest($binding[0].size)-ceq$binding[0].sha256)
+  }
+ }
  if(!$script:orphaned){for($n=0;$n-lt3;$n++){$asset=$op.originalAssets[$n];$h=Hold (Join-Path $op.originalDirectory $asset.name) $false $false $false;Need ($h.Digest($asset.size)-ceq$asset.sha256)}}
  $copies=[Collections.Generic.List[object]]::new();$deleted=@();$total=[long]0
  if($present.Count-gt0){$paths=@($assets|ForEach-Object{Join-Path $op.output $_.name});[AglitPublicationRetirement]::ObserveRestartManagerUse($paths,$PID,[Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())
