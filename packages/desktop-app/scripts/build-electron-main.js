@@ -7,7 +7,7 @@ const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsRelea
 const { geminiWorkerCompatibilityPlugin } = require('./utils/gemini-worker-compat.cjs');
 const { execSync, execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
-const { rootSkillRuntimeResources } = require('./utils/root-skill-runtime-resources.cjs');
+const { rootSkillRuntimeResources, rootSkillRuntimePlugin } = require('./utils/root-skill-runtime-resources.cjs');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
@@ -223,6 +223,7 @@ async function build() {
         }
       }` },
       plugins: [
+        rootSkillRuntimePlugin(packageDir),
         desktopManagedDataPlugin(packageDir),
         {
           name: 'separate-runtime-controller',
