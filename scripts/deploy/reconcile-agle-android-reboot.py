@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import time
@@ -58,6 +59,46 @@ def census():
         result = subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'lstart='], capture_output=True, timeout=5)
         need(result.returncode == 1 and not result.stdout and not result.stderr, 'Original process PID remains live or unknown')
     return dict(bootSeconds=SPEC['boot'], bootSha256=sha(raw), originalProcessesAbsent=True)
+
+
+def host_closed():
+    # This incident belongs to the same original VM after its authorized disk
+    # maintenance. Historical600GB/inode witnesses do not describe this disk.
+    config = json.loads(common.private('/Users/admin/.aglit-ai/pipeline/config.json'))
+    device = config.get('devices', {}).get(common.DEVICE, {})
+    need(device.get('physicalHost') == common.HOST and device.get('physicalHostSshUser') == 'allen'
+         and device.get('vmName') == 'dev-base' and device.get('guestDns') == 'agle.tailnet.ts.net',
+         'Original physical-host assignment required')
+    pin = config['stateDirectory'] + '/physical-host-capacity-known-hosts'
+    parts = common.private(pin, 4096).decode().strip().split()
+    need(len(parts) == 3 and parts[:2] == [common.HOST, 'ssh-ed25519'] and
+         'SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(parts[2])).digest()).decode().rstrip('=') == common.HOST_PIN,
+         'Original independently verified host pin required')
+    route = common.run(['/sbin/route', '-n', 'get', 'default'], maximum=4096).decode()
+    gateways = re.findall(r'^\s*gateway:\s+(\d+\.\d+\.\d+\.\d+)\s*$', route, re.M)
+    need(len(gateways) == 1, 'Original host route unavailable')
+    program = """import os,stat,subprocess,json,hashlib
+if os.getuid()!=501:raise RuntimeError('Original host user required')
+if subprocess.check_output(['/usr/sbin/scutil','--get','LocalHostName'],text=True).strip()!='Allens-MacBook-Pro-2':raise RuntimeError('Original host required')
+p=os.path.expanduser('~/.tart/vms/dev-base/disk.img');s=os.lstat(p)
+if not(stat.S_ISREG(s.st_mode) and s.st_uid==501 and s.st_ino==885831972 and s.st_size==200000000000 and os.path.realpath(p)==p):raise RuntimeError('Exact original incident disk required')
+r=subprocess.run(['/bin/ps','-ww','-axo','pid=,ppid=,command='],capture_output=True,timeout=5,check=True)
+if not(0<len(r.stdout)<2097152 and len(r.stdout.splitlines())<8192):raise RuntimeError('Native host census unavailable')
+if any(b'aglit-original-host-capacity-v1' in x and b'6274c588cc041450' in x for x in r.stdout.splitlines()):raise RuntimeError('Original host monitor remains live')
+print(json.dumps({'deviceId':'6274c588cc041450','host':'allens-macbook-pro.tailnet.ts.net','diskInode':s.st_ino,'diskBytes':s.st_size,'processSha256':hashlib.sha256(r.stdout).hexdigest()}))
+"""
+    command = '/usr/bin/python3 -I -B -c ' + shlex.quote(program)
+    arguments = ['/usr/bin/ssh', '-F', '/dev/null', '-T']
+    for option in ['BatchMode=yes', 'StrictHostKeyChecking=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes',
+                   'PermitLocalCommand=no', 'ConnectTimeout=5', 'ConnectionAttempts=1',
+                   'GlobalKnownHostsFile=/dev/null', 'UserKnownHostsFile=' + pin, 'HostKeyAlias=' + common.HOST,
+                   'HostKeyAlgorithms=ssh-ed25519', 'UpdateHostKeys=no', 'ControlMaster=no', 'ControlPath=none']:
+        arguments.extend(['-o', option])
+    raw = common.run(arguments + ['allen@' + gateways[0], command], timeout=15, maximum=4096)
+    value = json.loads(raw)
+    need(value.get('host') == common.HOST and value.get('diskInode') == 885831972 and
+         value.get('diskBytes') == 200000000000, 'Original host incident witness differs')
+    return sha(raw)
 
 
 def artifact():
@@ -131,6 +172,8 @@ def binding(db):
         need(events[-1]['kind'] == 'worker-native-reconciled:' + sha(receipt) and
              events[-1]['owner'] == SPEC['owner'] and events[-1]['source_commit'] == SPEC['source'] and
              events[-1]['attempt_id'] == SPEC['attemptId'], 'Original reboot closure event changed')
+        need(row == dict(intent['binding']['attempt'], status='closed', finished_at=SPEC['boundary']) and
+             owner == dict(intent['binding']['owner'], active_id=None), 'Original closed journal projection changed')
         # Bind the pre-mutation originals, not the changed journal projection.
         return intent['binding'], original, projected, True
     need(row['status'] == 'running' and row['finished_at'] is None and len(events) == 4 and
@@ -190,7 +233,7 @@ def main():
              'Fresh exact reboot inspection plan required')
     common.identity()
     tool = source()
-    guest, host = census(), common.host_closed()
+    guest, host = census(), host_closed()
     proof = provider_proof()  # No global or package locks held across network.
     need(time.time() - datetime.datetime.fromisoformat(proof['checkedAt'].replace('Z', '+00:00')).timestamp() <= 30,
          'Fresh native provider proof required')
@@ -198,6 +241,7 @@ def main():
     try:
         # Exclude only the original coordinator and package, never other owners.
         for file in [common.STATE + '/controllers/launcher.sqlite', common.STATE + '/runner-lock.sqlite',
+                     common.STATE + '/runner-mobile-app-coordinator.sqlite',
                      common.DISPATCH + '/mobile-app-lease.sqlite']:
             leases.append(common.locked_database(file, 'BEGIN EXCLUSIVE'))
         db = common.locked_database(common.DISPATCH + '/journal.sqlite', 'BEGIN IMMEDIATE')
