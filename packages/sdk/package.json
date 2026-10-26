@@ -34,7 +34,7 @@
     "@aglit-ai/crypto": "workspace:*",
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/types": "workspace:*",
-    "undici": "7.29.0"
+    "undici": "7.30.1"
   },
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.25.2",

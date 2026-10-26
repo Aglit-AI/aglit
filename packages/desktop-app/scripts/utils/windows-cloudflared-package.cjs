@@ -3,13 +3,16 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../../..');
-const VERSION = '2026.10.2', BYTES = 55329336;
-const SHA256 = '12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199';
-const URL = 'https://github.com/cloudflare/cloudflared/releases/download/2026.10.2/cloudflared-windows-amd64.exe';
+const VERSION = '2026.10.4', BYTES = 55344848;
+const SHA256 = '411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8';
+const URL = 'https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-windows-amd64.exe';
 // Independently reproduced official older input; arbitrary existing bytes stay untouched.
-const OLD = { bytes: 68513948, sha256: 'b5d598b00cc3a28cabc5812d9f762819334614bae452db4e7f23eefe7b081556' };
+const OLD = [
+  { bytes: 68513948, sha256: 'b5d598b00cc3a28cabc5812d9f762819334614bae452db4e7f23eefe7b081556' },
+  { bytes: 55329336, sha256: '12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199' },
+];
 const CURRENT = { bytes: BYTES, sha256: SHA256 };
-const PACKET_SHA256 = '43f91ac4b263b0f5bbb621bbe1dd282ed2a4b4d4e7fa03cfed9a49afad6e7945';
+const PACKET_SHA256 = '4560015b8d851a7f1444e55cff84e0708aa455caf984d4005e47851ad7f2ffd0';
 const need = value => { if (!value) throw Error('Pinned Windows cloudflared package preparation required'); };
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const stamp = s => [s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs, s.mode, s.nlink];
@@ -70,7 +73,7 @@ function entry(nodeModules, bound) {
   const pkg = inside(bound, fs.realpathSync(path.join(nodeModules, 'cloudflared')));
   directory(pkg);
   const manifest = JSON.parse(small(path.join(pkg, 'package.json'), 65536));
-  need(manifest.name === 'cloudflared' && manifest.version === '0.7.1');
+  need(manifest.name === 'cloudflared' && manifest.version === '0.7.3');
   const bin = path.join(pkg, 'bin');
   if (fs.existsSync(bin)) { directory(bin); need(fs.readdirSync(bin).every(name => name === 'cloudflared.exe')); }
   return { bin, file: path.join(bin, 'cloudflared.exe') };
@@ -79,7 +82,8 @@ function previous(file) {
   try {
     const s = fs.lstatSync(file);
     if (s.size === BYTES) { binary(file); return { current: true }; }
-    need(s.size === OLD.bytes); return { current: false, original: binary(file, OLD).stamp };
+    const record = OLD.find(row => row.bytes === s.size);
+    need(record); return { current: false, original: binary(file, record).stamp, originalRecord: record };
   } catch (error) { if (error.code === 'ENOENT') return { current: false, original: null }; throw error; }
 }
 function originalScratch(root, localOutputDirectory) {
@@ -176,7 +180,7 @@ async function prepareWindowsCloudflared(options) {
   const scratch = originalScratch(root, options.localOutputDirectory), pinned = path.join(scratch, 'cloudflared-' + VERSION + '.exe');
   for (const row of rows) need(fs.statSync(scratch).dev === fs.statSync(fs.existsSync(row.bin) ? directory(row.bin) : directory(path.dirname(row.bin))).dev);
   // Preserve each admitted older input outside every packaged dependency tree.
-  for (const [index, row] of rows.entries()) if (row.original) copy(row.file, path.join(scratch, 'previous-' + index + '.exe'), OLD);
+  for (const [index, row] of rows.entries()) if (row.original) copy(row.file, path.join(scratch, 'previous-' + index + '.exe'), row.originalRecord);
   await download(pinned); binary(pinned);
   for (const [index, row] of rows.entries()) place(row, pinned, scratch, index);
 }

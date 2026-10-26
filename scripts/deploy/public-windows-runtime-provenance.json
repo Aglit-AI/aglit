@@ -8,10 +8,10 @@
       "sourceMember": "node-v22.18.0-win-x64/node.exe"
     },
     {
-      "bytes": 55329336,
+      "bytes": 55344848,
       "member": "resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe",
-      "sha256": "12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199",
-      "source": "cloudflared-windows-2026.10.2",
+      "sha256": "411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8",
+      "source": "cloudflared-windows-2026.10.4",
       "sourceMember": "cloudflared-windows-amd64.exe"
     },
     {
@@ -1511,13 +1511,13 @@
       "version": "22.18.0"
     },
     {
-      "bytes": 55329336,
-      "checksumUrl": "https://api.github.com/repos/cloudflare/cloudflared/releases/tags/2026.10.2",
-      "id": "cloudflared-windows-2026.10.2",
-      "sha256": "12c7c887f8aaab779aef1dfa9b60673530a5adb88ecc55dd6df8f56e0b70f199",
-      "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.2/cloudflared-windows-amd64.exe",
+      "bytes": 55344848,
+      "checksumUrl": "https://api.github.com/repos/cloudflare/cloudflared/releases/tags/2026.10.4",
+      "id": "cloudflared-windows-2026.10.4",
+      "sha256": "411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8",
+      "url": "https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-windows-amd64.exe",
       "vendor": "Cloudflare",
-      "version": "2026.10.2"
+      "version": "2026.10.4"
     },
     {
       "bytes": 21157986,
