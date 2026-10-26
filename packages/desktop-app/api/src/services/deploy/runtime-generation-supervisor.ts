@@ -2563,9 +2563,8 @@ export class RuntimeGenerationSupervisor {
     if (generation.developmentEntryPath) return Boolean(this.options.developmentEntryPath);
     if (process.platform !== 'darwin' || this.options.developmentEntryPath || generation.runtimeReleasePath ||
         generation.appPath !== this.appPath) return false;
-    const owner = readCustomerGuestLocalOwner(PathManager.getUserDataPath());
     const baseline = getDesktopBuildInfo();
-    return owner?.kind === 'customer-local-guest-owner-v1' && baseline?.dirty === false &&
+    return baseline?.dirty === false &&
       generation.initialSetup.sourceCommit === baseline.gitCommit &&
       generation.initialSetup.fingerprint === baseline.fingerprint;
   }
@@ -2574,6 +2573,11 @@ export class RuntimeGenerationSupervisor {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
     if (!generation || (generation.status !== 'ready' && !this.isPendingCustomerSetupGeneration(generation)) || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
+    // Observe the admitted generation without repeating native OS probes. Prove
+    // its pending native owner when acquiring code, before granting execution.
+    if (generation.status !== 'ready' && !generation.developmentEntryPath &&
+        readCustomerGuestLocalOwner(PathManager.getUserDataPath())?.kind !== 'customer-local-guest-owner-v1')
+      throw new Error('Original customer setup owner required');
     if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
     const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
     const nativeRoot = resolveRuntimeRootForAppPath(this.appPath);
@@ -4474,6 +4478,10 @@ export class RuntimeGenerationSupervisor {
     const interval = process.platform === 'win32' && !initialDesktopNativeQualifications.has(generation) ? 300_000 : 30_000;
     if (now() - (initialDesktopSetupChecks.get(this) || 0) < interval) return;
     initialDesktopSetupChecks.set(this, now());
+    // Agent configuration precedes model/tool qualification. An unconfigured
+    // guest is waiting for setup, not a failed tool execution to retry.
+    if (this.options.customerGuestServiceFactory &&
+        !await this.storageManager.get('customer-local-guest-configuration-v1', 'agent')) return;
     const assertOwner = () => {
       if (this.isClosing || this.ordinaryQuitReserved() || controllerAdoptions.has(this) || this.getActiveGeneration() !== generation || generation.initialSetup !== pending ||
           this.promotionInFlightGenerationId || !isPidAlive(generation.pid)) throw new Error('Initial desktop setup owner changed');
