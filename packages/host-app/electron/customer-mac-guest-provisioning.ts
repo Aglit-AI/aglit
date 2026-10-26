@@ -79,17 +79,23 @@ export async function runCustomerGuestCommand(
   args: readonly string[],
   assertLive: () => Promise<void>,
   signal: AbortSignal,
-  timeoutMs = 120000
+  timeoutMs = 120000,
+  phase: 'command' | 'keepawake' | 'prepare-install' | 'install' = 'command'
 ): Promise<void> {
   await assertLive();
   if (signal.aborted) throw new Error('Customer guest activation revoked');
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(executable, [...args], { stdio: 'ignore', signal });
+    const child = spawn(executable, [...args], { stdio: ['ignore','ignore','pipe'], signal });
+    const stderrHash = createHash('sha256');
+    child.stderr!.on('data', bytes => stderrHash.update(bytes));
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('exit', code => {
+    child.once('close', (code, childSignal) => {
       clearTimeout(timer);
-      code === 0 ? resolve() : reject(new Error('Customer guest command failed'));
+      code === 0 ? resolve() : reject(Object.assign(new Error(phase === 'command'
+        ? 'Customer guest command failed' : `Customer guest command failed: ${phase}`),{
+        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex')},
+      }));
     });
   });
   await assertLive();
@@ -299,13 +305,13 @@ export async function installCustomerGuestApp(
     throw new Error('Customer guest requires enrolled private SSH transport');
   const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
-  await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal);
+  await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal, 120000, 'keepawake');
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {
     const archive = await stageCustomerGuestArtifact(appArchive, directory, 'app.zip');
     await runCustomerGuestCommand('ssh', [...sshArgs, destination,
       'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"'],
-      assertLive, signal);
+      assertLive, signal, 120000, 'prepare-install');
     // Stream the archive via SSH to a fixed path; no remote scp path interpretation.
     await assertLive();
     if (signal.aborted) throw new Error('Customer guest activation revoked');
@@ -318,7 +324,7 @@ export async function installCustomerGuestApp(
       child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('Guest app transfer failed')); });
       void pipeline(fs.createReadStream(archive), child.stdin!).catch(error => { child.kill(); reject(error); });
     });
-    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal);
+    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal, 120000, 'install');
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
   }

@@ -180,6 +180,7 @@ export async function bootstrapCustomerGuestNative(deps: {
     let output = ''; let exceeded = false;
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 4096) { exceeded = true; child.kill(); } });
     let diagnostics = '';
+    let nativeFailure: Readonly<{phase:string;step:string;command:string|null;status:number|null;timedOut:boolean}> | undefined;
     child.stderr.on('data', bytes => {
       diagnostics += bytes;
       if (diagnostics.length > 4096) { diagnostics = ''; return; }
@@ -194,17 +195,19 @@ export async function bootstrapCustomerGuestNative(deps: {
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase) &&
               ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','microphone'].includes(event.step) &&
               (event.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(event.command)) &&
-              (event.status === null || Number.isInteger(event.status) && event.status >= 0 && event.status <= 255) && typeof event.timedOut === 'boolean')
-            console.warn(JSON.stringify({kind:'aglit-customer-native-prerequisite-failure-v1',phase:event.phase,step:event.step,
-              command:event.command,status:event.status,timedOut:event.timedOut}));
+              (event.status === null || Number.isInteger(event.status) && event.status >= 0 && event.status <= 255) && typeof event.timedOut === 'boolean') {
+            nativeFailure = Object.freeze({phase:event.phase,step:event.step,
+              command:event.command,status:event.status,timedOut:event.timedOut});
+            console.warn(JSON.stringify({kind:'aglit-customer-native-prerequisite-failure-v1',...nativeFailure}));
+          }
         } catch { /* Vendor output and errors never cross into the product. */ }
       }
     });
     child.stdin.on('error', () => child.kill());
     child.once('error', () => { reject(new Error('Guest native installation transport unavailable')); });
-    child.once('close', code => { if (code !== 0 || exceeded) reject(new Error(output==='vendor-update-required'
+    child.once('close', code => { if (code !== 0 || exceeded) reject(Object.assign(new Error(output==='vendor-update-required'
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
-      : 'Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
+      : 'Guest native prerequisite installation failed; review the VM vendor installer and retry'),{nativeFailure})); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
       hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
   });

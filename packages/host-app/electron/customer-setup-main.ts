@@ -100,7 +100,24 @@ export function mountCustomerSetup(deps: {
       if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || st.mode & 0o077 || fs.realpathSync(profile) !== profile) return;
       const reason = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' : 'unavailable';
       const message = error instanceof Error && typeof error.message === 'string' ? error.message : '';
-      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex')};
+      const nativeFailure = error instanceof Error ? Object.getOwnPropertyDescriptor(error,'nativeFailure')?.value : undefined;
+      const native = nativeFailure && typeof nativeFailure === 'object' &&
+        ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(nativeFailure.phase) &&
+        ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','microphone'].includes(nativeFailure.step) &&
+        (nativeFailure.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(nativeFailure.command)) &&
+        (nativeFailure.status === null || Number.isInteger(nativeFailure.status) && nativeFailure.status >= 0 && nativeFailure.status <= 255) &&
+        typeof nativeFailure.timedOut === 'boolean' ? {
+          phase:nativeFailure.phase,step:nativeFailure.step,command:nativeFailure.command,status:nativeFailure.status,timedOut:nativeFailure.timedOut,
+        } : undefined;
+      const commandFailure = error instanceof Error ? Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value : undefined;
+      const command = commandFailure && typeof commandFailure === 'object' &&
+        ['command','keepawake','prepare-install','install'].includes(commandFailure.phase) &&
+        (commandFailure.status === null || Number.isInteger(commandFailure.status) && commandFailure.status >= 0 && commandFailure.status <= 255) &&
+        (commandFailure.signal === null || ['SIGTERM','SIGKILL','SIGABRT','SIGSEGV','SIGPIPE','SIGBUS','SIGHUP','SIGINT'].includes(commandFailure.signal)) &&
+        typeof commandFailure.stderrSha256 === 'string' && /^[a-f0-9]{64}$/.test(commandFailure.stderrSha256) ? {
+          phase:commandFailure.phase,status:commandFailure.status,signal:commandFailure.signal,stderrSha256:commandFailure.stderrSha256,
+        } : undefined;
+      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {})};
       fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});
     } catch { /* Diagnostics never replace the original setup failure. */ }
   };
