@@ -167,9 +167,22 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     const retained=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes(nonce)&&!JSON.stringify(message.content??message.text??'').includes(marker));
     const retry=history.some((message:any)=>message.role==='assistant'&&JSON.stringify(message.content??message.text??'').includes('Retrying your request; your task is still open.'));
     const resumed=evidence.reconnectStream as {status:number;ended:boolean;error:boolean;timedOut:boolean};
+    // A fresh reply proves the model path, not the reopened desktop stream.
+    const reopenedDeadline=Date.now()+60000;
+    let reopenedVideo=false;
+    while(Date.now()<reopenedDeadline){
+      const before=await native(video) as Array<{width:number;height:number;frames:number|null}>;
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      const after=await native(video) as Array<{width:number;height:number;frames:number|null}>;
+      if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){
+        evidence.reopenedVideo={before,after};reopenedVideo=true;break;
+      }
+    }
+    evidence.reopenedScreenshot=await capture('-reopened');
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),desktopStream:true,hostScreenshot:(evidence.stableScreenshot as {captured:boolean}).captured,streamStability:samples.length===sampleCount,reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
+    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),reopenedDesktopStream:reopenedVideo};
   }
-  if(!replyOnly&&Object.values(evidence.acceptance as Record<string,boolean>).every(Boolean)){
+  if(!replyOnly&&(evidence.acceptance as Record<string,boolean>).chat){
     evidence.phase='audit-ui';save();
     await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/chat?view=chat&audit=1&agentId='+encodeURIComponent(agentId!)+'&sessionId='+encodeURIComponent(sessionId!));
     const until=Date.now()+20000;

@@ -13,6 +13,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { nativeTabId } from '../../../core/browser/codex-browser-extension-service';
+import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 
 const activeProviders = new Set<CodexComputerProvider>();
 export async function disposeAllCodexComputerProviders(): Promise<void> {
@@ -129,7 +130,13 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
           throw new Error('Invalid native focus stream.');
         }
-        const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser');
+        const focused = await getCodexNativeControlService().focusStream(scoped, args.stream_id, name === 'p1_codex_browser',
+          process.platform==='win32'?target=>{
+            this.scopes.add(key);
+            return focusWindowsCodexChromeTab(target,
+              (code,title)=>service.execute(context.agentId!,context.sessionId!,code,title,context.abortSignal),
+              ()=>this.authorize('p1_codex_computer',context),context.abortSignal);
+          }:undefined);
         return { content: [{ type: 'text' as const, text: 'Focused the native stream target.' }],
           structuredContent: focused, _meta: { ...focused, action: 'focus' } };
       }
