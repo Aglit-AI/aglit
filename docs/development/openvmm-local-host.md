@@ -244,3 +244,18 @@ Notepad focus path already uses `ShowWindowAsync` to avoid the hidden helper
 STARTUPINFO show-state behavior. Chrome now uses that same step before activation;
 its shared native type compiled inside the original VM. The foreground transition
 still needs verification through the real provider tool after installing this build.
+
+
+The next full run installed `ff6ee9d41c862939d7e6b8c5bd50ff9ffa8dd662` and
+received advancing desktop video, but browser focus failed before native Chrome
+activation: the global worker health response temporarily lacked its selected
+worker binding. The model turn did not end, and the SDK subsequently proved it
+cancelled. The long hold and save/reopen checks therefore did not run.
+
+The private Windows browser client now uses `/health/browser` with exactly one
+original guest-session header. The native broker independently observes that
+active job, revalidates its job/generation affinity and held worker lease, and
+checks the current original account binding. Global `/health` remains selected
+runtime metadata. No readiness flag, caller-supplied generation or relaxed health
+shape grants browser access. This change requires a new installed-build product
+check; it is not evidence that Chrome focus or the full E2E flow passes.

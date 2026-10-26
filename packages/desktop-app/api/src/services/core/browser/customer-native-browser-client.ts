@@ -4,6 +4,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
 import { CustomerWindowsInferenceCustody } from '../../../../../electron/customer-windows-inference-custody';
+import { customerGuestBrowserHealthPath } from '../../../../../electron/customer-guest-service-contract';
 
 type PrivateConnection = { baseUrl: string; token: string; connectionId: string } &
   ({ version: 1 } | { version: 2; purpose: 'inference' | 'browser-only' });
@@ -59,8 +60,8 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
     const result = await boundedPrivateJson(response); assertOwner();
     if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
         JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual original Windows session revoked'); };
-  const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + '/health', { redirect: 'error',
-    headers: { authorization: 'Bearer ' + connection.token }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
+  const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + customerGuestBrowserHealthPath, { redirect: 'error',
+    headers: { authorization: 'Bearer ' + connection.token, 'x-aglit-guest-session-id': sessionId }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     const health = await boundedPrivateJson(response); assertOwner();
     const workerProof = health ? [
       Object.keys(health).sort().join(',') === 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId',

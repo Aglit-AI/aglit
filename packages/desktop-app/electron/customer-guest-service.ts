@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { customerGuestServiceCustody } from './customer-guest-service-custody';
+import { customerGuestBrowserHealthPath } from './customer-guest-service-contract';
 import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, CustomerGuestService, CustomerGuestServiceCapabilities, CustomerGuestModelWorkerFactory, CustomerGuestRuntimeJobObservation } from './customer-guest-service-contract';
 
 type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; closing?: Promise<void> };
@@ -132,13 +133,28 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     let phase='admission';
     void (async () => {
       await admit(request);
-      const healthRequest = request.method === 'GET' && request.url === '/health';
+      const browserHealthRequest = request.method === 'GET' && request.url === customerGuestBrowserHealthPath;
+      const healthRequest = (request.method === 'GET' && request.url === '/health') || browserHealthRequest;
       const modelsRequest = request.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(request.url ?? '');
       const preflightRequest = request.method === 'POST' && request.url === '/backend-api/codex/preflight';
       if (healthRequest || modelsRequest || preflightRequest) {
         phase='metadata-worker';
-        const handle = await refresh(); await admit(request);
-        if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
+        let handle: Handle | null;
+        if (browserHealthRequest) {
+          phase='browser-job-observation';
+          const sessionHeader = 'x-aglit-guest-session-id', rawSession = request.headers[sessionHeader];
+          const sessionCount = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i].toLowerCase() === sessionHeader).length;
+          if (sessionCount !== 1 || typeof rawSession !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(rawSession)) throw new Error('Actual browser job lookup required');
+          const admittedJob = await runtimeJobHandle(rawSession);
+          const observed = await observe(rawSession); await admit(request);
+          if (affinities.get(rawSession) !== admittedJob.affinity || observed.state !== 'active' || observed.jobId !== admittedJob.affinity.jobId || observed.generationId !== admittedJob.affinity.generationId) throw new Error('Original active browser job unavailable');
+          handle = admittedJob.affinity.handle; handle.lease.assertCurrent();
+          const selected = custody.selection();
+          if (Object.entries(handle.worker.binding).some(([key, value]) => selected[key] !== value)) throw new Error('Original browser job account changed');
+        } else {
+          handle = await refresh(); await admit(request);
+          if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
+        }
         // Exact metadata-only native-owner exceptions. The model catalog uses
         // the selected held worker's read route; it never creates a job or grant.
         if (!healthRequest) {

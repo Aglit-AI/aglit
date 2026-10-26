@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
+/** Private metadata only: one x-aglit-guest-session-id names an independently
+ * observed active native job. It grants no browser action or account access. */
+export const customerGuestBrowserHealthPath = '/health/browser';
+
 /** Native supervisor capabilities. No root, generation, account or agent selector
  * can arrive from a renderer, environment variable or release manifest. */
 export interface CustomerGuestRuntimeWorkerLease {
