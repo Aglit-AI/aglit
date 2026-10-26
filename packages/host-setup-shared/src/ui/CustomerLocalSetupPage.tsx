@@ -10,7 +10,7 @@ import { customerDefaultEmployeeName, customerLocalProviders, customerMacLocalPr
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState } from './customerSetupBridge';
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
-import { customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
+import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
 const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
@@ -197,6 +197,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const selectedAccountsAvailable = draft.providers.every(provider =>
     state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const providerUnsupported = (provider: CustomerLocalProvider | null) => customerOAuthUnsupportedProviders.some(value => value === provider);
+  const providerDeviceOnly = (provider: CustomerLocalProvider | null) => customerOAuthDeviceOnlyProviders.some(value => value === provider);
   const modelsFor = (provider: CustomerLocalProvider | null) => providerUnsupported(provider) ? [] : provider && oauthAccounts[provider]?.status === 'connected' ? oauthAccounts[provider]!.models.map(model => model.id) : [];
   const draftComplete = draft.providers.length > 0 &&
     draft.primaryProvider !== null && draft.providers.includes(draft.primaryProvider) &&
@@ -214,7 +215,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     return copy === 'copying' || copy === 'ready';
   };
   function connectOAuth(provider: CustomerOAuthProvider, mode: 'connect' | 'refresh') {
-    if (!bridge?.oauthProvider || guestProviderPreserved(provider)) return;
+    if (!bridge?.oauthProvider || guestProviderPreserved(provider) || (mode === 'connect' && providerDeviceOnly(provider))) return;
     const label = oauthLabels[provider];
     void run(mode === 'connect' ? `Connecting ${label}…` : `Checking ${label}…`, async () => {
       setOAuthAccounts(current => ({ ...current, [provider]: undefined }));
@@ -232,7 +233,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
   const guestCodexPreserved = guestProviderPreserved('codex');
   function connectSelectedProvider(provider: CustomerLocalProvider) {
-    if (!aiChoicesEditable || accountAvailable(provider) || providerUnsupported(provider)) return;
+    if (!aiChoicesEditable || accountAvailable(provider) || providerUnsupported(provider) || providerDeviceOnly(provider)) return;
     if (provider !== 'codex') { connectOAuth(provider, 'connect'); return; }
     if (guestCodexPreserved || !bridge?.connectProvider) return;
     void run('Signing in with ChatGPT…', async () => {
@@ -244,6 +245,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   }
   function selectProvider(provider: CustomerLocalProvider) {
     const connected = accountAvailable(provider);
+    if (providerDeviceOnly(provider) && !connected) return;
     setDraft(current => ({ ...current, primaryProvider: provider,
       providers: connected ? [...new Set([...current.providers.filter(accountAvailable), provider])] : current.providers.filter(accountAvailable),
       model: current.primaryProvider === provider ? current.model : defaultModelFor(provider) }));
@@ -461,14 +463,16 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               }}>
               {orderedProviders.map(provider => {
                 const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
+                const freshUnavailable = providerDeviceOnly(provider.id) && !connected;
                 return <button key={provider.id} type="button" role="radio" aria-checked={selected}
-                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', enabled' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
-                  disabled={!aiChoicesEditable} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
+                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) || freshUnavailable ? ', unavailable' : connected ? ', enabled' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
+                  title={freshUnavailable ? 'Browser sign-in is unavailable for this provider' : undefined}
+                  disabled={!aiChoicesEditable || freshUnavailable} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
                   onClick={() => selectProvider(provider.id)}>
                   {provider.id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
                   <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
                   <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
-                  <span className="flex h-4 items-center">{connected && <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span>}</span>
+                  <span className="flex h-4 items-center">{connected ? <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span> : freshUnavailable && <span aria-hidden="true" className="text-[10px] text-neutral-500">Unavailable</span>}</span>
                 </button>;
               })}
               <button type="button" role="radio" aria-checked={false} aria-label="Custom endpoint, coming later" disabled title="Custom endpoints are not available yet"
@@ -478,8 +482,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               </button>
             </div>
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
-              {(providerUnsupported(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
-              {!providerUnsupported(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
+              {(providerUnsupported(draft.primaryProvider) || providerDeviceOnly(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : providerDeviceOnly(draft.primaryProvider) ? 'Browser sign-in is unavailable for this provider. Choose another provider.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
+              {!providerUnsupported(draft.primaryProvider) && !providerDeviceOnly(draft.primaryProvider) && (draft.primaryProvider === 'codex' ? bridge?.connectProvider ?
                 <button type="button" className={`${button} shrink-0`} disabled={busy || guestCodexPreserved} onClick={() => connectSelectedProvider('codex')}>Sign in with ChatGPT</button> : <button type="button" className="shrink-0 underline underline-offset-4" disabled={busy} onClick={() => bridge && void run('Checking accounts…', () => bridge.detectAccounts())}>Check again</button> :
                 <button type="button" className={`${button} shrink-0`} disabled={busy || !bridge?.oauthProvider || guestProviderPreserved(draft.primaryProvider)}
                   onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>{`Connect ${providerLabels[draft.primaryProvider]}`}</button>)}
@@ -499,7 +503,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               else if (draft.primaryProvider) connectOAuth(draft.primaryProvider, 'refresh');
             }}>Check connection</button>}
             {draft.primaryProvider && (draft.primaryProvider === 'codex' ? bridge?.connectProvider && !guestCodexPreserved && selectedAvailable &&
-              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => void run('Signing in to Codex…', () => bridge.connectProvider!({ provider: 'codex', source: 'new-login' }))}>Sign in with another account</button> : selectedAvailable && !guestProviderPreserved(draft.primaryProvider) &&
+              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => void run('Signing in to Codex…', () => bridge.connectProvider!({ provider: 'codex', source: 'new-login' }))}>Sign in with another account</button> : selectedAvailable && !providerDeviceOnly(draft.primaryProvider) && !guestProviderPreserved(draft.primaryProvider) &&
               <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>Sign in with another account</button>)}
           </div></details>
           {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">{draft.providers.some(provider => guestProviderPreserved(provider)) ? 'Your mini computer keeps its existing account session. Retry setup to verify the original handoff; do not sign in again.' : 'A selected account is unavailable. Check its connection or sign in again to continue.'}</p>}
