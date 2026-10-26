@@ -2,7 +2,6 @@
 import customerGuestPermissionProgram from '../../../scripts/deploy/managed-macos-tcc.py';
 import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-macos-customer-vendor-policy.py';
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
-import { customerGuestCapturePreflightSource } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { spawn } from 'node:child_process';
 import { isIP } from 'node:net';
 import { gzipSync } from 'node:zlib';
@@ -25,7 +24,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 
 // Fixed vendor installation program executed only inside the enrolled fresh VM.
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
-function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + customerGuestCapturePreflightSource + String.raw`
+function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission',installStep='admission';
@@ -33,7 +32,7 @@ const progress=phase=>{installPhase=phase;process.stderr.write(JSON.stringify({k
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'])}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
 process.on('SIGHUP',()=>{cleanup();process.exit(1)});process.on('SIGTERM',()=>{cleanup();process.exit(1)});
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>4096)process.exit(1)});
-process.stdin.on('end',async()=>{try{
+process.stdin.on('end',()=>{try{
  if(!/^VirtualMac/.test(run('/usr/sbin/sysctl',['-n','hw.model']))||run('/usr/bin/uname',['-m'])!=='arm64')throw Error('Fresh Apple Silicon VM required');
  const uid=process.getuid();const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Guest');
  const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63))throw Error('Private guest installation required');
@@ -133,9 +132,8 @@ process.stdin.on('end',async()=>{try{
  installStep='first-login';const firstLogin=JSON.parse(run('/usr/bin/python3',[permissions,'--settle-customer-first-login-only']));
  if(firstLogin.success!==true||![0,1].includes(firstLogin.settledFirstLoginAssistants))throw Error('Native first-login setup unavailable');
  installStep='browser-policy';if(prepareCustomerGuestBrowser(chrome.app).launch!=='requested')throw Error('Native first-login setup unavailable');
- // Initial setup verifies a real guest display frame and resolves only exact
- // existing native capture consent. Completed resume never enters this program.
- installStep='capture-preflight';await customerGuestCapturePreflight(root,()=>{if(JSON.stringify(readOwner())!==JSON.stringify(owner))throw Error('Native guest enrollment changed')});
+ // Initial setup resolves only exact existing native capture consent.
+ // Completed resume never enters this program.
  installStep='capture-consent';const captureConsent=JSON.parse(run('/usr/bin/python3',[permissions,'--resolve-customer-capture-prompts-only']));
  if(captureConsent.success!==true||!Number.isSafeInteger(captureConsent.allowedCaptureDialogs)||captureConsent.allowedCaptureDialogs<0)throw Error('Native capture consent unavailable');` : ''}
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
@@ -199,7 +197,7 @@ export async function bootstrapCustomerGuestNative(deps: {
           if (Object.keys(event).sort().join(',') === 'browserPhase,browserPolicyPhase,browserPolicyReason,command,kind,nativeCode,phase,reason,status,step,timedOut,vendorPolicyControls,vendorPolicyErrorCode,vendorPolicyPhase' &&
               event.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase) &&
-              ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-preflight','capture-consent','microphone'].includes(event.step) &&
+              ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-consent','microphone'].includes(event.step) &&
               (event.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(event.command)) &&
               (event.status === null || Number.isInteger(event.status) && event.status >= 0 && event.status <= 255) && typeof event.timedOut === 'boolean') {
             nativeFailure = Object.freeze({phase:event.phase,step:event.step,
