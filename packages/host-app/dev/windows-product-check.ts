@@ -22,7 +22,8 @@ function focusBindingObservation(value:any){
 export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,profile:string,entry:string,refreshApplication?:()=>Promise<void>,inspectNativeTabs?:()=>Promise<unknown>){
  if(app.isPackaged||process.platform!=='win32'||!process.argv.includes('--background')||window.webContents.getURL()!==entry)throw Error('Bounded native product inspection required');
  const replyOnly=process.argv.includes('--inspect-chat-reply'),toolReply=process.argv.includes('--inspect-tool-reply');
- const stability=process.argv.includes('--inspect-connection-stability');
+ const reconnectOnly=process.argv.includes('--inspect-reconnect');
+ const stability=process.argv.includes('--inspect-connection-stability')||reconnectOnly;
  const desktopUiOnly=process.argv.includes('--inspect-desktop-ui');
  if(replyOnly&&toolReply)throw Error('Choose one native product inspection');
  const id=randomUUID(),file=path.join(profile,'development-product-'+id+'.json');
@@ -177,7 +178,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       if(result.status!==200||!result.ended||result.error||result.timedOut||!delivered||retry)throw Error('Repeated chat reply did not complete cleanly');
     }
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),repeatChat:repeated.length===2};
-    evidence.phase='stream-stability';const samples:Array<{frames:number;time:number}>=[];evidence.stabilitySamples=samples;save();
+    evidence.phase=reconnectOnly?'pre-reconnect-video':'stream-stability';const samples:Array<{frames:number;time:number}>=[];evidence.stabilitySamples=samples;evidence.fullConnectionHold=!reconnectOnly;save();
     const firstFrameDeadline=Date.now()+60000;
     let firstFrame=false;
     while(Date.now()<firstFrameDeadline){
@@ -187,7 +188,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     }
     if(!firstFrame){evidence.renderer=await native('({readyState:document.readyState,visibility:document.visibilityState,title:document.title,videoElements:document.querySelectorAll("video").length,frameElements:document.querySelectorAll("iframe").length,connectingDesktop:document.body.textContent.includes("Connecting to interactive desktop"),reconnecting:document.body.textContent.includes("Reconnecting"),headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');save();throw Error('Desktop video did not produce a visible first frame');}
     // Cross the original 15-minute native relay deadline with the same session.
-    const sampleCount=72;
+    const sampleCount=reconnectOnly?2:72;
     for(let i=0;i<sampleCount;i++){
       await new Promise(resolve=>setTimeout(resolve,15000));
       if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Native connection dropped during stream observation');
@@ -196,7 +197,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       if(!current||samples.length&&current.frames!<=samples[samples.length-1].frames)throw Error('Desktop frames stopped advancing');
       samples.push({frames:current.frames!,time:current.time});save();
     }
-    evidence.stableScreenshot=await capture('-stable');
+    evidence.stableScreenshot=await capture(reconnectOnly?'-before-reopen':'-stable');
     evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
@@ -225,7 +226,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       }
     }
     evidence.reopenedScreenshot=await capture('-reopened');
-    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),desktopStream:true,hostScreenshot:(evidence.stableScreenshot as {captured:boolean}).captured,streamStability:samples.length===sampleCount,reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
+    evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),desktopStream:true,hostScreenshot:(evidence.stableScreenshot as {captured:boolean}).captured,...(reconnectOnly?{}:{streamStability:samples.length===sampleCount}),reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),reopenedDesktopStream:reopenedVideo};
   }
   if(!replyOnly&&(evidence.acceptance as Record<string,boolean>).chat){

@@ -381,6 +381,8 @@ The current Hyper-V controller still requires an elevated native token; separati
 
 For a short desktop-video diagnosis without a model run, use `--inspect-desktop-ui` with a bounded resume of at least ten minutes. It observes advancing frames for up to 90 seconds after connection and captures the real Host UI and closed WebRTC stages. It does not install Desktop or change accounts.
 
+After the full 18-minute connection hold has passed, `--inspect-product --inspect-reconnect` runs the real tools, repeated replies, a 30-second video observation and save/reopen without repeating that long hold. Its evidence explicitly omits full-hold acceptance. Use a bounded resume of at least 20 minutes, with `--refresh-development-application` only when the installed guest needs the newly prepared baseline.
+
 Customer Hosts enter the native console at `/setup/local-employee`, where the same native connection state selects setup or the ready product. The public homepage is not this native entry. Windows source development serves the same entry from its local frontend bundle; native SDK authorization still comes from the original enrolled connection. Administrative managed-device and Pipeline navigation retain their existing destinations.
 
 Concurrent Windows startup reads wait for private-directory initialization and complete native-helper publication before checking them. Each waiting call still verifies the live path, DACL and exact script bytes; an existing directory with unexpected permissions remains rejected.
