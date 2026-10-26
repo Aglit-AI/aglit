@@ -79,7 +79,11 @@ function targetPipeline(directory,target,sourceCommit,parserDirectories=[]){
   const stages=[];
   function sequence(items,scope){for(const item of items){if(item.parallel){for(const [name,children]of Object.entries(item.parallel))sequence(children,scope?scope+'/'+name:name);}else if(scope===branch)stages.push({...item,workflows:item.workflows||[]});}}
   sequence(plan.config.stages,'');
-  return {file:plan.file,sourceCommit,sha256:plan.sha256,branch,cache:plan.config.cache,selfUpdate:plan.config.selfUpdate,sourcePolicy:sourcePolicy?.policy??'latest-relevant',...(sourcePolicy?{sourcePolicyFile:sourcePolicy.file,sourcePolicySha256:sourcePolicy.sha256}:{}),steps,stages};
+  const dependencies=stages.some(stage=>stage.needs)?Object.fromEntries(nodes.map(node=>{
+    if(node.needs.some(key=>!nodes.some(value=>value.key===key)))throw Error('Legacy package dependencies must remain in the selected original branch');
+    return [node.key.split('/').at(-1),node.needs.map(key=>key.split('/').at(-1))];
+  })):undefined;
+  return {file:plan.file,sourceCommit,sha256:plan.sha256,branch,cache:plan.config.cache,selfUpdate:plan.config.selfUpdate,sourcePolicy:sourcePolicy?.policy??'latest-relevant',...(sourcePolicy?{sourcePolicyFile:sourcePolicy.file,sourcePolicySha256:sourcePolicy.sha256}:{}),steps,stages,...(dependencies?{dependencies}:{})};
 }
 module.exports.targetPipeline=targetPipeline;
 
