@@ -214,8 +214,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       if (!deps.accounts) return customerLocalProviders.map(provider=>({provider,status:'unavailable' as const}));
       const saved=await custody.savedState();
       if(saved.state!=='setup')return deps.accounts.detect();
-      const state=await runtime.state();
-      return deps.accounts.detect(state==='enrolled'?(await runtime.getConnection()).enrollment.guestHardwareId:undefined);
+      // Metadata for a not-yet-imported Host login needs no guest SSH session.
+      // Existing guest-scoped credentials retain their live enrollment checks.
+      return deps.accounts.detect(saved.vmId);
     },
     importSelectedProviders:(selected:readonly ('codex'|'claude'|'grok')[]) => exclusive(async signal => {
       if(!deps.accounts) throw new Error('Native protected provider accounts unavailable');
