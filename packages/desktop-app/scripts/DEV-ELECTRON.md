@@ -1,48 +1,5 @@
 # Electron development lifecycle
 
-## Fast Desktop iteration
-
-Keep the existing signed sandbox Host, original VM, signed native helpers,
-development account and profile for ordinary Desktop JavaScript changes. Reuse
-the running development owner; do not start a second API against its profile or
-ports. Host rebuilds, native signing and notarization belong to native changes
-and release validation, not the renderer/API edit loop.
-
-General Desktop source entries, with their development configuration (these do
-not replace the Host-enrolled launcher):
-
-```sh
-pnpm run dev:lean
-pnpm --dir packages/desktop-app run dev:web
-pnpm --dir packages/desktop-app run dev:api
-```
-
-`dev:lean` selects the existing Desktop stack without native-helper bootstrap;
-missing native artifacts fail explicitly. The other two commands are individual
-service entries, not additional processes to run beside that stack. `dev:web`
-serves Vite renderer HMR. `dev:api` starts the standalone `api/dev-server.ts`
-watcher: router and first-party tool changes reload in place; service changes
-reinitialize services. Normal Electron development instead bundles the embedded
-API into a replacement JavaScript generation, as described below. An `rs` on the
-existing watcher requests that lifecycle. These are existing source-development
-entries, not a command to replace an installed customer runtime or its account.
-
-The current Host-enrolled signed guest has a narrower boundary. The
-[Host guest source launcher](../../host-app/dev/source-runtime.ts) launches
-`run-dev-electron.js` with
-`AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER=1`, a pinned `AGLIT_DEV_PREBUILT_ENTRY`, the
-existing `Aglit Customer Guest/profile`, and `AGLIT_DEV_AUTO_RESTART=0`. Its Host
-already owns Vite and the guest UI forward. The [prebuilt watcher](dev-electron-watcher.js) skips source
-compilation and file watching; `rs` reuses that same entry, so it does not load
-edited API/tool source. Renderer HMR is available, but a guest-local JavaScript
-generation/reload adapter is still needed for that signed prebuilt backend. It
-must preserve the signed container/helper bytes, original account/profile,
-source admission and generation drain guards. Do not patch an admitted
-`host-builds/<hash>` directory, overwrite its launcher, or rebuild Host as a
-substitute. This adapter gap does not change final native release acceptance.
-
-## Existing watcher lifecycle
-
 The default `pnpm run dev:electron` runner uses `dev-electron-watcher.js`.
 It watches the source patterns in `nodemon.json`, debounces edits, and runs one
 build pipeline at a time. The current Electron launcher continues serving local
