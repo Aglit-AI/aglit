@@ -42,6 +42,15 @@ function admitRecord(r,id){
   need(Array.isArray(r.outputFiles)&&r.outputFiles.length===5&&same(r.outputFiles.map(({name,size,sha256})=>({name,size,sha256})),r.assets));
   for(const row of r.outputFiles){keys(row,['name','size','sha256','identity']);need(Array.isArray(row.identity)&&row.identity.length===10&&row.identity.every(x=>typeof x==='string'&&/^-?[0-9]{1,30}$/.test(x)));}
  }else need(!Object.hasOwn(r,'outputFiles'));
+ // A verified publisher can finish and then defer copy cleanup. Its saved
+ // publication metadata is retained evidence, never retirement authority.
+ if(Object.hasOwn(r,'publication')||Object.hasOwn(r,'publishedAt')){
+  need(r.state==='cleanup-deferred'&&Object.hasOwn(r,'assets')&&fields(r.publication,schema.$defs.publication));
+  const p=r.publication;
+  need(p.package===r.packageName&&p.platform===r.platform&&p.version===r.releaseVersion&&p.sourceCommit===r.requestedSource);
+  need([`Aglit-AI/${r.packageName}-release`,`Aglit-AI/${r.packageName}-release-canary`].includes(p.repository)&&p.url===`https://github.com/${p.repository}/releases/tag/v${r.releaseVersion}`);
+  need(typeof r.publishedAt==='string'&&new RegExp(schema.$defs.publishedAt.pattern).test(r.publishedAt)&&Number.isFinite(Date.parse(r.publishedAt))&&new Date(r.publishedAt).toISOString()===r.publishedAt&&Date.parse(r.publishedAt)>=Date.parse(r.createdAt));
+ }
  if(Object.hasOwn(r,'cleanupReason'))need(typeof r.cleanupReason==='string'&&/^[a-z-]{1,80}$/.test(r.cleanupReason));
  return r.assets??r.originalAssets;
 }
