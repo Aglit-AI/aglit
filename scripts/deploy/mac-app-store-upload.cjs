@@ -28,7 +28,7 @@ async function admitStore(request,candidate){
 function altoolArguments(candidate,credential,validate=false){
  need(candidate.appId===appId&&candidate.bundleId===bundleId&&typeof candidate.file==='string'&&path.isAbsolute(candidate.file)&&candidate.file.endsWith('.pkg')&&/^\d+\.\d+\.\d+$/.test(candidate.version)&&/^[1-9][0-9]{0,3}$/.test(candidate.build));
  need(typeof credential.keyId==='string'&&/^[A-Z0-9]{10}$/.test(credential.keyId)&&typeof credential.issuerId==='string'&&/^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/.test(credential.issuerId)&&path.basename(credential.keyPath)==='AuthKey_'+credential.keyId+'.p8');
- return ['altool',...(validate?['--validate-app','--file',candidate.file,'--type','macos']:['--upload-package',candidate.file,'--platform','macos','--apple-id',appId,'--bundle-version',candidate.build,'--bundle-short-version-string',candidate.version,'--bundle-id',bundleId]),'--apiKey',credential.keyId,'--apiIssuer',credential.issuerId,'--output-format','json'];
+ return ['altool',...(validate?['--validate-app','--file',candidate.file,'-t','macos']:['--upload-package',candidate.file,'--platform','macos','--apple-id',appId,'--bundle-version',candidate.build,'--bundle-short-version-string',candidate.version]),'--apiKey',credential.keyId,'--apiIssuer',credential.issuerId,'--output-format','json'];
 }
 function runAltool(candidate,credential,validate=false){
  const args=altoolArguments(candidate,credential,validate);
