@@ -20,6 +20,7 @@ type Runtime = {
   pending: Map<number, Pending>; buffer: string; queue: Promise<unknown>;
   activeTurn?: string; lastTurn?: string; idle?: NodeJS.Timeout; closed: boolean; browserOnly: boolean; queued: number;
   nativeTurnId: string; vmNativePermissions: boolean; browserAuthDeadline?: number; diagnosticEvents?: number;
+  customerCaptureConsent?: true;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
@@ -446,7 +447,8 @@ export class CodexComputerService {
     });
     const runtime: Runtime = { child, threadId: '', nativeSessionId: '', nextId: 0, pending: new Map(),
       buffer: '', queue: Promise.resolve(), closed: false, browserOnly: this.browserOnly, queued: 0,
-      nativeTurnId: randomUUID(), vmNativePermissions, ...(customerBrowser && customerCancellation
+      nativeTurnId: randomUUID(), vmNativePermissions,
+      ...(preparedPlugin?.customerCaptureConsent === true ? { customerCaptureConsent: true as const } : {}), ...(customerBrowser && customerCancellation
         ? { customerBrowser: { assertLive: customerBrowser.assertLive, cancellation: customerCancellation } } : {}) };
     child.stderr.on('data', data => {
       // Never emit native configuration, page content, paths, request IDs or credentials.
@@ -602,7 +604,7 @@ export class CodexComputerService {
         // Enrolled customer Sky services own the same trusted Node consent caller
         // inside both registry and selected-provider paths. Physical managed Macs
         // retain their existing resolver and must not gain customer VM authority.
-        if (!runtime.browserOnly && process.env.AGLIT_LOCAL_GUEST !== '1') captureConsent = watchManagedCaptureConsent();
+        if (!runtime.browserOnly && runtime.customerCaptureConsent !== true) captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },

@@ -215,23 +215,23 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
 /** Build a session-owned plugin from preinstalled metadata, preserving native
  * lifecycle hooks and all MCP settings except the browser implementation path.
  * Options are backend-owned; no tool input may choose paths, hashes or origins. */
-export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
+export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   return prepareNativeBrowser(options, false);
 }
 
 /** Reuse the installed native driver without account-backed telemetry or proxy
  * identity. Native origin approvals, denied URLs and input policy stay intact. */
-export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   return prepareNativeBrowser(options, true);
 }
 
-export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original customer development account required');
   prepareCustomerDevelopmentCodexAccount(path.join(options.home, 'auth.json'));
   return prepareNativeBrowser(options, true, true);
 }
 
-function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean, account = false): { config: string; marketplacePath: string } {
+function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean, account = false): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (Object.keys(options).some(key => !(local ? ['source', 'home', 'affinityId'] : ['source', 'home', 'affinityId', 'proxyBaseUrl', 'customerHeaders']).includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
     !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
@@ -370,5 +370,6 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   const config = `[marketplaces.aglit-native]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
     '[plugins."unified-computer-use@openai-bundled"]\nenabled=false\n' +
     '[plugins."unified-computer-use@aglit-native"]\nenabled=true\n';
-  return { config, marketplacePath: path.join(marketplace, '.agents/plugins/marketplace.json') };
+  return { config, marketplacePath: path.join(marketplace, '.agents/plugins/marketplace.json'),
+    ...(skySource ? { customerCaptureConsent: true as const } : {}) };
 }

@@ -67,7 +67,7 @@ export async function handleRpc(input) {
 
 const REVIEWED_SERVICE = '5b2fa2f0e19c8401a9be8c71be17008d88049ab107972c1e4a5cb615f4ef5993';
 export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diagnostics' | 'windows-capture' | 'mac-readiness'): {
-  config: string; marketplacePath: string;
+  config: string; marketplacePath: string; customerCaptureConsent?: true;
 } {
   const windowsCapture = mode === 'windows-capture', macReadiness = mode === 'mac-readiness';
   if (macReadiness && process.platform !== 'darwin') throw new Error('Native macOS readiness runtime required.');
@@ -141,7 +141,8 @@ export function prepareCodexSkyRuntime(source: string, home: string, mode: 'diag
     try { fs.writeFileSync(fd, contents); } finally { fs.closeSync(fd); }
   };
   const wrapper = path.join(directory, 'sky-service.mjs');
-  write(wrapper, macReadiness ? customerCodexMacSkyServiceSource(roots[0]) ?? `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
+  const customerSky = macReadiness ? customerCodexMacSkyServiceSource(roots[0]) : undefined;
+  write(wrapper, macReadiness ? customerSky ?? `import { handleRpc as original } from ${JSON.stringify(pathToFileURL(original).href)};
 import { client } from ${JSON.stringify(pathToFileURL(macClient).href)};
 ${nativeMacTransportReadinessSource}
 export async function handleRpc(input) {
@@ -202,7 +203,7 @@ export async function handleRpc(input) {
   write(marketplacePath, JSON.stringify({ name: marketplaceName, plugins: [{
     name: 'unified-computer-use', source: { source: 'local', path: './plugins/unified-computer-use' },
   }] }));
-  return { marketplacePath, config:
+  return { marketplacePath, ...(customerSky ? { customerCaptureConsent: true as const } : {}), config:
     `[marketplaces.${marketplaceName}]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
     '[plugins."unified-computer-use@openai-bundled"]\nenabled=false\n' +
     `[plugins."unified-computer-use@${marketplaceName}"]\nenabled=true\n` };
