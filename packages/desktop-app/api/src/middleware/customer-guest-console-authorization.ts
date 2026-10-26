@@ -484,8 +484,16 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(JSON.stringify(current)!==snapshot || JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest authority changed');
     const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
     const selectedRtc=typeof selectedRtcId==='string'?container.resolve(RemoteDesktopWebRtcService).getSession(selectedRtcId):null;
-    const nativeRtc=nativeDesktopRtcOperations.has(operationId) && selectedRtc?.chatSessionId===desktopSessionId &&
-      selectedRtc.agentId===receipt.agentId && params.sessionId===desktopSessionId;
+    // The original enrolled operator may repeat a metadata-free deletion after
+    // a runtime restart has already removed its synthetic desktop session.
+    const absentNativeRtcDelete=!selectedRtc && operationId==='deleteRemoteDesktopWebRtcSession' &&
+      params.sessionId===desktopSessionId && typeof params.webrtcSessionId==='string' &&
+      Object.keys(params).every(key=>['sessionId','webrtcSessionId'].includes(key)) &&
+      Object.keys(req.query).every(key=>['agentId','deviceId'].includes(key)) &&
+      (req.body===undefined || Object.keys(req.body).length===0);
+    const nativeRtc=absentNativeRtcDelete || nativeDesktopRtcOperations.has(operationId) &&
+      params.sessionId===desktopSessionId && selectedRtc?.chatSessionId===desktopSessionId &&
+      selectedRtc.agentId===receipt.agentId;
     for(const sessionId of sessions){
       if(nativeDevicePreview&&sessionId==='device-latest-frame')continue;
       if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc)||nativeDesktopPresentation&&sessionId===params.sessionId)continue;
@@ -573,12 +581,12 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(selectedRtcId!==undefined){
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
       const rtc=selectedRtc;
-      if(!rtc || rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
+      if(!rtc && !absentNativeRtcDelete || rtc && (rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
           rtc.target?.registeredDeviceId && !registeredDeviceAllowed(rtc.target.registeredDeviceId) ||
           rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
-          rtc.target?.workspaceId && rtc.target.workspaceId!==inventoryPartition)throw Error('Stored signaling scope denied');
+          rtc.target?.workspaceId && rtc.target.workspaceId!==inventoryPartition))throw Error('Stored signaling scope denied');
       const target=req.body?.target;
-      if(target && (target.streamId!==rtc.streamId || target.streamType!==rtc.target?.streamType ||
+      if(target && (!rtc || target.streamId!==rtc.streamId || target.streamType!==rtc.target?.streamType ||
           target.registeredDeviceId!==rtc.target?.registeredDeviceId))throw Error('Original stream tuple required');
     }
     if(JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest owner changed');
