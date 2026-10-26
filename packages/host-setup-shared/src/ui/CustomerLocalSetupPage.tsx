@@ -524,6 +524,14 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…') && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
       {error && <SetupFailureAlert failure={error} />}
+      {step === 2 && error?.code === 'SETUP_PROVIDER_REFRESH_FAILED' && !guestCodexPreserved && <div className="flex justify-center">
+        <button type="button" className={button} disabled={busy} onClick={() => bridge && void run('Checking ChatGPT…', async () => {
+          await bridge.detectAccounts();
+          const refreshed = await readState();
+          if (!refreshed.modelAccounts?.some(account => account.provider === 'codex' && account.status === 'connected'))
+            throw new Error('Aglit ChatGPT login could not be refreshed');
+        })}>Retry connection</button>
+      </div>}
       </div>
     </main>
   );

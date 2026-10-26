@@ -119,8 +119,14 @@ export function mountCustomerSetup(deps: {
     signal: AbortSignal, assertLive: () => Promise<unknown>) => {
     const live = async () => { await assertHostProviderSession(owner, provider, assertLive); };
     await live();
-    return provider === 'codex' ? deps.accounts.codexModels(owner, signal, live) :
-      deps.accounts.oauthAccount(owner, provider, 'refresh', signal, live);
+    try {
+      return await (provider === 'codex' ? deps.accounts.codexModels(owner, signal, live) :
+        deps.accounts.oauthAccount(owner, provider, 'refresh', signal, live));
+    } catch (error) {
+      await live();
+      recordModelAccount({ provider, status: 'unavailable', models: [] });
+      throw error;
+    }
   };
   const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
     signal: AbortSignal, assertLive: () => Promise<unknown>, vmId?: string) => {
