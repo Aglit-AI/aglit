@@ -14,6 +14,7 @@ const publicMessages = {
   SETUP_VALIDATION_FAILED: 'Aglit couldn’t verify the setup details. Reopen Aglit and retry setup. Your mini computer is preserved.',
   SETUP_ENROLLMENT_RECOVERY_REQUIRED: 'Aglit couldn’t recover the original setup record. Your mini computer is preserved. Keep it and contact support to continue setup.',
   SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
+  SETUP_MACOS_PREPARATION_INTERRUPTED: 'macOS image preparation was stopped. Retry setup to resume. Your downloaded image is preserved.',
   SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
   SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
   SETUP_MEMORY_REQUIRED: 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.',
@@ -48,6 +49,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
     ['SETUP_MACOS_HOST_REQUIRED', ['This macOS image requires macOS 26 or later on your Mac']],
     ['SETUP_MACOS_COMPATIBILITY_CHECK_FAILED', ['Mini computer macOS compatibility check failed']],
+    ['SETUP_MACOS_PREPARATION_INTERRUPTED', ['macOS image preparation was stopped. Retry setup to resume.']],
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup','Mac disk space is insufficient for installation']],
     ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
     ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete', 'Guest API did not become healthy', 'Guest health timed out']],

@@ -128,6 +128,7 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
       }catch{ /* Only a closed native event may select a public explanation. */ }
       if(failure)throw failure;
     }
+    if(!invalid&&!spawnError&&!canceled&&!options.signal.aborted&&outcome.signal==='SIGKILL'&&!stderrBytes)throw Error('macOS image preparation was stopped. Retry setup to resume.');
     if(invalid||spawnError||canceled||options.signal.aborted||outcome.code!==0||outcome.signal!==null||stderrBytes)throw denied();
     const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));
     if(event.phase!=='image-ready'||event.pid!==child.pid)throw denied();

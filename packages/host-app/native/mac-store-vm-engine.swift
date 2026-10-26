@@ -397,29 +397,32 @@ func importVendorImage(_ request: [String:String]) throws {
         try require(fsync(fd) == 0,.custody)
     }
     for (index, layer) in layers.enumerated() {
-        try live()
-        guard let expected = layer["digest"] as? String, matches(expected,"^sha256:[a-f0-9]{64}$"), let count = layer["size"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.int64Value > 0, count.int64Value <= 536_870_912, let type = layer["mediaType"] as? String else { throw EngineFailure.configuration }
-        let blob = try Held(source + "/" + String(expected.dropFirst(7)) + ".blob",maximum:count.int64Value)
-        defer { close(blob.fd) }
-        let compressed = try blob.bytes(maximum:Int(count.int64Value))
-        try require(compressed.count == count.intValue && digest(compressed) == String(expected.dropFirst(7)),.custody); totalCompressed += count.int64Value
-        if index == 0 {
-            try require(type == "application/vnd.cirruslabs.tart.config.v1" && compressed.count == image.configLayerBytes,.configuration)
-            guard let config = try JSONSerialization.jsonObject(with:compressed) as? [String:Any], let model = config["hardwareModel"] as? String, let data = Data(base64Encoded:model), VZMacHardwareModel(dataRepresentation:data)?.isSupported == true else { throw EngineFailure.configuration }; try require((config["diskFormat"] as? String ?? "raw") == image.diskFormat,.configuration); hardware = model
-        } else if index == layers.count - 1 {
-            try require(type == "application/vnd.cirruslabs.tart.nvram.v1" && compressed.count <= 134_217_728,.configuration); try writeNew("nvram.bin",compressed)
-        } else {
-            guard type == "application/vnd.cirruslabs.tart.disk.v2", let annotations = layer["annotations"] as? [String:String], let text = annotations["org.cirruslabs.tart.uncompressed-size"], matches(text,"^[1-9][0-9]{0,9}$"), let size = Int(text), size <= 536_870_912, let hash = annotations["org.cirruslabs.tart.uncompressed-content-digest"], matches(hash,"^sha256:[a-f0-9]{64}$") else { throw EngineFailure.configuration }
-            // Foundation's public Apple LZ4 framing decoder; the compressed
-            // bytes are authenticated above before any decompression occurs.
-            let data = try (compressed as NSData).decompressed(using:.lz4) as Data
-            try require(data.count == size && digest(data) == String(hash.dropFirst(7)) && offset + Int64(size) <= image.diskFileBytes,.custody)
-            try data.withUnsafeBytes { raw in
-                var at = 0
-                while at < raw.count { let count = pwrite(disk,raw.baseAddress!.advanced(by:at),raw.count-at,off_t(offset + Int64(at))); if count < 0 && errno == EINTR { continue }; try require(count > 0,.custody); at += count }
-            }; offset += Int64(size)
+        // Foundation LZ4 buffers are autoreleased; drain each layer before the next.
+        try autoreleasepool {
+            try live()
+            guard let expected = layer["digest"] as? String, matches(expected,"^sha256:[a-f0-9]{64}$"), let count = layer["size"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.int64Value > 0, count.int64Value <= 536_870_912, let type = layer["mediaType"] as? String else { throw EngineFailure.configuration }
+            let blob = try Held(source + "/" + String(expected.dropFirst(7)) + ".blob",maximum:count.int64Value)
+            defer { close(blob.fd) }
+            let compressed = try blob.bytes(maximum:Int(count.int64Value))
+            try require(compressed.count == count.intValue && digest(compressed) == String(expected.dropFirst(7)),.custody); totalCompressed += count.int64Value
+            if index == 0 {
+                try require(type == "application/vnd.cirruslabs.tart.config.v1" && compressed.count == image.configLayerBytes,.configuration)
+                guard let config = try JSONSerialization.jsonObject(with:compressed) as? [String:Any], let model = config["hardwareModel"] as? String, let data = Data(base64Encoded:model), VZMacHardwareModel(dataRepresentation:data)?.isSupported == true else { throw EngineFailure.configuration }; try require((config["diskFormat"] as? String ?? "raw") == image.diskFormat,.configuration); hardware = model
+            } else if index == layers.count - 1 {
+                try require(type == "application/vnd.cirruslabs.tart.nvram.v1" && compressed.count <= 134_217_728,.configuration); try writeNew("nvram.bin",compressed)
+            } else {
+                guard type == "application/vnd.cirruslabs.tart.disk.v2", let annotations = layer["annotations"] as? [String:String], let text = annotations["org.cirruslabs.tart.uncompressed-size"], matches(text,"^[1-9][0-9]{0,9}$"), let size = Int(text), size <= 536_870_912, let hash = annotations["org.cirruslabs.tart.uncompressed-content-digest"], matches(hash,"^sha256:[a-f0-9]{64}$") else { throw EngineFailure.configuration }
+                // Foundation's public Apple LZ4 framing decoder; the compressed
+                // bytes are authenticated above before any decompression occurs.
+                let data = try (compressed as NSData).decompressed(using:.lz4) as Data
+                try require(data.count == size && digest(data) == String(hash.dropFirst(7)) && offset + Int64(size) <= image.diskFileBytes,.custody)
+                try data.withUnsafeBytes { raw in
+                    var at = 0
+                    while at < raw.count { let count = pwrite(disk,raw.baseAddress!.advanced(by:at),raw.count-at,off_t(offset + Int64(at))); if count < 0 && errno == EINTR { continue }; try require(count > 0,.custody); at += count }
+                }; offset += Int64(size)
+            }
+            try blob.unchanged(); try manifest.unchanged(); try live()
         }
-        try blob.unchanged(); try manifest.unchanged(); try live()
     }
     try require(offset == image.diskFileBytes && totalCompressed == image.compressedBytes && fsync(disk) == 0,.configuration)
     guard let hardware else { throw EngineFailure.configuration }
