@@ -1,7 +1,8 @@
 # Device native release inputs
 
-Normal iOS archives must call `release-native-inputs.py` before Xcode and apply
-its `xcodebuildArgs` to every archive attempt (including signing fallbacks).
+`packages/mobile-app/scripts/deploy-ios.js` calls `release-native-inputs.py`
+before Xcode and applies its `xcodebuildArgs` to every archive attempt,
+including signing fallbacks and device-product assembly.
 The app project must consume all three `AGLIT_MOBILE_{CODEX,VITRE,PROXY}` linker
 and Swift flag pairs. `FRAMEWORK_SEARCH_PATHS` is also necessary for Vitre's Swift
 import. The helper does not deploy, upload, install toolchains, or run OAuth.
@@ -32,9 +33,10 @@ entry if the caller uses a shell. Do not expand `$(inherited)` through a shell.
 The returned `consumerPinPath` is an exact cohort-owned file bound to the native
 consumer PID plus birth seconds/microseconds from macOS libproc. Pass the deploy
 Node PID explicitly (the default is the helper's immediate parent; a shell wrapper
-is not the lifetime of an archive). The deploy owner must unlink that exact pin
-only after all its archive attempts and native child processes have closed. On
-parent exit, a later helper may expire the pin only after native observation proves
+is not the lifetime of an archive). A caller may unlink that exact pin only
+after all its archive attempts and native child processes have closed. The normal
+deploy command retains the pin until its process exits. A later helper may expire
+the pin only after native observation proves
 that exact occurrence absent or replaced. Native observation errors preserve it.
 The deploy owner must also terminate/reap archive children before exiting; its
 consumer pin does not claim to inventory unrelated orphan descendants.
