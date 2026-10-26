@@ -196,6 +196,21 @@ function customerGuestInstallProgram(vmId: string, teamId: string, archiveSha256
       previous.baseline.developmentProfileId!==baseline.developmentProfileId||previous.baseline.publisherTeamId!==teamId))
     throw Error('Original development guest predecessor required');
   const previousCommand=previous&&customerGuestExistingAppProgram(vmId,teamId,previous.identity,apiPort,previous.baseline,false);
+  const verifyPrevious=previousCommand&&'/bin/sh -e -c '+shellQuote(previousCommand);
+  const waitForPrevious=String.raw`import os,subprocess,sys,time
+prefix=sys.argv[1]+'/';uid=str(os.getuid());deadline=time.monotonic()+45
+while True:
+ lines=subprocess.check_output(['/bin/ps','-axww','-o','uid=,comm='],text=True).splitlines()
+ if not lines: raise RuntimeError('Original guest process observation unavailable')
+ running=False
+ for line in lines:
+  fields=line.strip().split(None,1)
+  if len(fields)!=2 or not fields[0].lstrip('-').isdigit(): raise RuntimeError('Original guest process observation unavailable')
+  if fields[0]==uid and fields[1].startswith(prefix): running=True
+ if not running: break
+ if time.monotonic()>=deadline: raise RuntimeError('Original guest runtime did not stop; original app is preserved')
+ time.sleep(0.2)
+`;
   const label = 'ai.aglit.customer-guest.' + vmId;
   return [
     'set -eu',
@@ -222,12 +237,16 @@ function customerGuestInstallProgram(vmId: string, teamId: string, archiveSha256
     '  result=$?; trap - EXIT; set +e',
     '  if test "$complete" = 0; then',
     '    if test "$app_replaced" = 1; then',
-    '      launchctl bootout "gui/$uid/' + label + '" >/dev/null 2>&1',
+    ...(verifyPrevious?[
+      '      if launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootout "gui/$uid/'+label+'" || exit 1; fi',
+      '      /usr/bin/python3 -I -c '+shellQuote(waitForPrevious)+' "$installed" || exit 1',
+      '      if launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then exit 1; fi',
+    ]:['      launchctl bootout "gui/$uid/' + label + '" >/dev/null 2>&1']),
     '      rm -rf "$installed" || exit 1',
     '      if test -d "$stage/previous.app"; then mv "$stage/previous.app" "$installed" || exit 1; fi',
     '      if test -f "$stage/previous.plist"; then cp -p "$stage/previous.plist" "$plist" || exit 1; else rm -f "$plist" || exit 1; fi',
     '    fi',
-    '    if test "$previous_stopped" = 1; then '+(previousCommand?'(\n'+previousCommand+'\n) || exit 1; ':'')+'launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
+    '    if test "$previous_stopped" = 1; then '+(verifyPrevious?verifyPrevious+' || exit 1; ':'')+'launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
     '  fi',
     '  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1',
     '  exit "$result"',
@@ -263,15 +282,19 @@ function customerGuestInstallProgram(vmId: string, teamId: string, archiveSha256
     'test ! -L "$installed"; test ! -L "$plist"',
     'uid="$(id -u)"',
     'if test -e "$plist"; then cp -p "$plist" "$stage/previous.plist"; fi',
-    ...(previousCommand ? [
-      '(\n'+previousCommand+'\n)',
+    ...(verifyPrevious ? [
+      verifyPrevious,
+      'previous_loaded=0',
       'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
-      '  previous_stopped=1',
+      '  previous_loaded=1',
       '  launchctl bootout "gui/$uid/' + label + '"',
       'fi',
+      '/usr/bin/python3 -I -c '+shellQuote(waitForPrevious)+' "$installed"',
+      'if launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then exit 1; fi',
+      'previous_stopped="$previous_loaded"',
       // Stop cannot authorize a changed bundle or launch definition. Verify the
       // exact predecessor again immediately before moving the original app.
-      '(\n'+previousCommand+'\n)',
+      verifyPrevious,
     ] : [
     'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
     '  test -d "$installed"',
