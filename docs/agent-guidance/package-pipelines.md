@@ -4,6 +4,18 @@ Each independently deployed package owns one `.aglit/pipelines.yaml`. The versio
 
 Self-update defaults to true for every version-one config: omitting `selfUpdate` enables automatic runs when the registered Git branch changes this package or its config. The parser persists the normalized boolean, so no package needs an explicit opt-in. An admitted run keeps its frozen source/config; later observations coalesce to the latest pending source for that package while independent packages continue. Setting it false disables automatic new runs, while the current definition remains visible and an explicit New build can request it. Controller software updates use the trusted Aglit controller source and signed installed-runtime updater; registering another repository never changes that authority.
 
+## Production delivery after merge
+
+Registered package Pipelines own normal production delivery after reviewed changes merge to master. The configured runner observes relevant changes, builds the selected source and advances through enabled release stages. Agents should verify that existing automation instead of starting a separate manual release. Preserve user pauses, progression gates and original execution ownership.
+
+The [Mobile definition](../../packages/mobile-app/.aglit/pipelines.yaml) runs iOS Build → TestFlight → App Store, and Android Build → Internal testing → Google Play. Production publication follows store approval. A successful merge, local native build or TestFlight upload does not establish production availability.
+
+For release questions, inspect the authenticated [Pipelines dashboard](https://pipelines.aglit.ai/) and the package's source-bound live run, stage outcomes and store/publication evidence. Report queued, running, blocked, uploaded and published states separately. A later source can include the merged change; verify ancestry. If the live reader is unavailable, say the release state is unverified rather than assuming it is idle because this chat did not start a build. Historical checkpoints below do not replace a current observation.
+
+Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
+
+## Pipeline definition
+
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.
 
 ```yaml
