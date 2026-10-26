@@ -6,9 +6,9 @@ import {buildRemoteBrowserRoutePath} from '../../types/src/generated/runtime-api
 import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerHostRequest,CustomerHostResponse} from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
-/** One bounded native-binding diagnosis, not a successful focus qualification. */
+/** One bounded native-binding and exact-tab focus check through the real tool. */
 function nativeFocusBindingQuery(nonce:string){
- return `Use your browser tool to open https://example.com and read its title. Omit the optional visible setting for Chrome. Read the documented native browser API first. In a separate browser execute call, bind that exact observed tab using cua.getTab(observedTabId,{browser:observedBrowserId}); assign its returned Tab object to a variable. Use only those actual observed IDs, never another tab. In the following separate browser execute call, read that bound tab's documented getAXState method. In another separate execute call, capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()). Do not navigate, focus, close, or change any other tab, use CDP, or install another extension. Then use the browser management capability to read the original tab and original window, and emit nodeRepl.write(${JSON.stringify(nonce+'_BROWSER_FOCUS:')}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused})) with the actual returned objects. This is a read-only binding diagnosis; do not attempt a workaround if an operation is unavailable. Use the terminal tool to print ${nonce}. Reply with ${nonce}, the page title and actual observed focus flags. Do not speak or play audio, read credentials, or interact with the physical host. All activity stays inside this mini computer.`;
+ return `Use your browser tool to open https://example.com and read its title. Omit the optional visible setting for Chrome. Read the documented native browser API first. In a separate browser execute call, bind that exact observed tab using cua.getTab(observedTabId,{browser:observedBrowserId}); assign its returned Tab object to a variable. Use only those actual observed IDs, never another tab. In the following separate browser execute call, read that bound tab's documented getAXState method. In another separate execute call, capture that same bound tab with nodeRepl.emitImage(await originalTab.screenshot()). Do not navigate, focus, close, or change any other tab, use CDP, or install another extension. Then invoke the browser tool focus action on that same observed native stream and report its actual result; do not use a workaround if it fails. After that use the browser management capability to read the original tab and original window, and emit nodeRepl.write(${JSON.stringify(nonce+'_BROWSER_FOCUS:')}+JSON.stringify({tabId:tab.id,windowId:tab.windowId,active:tab.active,focused:window.focused})) with the actual returned objects. Only the exact observed tab may be focused. Do not attempt a workaround if an operation is unavailable. Use the terminal tool to print ${nonce}. Reply with ${nonce}, the page title and actual observed focus flags. Do not speak or play audio, read credentials, or interact with the physical host. All activity stays inside this mini computer.`;
 }
 
 function focusBindingObservation(value:any){
@@ -96,7 +96,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.connectedUi=await native('({path:location.pathname,title:document.title,headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');
   evidence.connectedScreenshot=await capture('-connected');save();
   if(inspectNativeTabs){evidence.phase='native-tabs';save();evidence.nativeTabs=await inspectNativeTabs();evidence.phase='chat';save();}
-  if(!replyOnly&&!toolReply){
+  if(!replyOnly){
    evidence.phase='desktop-ui';save();
    const video='[...document.querySelectorAll("video")].filter(item=>item.getClientRects().length).map(item=>({width:item.videoWidth,height:item.videoHeight,frames:item.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
    const until=Date.now()+90000;let advancing=false;
@@ -157,7 +157,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     evidence.browserManagement=proof??{unverified:true};
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),browserManagementFocus:Boolean(proof)};
   }
-  if(!replyOnly&&!toolReply)evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),computerFocus:(evidence.toolExecutions as Array<{computerFocus:boolean}>).some(tool=>tool.computerFocus),browserFocus:(evidence.toolExecutions as Array<{browserFocus:boolean}>).some(tool=>tool.browserFocus)};
+  if(!replyOnly)evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),...(!toolReply?{computerFocus:(evidence.toolExecutions as Array<{computerFocus:boolean}>).some(tool=>tool.computerFocus)}:{}),browserFocus:(evidence.toolExecutions as Array<{browserFocus:boolean}>).some(tool=>tool.browserFocus)};
   if(toolReply){const {computer,...required}=evidence.acceptance as Record<string,boolean>;evidence.acceptance=required;}
   if(replyOnly)evidence.acceptance={chat:stream.status===200&&stream.ended&&!stream.error&&!stream.timedOut&&evidence.assistantNonce===true};
   evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),retryFree:evidence.retryNotices===0};
