@@ -288,6 +288,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const loadingOnly = !embedded && !error && state?.vm.configuration?.state !== 'error' &&
     state?.vm.runtime?.state !== 'error' && (busy || state?.vm.state === 'creating' || factoryPending ||
     state?.vm.configuration?.state === 'installed');
+  const backNavigation = !accountsOnly && step > 0 && <button type="button" aria-label="Back" title="Back"
+    className="absolute left-5 top-5 flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-40"
+    disabled={busy} onClick={() => setSelectedStep(step - 1)}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  </button>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>
@@ -302,8 +307,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     </div>
   </main>;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
-  if (!embedded && step === 3 && !busy && finishingFailed) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+  if (!embedded && step === 3 && !busy && finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
+      {backNavigation}
       <h1 className="text-[28px] font-semibold tracking-[-0.035em]">Setup paused</h1>
       <SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />
       <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
@@ -313,7 +319,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.activateVm())}>Try again</button>}
     </div>
   </main>;
-  if (loadingOnly) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+  if (loadingOnly) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
+    {backNavigation}
     <div className="w-full max-w-md space-y-6 text-center">
       <CustomerProgressRing />
       <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
@@ -323,7 +330,8 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     </div>
   </main>;
   return (
-    <main className={embedded ? `${accountsOnly ? "w-full max-w-xl " : ""}text-neutral-950` : "flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
+    <main className={embedded ? `relative ${accountsOnly ? "w-full max-w-xl " : step > 0 ? "pt-16 " : ""}text-neutral-950` : "relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
+      {backNavigation}
       <style>{`
         @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
@@ -495,17 +503,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
             <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Connect an account to choose a model'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
           </select></label>}
-          <details className="mx-auto max-w-sm text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
-            <label className="block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2"
-              rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
-            {draft.primaryProvider && selectedAvailable && !guestProviderPreserved(draft.primaryProvider) && <button type="button" className="mr-4 text-xs underline underline-offset-4" disabled={busy} onClick={() => {
-              if (draft.primaryProvider === 'codex') { if (bridge) void run('Checking accounts…', () => bridge.detectAccounts()); }
-              else if (draft.primaryProvider) connectOAuth(draft.primaryProvider, 'refresh');
-            }}>Check connection</button>}
-            {draft.primaryProvider && (draft.primaryProvider === 'codex' ? bridge?.connectProvider && !guestCodexPreserved && selectedAvailable &&
-              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => void run('Signing in to Codex…', () => bridge.connectProvider!({ provider: 'codex', source: 'new-login' }))}>Sign in with another account</button> : selectedAvailable && !providerDeviceOnly(draft.primaryProvider) && !guestProviderPreserved(draft.primaryProvider) &&
-              <button type="button" className="text-xs underline underline-offset-4" disabled={busy} onClick={() => connectOAuth(draft.primaryProvider as CustomerOAuthProvider, 'connect')}>Sign in with another account</button>)}
-          </div></details>
           {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">{draft.providers.some(provider => guestProviderPreserved(provider)) ? 'Your mini computer keeps its existing account session. Retry setup to verify the original handoff; do not sign in again.' : 'A selected account is unavailable. Check its connection or sign in again to continue.'}</p>}
           <div className="flex justify-center"><button className={primaryButton} disabled={!draft.employeeName.trim() || !draftComplete || !selectedAccountsAvailable} onClick={() => bridge && void run(accountsOnly ? 'Saving AI settings…' : 'Getting your mini computer ready…', async () => {
             const value = { ...draft, employeeName: draft.employeeName.trim() };
@@ -516,10 +513,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
           })}>{accountsOnly ? 'Save settings' : 'Continue'}</button></div>
           {accountsOnly && savedAccountDraft === JSON.stringify(draft) && <p role="status" className="text-sm text-neutral-500">AI settings saved.</p>}
         </fieldset>
-        {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your account and model are saved. Stop setup to edit the name or instructions.</p>}
+        {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your account and model are saved. Stop setup to edit the name or model.</p>}
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your AI account.</p>}
       </section>
-      {(step === 2 || step === 1 && !embedded) && !busy && <button type="button" className="text-sm text-neutral-500 hover:text-neutral-950" disabled={busy} onClick={() => setSelectedStep(step - 1)}>Back</button>}
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending && !stopping && state?.platform.os === 'windows' && ['new', 'creating', 'setup'].includes(state.vm.state) && <button className={button} onClick={() => void stop()}>Cancel setup</button>}
 
