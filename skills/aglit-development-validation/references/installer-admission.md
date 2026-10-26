@@ -168,6 +168,16 @@ the original guest SID and TPM endorsement-key hash after reopening. If the Host
 has already exited, a missing engine-exit record is inconclusive; preserve stale
 runtime metadata until native ownership and recovery checks establish its status.
 
+Snapshot commands alone do not qualify repeated sleep/reopen. In pinned OpenVMM
+`284127421030e1cc7c803183662b4287230e5f13`, restore loads snapshot RAM but leaves
+the controller's memory-backing path empty, so a subsequent snapshot save fails;
+explicit backing-memory options also conflict with restore. Its manifest does
+not bind engine/configuration/disk/VMGS generations, and existing hvsock/TCP
+connections must not be assumed to survive. Keep memory suspension unsupported
+until that runtime defect and custody bindings are addressed and repeated
+restore cycles preserve SID/EK, real inference/tools and fresh authenticated
+connections. Never label a shutdown fallback as saved-memory suspension.
+
 Official Windows CI OpenVMM binaries can omit the optional host TPM resolver.
 A matching official OpenHCL IGVM payload can supply the guest TPM without weakening
 host Application Control to compile a replacement. Persist the VMGS as a valid
