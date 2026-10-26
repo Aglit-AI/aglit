@@ -3543,11 +3543,19 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
     if (!owner || owner.kind !== 'customer-local-guest-owner-v1') throw new Error('Original native guest required');
     Object.assign(process.env, customerModelEnvironment);
     const lifetime = new AbortController();
-    mountCustomerModelCatalog({ environment: customerModelEnvironment, signal: lifetime.signal, assertOwner: async () => {
-      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
-          JSON.stringify(readCustomerGuestModelEnvironment(getUserDataPathEarly())) !== JSON.stringify(customerModelEnvironment))
+    const assertModelOwner = () => {
+      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
         throw new Error('Original native model connection changed');
-    } });
+    };
+    mountCustomerModelCatalog({ environment: () => {
+      assertModelOwner();
+      const current = readCustomerGuestModelEnvironment(getUserDataPathEarly());
+      if (!current) throw new Error('Original native model connection unavailable');
+      // A native broker restart republishes its private connection. Future Codex
+      // launches must use that same admitted connection instead of the boot snapshot.
+      Object.assign(process.env, current);
+      return current;
+    }, signal: lifetime.signal, assertOwner: async () => { assertModelOwner(); } });
     app.once('will-quit', () => lifetime.abort());
   }
 }

@@ -12,15 +12,23 @@ const object = (value: unknown): Record<string, unknown> | null =>
 /** Installed only by the admitted native supervisor. Neither environment claims
  * nor an HTTP request can create a catalog binding. The token stays native. */
 export function mountCustomerModelCatalog(deps: {
-  environment: Readonly<Record<string, string>>; signal: AbortSignal; assertOwner(): Promise<void>;
+  environment: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
+  signal: AbortSignal; assertOwner(): Promise<void>;
 }) {
   if (binding || deps.signal.aborted) throw unavailable();
-  const base = new URL(deps.environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
-  const token = deps.environment.AGLIT_PROXY_DUMMY_TOKEN;
-  if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port || base.username || base.password ||
-      base.search || base.hash || !['', '/', '/v1', '/backend-api/codex'].includes(base.pathname) ||
-      typeof token !== 'string' || !token || token.length > 4096 || /[\x00-\x1f\x7f]/.test(token)) throw unavailable();
-  const url = new URL(base.pathname === '/' || !base.pathname ? '/v1/models' : base.pathname + '/models', base.origin);
+  // Only native composition can supply a live private connection reader. Pin one
+  // admitted connection per request; a replacement while reading never publishes a snapshot.
+  const connection = () => {
+    const environment = typeof deps.environment === 'function' ? deps.environment() : deps.environment;
+    const base = new URL(environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL);
+    const token = environment.AGLIT_PROXY_DUMMY_TOKEN;
+    if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || !base.port || base.username || base.password ||
+        base.search || base.hash || !['', '/', '/v1', '/backend-api/codex'].includes(base.pathname) ||
+        typeof token !== 'string' || !token || token.length > 4096 || /[\x00-\x1f\x7f]/.test(token)) throw unavailable();
+    const url = new URL(base.pathname === '/' || !base.pathname ? '/v1/models' : base.pathname + '/models', base.origin);
+    return { url, token };
+  };
+  connection();
   const lifetime = new AbortController();
   let pending: Promise<CustomerModelCatalog> | undefined;
   const current: Binding = { snapshot: null, read: () => pending ??= (async () => {
@@ -32,7 +40,8 @@ export function mountCustomerModelCatalog(deps: {
     try {
       await deps.assertOwner();
       if (binding !== current || lifetime.signal.aborted) throw unavailable();
-      const response = await fetch(url, { redirect: 'error', headers: { authorization: 'Bearer ' + token },
+      const admitted = connection();
+      const response = await fetch(admitted.url, { redirect: 'error', headers: { authorization: 'Bearer ' + admitted.token },
         signal: requestLifetime.signal });
       try {
         if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 262144) throw unavailable();
@@ -55,6 +64,8 @@ export function mountCustomerModelCatalog(deps: {
           if (data.default_model !== null && (typeof data.default_model !== 'string' || !seen.has(data.default_model))) throw unavailable();
           await deps.assertOwner();
           if (binding !== current || lifetime.signal.aborted) throw unavailable();
+          const latest = connection();
+          if (latest.url.href !== admitted.url.href || latest.token !== admitted.token) throw unavailable();
           return current.snapshot = Object.freeze({ models: Object.freeze(models), defaultModel: data.default_model as string | null });
         } finally { await reader.cancel().catch(() => undefined); }
       } finally { await response.body?.cancel().catch(() => undefined); }
