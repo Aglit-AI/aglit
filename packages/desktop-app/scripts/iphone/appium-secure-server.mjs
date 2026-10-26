@@ -21,6 +21,7 @@ const { createAppiumMcpServer } = await import('appium-mcp/core');
 const focusedText = z.object({
   sessionId: z.string().min(1).max(256),
   secretText: z.string().max(32768),
+  elementId: z.string().min(1).max(256).optional(),
 }).strict();
 
 const server = await createAppiumMcpServer({
@@ -30,7 +31,7 @@ const server = await createAppiumMcpServer({
     register(registry, core) {
       registry.addTool({
         name: 'aglit_type_focused',
-        description: 'Type into the focused field of the explicitly owned phone session without returning its text.',
+        description: 'Enter text in an explicitly owned phone session, at its focused field or resolved element, without returning the text.',
         parameters: focusedText,
         annotations: { readOnlyHint: false, openWorldHint: false },
         execute: async args => {
@@ -41,16 +42,24 @@ const server = await createAppiumMcpServer({
           }
           try {
             const driver = core.getDriver(input.data.sessionId);
-            if (!driver || typeof driver.performActions !== 'function') {
+            if (!driver) {
               throw new Error('Owned phone session unavailable');
             }
-            // This is the same W3C key sequence as upstream set_value(w3cActions).
-            await driver.performActions([{
-              type: 'key', id: 'keyboard',
-              actions: input.data.secretText.split('').flatMap(value => [
-                { type: 'keyDown', value }, { type: 'keyUp', value },
-              ]),
-            }]);
+            if (input.data.elementId !== undefined) {
+              // Public embedded XCUITestDriver signature used by upstream's
+              // set_value: setValue(text, elementId), in the selected context.
+              if (typeof driver.setValue !== 'function') throw new Error('Phone element input unavailable');
+              await driver.setValue(input.data.secretText, input.data.elementId);
+            } else {
+              if (typeof driver.performActions !== 'function') throw new Error('Phone focused input unavailable');
+              // W3C keys are Unicode codepoints, including non-BMP characters.
+              await driver.performActions([{
+                type: 'key', id: 'keyboard',
+                actions: Array.from(input.data.secretText).flatMap(value => [
+                  { type: 'keyDown', value }, { type: 'keyUp', value },
+                ]),
+              }]);
+            }
             return { content: [{ type: 'text', text: 'Focused phone input completed' }] };
           } catch {
             // Driver errors can echo request values. Never return their message,

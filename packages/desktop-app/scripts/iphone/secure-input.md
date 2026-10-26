@@ -1,12 +1,15 @@
 # Focused iPhone input
 
-The existing bridge `type` action uses `aglit_type_focused` in the bridge-owned
+The existing bridge `type` and `setValue` actions use `aglit_type_focused` in the bridge-owned
 stdio Appium process. It targets only the explicitly supplied, already owned
 session and uses the same W3C key sequence as upstream focused text input. Its
-closed schema accepts only `sessionId` and bounded `secretText`; it returns fixed
+closed schema accepts only `sessionId`, bounded `secretText`, and optional resolved
+`elementId`; it returns fixed
 success/error text. There is no new HTTP route, device enrollment, or session
-selection fallback. `setValue` remains ordinary selector-based input and must
-not be used for credentials.
+selection fallback. Selector-based `setValue` keeps its existing element/context
+resolution, then uses the same protected tool and public XCUITestDriver
+`setValue(text, elementId)` method. Focused input emits Unicode codepoints as W3C
+key-down/key-up pairs.
 
 The pinned upstream `appium_set_value` logs input arguments and echoes input in
 results and errors. The source-owned bootstrap therefore registers a separate

@@ -696,9 +696,9 @@ class AppiumIphoneBackend {
             if (!elementUUID) continue;
             // Use the pinned embedded driver in the selected WebView. There
             // is no separate Appium HTTP server behind the video-stream port.
-            result = await callTool('appium_set_value', {
-              elementUUID,
-              text: String(payload.text || ''),
+            result = await callTool('aglit_type_focused', {
+              elementId: elementUUID,
+              secretText: String(payload.text || ''),
               sessionId: session.sessionId,
             });
             break;
@@ -726,9 +726,9 @@ class AppiumIphoneBackend {
         const elementUUID = parseElementUuid(target);
         if (!elementUUID)
           throw new Error(`Appium did not return an element UUID: ${contentText(target)}`);
-        result = await callTool('appium_set_value', {
-          elementUUID,
-          text: String(payload.text || ''),
+        result = await callTool('aglit_type_focused', {
+          elementId: elementUUID,
+          secretText: String(payload.text || ''),
           sessionId: session.sessionId,
         });
       }
