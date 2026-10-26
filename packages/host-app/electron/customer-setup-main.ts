@@ -7,6 +7,8 @@ import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contr
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
+import fs from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
@@ -91,6 +93,16 @@ export function mountCustomerSetup(deps: {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
   const profile = deps.profile ?? app.getPath('userData');
+  const recordBootstrapFailure = (stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' | 'model-configuration', error: unknown) => {
+    try {
+      const st = fs.lstatSync(profile);
+      if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || st.mode & 0o077 || fs.realpathSync(profile) !== profile) return;
+      const reason = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' : 'unavailable';
+      const message = error instanceof Error && typeof error.message === 'string' ? error.message : '';
+      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex')};
+      fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});
+    } catch { /* Diagnostics never replace the original setup failure. */ }
+  };
   const principal = createCustomerLocalOsOwner(profile, assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
   const providerCopies = customerProviderCopyState(deps.storage);
@@ -146,6 +158,8 @@ export function mountCustomerSetup(deps: {
     storage: deps.storage, profile, qualificationConsent,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
+      let stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' = 'owner';
+      try {
       const owner = await principal();
       await assertScope(enrollment.owner);
       const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
@@ -163,6 +177,7 @@ export function mountCustomerSetup(deps: {
         await assertLive();
       };
       await assertSavedSetup();
+      stage = 'accounts';
       const copiedAccounts = new Map<CustomerLocalProvider, string>();
       const pendingProviders: CustomerLocalProvider[] = [];
       for (const provider of setup.providers) {
@@ -209,6 +224,7 @@ export function mountCustomerSetup(deps: {
         }
       }
       const copiedAccountId = copiedAccounts.get('codex');
+      stage = 'prerequisites';
       const native = await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
@@ -218,6 +234,7 @@ export function mountCustomerSetup(deps: {
       await assertSavedSetup();
       for (const [provider, accountId] of copiedAccounts)
         if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');
+      stage = 'model-handoff';
       bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
@@ -246,7 +263,8 @@ export function mountCustomerSetup(deps: {
         if (signal.aborted) throw new Error('Native setup cancelled');
         nativeValidation.set(enrollment.options.vmId, validation);
         return { ...result, readiness: 'installed' as const };
-      }) };
+      }).catch(error => { recordBootstrapFailure('model-configuration',error); throw error; }) };
+      } catch (error) { recordBootstrapFailure(stage,error); throw error; }
     },
   };
   const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
