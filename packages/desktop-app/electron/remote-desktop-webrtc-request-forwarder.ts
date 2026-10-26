@@ -10,9 +10,73 @@ export const MAX_QUEUED_REMOTE_DESKTOP_WEBRTC_REQUESTS = 16;
 type HostWindowLike = {
   isDestroyed?: () => boolean;
   webContents?: {
+    isDestroyed?: () => boolean;
+    isCrashed?: () => boolean;
     getURL?: () => string;
     send?: (channel: string, payload: unknown) => void;
   };
+};
+
+/** Reload only the original hidden host document; never replace its native window. */
+export const attachRemoteDesktopHostRendererRecovery = (options: {
+  window: {
+    isDestroyed: () => boolean;
+    loadURL: (url: string) => Promise<unknown>;
+    on: (event: string, listener: () => void) => unknown;
+    removeListener: (event: string, listener: () => void) => unknown;
+    webContents: {
+      isDestroyed: () => boolean;
+      isCrashed?: () => boolean;
+      getURL: () => string;
+      stop: () => void;
+      on: (event: string, listener: () => void) => unknown;
+      removeListener: (event: string, listener: () => void) => unknown;
+    };
+  };
+  documentUrl: string;
+  isCurrent: () => boolean;
+  isQuitting: () => boolean;
+  onReloaded: () => void;
+  onError: (error: unknown) => void;
+}) => {
+  const win = options.window;
+  const contents = win.webContents;
+  let closed = false;
+  let pending: Promise<void> | null = null;
+  let loading = false;
+  const originalDocument = (): boolean => {
+    try {
+      return !win.isDestroyed() && !contents.isDestroyed() && win.webContents === contents &&
+        contents.getURL() === options.documentUrl;
+    } catch { return false; }
+  };
+  const current = (): boolean => !closed && originalDocument() && options.isCurrent();
+  const onGone = (): void => {
+    if (pending || !current() || options.isQuitting()) return;
+    const reload = Promise.resolve().then(async () => {
+      if (!current() || options.isQuitting()) return;
+      loading = true;
+      try { await win.loadURL(options.documentUrl); } finally { loading = false; }
+      if (current() && !options.isQuitting() && !contents.isCrashed?.()) options.onReloaded();
+    }).catch(error => {
+      if (current() && !options.isQuitting()) options.onError(error);
+    }).finally(() => { if (pending === reload) pending = null; });
+    pending = reload;
+  };
+  const close = async (): Promise<void> => {
+    const stopOriginalLoad = !closed && loading && originalDocument();
+    closed = true;
+    contents.removeListener('render-process-gone', onGone);
+    win.removeListener('closed', onClosed);
+    if (stopOriginalLoad) {
+      try { contents.stop(); } catch { /* The original renderer may have exited. */ }
+    }
+    await pending;
+  };
+  const onClosed = (): void => { void close(); };
+  contents.on('render-process-gone', onGone);
+  win.on('closed', onClosed);
+  return { close };
 };
 
 export const isRemoteDesktopHostRendererUrl = (rawUrl?: string | null): boolean => {
@@ -55,7 +119,8 @@ export const createRemoteDesktopWebRtcRequestForwarder = (options: {
       if (!win || seen.has(win) || win.isDestroyed?.()) {
         continue;
       }
-      if (typeof win.webContents?.send !== 'function') {
+      if (win.webContents?.isDestroyed?.() || win.webContents?.isCrashed?.() ||
+          typeof win.webContents?.send !== 'function') {
         continue;
       }
       seen.add(win);

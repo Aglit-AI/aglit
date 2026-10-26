@@ -56,6 +56,7 @@ import {
   filterWebRtcSessionsForCurrentRuntimeGeneration,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import {
+  attachRemoteDesktopHostRendererRecovery,
   createRemoteDesktopWebRtcRequestForwarder,
   isRemoteDesktopHostRendererUrl,
 } from './remote-desktop-webrtc-request-forwarder';
@@ -4312,6 +4313,24 @@ let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
 let managedDesktopHostDocumentUrl: string | null = null;
+const remoteDesktopHostRendererRecoveries = new Map<any,
+  ReturnType<typeof attachRemoteDesktopHostRendererRecovery>>();
+const installRemoteDesktopHostRendererRecovery = (
+  host: any, documentUrl: string, isCurrent: () => boolean
+): void => {
+  const recovery = attachRemoteDesktopHostRendererRecovery({
+    window: host, documentUrl, isCurrent,
+    isQuitting: () => Boolean((app as any).isQuitting || beforeQuitCleanupPromise ||
+      beforeQuitCleanupCompleted || gracefulQuitRequestedFromSignal || quitForUpdateInProgress),
+    onReloaded: () => remoteDesktopWebRtcRequestForwarder.flush(),
+    onError: error => console.warn('[RemoteDesktopWebRtc] Hidden host renderer reload failed:', error),
+  });
+  remoteDesktopHostRendererRecoveries.set(host, recovery);
+  host.once('closed', () => {
+    if (remoteDesktopHostRendererRecoveries.get(host) === recovery)
+      remoteDesktopHostRendererRecoveries.delete(host);
+  });
+};
 let disposeDesktopWebAuthn: ReturnType<typeof registerDesktopWebAuthnIpc> | null = null;
 let disposeManagedExtensionObservation: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
@@ -4501,6 +4520,8 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     if (remoteDesktopHostWindow !== hostWindow || hostWindow.isDestroyed())
       throw new Error('Original isolated WebRTC host window changed');
     console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', probe);
+    installRemoteDesktopHostRendererRecovery(hostWindow, remoteDesktopHostDocumentUrl,
+      () => remoteDesktopHostWindow === hostWindow);
     remoteDesktopWebRtcRequestForwarder.flush();
   } catch (error) {
     if (!hostWindow.isDestroyed()) hostWindow.destroy();
@@ -11535,6 +11556,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
     }
   } else if (managedHostOnlyWindow) {
+    installRemoteDesktopHostRendererRecovery(createdMainWindow, managedDesktopHostDocumentUrl!,
+      () => mainWindow === createdMainWindow && managedDesktopHostWindow === createdMainWindow);
     remoteDesktopWebRtcRequestForwarder.flush();
   }
 }
@@ -12974,6 +12997,7 @@ if (shouldStartElectronApp) {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       try {
+        await Promise.all(Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()));
         if (supervisedGenerationKeepAliveInterval) {
           clearInterval(supervisedGenerationKeepAliveInterval);
           supervisedGenerationKeepAliveInterval = null;
