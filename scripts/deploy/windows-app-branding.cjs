@@ -12,12 +12,18 @@ async function brandUnsignedWindowsApp(context, packageRequire) {
     throw new Error('Expected Aglit product and executable required');
   }
   const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
-  const { executeAppBuilder } = builderRequire('builder-util');
-  await executeAppBuilder(['rcedit', '--args', JSON.stringify([
-    path.join(context.appOutDir, 'Aglit AI.exe'),
-    '--set-version-string', 'ProductName', 'Aglit Mini Computer',
-    '--set-version-string', 'FileDescription', 'Aglit Mini Computer',
-    '--set-icon', path.resolve(__dirname, '../../assets/icons/icon.ico'),
-  ])]);
+  // The pinned builder edits PE resources through resedit; builder-util no longer
+  // exports executeAppBuilder. Use that same editor without invoking signing.
+  const { editWindowsResources } = builderRequire('./util/resEdit');
+  await editWindowsResources({
+    file: path.join(context.appOutDir, 'Aglit AI.exe'),
+    versionStrings: {
+      ProductName: 'Aglit Mini Computer',
+      FileDescription: 'Aglit Mini Computer',
+    },
+    fileVersion: appInfo.buildVersion,
+    productVersion: appInfo.version,
+    iconPath: path.resolve(__dirname, '../../assets/icons/icon.ico'),
+  });
 }
 module.exports = { brandUnsignedWindowsApp };
