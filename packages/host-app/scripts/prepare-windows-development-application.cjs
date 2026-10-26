@@ -30,6 +30,7 @@ async function main(){
  const codex=files.filter(f=>/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(f.path));need(codex.length===1);
  const draft={kind:'aglit-development-windows-guest-v1',platform:'win32',arch:'x64',sourceCommit:source,version:info.version,baselineFingerprint:info.fingerprint,bytes:65536,sha256:'0'.repeat(64),launcher:'Aglit AI.exe',supervisor:'resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js',codexBinary:codex[0].path,codexSha256:codex[0].sha256,fastGitUpdates:false,files};
  phase='contract';contract.parseCustomerWindowsDevelopmentGuestBaseline(draft);
+ phase='private-catalog';
  const catalog=path.join(host,'.dev/profiles/development-application-v1');await contract.ensureCustomerWindowsPrivateDirectory(catalog);
  const builds=path.join(catalog,'builds');await contract.ensureCustomerWindowsPrivateDirectory(builds);
  const output=path.join(builds,source);await contract.ensureCustomerWindowsPrivateDirectory(output,true);

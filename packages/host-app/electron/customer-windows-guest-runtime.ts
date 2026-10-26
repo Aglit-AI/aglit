@@ -766,12 +766,22 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
   await this.assertEnrolledVm(v.vmId);
-  const baseline=this.applicationSource().baseline;
+  const selected=this.applicationSource().baseline;
+  let baseline=selected;
+  const retained=this.deps.developmentApplication?.baselineForSource;
+  if(selected.kind==='aglit-development-windows-guest-v1'&&retained){
+   const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:selected.sourceCommit},signal));
+   if(!prior||Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Original installed development copy required');
+   const previous=retained(prior.sourceCommit);if(!previous)throw Error('Retained installed development build required');
+   const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+   if(previous.sourceCommit!==prior.sourceCommit||previous.version!==prior.version||createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex')!==prior.manifestSha256)throw Error('Original installed development manifest required');
+   baseline=previous;
+  }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   // Reuse the same native bootstrap admission and interactive task. A previous
   // installation receipt cannot prove that its Desktop process is still alive.
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
-  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw Error('Original installed Desktop startup unavailable');
+  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
   await this.assertEnrolledVm(v.vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication&&process.env.NODE_ENV==='development'){
    const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
