@@ -1,5 +1,13 @@
 Repository policy: automated test files, runners and formatting tooling are removed. Do not recreate them. Older test references in runbooks are historical; use focused syntax/compilation and authenticated product checks instead. Commit hooks do not run formatters, tests or automatic typechecks.
 
+For customer macOS image capacity, measure the guest's actual Data APFS container;
+an image's logical size does not prove usable storage. The Golden Gate base has
+the main APFS container before a trailing Recovery container. Native `diskutil
+image resize` targets the last resizable partition, so its nominal 128 GB result
+cannot qualify a larger macOS disk. Preserve Recovery and the authenticated vendor
+layout unless a supported relocation or fresh-install path has passed in the real
+signed sandbox. A standalone empty-image fixture does not qualify that boundary.
+
 For workspace configuration imported by both Workers and Node ESM exports, use
 explicit JSON import attributes (`with { type: 'json' }`). TypeScript and a
 CommonJS preview can pass while the compiled workspace fails in Node. Verify

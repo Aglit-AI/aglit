@@ -124,7 +124,6 @@ export async function importCustomerMacStoreImage(admission:Readonly<AdmittedMac
       try{const event=parseMacStoreEngineEvent(parseFactoryJson(output.toString('utf8').trim()));
         if(event.pid===child.pid&&event.phase==='refused'){
           if(event.code==='MAS_VM_STORAGE_REQUIRED')failure=Error('More Mac storage is needed to continue setup');
-          if(event.code==='MAS_VM_DISK_GROWTH_FAILED')failure=Error('Mini computer disk expansion failed; original setup is preserved');
         }
       }catch{ /* Only a closed native event may select a public explanation. */ }
       if(failure)throw failure;
