@@ -62,11 +62,22 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
   const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + '/health', { redirect: 'error',
     headers: { authorization: 'Bearer ' + connection.token }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     const health = await boundedPrivateJson(response); assertOwner();
-    if (!health || Object.keys(health).sort().join(',') !== 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId' ||
-        health.kind !== 'customer-windows-guest-model-service-v1' || health.brokerReady !== true || health.ok !== true || health.authMode !== 'customer-local-owner' || health.nativeBrowser !== true ||
-        health.connectionId !== connection.connectionId || ['installationId', 'vmId', 'enrollmentRevision'].some(k => health[k] !== owner[k as keyof typeof owner]) ||
-        !uuid.test(health.accountId) || !['codex', 'grok', 'gemini', 'claude'].includes(health.provider) || typeof health.model !== 'string' || !/^[A-Za-z0-9._:/-]{1,128}$/.test(health.model) ||
-        JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual selected Windows browser worker unavailable');
+    const workerProof = health ? [
+      Object.keys(health).sort().join(',') === 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId',
+      health.kind === 'customer-windows-guest-model-service-v1',
+      health.brokerReady === true && health.ok === true,
+      health.authMode === 'customer-local-owner',
+      health.nativeBrowser === true,
+      health.connectionId === connection.connectionId,
+      ['installationId', 'vmId', 'enrollmentRevision'].every(k => health[k] === owner[k as keyof typeof owner]),
+      uuid.test(health.accountId) && ['codex', 'grok', 'gemini', 'claude'].includes(health.provider),
+      typeof health.model === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(health.model),
+      JSON.stringify(read()) === JSON.stringify(connection),
+    ] : [false];
+    const rejectedProof = workerProof.indexOf(false);
+    // A fixed proof index identifies an actual admission failure without logging
+    // the private connection, account, SDK token or enrollment values.
+    if (rejectedProof >= 0) throw new Error('Actual selected Windows browser worker unavailable (proof ' + rejectedProof + ')');
     await authorize(); };
   const assertConnection = () => { assertOwner(); if (JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Original Windows broker connection replaced'); };
   return Object.freeze({ connection, assertOwner, assertConnection, authorize, assertLive });
