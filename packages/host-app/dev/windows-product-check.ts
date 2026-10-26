@@ -209,16 +209,23 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       samples.push({frames:current.frames!,time:current.time});save();
     }
     evidence.stableScreenshot=await capture(reconnectOnly?'-before-reopen':'-stable');
-    evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');await window.loadURL(entry);
+    const reopenTiming:{[key:string]:string|number}={stopRequestedAt:new Date().toISOString()};
+    evidence.reopenTiming=reopenTiming;
+    const stopStarted=performance.now();
+    evidence.phase='save-reopen';save();await native('window.electronAPI.customerSetup.stopVm()');
+    reopenTiming.stopMs=Math.round(performance.now()-stopStarted);reopenTiming.stoppedAt=new Date().toISOString();save();
+    await window.loadURL(entry);
     const preserved=await native('window.electronAPI.customerSetup.getState()');
     if(preserved.vm?.vmId!==initial.vm.vmId||preserved.vm?.configuration?.agentId!==agentId)throw Error('Mini computer identity changed after save');
     // Reopen includes the same two-minute guest boot and eight-minute installed
     // app bootstrap budgets. An observation deadline must not imply VM loss.
+    const activateStarted=performance.now();reopenTiming.activateRequestedAt=new Date().toISOString();save();
     void native('window.electronAPI.customerSetup.activateVm()').catch(()=>undefined);const until=Date.now()+10*60000;
     while(window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP){
       if(window.isDestroyed()||Date.now()>until)throw Error('Mini computer did not reconnect after save');await new Promise(resolve=>setTimeout(resolve,500));
     }
     if((await native('window.electronAPI.customerHost.getConnectionState()'))?.state!=='ready')throw Error('Original Desktop did not reconnect');
+    reopenTiming.connectedAt=new Date().toISOString();reopenTiming.activateToReadyMs=Math.round(performance.now()-activateStarted);save();
     const marker=nonce+'_RECONNECTED';
     evidence.reconnectStream=await runStream({...packet,body:{agentId,sessionId,query:'Reply with exactly '+marker+'. No tools are needed.'}},90000);
     const restored=await request('getChat',{sessionId:sessionId!},{agentId:agentId!,messageLimit:'100',includeMessages:'true'});
@@ -239,6 +246,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
       }
     }
     evidence.reopenedScreenshot=await capture('-reopened');
+    reopenTiming.replyAndVideoVerifiedAt=new Date().toISOString();reopenTiming.activateToVerifiedMs=Math.round(performance.now()-activateStarted);save();
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),desktopStream:true,hostScreenshot:(evidence.stableScreenshot as {captured:boolean}).captured,...(reconnectOnly?{}:{streamStability:samples.length===sampleCount}),reconnect:retained&&returned&&resumed.status===200&&resumed.ended&&!resumed.error&&!resumed.timedOut&&!retry};
     evidence.acceptance={...(evidence.acceptance as Record<string,boolean>),reopenedDesktopStream:reopenedVideo};
   }
