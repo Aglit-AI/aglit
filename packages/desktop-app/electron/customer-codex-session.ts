@@ -5,6 +5,14 @@ import {codexAccessTokenExpiresSoon, refreshCustomerCodexSession} from '../../mo
 
 const registryKey=Symbol.for('aglit.customer-native-codex-session-v1');
 const unavailable=()=>Error('Original guest ChatGPT session unavailable');
+export function parseCustomerCodexSessionCredential(bytes:Buffer,accountId?:string):{account_id:string;access_token:string;refresh_token:string;id_token:string} {
+  if(!Buffer.isBuffer(bytes)||bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
+  try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
+  if(value.auth_mode!=='chatgpt'||value.OPENAI_API_KEY||!value.tokens||
+      ['account_id','access_token','refresh_token','id_token'].some(key=>typeof value.tokens[key]!=='string'||!value.tokens[key]||value.tokens[key].length>(key==='account_id'?256:65536)||/[\x00-\x20\x7f]/.test(value.tokens[key]))||
+      accountId&&value.tokens.account_id!==accountId)throw unavailable();
+  return value.tokens;
+}
 export class CustomerCodexLegacySessionError extends Error {
   readonly code='CUSTOMER_CODEX_LEGACY_SESSION_PRESERVED';
   constructor(){super('Stop the original guest runtime and retry the AI connection. Existing login data is preserved; remaining legacy data requires recovery.')}
@@ -52,14 +60,7 @@ export async function acquireCustomerCodexSession(deps:Dependencies):Promise<Cus
       const lock=fs.fstatSync(fd),named=fs.lstatSync(file);
       if(!lock.isFile()||lock.uid!==process.getuid?.()||lock.nlink!==1||(lock.mode&0o777)!==0o600||lock.size!==0||lock.dev!==named.dev||lock.ino!==named.ino||fs.realpathSync(file)!==file)throw unavailable();
       const initial=deps.credential();let accountId:string|undefined;
-      const validate=(bytes:Buffer)=>{
-        if(bytes.length<1||bytes.length>1048576)throw unavailable();let value:any;
-        try{value=JSON.parse(bytes.toString('utf8'))}catch{throw unavailable()}
-        if(value.auth_mode!=='chatgpt'||value.OPENAI_API_KEY||!value.tokens||
-            ['account_id','access_token','refresh_token','id_token'].some(key=>typeof value.tokens[key]!=='string'||!value.tokens[key]||value.tokens[key].length>(key==='account_id'?256:65536)||/[\x00-\x20\x7f]/.test(value.tokens[key]))||
-            accountId&&value.tokens.account_id!==accountId)throw unavailable();
-        return value.tokens;
-      };
+      const validate=(bytes:Buffer)=>parseCustomerCodexSessionCredential(bytes,accountId);
       try{accountId=validate(initial).account_id}finally{initial.fill(0)}
       const assertCurrent=async()=>{if(closed)throw unavailable();await deps.assertOwner();const d=fs.lstatSync(deps.home),s=fs.lstatSync(file),held=fs.fstatSync(fd);if(d.dev!==directory.dev||d.ino!==directory.ino||d.uid!==directory.uid||d.mode!==directory.mode||fs.realpathSync(deps.home)!==deps.home||s.dev!==lock.dev||s.ino!==lock.ino||held.dev!==lock.dev||held.ino!==lock.ino||s.uid!==lock.uid||s.nlink!==1||s.mode!==lock.mode||s.size!==0)throw unavailable()};
       const refresh=()=>pending??=(async()=>{

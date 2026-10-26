@@ -39,6 +39,16 @@ const providers = {
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+/** Pure credential shape projection; native custody remains the authority. */
+export function parseOAuthProxyCredential(bytes:Buffer,provider:OAuthProxyProvider):{auth:Record<string,unknown>} {
+  try {
+    if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>1048576||!Object.hasOwn(providers,provider))throw failure();
+    const envelope=object(JSON.parse(bytes.toString('utf8')));
+    if(!envelope||Object.keys(envelope).sort().join(',')!=='auth,kind,provider'||envelope.kind!=='aglit-oauth-library-credential-v1'||
+        envelope.provider!==provider||object(envelope.auth)?.type!==providers[provider].channel)throw failure();
+    return envelope as {auth:Record<string,unknown>};
+  }catch{throw failure()}
+}
 const failure = (reason?: OAuthProxyLibraryError['reason'], httpStatus?: number, phase?: OAuthProxyLibraryError['phase']) =>
   new OAuthProxyLibraryError(reason, httpStatus, phase);
 const phaseFailure = (error: unknown, phase: NonNullable<OAuthProxyLibraryError['phase']>) =>
@@ -205,11 +215,7 @@ export async function startOAuthProxyLibrary(deps: {
   try {
   if (deps.credential) {
     preparingPhase = 'credential-import';
-    if (!deps.credential.length || deps.credential.length > 1048576) throw failure();
-    const envelope = object(JSON.parse(deps.credential.toString('utf8')));
-    if (!envelope || Object.keys(envelope).sort().join(',') !== 'auth,kind,provider' ||
-        envelope.kind !== 'aglit-oauth-library-credential-v1' || envelope.provider !== deps.provider ||
-        object(envelope.auth)?.type !== providers[deps.provider].channel) throw failure();
+    const envelope = parseOAuthProxyCredential(deps.credential,deps.provider);
     const bytes = Buffer.from(JSON.stringify(envelope.auth));
     try {
       fs.writeFileSync(path.join(authDirectory, 'account.json'), bytes, { flag: 'wx', mode: 0o600 });

@@ -9,8 +9,10 @@ import { parseCustomerMacModelSelection } from './customer-mac-model-selection-c
 import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
 import { createCustomerLocalInference } from './customer-local-inference';
 import { createCustomerGeminiInference } from './customer-gemini-inference';
-import {acquireCustomerCodexSession,CustomerCodexLegacySessionError,type CustomerCodexSession} from './customer-codex-session';
+import {acquireCustomerCodexSession,parseCustomerCodexSessionCredential,CustomerCodexLegacySessionError,type CustomerCodexSession} from './customer-codex-session';
 import {acquireCustomerGrokSession,CustomerGrokLegacySessionError,type CustomerGrokSession} from './customer-grok-session';
+import {customerGuestAccountRotation} from './customer-guest-account-rotation';
+import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
@@ -30,9 +32,10 @@ export async function createCustomerMacGuestModelWorker(deps: {
   if (!owner || owner.kind !== 'customer-local-guest-owner-v1') return null;
   const home = os.homedir(), expected = path.join(home, 'Library/Application Support/Aglit Customer Guest/profile');
   if (deps.profile !== expected) throw new Error('Fixed native guest profile required');
-  const assertOwner = async () => {
+  const assertNativeOwner = () => {
     if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner)) throw new Error('Original native guest enrollment changed');
   };
+  const assertOwner = async () => { assertNativeOwner(); };
   const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.uid, st.mode, st.nlink].join(':');
   const privateDirectory = (directory: string) => {
     const st = fs.lstatSync(directory);
@@ -74,6 +77,11 @@ export async function createCustomerMacGuestModelWorker(deps: {
         receipt.version !== 1 || receipt.state !== 'ready' || receipt.provider !== provider || receipt.accountId !== accountId ||
         ['installationId', 'hostBinding', 'vmId'].some(k => receipt[k] !== owner[k as keyof typeof owner]) || !/^[a-f0-9]{64}$/.test(receipt.sha))
       throw new Error('Original copied guest account required');
+    if(provider==='codex'||provider==='grok'){
+      const rotation=customerGuestAccountRotation({home,profile:expected,owner,provider,accountId,assertOwner:assertNativeOwner,read,
+        credentialAccountId:(bytes,expectedAccount)=>provider==='codex'?parseCustomerCodexSessionCredential(bytes,expectedAccount).account_id:(parseOAuthProxyCredential(bytes,'grok'),null)});
+      rotation.credential().fill(0);return rotation;
+    }
     const credential = () => { const current = json(ledger), bytes = read(file, 1048576); if (Object.keys(current).sort().join(',') !== Object.keys(receipt).sort().join(',') ||
         Object.keys(receipt).filter(k => k !== 'sha').some(k => current[k] !== receipt[k]) || createHash('sha256').update(bytes).digest('hex') !== current.sha) { bytes.fill(0); throw new Error('Copied guest account changed'); } return bytes; };
     credential().fill(0);

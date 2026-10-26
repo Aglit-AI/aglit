@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
+import {customerGuestAccountRotationIntentMaxBytes,parseCustomerGuestAccountRotationIntent} from '../../host-setup-shared/src/contracts/customer-guest-account-rotation-intent.cjs';
 
 const selectionProgram = String.raw`
 const cp=require('child_process'),crypto=require('crypto');
@@ -17,23 +18,37 @@ modelPhase='publisher';const bundle=path.join(path.dirname(root),'Aglit AI.app')
 const admission=path.join(bundle,'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/electron/customer-mac-model-admission.js');
 const code=fs.lstatSync(admission);if(!code.isFile()||code.isSymbolicLink()||fs.realpathSync(admission)!==admission)throw Error();
 require(admission).parseCustomerMacModelSelection({kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},owner);
-modelPhase='account';for(const [provider,accountId]of [[data.provider,data.accountId],...(data.browserAccountId?[['codex',data.browserAccountId]]:[])]){
+const selectedAccounts=[[data.provider,data.accountId],...(data.browserAccountId?[['codex',data.browserAccountId]]:[])];
+const requestedSelection={kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid},selectionFile=path.join(root,'mac-model-selection.json');
+const waitForHealth=async(value,file)=>{modelPhase='health';let ready=false;for(let i=0;i<10;i++){
+if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
+try{const connection=readJson(path.join(root,'customer-model-transport.json'));if(Object.keys(connection).sort().join(',')!=='baseUrl,connectionId,purpose,token,version'||connection.version!==2||connection.baseUrl!=='http://127.0.0.1:49281'||typeof connection.token!=='string'||!/^[a-f0-9]{64}$/.test(connection.token)||!uuid(connection.connectionId))throw Error();
+const result=await fetch(connection.baseUrl+'/health',{headers:{authorization:'Bearer '+connection.token},signal:AbortSignal.timeout(1000),redirect:'error'});if(result.ok){const h=await result.json();if(Object.keys(h).sort().join(',')!=='accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId'||h.kind!=='customer-mac-guest-model-service-v1'||h.ok!==true||h.brokerReady!==true||h.authMode!=='customer-local-owner'||h.nativeBrowser!==Boolean(value.browserAccountId)||h.connectionId!==connection.connectionId||['installationId','vmId','enrollmentRevision','provider','accountId','model'].some(k=>h[k]!==value[k]))throw Error();ready=true;break}}
+catch{}await new Promise(r=>setTimeout(r,1000))}if(!ready)throw Error();};
+const accountReceipt=(provider,accountId)=>{
 const receipt=readJson(path.join(root,'provider-account-copies',provider+'.json'));
-if(Object.keys(receipt).sort().join(',')!=='accountId,hostBinding,installationId,provider,sha,state,version,vmId'||receipt.version!==1||receipt.state!=='ready'||receipt.provider!==provider||receipt.accountId!==accountId||['installationId','hostBinding','vmId'].some(k=>receipt[k]!==owner[k]))throw Error();
+if(Object.keys(receipt).sort().join(',')!=='accountId,hostBinding,installationId,provider,sha,state,version,vmId'||receipt.version!==1||receipt.state!=='ready'||receipt.provider!==provider||receipt.accountId!==accountId||['installationId','hostBinding','vmId'].some(k=>receipt[k]!==owner[k])||typeof receipt.sha!=='string'||!/^[a-f0-9]{64}$/.test(receipt.sha))throw Error();return receipt;};
+modelPhase='account';for(const [provider,accountId]of selectedAccounts)accountReceipt(provider,accountId);
+const parseRotationIntent=(${parseCustomerGuestAccountRotationIntent.toString()});let recoverPending=false;
+for(const [provider,accountId]of selectedAccounts){if(!['codex','grok'].includes(provider))continue;
+let bytes;try{bytes=privateRead(path.join(root,'provider-account-copies',provider+'.rotation.json'),${customerGuestAccountRotationIntentMaxBytes})}catch(e){if(e.code==='ENOENT')continue;throw e}
+try{const intent=parseRotationIntent(JSON.parse(bytes.toString('utf8')),owner,provider,accountId),receipt=accountReceipt(provider,accountId);
+const auth=privateRead(path.join(process.env.HOME,'.'+provider,'auth.json'),1048576);let payload;
+try{payload=privateRead(path.join(root,'provider-account-copies',provider+'.rotation-'+intent.transactionId+'.credential'),1048576);const sha=crypto.createHash('sha256').update(auth).digest('hex');if(crypto.createHash('sha256').update(payload).digest('hex')!==intent.newSha||!(receipt.sha===intent.oldSha&&(sha===intent.oldSha||sha===intent.newSha)||receipt.sha===intent.newSha&&sha===intent.newSha))throw Error()}finally{auth.fill(0);payload?.fill(0)}
+recoverPending=true;}finally{bytes.fill(0)}}
+if(recoverPending){if(JSON.stringify(readJson(selectionFile))!==JSON.stringify(requestedSelection))throw Error();await waitForHealth(requestedSelection,selectionFile);}
+modelPhase='account';for(const [provider,accountId]of selectedAccounts){
+const receipt=accountReceipt(provider,accountId);
 const auth=path.join(process.env.HOME,'.'+provider,provider==='claude'?'.credentials.json':provider==='gemini'?'oauth_creds.json':'auth.json'),b=privateRead(auth,1048576);
 try{if(crypto.createHash('sha256').update(b).digest('hex')!==receipt.sha)throw Error();
 if(provider==='claude'&&JSON.parse(b.toString('utf8')).kind!=='aglit-oauth-library-credential-v1'){const dir=path.join(root,'claude');try{fs.mkdirSync(dir,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}const st=fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==owner.guestUid||(st.mode&63)||fs.realpathSync(dir)!==dir)throw Error();const target=path.join(dir,'.credentials.json');try{const old=privateRead(target,1048576);try{if(!old.equals(b))throw Error()}finally{old.fill(0)}}catch(e){if(e.code!=='ENOENT')throw e;fs.writeFileSync(target,b,{flag:'wx',mode:384})}}
 }finally{b.fill(0)}}
-modelPhase='selection';const value={kind:'customer-mac-model-selection-v1',...data,guestUid:owner.guestUid};const file=path.join(root,'mac-model-selection.json');
+modelPhase='selection';const value=requestedSelection;const file=selectionFile;
 try{const old=readJson(file);if(JSON.stringify(old)!==JSON.stringify(value))throw Error()}catch(e){if(e.code!=='ENOENT')throw e}
 const temp=file+'.'+crypto.randomUUID();try{fs.writeFileSync(temp,JSON.stringify(value),{flag:'wx',mode:384});fs.renameSync(temp,file)}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}
 if(JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
-modelPhase='health';let ready=false;for(let i=0;i<10;i++){
-if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();
-try{const connection=readJson(path.join(root,'customer-model-transport.json'));if(Object.keys(connection).sort().join(',')!=='baseUrl,connectionId,purpose,token,version'||connection.version!==2||connection.baseUrl!=='http://127.0.0.1:49281'||typeof connection.token!=='string'||!/^[a-f0-9]{64}$/.test(connection.token)||!uuid(connection.connectionId))throw Error();
-const result=await fetch(connection.baseUrl+'/health',{headers:{authorization:'Bearer '+connection.token},signal:AbortSignal.timeout(1000),redirect:'error'});if(result.ok){const h=await result.json();if(Object.keys(h).sort().join(',')!=='accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId'||h.kind!=='customer-mac-guest-model-service-v1'||h.ok!==true||h.brokerReady!==true||h.authMode!=='customer-local-owner'||h.nativeBrowser!==Boolean(value.browserAccountId)||h.connectionId!==connection.connectionId||['installationId','vmId','enrollmentRevision','provider','accountId','model'].some(k=>h[k]!==value[k]))throw Error();ready=true;break}}
-catch{}await new Promise(r=>setTimeout(r,1000))}
-if(!ready||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();process.stdout.write('selected');`;
+if(!recoverPending)await waitForHealth(value,file);
+if(JSON.stringify(readJson(path.join(root,'native-local-owner.json')))!==JSON.stringify(owner)||JSON.stringify(readJson(file))!==JSON.stringify(value))throw Error();process.stdout.write('selected');`;
 
 /** Native composition only: selection/credentials already belong to the original VM.
  * The host launches no provider/browser inference process and exposes no proxy. */
