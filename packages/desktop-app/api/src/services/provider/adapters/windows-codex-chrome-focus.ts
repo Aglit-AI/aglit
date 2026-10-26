@@ -68,7 +68,7 @@ export async function focusWindowsCodexChromeTab(target:Readonly<CodexNativeTarg
   const raw=await new Promise<string>((resolve,reject)=>{
     const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-STA','-EncodedCommand',Buffer.from(windowsChromeTabFocusProgram,'utf16le').toString('base64')],
-      withWindowsHideSpawn({env,timeout:15000,maxBuffer:4096,signal}), (error,stdout,stderr)=>{
+      withWindowsHideSpawn({env,timeout:30000,maxBuffer:4096,signal}), (error,stdout,stderr)=>{
         if(!error){resolve(String(stdout));return;}
         // Report only closed native stages, never raw PowerShell output, page
         // text, paths or credentials. Preserve the original hard failure.

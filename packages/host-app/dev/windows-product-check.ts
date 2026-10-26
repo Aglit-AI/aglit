@@ -96,7 +96,7 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.connectedUi=await native('({path:location.pathname,title:document.title,headings:[...document.querySelectorAll("h1,h2,[role=alert]")].map(item=>item.textContent?.slice(0,160)).slice(0,8)})');
   evidence.connectedScreenshot=await capture('-connected');save();
   if(inspectNativeTabs){evidence.phase='native-tabs';save();evidence.nativeTabs=await inspectNativeTabs();evidence.phase='chat';save();}
-  if(desktopUiOnly){
+  if(!replyOnly&&!toolReply){
    evidence.phase='desktop-ui';save();
    const video='[...document.querySelectorAll("video")].filter(item=>item.getClientRects().length).map(item=>({width:item.videoWidth,height:item.videoHeight,frames:item.getVideoPlaybackQuality?.().totalVideoFrames??null}))';
    const until=Date.now()+90000;let advancing=false;
@@ -108,8 +108,14 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
     if(after.some((item,index)=>item.width>0&&item.height>0&&item.frames!==null&&before[index]?.frames!==null&&item.frames>(before[index]?.frames??item.frames))){advancing=true;break;}
    }
    evidence.renderer=await native('({path:location.pathname,text:document.body.innerText.slice(-12000),videos:document.querySelectorAll("video").length,frames:document.querySelectorAll("iframe").length,viewerSteps:(window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps??[]).slice(-20).map(item=>({step:item.step,peer:item.peerConnectionState,ice:item.peerIceConnectionState,httpStatus:item.httpStatus,errorCode:item.errorCode}))})');
-   evidence.screenshot=await capture();evidence.acceptance={connection:true,desktopStream:advancing,hostScreenshot:(evidence.screenshot as {captured:boolean}).captured};
-   evidence.phase=advancing?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();return;
+   evidence.initialVideo={before:evidence.videoBefore,after:evidence.videoAfter,advancing};
+   evidence.initialVideoScreenshot=await capture(desktopUiOnly?'':'-video-ready');save();
+   if(desktopUiOnly){
+    evidence.screenshot=evidence.initialVideoScreenshot;evidence.acceptance={connection:true,desktopStream:advancing,hostScreenshot:(evidence.screenshot as {captured:boolean}).captured};
+    evidence.phase=advancing?'passed':'incomplete';evidence.completedAt=new Date().toISOString();save();return;
+   }
+   if(!advancing)throw Error('Desktop video did not become ready before the model run');
+   evidence.phase='chat';save();
   }
   const agents=await request('listAgents');
   if(!agentId||!Array.isArray(agents.agents)||!agents.agents.some((value:any)=>value.id===agentId))throw Error('Original configured agent not present');
