@@ -1311,7 +1311,8 @@ let nativeComputerBuildArgs = '';
 function prepareNativeComputerLibraries() {
   log('Preparing pinned on-device Codex, browser and OAuth libraries...');
   const args = [path.join(repoRoot, 'scripts/mobile/release-native-inputs.py'),
-    '--cache-root', path.join(os.homedir(), '.aglit-ai/pipelines/mobile-native-ios')];
+    '--cache-root', path.join(os.homedir(), '.aglit-ai/pipelines/mobile-native-ios'),
+    '--consumer-pid', String(process.pid)];
   const result = execFileSync('/usr/bin/python3', args, {
     cwd: repoRoot, encoding: 'utf8', timeout: 60 * 60 * 1000,
     maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
