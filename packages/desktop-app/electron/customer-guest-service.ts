@@ -62,12 +62,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
         const live = selectedRuntime();
         if (!live || lease.generationId !== live.generationId || lease.source !== live.source || lease.generationId !== snapshot.generationId || lease.source !== snapshot.source ||
-            typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' || typeof lease.geminiWorkerPath !== 'string' || !lease.geminiWorkerPath ||
+            typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' ||
             !lease.workerExports || typeof lease.workerExports !== 'object') throw new Error('Actual selected held worker required');
         lease.assertCurrent();
         const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
         if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
-        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal, geminiWorkerPath: lease.geminiWorkerPath,
+        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal,
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
         await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');

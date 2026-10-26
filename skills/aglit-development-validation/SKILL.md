@@ -23,6 +23,8 @@ Manually starting builds, packaging, signing or deployments requires Allen’s e
 
 Follow AGENTS.md's current no-test/no-formatting policy even when older references mention tests or lint. Use targeted syntax/compilation checks and bounded real product checks. Establish local behavior before treating packaging, signing or Pipeline success as proof. Use an isolated real VM engine/profile for Host VM setup/control; preserve existing identities and running work. Report exactly which behavior was exercised and any acceptance gap.
 
+After pnpm lockfile changes, check native autolinking against `Podfile.lock`. Dependency deduplication can move an unchanged Expo pod from app-local to root `node_modules`; compare its actual autolinker path and podspec checksum before aligning both locked source paths. Keep CocoaPods deployment mode enabled and verify the native build through the original Pipeline.
+
 Windows Desktop imports the Host metadata in `packages/host-app/windows-store-identity.json`. Keep that exact file in its Windows release input scope and exercise the actual Electron compiler metafiles; a clean checkout alone cannot prove complete source coverage.
 
 Unsigned Windows branding must use the pinned builder's actual resource editor.

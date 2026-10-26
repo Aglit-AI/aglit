@@ -41,7 +41,6 @@
       "enum": [
         "codex",
         "grok",
-        "gemini",
         "claude"
       ]
     },

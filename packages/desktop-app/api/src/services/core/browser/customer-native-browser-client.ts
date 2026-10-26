@@ -84,7 +84,7 @@ async function windowsPrivateBroker(profile: string, sessionId: string, signal: 
       health.nativeBrowser === true,
       health.connectionId === connection.connectionId,
       ['installationId', 'vmId', 'enrollmentRevision'].every(k => health[k] === owner[k as keyof typeof owner]),
-      uuid.test(health.accountId) && ['codex', 'grok', 'gemini', 'claude'].includes(health.provider),
+      uuid.test(health.accountId) && ['codex', 'grok', 'claude'].includes(health.provider),
       typeof health.model === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(health.model),
       JSON.stringify(read()) === JSON.stringify(connection),
     ] : [false];

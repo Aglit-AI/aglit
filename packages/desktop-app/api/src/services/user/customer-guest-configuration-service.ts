@@ -76,7 +76,7 @@ export class CustomerGuestConfigurationService {
       ? { local_installation_id: owner.principal.installationId, grantId }
       : { ownerId: owner.principal.ownerId, ownerEmail: owner.principal.ownerEmail, grantId };
   }
-  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity'; model: string }) {
+  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity'; model: string }) {
     const grant = this.grants.get(input.grantId);
     this.grants.delete(input.grantId); // One use, including all failed attempts.
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
@@ -91,7 +91,7 @@ export class CustomerGuestConfigurationService {
       await live();
       const catalog = await readCustomerModelCatalog();
       const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
-        (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'gemini' || input.provider === 'claude') &&
+        (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'claude') &&
           PROVIDER_MODELS[input.provider].some(model => model.id === input.model);
       await live();
       if (!allowed)
@@ -137,7 +137,7 @@ export class CustomerGuestConfigurationService {
         await currentRootReceipt();
         const preserved = await this.agents.getAgent(ROOT_AGENT_ID);
         await live();
-        const harness = (provider: unknown) => ['grok', 'gemini', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
+        const harness = (provider: unknown) => ['grok', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
         if (!preserved || input.employeeName !== preserved.name || input.systemPrompt !== '' ||
             harness(preserved.providerSettings?.chatProvider) !== harness(input.provider) ||
             preserved.providerSettings?.chatModel !== input.model)

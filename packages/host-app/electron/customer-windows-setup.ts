@@ -210,7 +210,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const state=await runtime.state();
       return deps.accounts.detect(state==='enrolled'?(await runtime.getConnection()).enrollment.guestHardwareId:undefined);
     },
-    importSelectedProviders:(selected:readonly ('codex'|'claude'|'grok'|'gemini')[]) => exclusive(async signal => {
+    importSelectedProviders:(selected:readonly ('codex'|'claude'|'grok')[]) => exclusive(async signal => {
       if(!deps.accounts) throw new Error('Native protected provider accounts unavailable');
       const saved=await custody.savedState();
       if(saved.state!=='setup'||!saved.vmId) throw new Error('Owned mini computer setup required');

@@ -143,15 +143,14 @@ function buildInfo(app,source,files){
  const rows=new Map(files.map(row=>[row.path,row])),seen=new Set();
  assertManagedWindowsNativeClosure(app,new Set(rows.keys()));
  for(const row of info.files){need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&typeof row.path==='string'&&!seen.has(row.path)&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&/^[a-f0-9]{64}$/.test(row.sha256));seen.add(row.path);const bytes=extract('dist-electron/desktop-app/'+row.path),actual=rows.get(desktop+row.path);need(bytes.length===row.bytes&&sha(bytes)===row.sha256&&actual?.bytes===row.bytes&&actual?.sha256===row.sha256,'Actual native compiled runtime differs from build identity');}
- for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','electron/customer-gemini-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
+ for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
  const roots=new Set(['index.html','dialog-overlay.html','interactive-learning.html','screen-overlay.html','session-overlay.html','stream-dock.html']);
  const names=asar.listPackage(asarFile).map(name=>name.replace(/^[/\\]+/,'').replace(/\\/g,'/')).filter(name=>name.startsWith('dist/')&&(roots.has(name.slice(5))||/^dist\/assets\/[^/]+\.(?:js|css)$/.test(name))).sort((a,b)=>a.localeCompare(b));
  const ui=names.map(name=>{const bytes=extract(name);return{path:'ui/'+name.slice(5),sha256:sha(bytes),bytes:bytes.length};});
  need(ui.some(row=>row.path==='ui/index.html')&&info.uiBuild&&Object.keys(info.uiBuild).sort().join(',')==='bytes,fileCount,fingerprint'&&info.uiBuild.fingerprint===sha(JSON.stringify(ui.map(row=>[row.path,row.sha256,row.bytes])))&&info.uiBuild.fileCount===ui.length&&info.uiBuild.bytes===ui.reduce((sum,row)=>sum+row.bytes,0),'Actual packaged UI differs from build identity');
  const codex=files.filter(row=>/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(row.path));need(codex.length===1);
  for(const name of ['Aglit AI.exe',desktop+'native/WindowsInputHelper.exe',unpacked+'dist-electron/runtime/node.exe',codex[0].path]){need(rows.has(name));pe64(path.join(app,name));}
- // The Codex wrapper and native binary are both needed. Gemini is the compiled
- // customer-gemini-worker above; the generic package excludes its source CLI.
+ // The Codex wrapper and native binary are both needed.
  extract('node_modules/@openai/codex/bin/codex.js');
  const extension=require('./managed-chrome-extension-version.cjs').inspectPackagedExtension({directory:path.join(app,'resources/chrome-extension')});need(extension.sourceCommit===source);
  const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(repo),'data/managed-device-registry.json'),registryBytes=custody.heldBytes(registry,1048576),relative=path.relative(repo,registry).split(path.sep).join('/');need(registryBytes.equals(git(['show',source+':'+relative])));
@@ -233,7 +232,7 @@ async function packageReleaseArchive(input){
  need(actual.package.name==='@aglit-ai/desktop-app'&&actual.package.version===built.version&&actual.package.main==='electron-bootstrap.js');
  const rows=new Map(actual.files.map(row=>[row.path,row])),seen=new Set();
  for(const row of info.files){need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&typeof row.path==='string'&&!seen.has(row.path)&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&/^[a-f0-9]{64}$/.test(row.sha256));seen.add(row.path);const actualFile=rows.get(desktop+row.path);need(actualFile?.bytes===row.bytes&&actualFile?.sha256===row.sha256);}
- for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','electron/customer-gemini-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
+ for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
  const ui=actual.ui.sort((a,b)=>a.path.localeCompare(b.path));
  need(ui.some(row=>row.path==='ui/index.html')&&info.uiBuild&&Object.keys(info.uiBuild).sort().join(',')==='bytes,fileCount,fingerprint'&&info.uiBuild.fingerprint===sha(JSON.stringify(ui.map(row=>[row.path,row.sha256,row.bytes])))&&info.uiBuild.fileCount===ui.length&&info.uiBuild.bytes===ui.reduce((sum,row)=>sum+row.bytes,0));
  const codex=actual.files.filter(row=>/^resources\/app\.asar\.unpacked\/node_modules\/@openai\/codex(?:-win32-x64)?\/(?:[A-Za-z0-9._-]+\/)*codex\.exe$/.test(row.path));need(codex.length===1);

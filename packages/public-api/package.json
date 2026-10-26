@@ -60,14 +60,14 @@
     "@aglit-ai/public-api-client": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "@aglit-ai/types": "file:../types",
-    "fflate": "^0.8.2",
-    "hono": "^4.12.34",
+    "fflate": "^0.8.3",
+    "hono": "^4.13.14",
     "@aglit-ai/team-app": "workspace:*",
     "@aglit-ai/pipeline-app": "workspace:*",
     "@aglit-ai/shared-ui": "workspace:*"
   },
   "devDependencies": {
-    "@babel/core": "^7.28.5",
+    "@babel/core": "^7.29.7",
     "@babel/preset-env": "^7.28.5",
     "@cloudflare/workers-types": "^4.20250924.0",
     "@types/node": "^20.0.0",

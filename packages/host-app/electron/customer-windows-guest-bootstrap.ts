@@ -397,7 +397,7 @@ if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-Ci
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest'
 $profile=Join-Path $parent 'profile';$owner=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($owner.$name -ne $r.owner.$name){throw 'Native enrolled VM changed'}}
-if($r.provider -notin @('codex','claude','grok','gemini') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
+if($r.provider -notin @('codex','claude','grok') -or $r.accountId -notmatch '^[a-f0-9-]{36}$'){throw 'Selected native provider required'}
 $bytes=[Convert]::FromBase64String($r.credential)
 try{
  if($bytes.Length -lt 1 -or $bytes.Length -gt 65536){throw 'Provider account unavailable'}
@@ -423,7 +423,7 @@ try{
   if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){throw 'Existing provider profile preserved'}
   VerifyPrivate $config $true 0
  }else{New-Item -ItemType Directory -Path $config|Out-Null;Private $config $true}
- $name=if($r.provider -eq 'claude'){'.credentials.json'}elseif($r.provider -eq 'gemini'){'oauth_creds.json'}else{'auth.json'}
+ $name=if($r.provider -eq 'claude'){'.credentials.json'}else{'auth.json'}
  $file=Join-Path $config $name
  $receipts=Join-Path $profile 'provider-account-copies'
  if(!(Test-Path -LiteralPath $receipts)){New-Item -ItemType Directory -Path $receipts|Out-Null;Private $receipts $true}
