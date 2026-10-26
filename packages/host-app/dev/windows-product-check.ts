@@ -47,7 +47,8 @@ export async function inspectWindowsDevelopmentProduct(window:BrowserWindow,prof
   evidence.phase='connecting';save();
   let activationFailure:string|undefined;
   void native('window.electronAPI.customerSetup.activateVm()').catch(error=>{activationFailure=error instanceof Error?error.message.slice(0,240):'Native activation unavailable';});
-  const deadline=Date.now()+(refreshApplication?45*60000:180000);
+  // Cover the existing two-minute boot and four-minute native-app recovery budgets.
+  const deadline=Date.now()+(refreshApplication?45*60000:10*60000);
   while(!window.isDestroyed()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_ORIGIN+'/'){
    if(activationFailure)throw Error(activationFailure);
    if(Date.now()>deadline)throw Error('Desktop connection deadline exceeded');

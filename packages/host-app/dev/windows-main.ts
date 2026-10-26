@@ -141,7 +141,7 @@ async function start() {
     catch { event.preventDefault(); }
   });
   const developmentArgs=[path.join(__dirname,'main.cjs'),'--resources',resources,...(backgroundDevelopment?['--background','--duration-ms','3600000']:[]),...(process.argv.includes('--show-host')?['--show-host']:[]),...(process.argv.includes('--remote-debugging-port=0')?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[])];
-  const setup = mountCustomerWindowsFirstPartySetup({developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
+  const setup = mountCustomerWindowsFirstPartySetup({backgroundVm:backgroundDevelopment,developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
     ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
       developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
         assertOwner();

@@ -1,0 +1,179 @@
+# Experimental OpenVMM Host development on Windows
+
+This source-only path evaluates a fresh disposable Windows VM without elevating
+Electron or OpenVMM. The physical host must already have usable Windows Hypervisor
+Platform and the Windows hypervisor enabled. Enabling those prerequisites is a
+separate administrator operation. The shipping Hyper-V integration stays separate.
+
+Run `node packages/host-app/scripts/dev.cjs --openvmm-dev --bounded --duration-ms 3600000`.
+The development compiler substitutes `dev/openvmm-custody.ts` for the Hyper-V
+custody implementation and launches unpackaged Electron with the ordinary user token.
+All installed guest enrollment, account handling, Desktop installation, local SDK
+and UI relay code comes from the existing Windows guest runtime.
+
+## Inputs
+
+Prepare the owning checkout's ignored `packages/host-app/.dev/openvmm-assets`
+directory with a closed `manifest.json` of this shape. Supply actual SHA256 values;
+all files are checked before launch. Keep the Windows ISO and public Desktop/Codex
+packages in the normal development resource locations. Never copy another VM,
+profile, account database, disk or TPM state into this checkout.
+
+```json
+{
+  "kind": "aglit-openvmm-assets-v2",
+  "engine": "openhcl",
+  "files": {
+    "openvmm.exe": "<sha256>",
+    "MSVM.fd": "<sha256>",
+    "openhcl-x64.bin": "<sha256>",
+    "OpenSSH-Win64.zip": "<sha256>",
+    "relay.exe": "<sha256>"
+  },
+  "qemuImg": "C:\\absolute\\path\\qemu-img.exe",
+  "qemuImgSha256": "<sha256>"
+}
+```
+
+When preparing existing public development archives, create the owning
+`development-application-v1` root and selected build directory with explicit
+private owner/SYSTEM DACLs. An inherited private DACL is rejected by the native
+profile guard. Verify copied public archive bytes against their baseline; do not
+copy a sibling checkout's private application or account profile.
+
+The evaluation uses official Microsoft OpenVMM CI run
+[39511137572](https://github.com/microsoft/openvmm/actions/runs/39511137572), revision
+`284127421030e1cc7c803183662b4287230e5f13`, its x64 Windows OpenVMM and x64 OpenHCL
+IGVM artifacts, Microsoft mu_msvm firmware v26.0.42, and official
+[Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH/releases/tag/v10.4.0.0p1-Preview).
+The `openhcl` mode uses OpenHCL firmware and vTPM. The prepared `native-tpm`
+mode uses MSVM firmware and an upstream engine compiled with the `tpm` feature;
+that mode remains unqualified until the approved build and guest checks pass.
+The OpenHCL payload supplies firmware and vTPM; the standalone firmware file is
+retained in the evaluated asset manifest. Consult the exact engine's `--help`;
+[OpenVMM's CLI is not a stable compatibility interface](https://openvmm.dev/guide/reference/openvmm/management/cli.html).
+
+## Ownership and lifecycle
+
+Each installation creates a private dynamic VHDX, fixed VHD VMGS container, guest
+UUID, SSH client key and pinned guest SSH host key under the owning development
+profile's `customer-windows-openvmm-v1`. SSH uses the private VSocket endpoint through
+`openvmm-vsock-proxy.py`; Python for Windows must be on PATH. No SSH TCP port is
+forwarded. The guest relay starts at boot as its original user through a limited
+S4U scheduled task, without storing a task password. New guest SSH installations
+listen only on guest loopback and permit only pinned-key authentication. VNC is an
+auxiliary installer viewer, separate from the actual Aglit desktop stream.
+
+Windows license acceptance and scoped Codex account-import approval remain
+explicit. Retire temporary first-logon credentials before guest enrollment. The
+answer media contains secrets and stays in the private VM directory. Successful
+enrollment retires its attachment; subsequent starts use the original system disk
+and VMGS only. Format VMGS once, never on reopen. Normal Stop requests guest OS
+shutdown and waits for engine exit. Do not leave an owned engine or viewer running
+after a bounded task.
+
+## Qualification boundaries
+
+Booting Setup and compiling Host do not establish E2E support. Verify installed
+Windows with TPM 2.0/Secure Boot, original guest SID/UUID, app installation, Host SDK
+connection, inference using the approved Host account, browser and terminal tools,
+native computer capture/focus, advancing desktop frames, and graceful stop/reopen
+with the same identity and persistent TPM. Preserve the first failed outcome.
+
+Current qualification found a blocking persistence gap in the evaluated prebuilt
+OpenVMM/OpenHCL combination: UUID and SID survived engine restarts, but the TPM
+endorsement-key SHA256 changed. OpenHCL explicitly logged `tpm_persisted=false`
+and "using ephemeral stores" despite a persistent VMGS file. Do not claim TPM
+identity preservation, migrate a real computer, or retire Hyper-V on this evidence.
+The local Windows build of that pinned source with `virt_whp,net_consomme,tpm`
+compiled successfully using Rust 1.95.0, Visual Studio 2022, portable Strawberry
+Perl and the matching Rust LLVM tools. Its native UEFI/TPM path preserved the same
+TPM endorsement-key SHA256 across two distinct cold boots, with the original VM
+UUID, guest SID and Secure Boot intact. GitHub Actions remains disabled. Full
+installation, inference, native-tool and streaming proof are still required. Do not use the
+upstream `--test-gsp-by-id` shortcut: it uses a public test seed and substitutes a
+fixed BIOS GUID, which does not preserve this VM's identity.
+
+The initial installation needed one manual power cycle after Windows Setup stayed
+at “Your PC will restart in a few moments” without disk writes or an engine reset
+event. Windows continued its next installation stage from the same disk/VMGS.
+This remains a limitation until automatic first-stage restart is understood.
+Disk growth, update preservation and display reconfiguration are explicitly
+unqualified. CPU/memory changes require the original guest to be stopped.
+OpenHCL under WHP has different management and performance characteristics from
+[OpenHCL on Hyper-V](https://openvmm.dev/guide/user_guide/openhcl/run/openvmm.html).
+
+## Reusing the existing guest scripts
+
+The runtime already separates Windows guest business logic from three custody
+operations: `runGuestProgram`, `guestControl(copyto)` and `openUiRelay`. Preserve
+`customer-windows-guest-program.ts`, enrollment/identity guards, existing bootstrap
+PowerShell and the UI relay. A transport must execute as the original guest user,
+preserve closed stdin records, transfer exact hashed bytes, and provide full-duplex
+streams. A LocalSystem agent does not satisfy the original user/SID checks.
+
+The adapter carries pinned-key SSH over OpenVMM's VMBus VSocket relay. The guest
+forwarder connects only to its existing loopback SSH service. The host uses an SSH
+ProxyCommand against `--vmbus-vsock-path`, without a network SSH forward. This path
+has executed guarded PowerShell on the installed Windows Home guest. Large stdin
+still stalls on both evaluated engines. The adapter uses the signed guest SFTP
+server through the same pinned SSH connection for large setup packets and files.
+The actual 1.6 MB shared copy-plan packet transferred in under a second and its
+unchanged guarded script completed. Small programs retain bounded stdin reads.
+Large packets use fresh private staging files, exact size/SHA256 checks and the
+same closed packet and original UUID/SID guards. File copies reserve a new guest
+file before SFTP, then verify the complete size and SHA256. The shared setup has
+installed the Aglit application, Chrome 156.0.8078.48 and the official Store-signed
+Codex package 26.1016.6573.0 in the original interactive guest session. Authenticated
+SDK RPC, inference, tools and streaming remain under qualification.
+
+The Codex package includes a packaged service. Windows rejects registration from
+the SSH service session and also from a limited interactive task. Shared setup
+uses a temporary interactive task with the original administrator user's highest
+existing token inside the guest. It rechecks package SHA256, original SID and UUID,
+returns only a closed result record, and removes the exact owned task/files.
+This does not elevate the physical Host process or create another guest account.
+
+Windows PowerShell uses .NET Framework: `ProcessStartInfo.StandardInputEncoding`
+is unavailable. Check actual guest APIs when adapting stream handling. The initial
+PowerShell-to-Node live stream bridge admitted the original scope but did not
+forward subsequent RPC frames. A source-development adaptation preserving shared
+admission and the canonical Node protocol is being qualified; successful scope
+admission alone does not establish a working SDK connection.
+
+```mermaid
+flowchart LR
+  Host[Host shared guest runtime] --> SSH[Host OpenSSH client]
+  SSH --> Proxy[Python ProxyCommand]
+  Proxy --> Socket[Private OpenVMM Unix socket]
+  Socket --> VMBus[VMBus port 4022]
+  VMBus --> Relay[Original guest user relay]
+  Relay --> GuestSSH[Guest loopback OpenSSH]
+  GuestSSH --> Scripts[Existing guarded PowerShell scripts]
+```
+
+Compile `dev/openvmm-vsock-relay.cs` with the Windows .NET Framework C# compiler,
+referencing System.Management, System.Windows.Forms and System.Drawing. Pin the
+result as `relay.exe` in the local asset manifest. Initial private answer media
+includes that binary and the new VM's UUID. The bootstrap copies them into its
+own guest directory and registers the original-user startup task. Cached-answer
+cleanup compares the original mounted answer structurally, recognizing only
+Windows' exact password-redaction marker and processed-pass attributes; changed
+or foreign answers remain blocked.
+
+Microsoft Pipette is another viable local-development transport. Its Windows
+guest agent executes processes, transfers files and returns standard streams over
+VSocket. The host client is a Rust library using OpenVMM Mesh, not a general-purpose
+command CLI. Adoption needs a native host bridge, pinned matching guest/client
+versions and original-user execution. The project calls it test infrastructure
+with a changing internal protocol; do not treat it as a production management API
+or run test runners to use it.
+
+Unattended first-logon scripts suffice to install initial guest components and
+already ran successfully here. They do not replace ongoing host-to-guest operations
+in the current runtime. Reimplementing PowerShell Direct adds its session and
+remoting protocol and is a larger change than reusing the SSH adapter.
+
+References: [Pipette](https://openvmm.dev/guide/dev_guide/tests/pipette.html),
+[Microsoft Hyper-V sockets](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/make-integration-service),
+[SSH over VSocket pattern](https://libvirt.org/ssh-proxy.html).
