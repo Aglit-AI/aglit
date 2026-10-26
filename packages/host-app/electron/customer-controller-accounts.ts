@@ -40,23 +40,27 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       return vault;
     } catch { key?.fill(0); key = undefined; throw new Error('Original protected account vault required'); }
   };
+  const credentialOwner = (owner: CustomerLocalOsPrincipal) => async () => {
+    // UI cancellation cannot revoke custody of an already rotated credential.
+    // Only the original native profile/hardware identity may seal that result.
+    assertRuntime();
+    if (closed || owner.kind !== 'customer-local-os-v1' || owner.uid !== process.getuid?.() ||
+        !sameLocalOsIdentity(owner, await credentialPrincipal())) throw Error('Account credential custody revoked');
+  };
+  const trackCredentialOperation = <T>(operation: Promise<T>): Promise<T> => {
+    pendingCredentialOperation = operation;
+    return operation.finally(() => { if (pendingCredentialOperation === operation) pendingCredentialOperation = undefined; });
+  };
   const codexOAuth = (owner:CustomerLocalOsPrincipal,mode:'connect'|'refresh',signal:AbortSignal,live:()=>Promise<unknown>) => {
     const operation = customerMacStoreCodexOAuthAccount({mode,ownerId:owner.installationId,vault:ensure(),signal,
       executable:options.oauthLibraryPath??path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),
       profileRoot:path.join(profile,'protected-local-accounts','oauth-profiles'),assertOwner:live,
-      async assertCredentialOwner(){
-        // A cancelled UI may still own a just-rotated token. Recheck the native
-        // profile/hardware identity independently before sealing that result.
-        assertRuntime();
-        if(closed||owner.uid!==process.getuid?.()||!sameLocalOsIdentity(owner,await credentialPrincipal()))
-          throw Error('Account credential custody revoked');
-      },
+      assertCredentialOwner: credentialOwner(owner),
       async openOAuthUrl(url){
         if(mode!=='connect')throw Error('Aglit ChatGPT login could not be refreshed');
         await live();await shell.openExternal(url);
       }});
-    pendingCredentialOperation=operation;
-    return operation.finally(()=>{if(pendingCredentialOperation===operation)pendingCredentialOperation=undefined;});
+    return trackCredentialOperation(operation);
   };
   return {
     list: (ownerId: string) => ensure().list(ownerId),
@@ -122,14 +126,14 @@ export function mountCustomerControllerAccounts(assertRuntime: () => void, optio
       if (pending) throw new Error('Another provider connection is in progress');
       pending = true;
       try {
-        return await customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
+        return await trackCredentialOperation(customerOAuthAccount({ provider, mode, ownerId: owner.installationId, vault: ensure(), signal,
           executable: options.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
           profileRoot: path.join(profile, 'protected-local-accounts', 'oauth-profiles'),
-          assertOwner: live,
+          assertOwner: live, assertCredentialOwner: credentialOwner(owner),
           async openOAuthUrl(url) {
             await live(); await shell.openExternal(url);
           },
-        });
+        }));
       } finally { pending = false; }
     },
     /** Called only after the native setup dialog explicitly approves sign-in. */
