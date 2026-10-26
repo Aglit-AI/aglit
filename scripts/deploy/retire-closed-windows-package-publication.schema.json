@@ -16,8 +16,29 @@
     },
     "operation": {
       "required": ["kind", "version", "id", "packageName", "platform", "releaseVersion", "requestedSource", "sourceRoot", "sourceRevision", "sourceIdentity", "tooling", "device", "owner", "originalDirectory", "originalAssets", "workspace", "output", "reservedBytes", "state", "createdAt", "nativeChildren", "nativeDescendantClosureVerified"],
-      "optional": ["workspaceIdentity", "outputIdentity", "windowsRetirement", "assets", "outputFiles", "cleanupReason", "stageBudget"],
+      "optional": ["workspaceIdentity", "outputIdentity", "windowsRetirement", "assets", "outputFiles", "cleanupReason", "stageBudget", "publication", "publishedAt"],
       "states": ["preparing", "staging", "sealed", "publication-pending", "attention", "cleanup-deferred"]
+    },
+    "publication": {
+      "type": "object", "additionalProperties": false,
+      "required": ["published", "url", "package", "platform", "version", "sourceCommit", "repository", "publicSnapshotSha256"],
+      "properties": {
+        "published": {"const": true},
+        "url": {"type": "string", "pattern": "^https://github\\.com/Aglit-AI/(?:desktop-app|host-app)-release(?:-canary)?/releases/tag/v[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "package": {"enum": ["desktop-app", "host-app"]},
+        "platform": {"const": "win"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "repository": {"type": "string", "pattern": "^Aglit-AI/(?:desktop-app|host-app)-release(?:-canary)?$"},
+        "publicSnapshotSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "publishedAt": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$"},
+    "publishedPlatformPointer": {
+      "directoryPattern": "^platform-pointer-[A-Za-z0-9]{6}$",
+      "maximumDirectories": 1,
+      "file": "github-release-win.json",
+      "directoryAcl": {"protected": false, "inherited": true, "rules": 2, "rights": 2032127, "systemSid": "S-1-5-18"}
     },
     "host": {
       "type": "object", "additionalProperties": false, "required": ["sid", "hardwareUuid"],
@@ -37,6 +58,7 @@
     "native": {
       "keys": ["mode", "stageId", "operation", "operationSha256", "toolingRoot", "sourceFiles", "typeSource", "requesterPid", "node", "expectedHost"],
       "modes": ["inspect", "apply", "fresh", "inspect-missing", "reconcile-missing", "recheck-missing", "inspect-orphaned", "apply-orphaned"],
+      "diagnosticPhases": ["request", "compilation", "parent", "operation", "identity", "owner", "source", "census", "assets", "assets-pointer-directory", "assets-pointer-privacy", "pointer-acl-open", "pointer-acl-scope", "pointer-acl-trustees", "pointer-acl-rules", "assets-pointer-inventory", "assets-pointer-file", "assets-originals", "exclusive", "intent", "disposition", "completion"],
       "policy": "closed-original-windows-copy-v1",
       "orphanedPolicy": "closed-windows-copy-original-build-absent-v1"
     },
