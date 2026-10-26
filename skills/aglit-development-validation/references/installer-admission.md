@@ -133,6 +133,41 @@ Host SDK connection, model reply, browser/terminal/native computer tools, advanc
 stream frames and a cold reopen with the same identity. Record manual installer
 restarts separately from automatic reboot and normal shutdown acceptance.
 
+Qualify fresh registered customer-package setup separately from an already
+enrolled development VM; existing state can hide enrollment and model-selection
+failures. An unsigned local MSIX containing executables can require user-approved
+installation elevation even when the installed main process and VM engine run
+without elevation. Inspect the actual package capabilities, embedded PE manifests
+and running process tokens. A Home guest on a Pro host does not qualify a Home
+host; retain that limitation when no Home host is available.
+
+For the Windows DVD boot prompt, authenticate and connect the original paused
+blank VM's console before resuming it. Native PowerShell checks can block the
+Electron main thread long enough to miss the key window. Keep bounded first-boot
+input and its native resume/failure observations independent of that thread;
+never replay installer keys into an installed guest or reset its VMGS to retry.
+Require the actual installer screen and disk writes as positive boot evidence.
+
+Microsoft's raw download-link API can reject a request even when its normal
+browser flow works. Use the normal official page and its own browser session;
+do not spoof user agents or replay anti-abuse signals. A successful one-byte range
+probe proves neither the full download nor cache admission: verify the complete
+expected length, SHA-256 and native cache checks. Preserve a verified existing
+public ISO when testing reuse; it is separate from private VM and account state.
+
+Host account catalog reads need the actual Host owner and credential-file checks.
+Look up the owner-bound account index before requiring guest SSH: an absent guest
+account leaves the default Host catalog independent of guest enrollment. Preserve
+live guest proof when resolving guest-scoped credentials, importing or running
+inference. Time the complete setup operation, including work before its catalog
+timeout, and verify that real offered models enable the product's Continue action.
+
+Process disappearance alone does not prove normal shutdown. Hold native process
+handles before closing, observe Host and engine exits independently, then compare
+the original guest SID and TPM endorsement-key hash after reopening. If the Host
+has already exited, a missing engine-exit record is inconclusive; preserve stale
+runtime metadata until native ownership and recovery checks establish its status.
+
 Official Windows CI OpenVMM binaries can omit the optional host TPM resolver.
 A matching official OpenHCL IGVM payload can supply the guest TPM without weakening
 host Application Control to compile a replacement. Persist the VMGS as a valid
