@@ -32,7 +32,7 @@ import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { openCustomerManagedWindowsProductUi } from './customer-windows-managed-guest-ui';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
-import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from './customer-console-navigation';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -355,7 +355,7 @@ async function startController() {
     const generation=++presentationGeneration;
     const fallback=selectedProduct()?.url??entry;
     let deadline:ReturnType<typeof setTimeout>|undefined;
-    try{await Promise.race([window.loadURL(releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:CUSTOMER_HOST_CONSOLE_ORIGIN+'/'),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
+    try{await Promise.race([window.loadURL(releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:adopted?CUSTOMER_HOST_CONSOLE_ORIGIN+'/':CUSTOMER_HOST_CONSOLE_SETUP),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
     catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}
     finally{if(deadline)clearTimeout(deadline);}
     if(!window.isDestroyed()&&(!standby||standby.active()))window.show();

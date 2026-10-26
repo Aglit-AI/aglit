@@ -207,12 +207,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creatingWithConsent && action === 'create-mini-computer' && !creatingWithConsent.vmId && vmId) {
         assertWindow(); creatingWithConsent.vmId = vmId; return;
       }
+      if (action === 'create-mini-computer') throw Error('Use Set up mini computer after accepting the license terms');
       if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId) {
         assertWindow(); return;
       }
       const descriptions = {
         'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Hyper-V. Windows may require a restart. Aglit does not restart your computer.'],
-        'create-mini-computer': ['Create your mini computer?', 'Create a separate Windows mini computer on this physical computer. Existing virtual machines and personal files are preserved.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
@@ -525,7 +525,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
-    readDevelopmentRuntimeDiagnostics:(identityOnly=false)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly);},
+    readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {

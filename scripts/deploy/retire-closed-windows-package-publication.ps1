@@ -21,6 +21,15 @@ function Closed($v,[string[]]$keys){Need ($null-ne$v-and(@($v.PSObject.Propertie
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $held=[Collections.Generic.List[IDisposable]]::new()
 function Hold([string]$p,[bool]$directory,[bool]$exclusive,[bool]$private){$h=[AglitPublicationRetirement+Held]::new($p,$sid,$directory,$exclusive,$private);$held.Add($h);return $h}
+# fs.mkdtemp inherits the held private workspace's two original ACL entries.
+# Admit only that exact inherited form, without rewriting old metadata.
+function Need-InheritedPointerPrivacy([string]$path,$policy){
+ $script:phase='pointer-acl-open';$who=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=[IO.Directory]::GetAccessControl($path)
+ $rules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
+ $script:phase='pointer-acl-scope';Need ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value-ceq$who-and$acl.AreAccessRulesProtected-eq$policy.protected-and$rules.Count-eq$policy.rules)
+ $script:phase='pointer-acl-trustees';Need ((@($rules.IdentityReference.Value|Sort-Object)-join ',')-ceq(@($who,$policy.systemSid|Sort-Object)-join ','))
+ $script:phase='pointer-acl-rules';foreach($rule in $rules){Need ($rule.IsInherited-eq$policy.inherited-and$rule.AccessControlType-eq[Security.AccessControl.AccessControlType]::Allow-and[long]$rule.FileSystemRights-eq$policy.rights-and$rule.PropagationFlags-eq[Security.AccessControl.PropagationFlags]::None-and$rule.InheritanceFlags-eq([Security.AccessControl.InheritanceFlags]::ContainerInherit-bor[Security.AccessControl.InheritanceFlags]::ObjectInherit))}
+}
 function Parents([string]$p){$parent=[IO.Path]::GetDirectoryName($p);while($parent-and$parent-ine[IO.Path]::GetPathRoot($parent)){$null=Hold $parent $true $false $false;$parent=[IO.Path]::GetDirectoryName($parent)}}
 function Read-Bounded([string]$p){$h=Hold $p $false $false $true;$b=[IO.File]::ReadAllBytes($p);Need ($b.Length-gt0-and$b.Length-le65536-and$h.Digest($b.Length)-ceq[AglitPublicationRetirement]::Hash($b));return ,$b}
 function Json-Bytes($v){return [Text.UTF8Encoding]::new($false,$true).GetBytes(($v|ConvertTo-Json -Depth 32 -Compress)+"`n")}
@@ -106,8 +115,23 @@ try {
  # Partial payload sets and unknown names preserve every remaining copy.
  Need ($present.Count-eq0-or(@($present|Sort-Object)-join "`n")-ceq(@($names|Sort-Object)-join "`n"))
  if($script:orphaned){Need ($present.Count-eq$names.Count)}
- if($workspace){$allowed=@('artifacts','publication-input.json','publication-authority.json','publication-verification-result.json','publication-writer-result.json','publication-verification-child.json','publication-child.json','timing-summary.json','timings.jsonl');foreach($name in $workspace.Names()){Need ($name-cin$allowed)}}
- if(!$script:orphaned){for($n=0;$n-lt3;$n++){$asset=$op.originalAssets[$n];$h=Hold (Join-Path $op.originalDirectory $asset.name) $false $false $false;Need ($h.Digest($asset.size)-ceq$asset.sha256)}}
+ if($workspace){
+  $allowed=@('artifacts','publication-input.json','publication-authority.json','publication-verification-result.json','publication-writer-result.json','publication-verification-child.json','publication-child.json','timing-summary.json','timings.jsonl')
+  # The normal publisher retains one small pointer directory after upload. Keep
+  # it and its exact public manifest held; only the copied payload is retired.
+  $schemaPath=Join-Path $r.toolingRoot 'scripts\deploy\retire-closed-windows-package-publication.schema.json'
+  $definition=[IO.File]::ReadAllText($schemaPath)|ConvertFrom-Json;$pointerPolicy=$definition.'$defs'.publishedPlatformPointer;$pointers=0
+  foreach($name in $workspace.Names()){
+   if($name-cin$allowed){continue}
+   Need ($op.state-ceq'cleanup-deferred'-and$op.publication.published-eq$true-and$name-cmatch$pointerPolicy.directoryPattern)
+   $pointers++;Need ($pointers-le$pointerPolicy.maximumDirectories)
+   $script:phase='assets-pointer-directory';$pointerPath=Join-Path $op.workspace $name;$pointer=Hold $pointerPath $true $false $false;$script:phase='assets-pointer-privacy';Need-InheritedPointerPrivacy $pointerPath $pointerPolicy.directoryAcl
+   $script:phase='assets-pointer-inventory';Need ((@($pointer.Names())-join ',')-ceq$pointerPolicy.file)
+   $binding=@($op.assets|Where-Object {$_.name-ceq$pointerPolicy.file});Need ($binding.Count-eq1-and$binding[0].size-gt0-and$binding[0].size-le65536)
+   $script:phase='assets-pointer-file';$pointerFile=Hold (Join-Path $pointerPath $pointerPolicy.file) $false $false $true;Need ($pointerFile.Digest($binding[0].size)-ceq$binding[0].sha256)
+  }
+ }
+ $script:phase='assets-originals';if(!$script:orphaned){for($n=0;$n-lt3;$n++){$asset=$op.originalAssets[$n];$h=Hold (Join-Path $op.originalDirectory $asset.name) $false $false $false;Need ($h.Digest($asset.size)-ceq$asset.sha256)}}
  $copies=[Collections.Generic.List[object]]::new();$deleted=@();$total=[long]0
  if($present.Count-gt0){$paths=@($assets|ForEach-Object{Join-Path $op.output $_.name});[AglitPublicationRetirement]::ObserveRestartManagerUse($paths,$PID,[Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().ToFileTimeUtc())
   $script:phase='exclusive';foreach($asset in $assets){$h=Hold (Join-Path $op.output $asset.name) $false $true $true;Need ($h.Digest($asset.size)-ceq$asset.sha256);if($op.outputFiles){$binding=@($op.outputFiles|Where-Object{$_.name-ceq$asset.name});Need ($binding.Count-eq1-and$h.Ino-ceq$binding[0].identity[1]-and$h.BirthNs-ceq$binding[0].identity[7])};$copies.Add($h);$deleted+=$asset.name;$total+=$asset.size}}

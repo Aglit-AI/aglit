@@ -228,7 +228,9 @@ native jobs, preserving other owners' live source and processes.
 
 ## Explicit build and deployment requests
 
-Do not run builds, packaging, signing or deployment operations unless Allen explicitly asks for them in the current conversation. Implementation or feature verification requests do not imply build/deploy permission. The resource queue, a previous release, or an available build machine does not authorize the next job.
+Normal production delivery after merging reviewed changes to master is owned by registered [package Pipelines](../../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Their existing automatic build and deployment stages continue under configured gates without an agent starting a separate release. For delivery questions, inspect the source-bound live pipeline run, command outcome and production/store state. Do not answer whether a build is running solely from whether this chat manually started one.
+
+Do not manually start builds, packaging, signing or deployment operations unless Allen explicitly asks for them in the current conversation. Implementation or feature verification requests do not imply permission to start a separate release. The resource queue, a previous release, or an available build machine does not authorize the next job. Preserve existing holds; do not change progression gates or retry an uncertain upload to make a merged change ship.
 
 As a location hint only, Allen generally performs requested builds and deployment orchestration on his MacBook Air (`/Users/allen/Projects/monorepo`). This is not a standing assignment to agents or permission to start a job. Confirm the requested target from the conversation, preserve original employee physical-host assignments, and retain their implementation and feature-verification responsibilities. Preserve existing live jobs and dirty work; do not migrate or terminate them based on this hint.
 
@@ -239,6 +241,12 @@ resolved binary. Agle selects Xcode's compiler, whose resolved executable is
 `swift-frontend`; invoking that resolved name directly changes driver behavior.
 Do not require Command Line Tools when an existing Apple-signed Xcode toolchain
 is selected. Keep new compiler module caches in the owned build namespace.
+
+Resolve authored Xcode source references and typecheck affected native sources
+against the actual release SDK before full Pipeline packaging. Swift `#available`
+is a runtime check; it does not hide newer API symbols absent from the build SDK.
+Use a real SDK compilation guard, preserving the newer behavior when the SDK
+declares it, and keep focused compiler caches in the owned task namespace.
 
 For strictly allowlisted native Mac worker environments, account for Darwin's
 injected `__CF_USER_TEXT_ENCODING`: validate its bounded hexadecimal format and

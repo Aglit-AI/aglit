@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
-const PACKET_SHA256 = '1af8d1924bac4e83251d7e633f3559393acd7ca757358497d56354e2d7483c7b';
+const PACKET_SHA256 = '86f64b4bd9ea91aa1c79e2e68636cbefa27b0ab524e89412675f816f880603d4';
 const MAX_HEADER = 32 * 1024 ** 2;
 const MAX_LOCK = 4 * 1024 ** 2;
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -17,8 +17,8 @@ try {
   const packetBytes = fs.readFileSync(path.join(__dirname, 'public-electron-windows-provenance.json'));
   need(packetBytes.length <= 65536 && sha(packetBytes) === PACKET_SHA256);
   packet = JSON.parse(packetBytes);
-  need(packet.version === 1 && packet.kind === 'aglit-public-windows-electron-transform-sources-v1' &&
-    packet.modules.length === 57 && packet.packages.length === 3);
+  need(packet.version === 2 && packet.kind === 'aglit-public-windows-electron-transform-sources-v2' &&
+    packet.modules.length === 58 && packet.packages.length === 3);
 } catch {
   if (require.main === module) { process.stderr.write('Windows Electron provenance unavailable\n'); process.exit(1); }
   throw Error('windows-electron-provenance');
@@ -63,19 +63,21 @@ function canonicalHeader(header) {
   return sha(header);
 }
 async function proveWindowsElectronInternal(input) {
-  closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit']);
+  closed(input, ['candidate', 'asarHeader', 'officialExe', 'sourceLock', 'builderPatch', 'moduleSources', 'sourceCommit', 'brandingIcon']);
   need(typeof input.sourceCommit === 'string' && /^[a-f0-9]{40}$/.test(input.sourceCommit));
-  need(Buffer.isBuffer(input.candidate) && input.candidate.length === packet.electron.memberBytes &&
+  need(Buffer.isBuffer(input.candidate) && input.candidate.length >= packet.electron.memberBytes && input.candidate.length <= packet.branding.maximumCandidateBytes &&
     Buffer.isBuffer(input.officialExe) && input.officialExe.length === packet.electron.memberBytes &&
     sha(input.officialExe) === packet.electron.memberSha256);
+  need(Buffer.isBuffer(input.brandingIcon) && input.brandingIcon.length === packet.branding.iconBytes && sha(input.brandingIcon) === packet.branding.iconSha256);
   sourceBinding(input.sourceLock, input.builderPatch);
   const modules = verifiedModules(input.moduleSources);
   const headerSha256 = canonicalHeader(input.asarHeader);
   const cache = new Map();
   const builderId = 'app-builder-lib/out/electron/electronWin.js';
   const integrityId = 'app-builder-lib/out/asar/integrity.js';
+  const editorId = 'app-builder-lib/out/util/resEdit.js';
   const sentinel = 'aglit-in-memory-official-electron.exe';
-  let reads = 0, writes = 0, generated;
+  let reads = 0, writes = 0, generated, iconReads = 0;
   function load(id) {
     if (cache.has(id)) return cache.get(id).exports;
     const body = modules.get(id);
@@ -105,6 +107,17 @@ async function proveWindowsElectronInternal(input) {
         if (request === 'path') return path;
         if (request === 'resedit') return load('resedit/dist/index.js');
       }
+      if (id === editorId) {
+        if (request === 'resedit') return load('resedit/dist/index.js');
+        if (request === 'builder-util') return Object.freeze({ log: Object.freeze({ warn() { need(false); } }) });
+        if (request === 'fs/promises') return Object.freeze({
+          readFile: async file => {
+            if (file === 'aglit-fixed-public-icon.ico') { need(++iconReads === 1); return input.brandingIcon; }
+            need(file === sentinel && ++reads === 2 && Buffer.isBuffer(generated)); return generated;
+          },
+          writeFile: async (file, bytes) => { need(file === sentinel && ++writes === 2 && Buffer.isBuffer(bytes)); generated = bytes; },
+        });
+      }
       if (id.startsWith('resedit/') && request === 'pe-library') return load('pe-library/dist/index.js');
       need(typeof request === 'string' && request.startsWith('.') && !request.includes('\\') && !request.includes('\0'));
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(id), request));
@@ -127,14 +140,33 @@ async function proveWindowsElectronInternal(input) {
   const builder = load(builderId);
   need(Object.keys(builder).join(',') === 'addWinAsarIntegrity' && typeof builder.addWinAsarIntegrity === 'function');
   await builder.addWinAsarIntegrity(sentinel, integrity);
-  need(reads === 1 && writes === 1 && Buffer.isBuffer(generated) && generated.length === input.candidate.length &&
-    generated.equals(input.candidate));
+  need(reads === 1 && writes === 1 && Buffer.isBuffer(generated));
+  if (!generated.equals(input.candidate)) {
+    // Read only the public release number; generate every resource again from
+    // official bytes, the exact upstream editor and the fixed source icon.
+    const resedit = load('resedit/dist/index.js');
+    const candidateResources = resedit.NtExecutableResource.from(resedit.NtExecutable.from(input.candidate));
+    const versions = resedit.Resource.VersionInfo.fromEntries(candidateResources.entries);
+    need(versions.length === 1);
+    const values = versions[0].getStringValues({ lang: 1033, codepage: 1200 });
+    const release = values.FileVersion;
+    need(typeof release === 'string' && /^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$/.test(release));
+    const numbers = release.split('.').map(Number);
+    need(numbers[0] === packet.branding.major && numbers[1] === packet.branding.minor && numbers.every(n => n <= 65535));
+    const editor = load(editorId);
+    need(Object.keys(editor).join(',') === 'editWindowsResources' && typeof editor.editWindowsResources === 'function');
+    await editor.editWindowsResources({ file: sentinel,
+      versionStrings: { ProductName: packet.branding.productName, FileDescription: packet.branding.productName },
+      fileVersion: release, productVersion: release, iconPath: 'aglit-fixed-public-icon.ico' });
+    need(reads === 2 && writes === 2 && iconReads === 1);
+  }
+  need(generated.length === input.candidate.length && generated.equals(input.candidate));
   return Object.freeze({
-    version: 1, kind: 'aglit-public-windows-electron-byte-proof-v1', sourceCommit: input.sourceCommit,
+    version: 2, kind: 'aglit-public-windows-electron-byte-proof-v2', sourceCommit: input.sourceCommit,
     candidateBytes: generated.length, candidateSha256: sha(generated), asarHeaderBytes: input.asarHeader.length,
     asarHeaderSha256: headerSha256, officialMemberSha256: packet.electron.memberSha256,
     officialArchiveSha256: packet.electron.archiveSha256, sourcePacketSha256: PACKET_SHA256,
-    sourceLockSha256: sha(input.sourceLock), builderPatchSha256: sha(input.builderPatch),
+    sourceLockSha256: sha(input.sourceLock), builderPatchSha256: sha(input.builderPatch), brandingIconSha256: sha(input.brandingIcon),
     moduleClosureSha256: sha(Buffer.from(JSON.stringify(packet.modules.map(row => [row.id, row.bytes, row.sha256])))),
   });
 }
@@ -145,19 +177,19 @@ async function proveWindowsElectron(input) {
 async function commandLine() {
   need(process.argv.length === 2);
   let total = 0, chunks = [];
-  const maximum = packet.electron.memberBytes * 2 + MAX_HEADER + MAX_LOCK + 1024 ** 2 + 65536;
+  const maximum = packet.electron.memberBytes + packet.branding.maximumCandidateBytes + packet.branding.iconBytes + MAX_HEADER + MAX_LOCK + 1024 ** 2 + 65536;
   for await (const chunk of process.stdin) { total += chunk.length; need(total <= maximum); chunks.push(chunk); }
   const bytes = Buffer.concat(chunks); chunks = [];
   need(bytes.length >= 4);
   const metaSize = bytes.readUInt32LE(0);
   need(metaSize > 0 && metaSize <= 1024 ** 2 && 4 + metaSize <= bytes.length);
   const metadata = JSON.parse(bytes.subarray(4, 4 + metaSize).toString('utf8'));
-  closed(metadata, ['version', 'sourceCommit', 'candidateBytes', 'officialExeBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes', 'moduleSources']);
-  need(metadata.version === 1 && metadata.candidateBytes === packet.electron.memberBytes &&
+  closed(metadata, ['version', 'sourceCommit', 'candidateBytes', 'officialExeBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes', 'moduleSources', 'brandingIconBytes']);
+  need(metadata.version === 2 && Number.isSafeInteger(metadata.candidateBytes) && metadata.candidateBytes >= packet.electron.memberBytes && metadata.candidateBytes <= packet.branding.maximumCandidateBytes &&
     metadata.officialExeBytes === packet.electron.memberBytes && Number.isSafeInteger(metadata.asarHeaderBytes) &&
     metadata.asarHeaderBytes > 0 && metadata.asarHeaderBytes <= MAX_HEADER &&
     Number.isSafeInteger(metadata.sourceLockBytes) && metadata.sourceLockBytes > 0 && metadata.sourceLockBytes <= MAX_LOCK &&
-    metadata.builderPatchBytes === packet.builderPatch.bytes);
+    metadata.builderPatchBytes === packet.builderPatch.bytes && metadata.brandingIconBytes === packet.branding.iconBytes);
   closed(metadata.moduleSources, packet.modules.map(row => row.id));
   const moduleSources = Object.create(null);
   for (const row of packet.modules) {
@@ -169,10 +201,10 @@ async function commandLine() {
   let at = 4 + metaSize;
   const take = size => { need(at + size <= bytes.length); const part = bytes.subarray(at, at + size); at += size; return part; };
   const officialExe = take(metadata.officialExeBytes), candidate = take(metadata.candidateBytes),
-    asarHeader = take(metadata.asarHeaderBytes), sourceLock = take(metadata.sourceLockBytes), builderPatch = take(metadata.builderPatchBytes);
+    asarHeader = take(metadata.asarHeaderBytes), sourceLock = take(metadata.sourceLockBytes), builderPatch = take(metadata.builderPatchBytes), brandingIcon = take(metadata.brandingIconBytes);
   need(at === bytes.length);
   const receipt = await proveWindowsElectron({ officialExe, candidate, asarHeader, sourceLock, builderPatch,
-    moduleSources, sourceCommit: metadata.sourceCommit });
+    moduleSources, brandingIcon, sourceCommit: metadata.sourceCommit });
   process.stdout.write(JSON.stringify(receipt) + '\n');
 }
 module.exports = { proveWindowsElectron };

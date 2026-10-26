@@ -1,7 +1,9 @@
 import { openCodexSignIn, completeCodexSignIn } from './provider';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import type { OnDeviceComputer } from './runtime';
+import { InputPressable as Pressable } from './DesktopInputSurface';
+import { InputTextField } from './InputTextField';
 import { computerStyles as s } from './styles';
 
 export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDeviceComputer; onDone: () => void; onClose: () => void }) {
@@ -53,7 +55,7 @@ export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDevic
         <Text style={s.body}>On-device computer</Text>
         <Text style={s.small}>Files, terminal and a browser. Runs while Aglit is open. No desktop or VM download needed.</Text>
       </View>
-      <View><Text style={s.label}>Computer name</Text><TextInput key="computer-name" accessibilityLabel="Computer name" style={s.input} value={name} onChangeText={setName} maxLength={80} secureTextEntry={false} /></View>
+      <View><Text style={s.label}>Computer name</Text><InputTextField key="computer-name" accessibilityLabel="Computer name" style={s.input} value={name} onChangeText={setName} maxLength={80} secureTextEntry={false} /></View>
       <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Connect to an existing computer instead</Text></Pressable>
     </>}
     {step === 1 && <>
@@ -63,7 +65,7 @@ export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDevic
         <Text style={s.body}>Codex keeps your OAuth session in this app’s protected native storage.</Text>
         {!computer.supportsChatGPT && <Text style={s.small}>ChatGPT sign-in requires the native Codex development build. You can explore the mini computer before signing in.</Text>}
         <Text style={s.label}>Model</Text>
-        <TextInput key="model" accessibilityLabel="Model" style={s.input} value={model} onChangeText={value => { setModel(value); setConnected(false); }} autoCapitalize="none" autoCorrect={false} maxLength={120} editable={!busy} secureTextEntry={false} />
+        <InputTextField key="model" accessibilityLabel="Model" style={s.input} value={model} onChangeText={value => { setModel(value); setConnected(false); }} autoCapitalize="none" autoCorrect={false} maxLength={120} editable={!busy} secureTextEntry={false} />
         {!connected && computer.supportsChatGPT && <>
           <Text style={s.small}>Sign in with your ChatGPT account using Codex’s browser OAuth flow.</Text>
           <Pressable accessibilityRole="button" disabled={busy} style={[s.button, busy && s.disabled]} onPress={() => void connect()}><Text style={s.buttonText}>{busy ? 'Connecting…' : 'Continue with ChatGPT'}</Text></Pressable>
@@ -82,7 +84,7 @@ export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDevic
       <Text style={s.small}>You can try files, terminal and browsing before connecting a provider.</Text>
     </>}
     {step === 2 && <>
-      <View><Text style={s.label}>Assistant name</Text><TextInput key="assistant-name" accessibilityLabel="Assistant name" style={s.input} value={assistant} onChangeText={setAssistant} maxLength={80} secureTextEntry={false} /></View>
+      <View><Text style={s.label}>Assistant name</Text><InputTextField key="assistant-name" accessibilityLabel="Assistant name" style={s.input} value={assistant} onChangeText={setAssistant} maxLength={80} secureTextEntry={false} /></View>
       <View style={s.panel}>
         <Text style={s.heading}>{name || 'This phone'}</Text>
         <Text style={s.body}>On-device computer</Text>

@@ -1,4 +1,5 @@
 import { customerHostBridge, isCustomerHostGuestView } from '../../api/customer-host-transport';
+import { isMobileNativeRuntimeView } from '../../api/private-native-runtime';
 /**
  * Secure media components for loading images and videos with request signing.
  *
@@ -191,7 +192,7 @@ function getRemoteMediaRouting(): RemoteMediaRouting {
 const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePrefix);
 
 const isWorkspaceMediaAuthReady = (): boolean =>
-  isCustomerHostGuestView() || isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
+  isMobileNativeRuntimeView() || isCustomerHostGuestView() || isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
 
 const isWorkspaceMediaRequestReady = (): boolean =>
   isWorkspaceMediaAuthReady() || Boolean(getPublicChatAuthSessionId());
@@ -800,6 +801,9 @@ const getRuntimeMediaRequestPath = (url: string): string | null => {
     const parsed = new URL(url, base);
     if (parsed.origin !== base && !parsed.pathname.startsWith('/remote-access/')) {
       return null;
+    }
+    if (isMobileNativeRuntimeView() && parsed.origin === base && parsed.pathname.includes('/session-assets/')) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
     }
     if (
       isDeviceLatestFrameRequest(`${parsed.pathname}${parsed.search}${parsed.hash}`) &&

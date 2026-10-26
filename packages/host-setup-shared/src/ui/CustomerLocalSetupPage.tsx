@@ -1,7 +1,7 @@
 import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
-import { customerProviderImages } from './customerProviderImages';
+import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
@@ -12,10 +12,9 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 
-const providerLabels: Record<CustomerLocalProvider, string> = { codex: 'ChatGPT / Codex', grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
-const buttonLayout = 'min-h-12 rounded-xl border border-neutral-200 px-5 py-3 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 disabled:cursor-not-allowed disabled:opacity-40';
+const buttonLayout = customerSetupButtonLayout;
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} border-neutral-950 bg-neutral-950 text-white hover:border-neutral-800 hover:bg-neutral-800`;
 const oauthLabels: Record<CustomerOAuthProvider, string> = { grok: 'Grok', muse: 'Muse', antigravity: 'Antigravity', claude: 'Claude' };
@@ -435,8 +434,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <section hidden={step !== 1} className="aglit-setup-step mx-auto max-w-sm space-y-8 text-center" aria-label="Name your AI">
         {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Name your AI</h2>}
         <fieldset disabled={!editable} className="space-y-8">
-          <label className="block"><span className="sr-only">Name</span><input className="block w-full rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-4 text-center text-2xl font-medium tracking-tight transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-neutral-100"
-            value={draft.employeeName} maxLength={100} onChange={event => setDraft({ ...draft, employeeName: event.target.value })} /></label>
+          <CustomerSetupNameInput value={draft.employeeName} onChange={employeeName => setDraft({ ...draft, employeeName })} />
           <div className="flex justify-center"><button type="button" className={primaryButton} disabled={!draft.employeeName.trim()}
             onClick={() => { setDraft(current => ({ ...current, employeeName: current.employeeName.trim() })); setSelectedStep(2); }}>Continue</button></div>
         </fieldset>
@@ -463,15 +461,10 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
               }}>
               {orderedProviders.map(provider => {
                 const connected = accountAvailable(provider.id), selected = draft.primaryProvider === provider.id;
-                return <button key={provider.id} type="button" role="radio" aria-checked={selected}
-                  aria-label={`${provider.id === 'codex' ? 'ChatGPT, recommended' : provider.label}${providerUnsupported(provider.id) ? ', unavailable' : connected ? ', enabled' : provider.id !== 'codex' && oauthAccounts[provider.id]?.issue === 'provider-setup-required' ? ', account setup required' : ''}`}
-                  disabled={!aiChoicesEditable} className={`relative flex flex-col items-center justify-center gap-3 rounded-2xl border px-1 py-5 text-xs transition duration-200 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 focus-visible:ring-offset-2 disabled:opacity-50 ${selected ? 'border-neutral-950 bg-neutral-50' : 'border-transparent hover:border-neutral-200 hover:bg-neutral-50'}`}
-                  onClick={() => selectProvider(provider.id)}>
-                  {provider.id === 'codex' && <span aria-hidden="true" className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white">Recommended</span>}
-                  <img src={customerProviderImages[provider.id]} alt="" className={`h-8 w-8 object-contain ${provider.id === 'antigravity' ? 'scale-150' : provider.id === 'codex' ? 'scale-125' : ''}`} />
-                  <span className="font-medium text-neutral-950">{provider.id === 'codex' ? 'ChatGPT' : provider.label}</span>
-                  <span className="flex h-4 items-center">{connected && <span aria-hidden="true" className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">Enabled</span>}</span>
-                </button>;
+                return <CustomerSetupProviderButton key={provider.id} id={provider.id} label={provider.label}
+                  connected={connected} selected={selected} unsupported={providerUnsupported(provider.id)}
+                  accountSetupRequired={oauthAccounts[provider.id]?.issue === 'provider-setup-required'}
+                  disabled={!aiChoicesEditable} onSelect={() => selectProvider(provider.id)} />;
               })}
               <button type="button" role="radio" aria-checked={false} aria-label="Custom endpoint, coming later" disabled title="Custom endpoints are not available yet"
                 className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-transparent px-1 py-5 text-xs text-neutral-400">
@@ -488,11 +481,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             </div>}
             {draft.primaryProvider === 'codex' && !selectedAvailable && !bridge?.connectProvider && <p className="text-xs text-neutral-500">Sign in with ChatGPT in Codex on this computer, then check again.</p>}
           </div>
-          {selectedAvailable && models.length > 0 && <label className="aglit-setup-step mx-auto block max-w-sm text-left text-sm text-neutral-500">Model<select className="mt-2 block w-full rounded-xl border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-950 transition-colors focus:border-neutral-400 focus:outline-none focus:ring-4 focus:ring-neutral-100"
+          {selectedAvailable && models.length > 0 && <CustomerSetupModelSelect
             disabled={!aiChoicesEditable || !selectedAvailable || !models.length} value={draft.model ?? ''}
-            onChange={event => setDraft({ ...draft, model: event.target.value || null })}>
+            onChange={model => setDraft({ ...draft, model: model || null })}>
             <option value="">{providerUnsupported(draft.primaryProvider) ? 'Provider unavailable' : selectedAvailable ? 'Choose a model' : selectedOAuth?.issue === 'provider-setup-required' ? 'Finish account setup to see models' : 'Connect an account to choose a model'}</option>{models.map(model => <option key={model} value={model}>{modelName(model)}</option>)}
-          </select></label>}
+          </CustomerSetupModelSelect>}
           <details className="mx-auto max-w-sm text-left"><summary className="cursor-pointer text-xs text-neutral-500">More options</summary><div className="mt-3 space-y-4">
             <label className="block text-sm">Instructions<textarea className="mt-2 block w-full rounded-lg border border-neutral-200 px-3 py-2"
               rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>

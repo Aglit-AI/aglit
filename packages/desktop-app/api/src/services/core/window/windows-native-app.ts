@@ -32,6 +32,8 @@ public sealed class AglitNativeWindow {
  }
  [DllImport("shell32.dll")]static extern int SHGetPropertyStoreForWindow(IntPtr window,ref Guid iid,out Store store);
  [DllImport("ole32.dll")]static extern int PropVariantClear(ref Value value);
+ [DllImport("ole32.dll")]static extern int CoInitializeEx(IntPtr reserved,uint flags);
+ [DllImport("ole32.dll")]static extern void CoUninitialize();
  [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern int SHParseDisplayName(string name,IntPtr bind,out IntPtr pidl,uint attributes,out uint actual);
  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct FileInfo{public IntPtr icon;public int index;public uint attributes;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string display;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=80)]public string type;}
  [DllImport("shell32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SHGetFileInfo(IntPtr pidl,uint attributes,out FileInfo info,uint size,uint flags);
@@ -49,8 +51,11 @@ public sealed class AglitNativeWindow {
  static string Png(Icon icon){using(var small=new Icon(icon,new Size(32,32)))using(var bitmap=small.ToBitmap())using(var stream=new MemoryStream()){bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);return stream.Length<=65536?"data:image/png;base64,"+Convert.ToBase64String(stream.ToArray()):null;}}
  static string ShellIcon(string appId){
   if(String.IsNullOrEmpty(appId)||!System.Text.RegularExpressions.Regex.IsMatch(appId,@"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}![A-Za-z0-9][A-Za-z0-9._-]{0,255}$"))return null;
-  IntPtr pidl;uint flags;if(SHParseDisplayName("shell:AppsFolder\\"+appId,IntPtr.Zero,out pidl,0,out flags)!=0)return null;
-  try{FileInfo info;if(SHGetFileInfo(pidl,0,out info,(uint)Marshal.SizeOf(typeof(FileInfo)),0x108)==IntPtr.Zero||info.icon==IntPtr.Zero)return null;try{using(var icon=Icon.FromHandle(info.icon))return Png(icon);}finally{DestroyIcon(info.icon);}}finally{Marshal.FreeCoTaskMem(pidl);}
+  // SHGetFileInfo requires COM initialization, including in a fresh helper.
+  int com=CoInitializeEx(IntPtr.Zero,2);if(com<0&&com!=unchecked((int)0x80010106))return null;
+  try{IntPtr pidl;uint flags;if(SHParseDisplayName("shell:AppsFolder\\"+appId,IntPtr.Zero,out pidl,0,out flags)!=0)return null;
+   try{FileInfo info;if(SHGetFileInfo(pidl,0,out info,(uint)Marshal.SizeOf(typeof(FileInfo)),0x108)==IntPtr.Zero||info.icon==IntPtr.Zero)return null;try{using(var icon=Icon.FromHandle(info.icon))return Png(icon);}finally{DestroyIcon(info.icon);}}finally{Marshal.FreeCoTaskMem(pidl);}
+  }finally{if(com>=0)CoUninitialize();}
  }
  static string IconFor(AglitNativeWindow app){
   try{var shell=ShellIcon(app.appId);if(shell!=null)return shell;}catch{}
@@ -71,7 +76,7 @@ async function lookup(operation:'window'|'icon',appId:string,windowId:number|nul
   const env={...process.env};for(const key of Object.keys(env))if(key.toLowerCase()==='psmodulepath')delete env[key];
   const stdout=await new Promise<string>((resolve,reject)=>{
     const child=execFile('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-      ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],
+      ['-NoLogo','-NoProfile','-NonInteractive','-STA','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],
       withWindowsHideSpawn({env,timeout:15000,maxBuffer:131072}),
       (error,stdout)=>error?reject(error):resolve(String(stdout)));
     child.stdin?.on('error',()=>{});child.stdin?.end(JSON.stringify({operation,appId,windowId}));

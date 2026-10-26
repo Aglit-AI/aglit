@@ -20,7 +20,7 @@ import { customerMiniComputerMenu } from '../electron/customer-mini-computer-men
 import {createCustomerWindowsSetup} from '../electron/customer-windows-setup';
 import { mountCustomerWindowsFirstPartySetup } from '../electron/customer-windows-setup-main';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from '../electron/customer-host-sdk';
-import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from '../electron/customer-console-navigation';
 import { windowsDevelopmentOperation, runWindowsDevelopmentOperation, resumeWindowsDevelopmentComputer } from './windows-operation';
 
@@ -129,7 +129,7 @@ async function start() {
   const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
-  if(!process.argv.includes('--resume-mini-computer'))await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
+  if(!accountsOnly)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -156,7 +156,7 @@ async function start() {
       // Native VM controls already hold the setup transaction. A reconnect uses
       // the installed Desktop; development updates belong to normal setup entry.
       product = reconnecting ? connection : await setup.refreshDevelopmentProductUi(connection);
-      if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN + '/'); return product; },
+      if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP); return product; },
     onGuestDisconnected: async () => { product = undefined; },
   });
   console.log('Host development: native setup mounted');
@@ -194,9 +194,14 @@ async function start() {
     process.argv.includes('--refresh-development-application') ? async () => {
       const current=product;if(!current?.isLive?.())throw Error('Original live development connection required');
       product=await setup.refreshDevelopmentProductUi(current);
-      await window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
-    } : undefined).finally(() => app.quit());
-  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry);
+      await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP);
+    } : undefined,process.argv.includes('--inspect-native-tabs')?()=>setup.readDevelopmentRuntimeDiagnostics(false,'native-tabs'):undefined).finally(() => console.log('Bounded product check finished; the development Host remains visible until closed or its timer expires'));
+  else if (process.argv.includes('--resume-mini-computer')) void resumeWindowsDevelopmentComputer(window, selected.profile, entry).then(async()=>{
+    if(process.argv.includes('--inspect-native-tabs')){
+      const result=await setup.readDevelopmentRuntimeDiagnostics(false,'native-tabs').catch(()=>({kind:'aglit-native-tab-inspection-v1',unavailable:true}));
+      fs.writeFileSync(path.join(selected.profile,'development-native-tabs-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
+    }
+  });
 }
 void start().catch(error => {
   const known = ['Original private development profile required','Fixed development verifier source required','Native development verifier required','Live native development profile verification failed','Native Windows verification failed', 'Native Windows verification unavailable', 'Native Windows runtime required', 'Canonical private Windows directory required', 'Private custody directory required', 'Original private Host profile required', 'Original Windows development owner required'];

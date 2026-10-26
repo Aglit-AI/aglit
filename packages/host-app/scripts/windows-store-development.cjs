@@ -105,6 +105,8 @@ async function launchWindowsStoreDevelopment(electron,host,args){
  // Migrate the original collection and only the explicitly selected mini
  // computer. Other mini-computer profiles and every guest remain untouched.
  for(const mini of selected?[null,selected]:[null]){
+  const profile=path.join(host,'.dev/profiles',...(mini?['mini-computers-v1',mini.slice('--aglit-mini-computer='.length)]:[]));
+  if(!require(path.join(host,'.dev/windows-source-storage-encoding.cjs')).needsLegacyEncodingMigration(profile)){console.log(JSON.stringify({kind:'aglit-source-storage-encoding-v1',migrationRequired:false,nativeAdmission:'pending-host-startup'}));continue;}
   const output=execFileSync(electron,[path.join(host,'.dev/windows-storage-migration.cjs'),...(mini?[mini]:[]),'--background'],{env,windowsHide:true,encoding:'utf8',timeout:120000,maxBuffer:65536});
   console.log(output.trim());
  }
