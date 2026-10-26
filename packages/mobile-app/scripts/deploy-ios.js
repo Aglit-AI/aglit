@@ -1310,23 +1310,8 @@ function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntit
 let nativeComputerBuildArgs = '';
 function prepareNativeComputerLibraries() {
   log('Preparing pinned on-device Codex, browser and OAuth libraries...');
-  const args = [path.join(repoRoot, 'scripts/mobile/release-native-inputs.py'),
-    '--cache-root', path.join(os.homedir(), '.aglit-ai/pipelines/mobile-native-ios'),
-    '--consumer-pid', String(process.pid)];
-  const result = execFileSync('/usr/bin/python3', args, {
-    cwd: repoRoot, encoding: 'utf8', timeout: 60 * 60 * 1000,
-    maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const manifest = JSON.parse(result);
-  const names = new Set(['AGLIT_MOBILE_CODEX_LDFLAGS', 'AGLIT_MOBILE_CODEX_SWIFT_FLAGS',
-    'AGLIT_MOBILE_VITRE_LDFLAGS', 'AGLIT_MOBILE_VITRE_SWIFT_FLAGS',
-    'AGLIT_MOBILE_PROXY_LDFLAGS', 'AGLIT_MOBILE_PROXY_SWIFT_FLAGS', 'FRAMEWORK_SEARCH_PATHS']);
-  if (!Array.isArray(manifest.xcodebuildArgs) || manifest.xcodebuildArgs.length !== names.size ||
-      manifest.xcodebuildArgs.some(arg => typeof arg !== 'string' || /[\r\n\0]/.test(arg) ||
-        !names.delete(arg.slice(0, arg.indexOf('=')))) || names.size) {
-    throw new Error('Complete device-native library build settings required');
-  }
-  nativeComputerBuildArgs = manifest.xcodebuildArgs.map(quoteShellArg).join(' ');
+  nativeComputerBuildArgs = require('../../../scripts/mobile/device-native-inputs.cjs')
+    .prepareDeviceNativeInputs(repoRoot).map(quoteShellArg).join(' ');
 }
 
 function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
