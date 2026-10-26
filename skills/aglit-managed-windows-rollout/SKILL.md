@@ -256,3 +256,21 @@ then its five-second shell probe timed out. The corrected bundler passed in 28 s
 Limited session. Preserve the exact required version and final vendor/privacy
 admission; allow a bounded 60-second cold Windows version probe. A fixture pass
 is separate from a sealed public installer and employee runtime acceptance.
+### Scheduled-task priority and private work records
+
+The native Windows Package CD installer must use Task Scheduler priority 4
+(Normal). Its default priority 7 launched the real Limited runner BelowNormal;
+public Desktop packaging then failed the unchanged native queue admission.
+Verify the actual child priority, original interactive SID and genuine heavy and
+finite invocation records before retrying the saved build.
+
+Windows ignores mkdir's POSIX mode. A real TEMP directory passed inherited Modify
+access for sandbox principals into a new finite owner record, which native file
+custody correctly rejected. Create only fresh invocation directories with their
+final protected user/SYSTEM DACL at native creation, bind their original parent
+and verify the resulting permissions. Preserve shared TEMP permissions and
+existing paths. Bind both authored helper files in the finite wrapper's source
+checks. The original Limited interactive fixture passed the complete unchanged
+native queue guard after this correction; malformed requests and existing output
+paths must still reject before adoption or overwrite. Packaging, publication and
+actual employee runtime acceptance remain separate checks.
