@@ -31,6 +31,19 @@ const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
+let credentialRecoveryAttempted = false;
+function controllerDeployToken() {
+  const lookup=()=>resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+  try{return lookup();}catch(error){
+    if(process.platform!=='darwin'||credentialRecoveryAttempted||error.code!=='DEPLOYER_KEYCHAIN_FAILED'||error.loginKeychainLocked!==true||error.nativeStatus!==-25293)throw error;
+    // One recovery for a positively locked original keychain, never a fallback
+    // credential or periodic permission prompt. Fresh normal lookup is required.
+    credentialRecoveryAttempted=true;
+    try{require('../../../scripts/deploy/macos-signing-keychain.cjs').unlockManagedMacLoginKeychain();}
+    catch{const message='Controller login keychain remains locked; check the login password in the original private release credential file from the original GUI deployer session. No access permissions were changed.';console.error(message);throw Error(message);}
+    try{return lookup();}catch(error){console.error('Controller credential lookup still unavailable after one native unlock; use the original GUI deployer session. No further unlock attempts will run in this controller process.');throw error;}
+  }
+}
 
 
 function object(value, keys, label) {
@@ -115,6 +128,19 @@ function applyPackagePipeline(target,directory,sourceCommit,config){
   const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
   target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
 }
+function admittedReportTarget(config,target,state){
+  if(!/^[a-f0-9]{40}$/.test(state.sha||'')||typeof state.signature!=='string')return target;
+  if(git(target.directory,['rev-parse','HEAD'])!==state.sha)throw Error('Original report source changed');
+  const selected={...target};applyPackagePipeline(selected,target.directory,state.sha,config);
+  if(releaseSignature(config,selected)!==state.signature)throw Error('Original report pipeline admission differs');
+  return selected;
+}
+function stageDependencies(target,stage){
+  const ids=['build',...target.stages],index=ids.indexOf(stage),dependencies=target.pipelinePlan?.dependencies?.[stage]??[ids[index-1]];
+  if(index<1||!Array.isArray(dependencies)||!dependencies.length||new Set(dependencies).size!==dependencies.length||dependencies.some(id=>!ids.slice(0,index).includes(id)))throw Error('Original completed stage dependencies are unavailable');
+  return dependencies;
+}
+const optionalStage=(target,stage)=>Boolean(target.pipelinePlan?.stages.some(value=>value.id===stage&&value.needs));
 function targetForRecovery(config,target,state){
   const selected={...target};
   if(['attention','build-failed'].includes(state.phase)||state.recovery?.status==='deferred'){
@@ -230,7 +256,7 @@ const executionTokens=new WeakMap();
 async function publishExecutionValue(config,key,value,metadata) {
   if(!config.report)return;
   let token=executionTokens.get(config.report);
-  if(!token){token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});executionTokens.set(config.report,token);}
+  if(!token){token=controllerDeployToken();executionTokens.set(config.report,token);}
   const {accountId,namespaceId}=config.report;
   let body=JSON.stringify(value),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   if(metadata){const form=new FormData();form.set('value',body);form.set('metadata',JSON.stringify(metadata));body=form;headers={Authorization:'Bearer '+token};}
@@ -305,7 +331,10 @@ async function writeReport(config) {
           current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
         }
       }
-      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: gateReports.get(target.id) || state.gateObservations || [], completedStages: state.completedStages || [] };
+      const projection=admittedReportTarget(config,current.target,state),cachedGates=gateReports.get(target.id);
+      const observations=cachedGates?.directory===projection.directory&&cachedGates.source===state.sha&&cachedGates.signature===state.signature?cachedGates.observations:state.gateObservations||[];
+      const gates=await Promise.all(['build',...projection.stages].map(stage=>observations.find(value=>value.stage===stage)||readGate(config,projection,stage)));
+      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: projection.stages, gateObservations:gates, completedStages: state.completedStages || [] };
       const ownership=dispatchJournal?.snapshot(dispatch.canonicalPackageOwner(target)).active;
       if(ownership && ['held','interrupted'].includes(ownership.status)) {
         value.phase='attention';
@@ -338,7 +367,7 @@ async function writeReport(config) {
       if(!response.ok)throw Error('Report rejected');
       return;
     }
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const { accountId, namespaceId, key } = config.report;
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
     await response.body?.cancel();
@@ -348,7 +377,8 @@ async function writeReport(config) {
 }
 async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
-  if (!config.report) return { ...observation, revision: 0, enabled: true };
+  const initial=target.pipelinePlan?.stages.find(value=>value.id===stage)?.enabledByDefault!==false;
+  if (!config.report) return { ...observation, revision: 0, enabled: initial };
   try {
     if(config.report.runner){
       if(!Object.hasOwn(packageCdRunner.targets,target.id)||!packageCdRunner.stages.includes(stage))throw Error('Invalid gate scope');
@@ -359,12 +389,13 @@ async function readGate(config, target, stage) {
       return {...observation,revision:gate.revision,enabled:gate.enabled};
     }
     const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     if (!response.ok) throw Error('Gate unavailable');
     const result = await response.json();
     if (result.success !== true || !Object.hasOwn(result.result?.values || {}, gateKey)) throw Error('Gate unavailable');
     const gate = parsePackageCdGate(result.result.values[gateKey]);
+    if(gate.revision===0)gate.enabled=initial;
     return { ...observation, revision: gate.revision, enabled: gate.enabled };
   } catch { return observation; }
 }
@@ -393,7 +424,7 @@ async function readRecovery(config, target) {
     } else {
       const { accountId, namespaceId, key } = config.report;
       const recoveryKey = packageCdRecoveryKey(key, target.id);
-      const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+      const token = controllerDeployToken();
       const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [recoveryKey], type: 'text' }), signal: AbortSignal.timeout(3000) });
       const result = JSON.parse(await boundedResponse(response, 16384));
       if (result.success !== true || !Object.hasOwn(result.result?.values || {}, recoveryKey)) throw Error('Recovery unavailable');
@@ -410,7 +441,7 @@ async function readBuildCurrent(config, target) {
   if (!freshBuild.supported(config,target)) {currentBuildSources.delete(target.id);return undefined;}
   try {
     const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
-    const token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+    const token=controllerDeployToken();
     const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/bulk/get',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({keys:[recordKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     const result=JSON.parse(await boundedResponse(response,16384));
     if(result.success!==true||!Object.hasOwn(result.result?.values||{},recordKey))throw Error('Build intent unavailable');
@@ -427,7 +458,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -573,8 +604,11 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.phase = 'ready'; delete state.stage; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
+    if(!Array.isArray(state.completedStages)||new Set(state.completedStages).size!==state.completedStages.length||state.completedStages.some(stage=>!target.stages.includes(stage)||!stageDependencies(target,stage).every(id=>id==='build'||state.completedStages.includes(id))))throw Error('Original completed stage receipts are invalid');
+    let blockedStage;
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
+      if(!stageDependencies(target,stage).every(id=>id==='build'||state.completedStages.includes(id))){blockedStage??={stage,phase:'waiting'};continue;}
       if (stopped()) return result();
       // Only a completed native command is a release-source boundary. Keep its
       // checkout and receipts frozen while importing the newest source objects.
@@ -610,7 +644,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
         publishedYield=(await readGate(config,target,stage)).enabled===false&&!stopped()&&
           sourcePolicy.pausedCanary(state,target,assertCompletedRecovery)?.id===pausedCanary.id&&releaseSignature(config,target)===state.signature;
       }
-      if (relevant && (publishedYield || !qualified &&
+      const optionalYield=relevant&&optionalStage(target,stage)&&target.stages.filter(id=>!optionalStage(target,id)).every(id=>state.completedStages.includes(id))&&(await readGate(config,target,stage)).enabled===false;
+      if (relevant && (optionalYield || publishedYield || !qualified &&
           (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false))) {
         if(publishedYield){assertPausedState();if(completedRecovery){assertCompletedRecovery(state);if(Date.parse(publishedClosure.finished_at)<Date.parse(completedRecovery.status.completedAt)){preserveState=true;throw Error('Publication worker closed before recovery settled');}}}
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
@@ -639,7 +674,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
         if(pausedCanary)assertPausedState();
-        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
+        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage;blockedStage??={stage,phase:state.phase};await save();continue;
       }
       if (stopped()) return result();
       state.phase = 'deploying'; state.stage = stage; persist();
@@ -650,7 +685,11 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
     }
-    Object.assign(state,{phase:'idle',deployedSha:sha,observedSha:sha,completedAt:new Date().toISOString()});
+    const deliveryComplete=target.stages.filter(stage=>!optionalStage(target,stage)).every(stage=>state.completedStages.includes(stage));
+    if(deliveryComplete){if(state.deployedSha!==sha||!state.completedAt)state.completedAt=new Date().toISOString();state.deployedSha=sha;state.observedSha=sha;}
+    if(blockedStage){state.phase=blockedStage.phase;state.stage=blockedStage.stage;await save();return result();}
+    if(!deliveryComplete)throw Error('Required delivery stages have no confirmed completion');
+    Object.assign(state,{phase:'idle'});
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
@@ -693,12 +732,13 @@ async function observeTargets(config, targets, stopped, writable) {
       if (current.record && freshBuild.continuesQueue(current.record) && !fs.existsSync(file)) throw Error('Owned new-build state unavailable; inspect the retained attempt');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {};
       if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
+      const projection=admittedReportTarget(config,current.target,state);
       const [gates,recovery,build] = await Promise.all([
-        Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),
+        Promise.all(['build',...projection.stages].map(stage=>readGate(config,projection,stage))),
         readRecovery(config,target),
         buildJournal && canObserveBuildSelection(current) ? readBuildCurrent(config,target) : undefined,
       ]);
-      gateReports.set(target.id,gates); recoveries.set(target.id,recovery); builds.set(target.id,build);
+      gateReports.set(target.id,{directory:projection.directory,source:state.sha,signature:state.signature,observations:gates}); recoveries.set(target.id,recovery); builds.set(target.id,build);
       // The coordinator reads live worker state; it never overwrites it with an
       // earlier snapshot. Retained failures are immutable once a build is active.
       if (writable && (!current.record || freshBuild.continuesQueue(current.record) || canRequeueBuild(current))) write(file,{...state,gateObservations:gates});
@@ -893,9 +933,10 @@ async function publishReadOnlyStatus(config,targets) {
     // journal reconciliation, target writes or package command is admitted.
     await Promise.all(targets.map(async target=>{
       const current=targetContext(config,target);
-      const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+      const state=fs.existsSync(current.stateFile)?JSON.parse(fs.readFileSync(current.stateFile,'utf8')):{},projection=admittedReportTarget(config,current.target,state);
+      const [gates]=await Promise.all([Promise.all(['build',...projection.stages].map(stage=>readGate(config,projection,stage))),readRecovery(config,target),
         freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
-      gateReports.set(target.id,gates);
+      gateReports.set(target.id,{directory:projection.directory,source:state.sha,signature:state.signature,observations:gates});
     }));
     await publishReport(config);
   }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
@@ -1080,4 +1121,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };
+module.exports = { controllerDeployToken, commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, writeReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, admittedReportTarget, stageDependencies, release, observeTargets, targetForRecovery };

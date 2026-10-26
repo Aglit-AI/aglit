@@ -75,7 +75,7 @@ export async function readPipelineModel(kv: KVNamespace): Promise<Schemas['Pipel
       const gateStages = runnerId === packageCdRunner.id && Object.hasOwn(packageCdRunner.targets, targetId)
         ? packageCdRunner.stages : target ? packageCdGateStages(target) : [];
       const gates = await Promise.all(gateStages.map(async stage => {
-        try { return {targetId, stage, available: true, value: parsePackageCdGate(await kv.get(packageCdGateKey(source.key, targetId, stage)))}; }
+        try { const value=parsePackageCdGate(await kv.get(packageCdGateKey(source.key, targetId, stage)));if(value.revision===0&&target?.gateObservations?.some(gate=>gate.stage===stage&&gate.revision===0&&gate.enabled===false))value.enabled=false;return {targetId, stage, available: true, value}; }
         catch { return {targetId, stage, available: false}; }
       }));
       const page = pipelinePageRoutes.find(value => value.packageName === packageName);

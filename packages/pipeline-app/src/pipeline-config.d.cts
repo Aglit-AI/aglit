@@ -4,7 +4,7 @@ export type ParsedPipelinePackageConfig = PipelinePackageConfig & {selfUpdate:bo
 export type PipelineNode = {
   key:string; branch:string; stageId:string; name:string; needs:string[];
   command?:string; agent?:string; platform?:'darwin'|'win32'|'linux';
-  workflow?:boolean; retry:'manual'|'automatic';
+  workflow?:boolean; retry:'manual'|'automatic'; enabledByDefault?:boolean;
 };
 export function parsePipelineConfig(value:unknown):ParsedPipelinePackageConfig;
 export function compilePipelineConfig(value:unknown):{config:ParsedPipelinePackageConfig;nodes:PipelineNode[]};
