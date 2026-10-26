@@ -1,4 +1,5 @@
 import type {CustomerCodexSession} from './customer-codex-session';
+import type {CustomerGrokSession} from './customer-grok-session';
 import { CodexAccountAuthorizationError, readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
@@ -27,6 +28,8 @@ export async function createCustomerLocalInference(deps: {
   rotateCredential: (credential: Buffer) => void;
   /** Held native guest refresh owner; never renderer or HTTP input. */
   codexSession?:CustomerCodexSession;
+  /** Shared native pinned helper for this original Grok account. */
+  grokSession?:CustomerGrokSession;
   // Must authenticate through the enrolled guest's consolidated authorization boundary.
   // SSH endpoint identity or claimed request session IDs alone are insufficient.
   authorizeGuestSession: (sessionId: string) => Promise<{ ownerId: string; sessionId: string }>;
@@ -43,6 +46,7 @@ export async function createCustomerLocalInference(deps: {
   } finally { originalCredential.fill(0); }
   if (!usesLibrary && deps.provider !== 'codex' && deps.provider !== 'grok') throw new Error('Provider OAuth login required');
   if(deps.codexSession&&(deps.provider!=='codex'||usesLibrary))throw new Error('Original guest Codex session required');
+  if(deps.grokSession&&(deps.provider!=='grok'||!usesLibrary))throw new Error('Original guest Grok session required');
   const sourceDevelopment=process.env.NODE_ENV==='development'&&process.env.AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER==='1';
   const signerRoot = path.join(app.getPath('userData'),sourceDevelopment?'protected-local-inference-source-development':'protected-local-inference');
   const keyStore = new LocalInferenceKeyStore(signerRoot, safeStorage, {...deps,customerNative:true,fleetPublicKeys:[]});
@@ -58,7 +62,7 @@ export async function createCustomerLocalInference(deps: {
   };
   const dispatch = new LocalInferenceDispatch({ sign: signer.sign, resolveGrant });
   const libraryLifetime = new AbortController();
-  let library: Awaited<ReturnType<typeof startOAuthProxyLibrary>> | undefined;
+  let library: Pick<Awaited<ReturnType<typeof startOAuthProxyLibrary>>,'models'|'dispatch'|'persistRefresh'|'close'> | undefined;
   const admittedCodexModels: string[] = [];
   const server = createModelProxyServer({
     host: '127.0.0.1', port: 0, backend: 'codex', upstreamBaseUrl: null,
@@ -89,13 +93,14 @@ export async function createCustomerLocalInference(deps: {
     libraryLifetime.abort();
     server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
-    await library?.close();
+    if(!deps.grokSession)await library?.close();
     if(!deps.codexSession)fs.rmSync(home, { recursive: true, force: true });
   };
   try {
     const credential = deps.credential();
     try {
-      if (usesLibrary) library = await startOAuthProxyLibrary({ provider: deps.provider,
+      if(deps.grokSession){await deps.grokSession.assertCurrent();library=deps.grokSession;}
+      else if (usesLibrary) library = await startOAuthProxyLibrary({ provider: deps.provider,
         executable: deps.oauthLibraryPath ?? path.join(process.resourcesPath, 'cli-proxy-api', 'cli-proxy-api'),
         profileRoot: signerRoot, credential, signal: libraryLifetime.signal, assertOwner: deps.assertOwner,
         persistCredential: async bytes => { await deps.assertOwner(); deps.rotateCredential(bytes); },

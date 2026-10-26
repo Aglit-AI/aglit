@@ -10,6 +10,7 @@ import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-g
 import { createCustomerLocalInference } from './customer-local-inference';
 import { createCustomerGeminiInference } from './customer-gemini-inference';
 import {acquireCustomerCodexSession,CustomerCodexLegacySessionError,type CustomerCodexSession} from './customer-codex-session';
+import {acquireCustomerGrokSession,CustomerGrokLegacySessionError,type CustomerGrokSession} from './customer-grok-session';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
@@ -95,6 +96,7 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const codexAccount=selection.provider==='codex'?selected:browserAccount;
   const codexAccountId=selection.provider==='codex'?selection.accountId:selection.browserAccountId;
   let codexSession:CustomerCodexSession|undefined;
+  let grokSession:CustomerGrokSession|undefined;
   const authorize = async (sessionId: string) => {
     await live(); if (closed || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) throw new Error('Guest session denied');
     const sdk = json(path.join(expected, 'ipc/sdk-ipc.json'), 16384);
@@ -151,20 +153,28 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
   const close = () => closing ??= (async () => {
     closed = true; lifetime.abort(); browser?.close(); deps.signal.removeEventListener('abort', abort);
-    await starting?.catch(() => undefined); try{await inference?.dispose()}finally{await codexSession?.close()}
+    await starting?.catch(() => undefined); try{await inference?.dispose()}finally{try{await grokSession?.close()}finally{await codexSession?.close()}}
   })();
   deps.signal.addEventListener('abort', abort, { once: true }); if (deps.signal.aborted) abort();
   try {
-    starting = (async () => { if(codexAccount)codexSession=await acquireCustomerCodexSession({home:path.join(home,'.codex'),legacyRoots:['protected-local-inference','protected-local-inference-source-development'].map(name=>path.join(expected,name)),binding:JSON.stringify({...owner,accountId:codexAccountId}),assertOwner,credential:codexAccount.credential,rotateCredential:codexAccount.rotate});if (selected) inference = selection.provider === 'gemini' ? createCustomerGeminiInference({ root: path.join(expected, 'guest-gemini-inference'),
+    starting = (async () => { if(codexAccount)codexSession=await acquireCustomerCodexSession({home:path.join(home,'.codex'),legacyRoots:['protected-local-inference','protected-local-inference-source-development'].map(name=>path.join(expected,name)),binding:JSON.stringify({...owner,accountId:codexAccountId}),assertOwner,credential:codexAccount.credential,rotateCredential:codexAccount.rotate});
+      if(selected&&selection.provider==='grok'){
+        const credential=selected.credential();let usesLibrary=false;
+        try{usesLibrary=JSON.parse(credential.toString('utf8'))?.kind==='aglit-oauth-library-credential-v1'}finally{credential.fill(0)}
+        if(usesLibrary)grokSession=await acquireCustomerGrokSession({home:path.join(home,'.grok'),binding:JSON.stringify({...owner,provider:'grok',accountId:selection.accountId}),
+          legacyRoots:['protected-local-inference','protected-local-inference-source-development'].map(name=>path.join(expected,name)),
+          executable:path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),signal:lifetime.signal,assertOwner,credential:selected.credential,rotateCredential:selected.rotate});
+      }
+      if (selected) inference = selection.provider === 'gemini' ? createCustomerGeminiInference({ root: path.join(expected, 'guest-gemini-inference'),
       node: deps.nodePath, workerPath: deps.geminiWorkerPath, ownerId: owner.installationId, model: selection.model,
       assertOwner: live, authorizeGuestSession: authorize, credential: selected.credential, rotateCredential: selected.rotate }) : await createCustomerLocalInference({
       ownerId: owner.installationId, accountId: selection.accountId, provider: selection.provider, model: selection.model,
       codexCliPath: deps.codexCliPath, assertOwner: live, isManagedHost: () => false,
       credential: selected.credential, rotateCredential: selected.rotate, authorizeGuestSession: authorize,
-      ...(selection.provider==='codex'?{codexSession}:{}), }); })();
+      ...(selection.provider==='codex'?{codexSession}:{}),...(grokSession?{grokSession}:{}), }); })();
     await starting; await live(); if (closed || deps.signal.aborted) throw new Error('Guest worker revoked during startup');
     return Object.freeze({ kind: 'customer-mac-guest-model-worker-v1' as const, handle, close,
       binding: Object.freeze({ installationId: owner.installationId, vmId: owner.vmId, enrollmentRevision: owner.enrollmentRevision,
         provider: selection.provider, accountId: selection.accountId, model: selection.model }), requestBodyDeadlineMs: 15000, maxRequestBytes: 1048576 });
-  } catch(error) { await close(); if(error instanceof CustomerCodexLegacySessionError){console.warn('[CustomerGuestModelWorker] '+error.code+': '+error.message);throw error}throw new Error('Native guest models unavailable'); }
+  } catch(error) { await close(); if(error instanceof CustomerCodexLegacySessionError||error instanceof CustomerGrokLegacySessionError){console.warn('[CustomerGuestModelWorker] '+error.code+': '+error.message);throw error}throw new Error('Native guest models unavailable'); }
 }
