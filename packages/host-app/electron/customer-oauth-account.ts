@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import {projectCustomerCodexOAuthCredential} from './customer-codex-oauth-projection';
 import type { LocalAccountVault } from '../../host-setup-shared/src/native/local-account-vault';
-import { customerOAuthProviders, customerOAuthUnsupportedProviders, type CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import { customerOAuthProviders, customerOAuthUnsupportedProviders, customerOAuthDeviceOnlyProviders, type CustomerOAuthProvider } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 /** Native composition: callers supply verified OS ownership and the protected
  * vault. Only the allowlisted OAuth URL is passed to the browser. */
@@ -32,6 +32,9 @@ async function runOAuthAccount(deps:OAuthAccountDependencies) {
     return { provider: deps.provider, status: 'unavailable' as const, models: [], issue: 'provider-not-supported' as const,
       ...(account ? { accountId: account.id } : {}) };
   }
+  if (customerOAuthDeviceOnlyProviders.some(provider => provider === deps.provider) && (deps.mode === 'connect' || !account))
+    return { provider: deps.provider, status: 'unavailable' as const, models: [], issue: 'provider-not-supported' as const,
+      ...(account ? { accountId: account.id } : {}) };
   // Reconnecting replaces the provider account through a fresh OAuth flow.
   // Refreshing restores only the existing protected library credential.
   const credential = deps.mode === 'refresh' && account

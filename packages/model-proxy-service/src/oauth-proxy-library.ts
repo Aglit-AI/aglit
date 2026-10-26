@@ -1,3 +1,4 @@
+import {customerOAuthDeviceOnlyProviders} from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import fs from 'node:fs';
@@ -364,7 +365,7 @@ export async function startOAuthProxyLibrary(deps: {
       models,
       persistRefresh: async () => { await live(); await flush(); },
       async beginLogin() {
-        if (loginPending || loginState) throw failure();
+        if (customerOAuthDeviceOnlyProviders.some(provider => provider === deps.provider) || loginPending || loginState) throw failure();
         loginPending = true;
         try {
           if ((await models()).status !== 'sign-in-required') throw failure();
