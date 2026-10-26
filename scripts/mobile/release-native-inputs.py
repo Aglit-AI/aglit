@@ -164,9 +164,11 @@ def occurrence(pid):
 
 def pinned(path):
     directory = path / 'consumers'
+    if directory.is_symlink():
+        raise RuntimeError('Unknown native consumer pin directory preserved')
     if not directory.exists():
         return False
-    if directory.is_symlink() or not directory.is_dir():
+    if not directory.is_dir():
         raise RuntimeError('Unknown native consumer pin directory preserved')
     alive = False
     for pin in directory.iterdir():
@@ -176,7 +178,7 @@ def pinned(path):
         if set(saved) != {'owner', 'fingerprint', 'occurrence'} or saved['owner'] != OWNER or saved['fingerprint'] != path.name:
             raise RuntimeError('Native consumer pin identity changed; preserved')
         native = saved['occurrence']
-        if not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(value) is not int or value < 0 for value in native.values()) or native['pid'] < 1 or native['seconds'] < 1:
+        if not isinstance(native, dict) or set(native) != {'pid', 'seconds', 'microseconds'} or any(type(value) is not int or value < 0 for value in native.values()) or not 1 <= native['pid'] <= 2147483647 or native['seconds'] < 1 or native['microseconds'] >= 1000000:
             raise RuntimeError('Native consumer occurrence malformed; preserved')
         current = occurrence(native['pid'])
         if current == native:
