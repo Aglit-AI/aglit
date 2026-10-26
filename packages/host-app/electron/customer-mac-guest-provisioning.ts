@@ -11,6 +11,7 @@ import type { LocalMacGuestOptions } from './local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {parseCustomerDevelopmentGuestBaseline,type CustomerDevelopmentGuestBaseline} from '../../host-setup-shared/src/contracts/customer-development-guest-baseline';
 import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
@@ -180,13 +181,21 @@ function customerGuestRuntimeEnvironment(apiPort:number):Record<string,string> {
     AGLIT_DEPLOY_GENERATION_ID:'',AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT:''};
 }
 
+type PreviousDevelopmentInstall = Readonly<{baseline:CustomerDevelopmentGuestBaseline;identity:Readonly<CustomerGuestArchiveIdentity>}>;
 export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline): string {
+  return customerGuestInstallProgram(vmId,teamId,archiveSha256,apiPort,nativeBaseline);
+}
+function customerGuestInstallProgram(vmId: string, teamId: string, archiveSha256: string, apiPort: number, nativeBaseline?: CustomerGuestBaseline, previous?:PreviousDevelopmentInstall): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
   const baseline = nativeBaseline && admittedCustomerGuestBaseline(nativeBaseline);
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
+  if(previous&&(!baseline||baseline.kind!=='aglit-local-development-guest-baseline-v1'||
+      previous.baseline.developmentProfileId!==baseline.developmentProfileId||previous.baseline.publisherTeamId!==teamId))
+    throw Error('Original development guest predecessor required');
+  const previousCommand=previous&&customerGuestExistingAppProgram(vmId,teamId,previous.identity,apiPort,previous.baseline,false);
   const label = 'ai.aglit.customer-guest.' + vmId;
   return [
     'set -eu',
@@ -218,7 +227,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '      if test -d "$stage/previous.app"; then mv "$stage/previous.app" "$installed" || exit 1; fi',
     '      if test -f "$stage/previous.plist"; then cp -p "$stage/previous.plist" "$plist" || exit 1; else rm -f "$plist" || exit 1; fi',
     '    fi',
-    '    if test "$previous_stopped" = 1; then launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
+    '    if test "$previous_stopped" = 1; then '+(previousCommand?'(\n'+previousCommand+'\n) || exit 1; ':'')+'launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
     '  fi',
     '  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1',
     '  exit "$result"',
@@ -254,6 +263,16 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'test ! -L "$installed"; test ! -L "$plist"',
     'uid="$(id -u)"',
     'if test -e "$plist"; then cp -p "$plist" "$stage/previous.plist"; fi',
+    ...(previousCommand ? [
+      '(\n'+previousCommand+'\n)',
+      'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
+      '  previous_stopped=1',
+      '  launchctl bootout "gui/$uid/' + label + '"',
+      'fi',
+      // Stop cannot authorize a changed bundle or launch definition. Verify the
+      // exact predecessor again immediately before moving the original app.
+      '(\n'+previousCommand+'\n)',
+    ] : [
     'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
     '  test -d "$installed"',
     '  test "$(/usr/libexec/PlistBuddy -c "Print :Label" "$plist")" = ' + shellQuote(label),
@@ -267,6 +286,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '  complete=1',
     '  exit 0',
     'fi',
+    ]),
     'if test -e "$installed"; then mv "$installed" "$stage/previous.app"; fi',
     'app_replaced=1',
     'mv "$bundle" "$installed"',
@@ -293,12 +313,16 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
 /** Reconnect verifies the exact admitted payload without another guest archive
  * or app copy. Version/build-info claims alone never admit an installed app. */
 export function customerGuestExistingAppCommand(vmId:string,teamId:string,identity:Readonly<CustomerGuestArchiveIdentity>,apiPort=49117,nativeBaseline?:CustomerGuestBaseline):string {
+  return customerGuestExistingAppProgram(vmId,teamId,identity,apiPort,nativeBaseline&&admittedCustomerGuestBaseline(nativeBaseline),true);
+}
+/** Already admitted target or structurally parsed native development predecessor.
+ * The read-only predecessor variant never starts or replaces a runtime. */
+function customerGuestExistingAppProgram(vmId:string,teamId:string,identity:Readonly<CustomerGuestArchiveIdentity>,apiPort:number,baseline:CustomerGuestBaseline|undefined,startRuntime:boolean):string {
   if(!name.test(vmId)||!/^[A-Z0-9]{10}$/.test(teamId)||
     !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,127}$/.test(identity.executable)||identity.executable.includes('..')||
     ![identity.executableSha256,identity.asarSha256,identity.resourcesSha256].every(value=>/^[a-f0-9]{64}$/.test(value))||
     !Number.isInteger(apiPort)||apiPort<1||apiPort>65535)throw Error('Invalid guest reconnect attestation');
   const label='ai.aglit.customer-guest.'+vmId;
-  const baseline=nativeBaseline&&admittedCustomerGuestBaseline(nativeBaseline);
   const spec=JSON.stringify({label,executable:identity.executable,supervisor:Boolean(baseline),
     portableGit:baseline?.kind==='aglit-customer-native-guest-baseline-v1',environment:customerGuestRuntimeEnvironment(apiPort)});
   const verifyPlist=String.raw`import os,sys,json,stat,plistlib
@@ -339,9 +363,11 @@ finally: os.close(fd)
     'plist="$root/runtime.plist"',
     'test -f "$plist"; test ! -L "$plist"',
     '/usr/bin/python3 -I -c '+shellQuote(verifyPlist)+' "$plist" '+shellQuote(spec),
-    'uid="$(id -u)"',
-    'if ! launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootstrap "gui/$uid" "$plist"; fi',
-    'launchctl print "gui/$uid/'+label+'" >/dev/null',
+    ...(startRuntime ? [
+      'uid="$(id -u)"',
+      'if ! launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootstrap "gui/$uid" "$plist"; fi',
+      'launchctl print "gui/$uid/'+label+'" >/dev/null',
+    ] : []),
   ].join('\n');
 }
 
@@ -353,21 +379,48 @@ export async function installCustomerGuestApp(
   destination: string,
   assertLive: () => Promise<void>,
   signal: AbortSignal,
-  apiPort = 49117
+  apiPort = 49117,
+  previousDevelopmentArtifacts?: readonly CustomerGuestArtifact[]
 ): Promise<void> {
   // Destination and SSH args are built by the controller from enrolled settings, not shell payloads.
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination))
     throw new Error('Customer guest requires enrolled private SSH transport');
-  const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
+  if(previousDevelopmentArtifacts!==undefined&&(!Array.isArray(previousDevelopmentArtifacts)||previousDevelopmentArtifacts.length>16))
+    throw Error('Bounded native development predecessor artifacts required');
+  let command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
   const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
   try {
     await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestExistingAppCommand(vmId,teamId,identity,apiPort,appArchive.nativeBaseline)],assertLive,signal,120000,'install');
     return;
   } catch(error) {
-    // Only absence admits fresh installation. Changed or unverifiable apps
-    // preserve their original runtime, data and account state.
-    if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
+    // Absence alone admits fresh installation. A changed signed development
+    // payload needs an exact native predecessor capability; public mismatches
+    // and unknown installations never fall back to a fresh install.
+    const status=error instanceof Error?Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status:undefined;
+    if(status!==75){
+      if(status!==1||!previousDevelopmentArtifacts?.length)throw error;
+      const target=appArchive.nativeBaseline&&admittedCustomerGuestBaseline(appArchive.nativeBaseline);
+      if(!target||target.kind!=='aglit-local-development-guest-baseline-v1')throw error;
+      let selected:PreviousDevelopmentInstall|undefined;
+      for(const artifact of previousDevelopmentArtifacts){
+        await assertLive();signal.throwIfAborted();
+        const baseline=parseCustomerDevelopmentGuestBaseline(artifact.nativeBaseline);
+        if(baseline.developmentProfileId!==target.developmentProfileId||baseline.publisherTeamId!==teamId||baseline.sha256!==artifact.sha256)
+          throw Error('Original development guest predecessor required');
+        const oldIdentity=await customerGuestArchiveIdentity(artifact.file,artifact.sha256);
+        if(oldIdentity.archiveBytes!==baseline.bytes)throw Error('Original development guest archive differs');
+        await assertLive();signal.throwIfAborted();
+        try{
+          await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestExistingAppProgram(vmId,teamId,oldIdentity,apiPort,baseline,false)],assertLive,signal,120000,'install');
+          selected={baseline,identity:oldIdentity};break;
+        }catch(previousError){
+          if(!(previousError instanceof Error)||Object.getOwnPropertyDescriptor(previousError,'guestCommandFailure')?.value?.status!==1)throw previousError;
+        }
+      }
+      if(!selected)throw error;
+      command=customerGuestInstallProgram(vmId,teamId,appArchive.sha256,apiPort,appArchive.nativeBaseline,selected);
+    }
   }
   await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal, 120000, 'keepawake');
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
