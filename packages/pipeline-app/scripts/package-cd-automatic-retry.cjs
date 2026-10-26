@@ -1,6 +1,30 @@
 'use strict';
 const {parsePipelineExecution}=require('../src/package-cd-report.cjs');
+const {createHash}=require('node:crypto');
 const policySchema=require('./package-cd-automatic-retry.schema.json');
+const capacitySchema=require('./package-cd-capacity-wait.schema.json');
+const signatureHash=value=>createHash('sha256').update(value).digest('hex');
+
+function recordedCapacityWait(state,value=state.capacityWait) {
+  return Boolean(value&&typeof value==='object'&&!Array.isArray(value)&&
+    Object.keys(value).sort().join(',')===capacitySchema.required.slice().sort().join(',')&&
+    value.version===capacitySchema.properties.version.const&&capacitySchema.properties.reason.enum.includes(value.reason)&&
+    typeof value.sourceCommit==='string'&&new RegExp(capacitySchema.properties.sourceCommit.pattern).test(value.sourceCommit)&&
+    typeof value.signatureSha256==='string'&&new RegExp(capacitySchema.properties.signatureSha256.pattern).test(value.signatureSha256)&&
+    typeof value.failedAt==='string'&&Number.isFinite(Date.parse(value.failedAt))&&new Date(value.failedAt).toISOString()===value.failedAt&&
+    state.phase==='waiting'&&state.stage==='build'&&state.failureCommandClosed===true&&state.nativeClosureUnconfirmed!==true&&
+    state.sha===value.sourceCommit&&state.failedAt===value.failedAt&&typeof state.signature==='string'&&signatureHash(state.signature)===value.signatureSha256);
+}
+
+/** Only storage.run's validated capacity frame and positively closed wrapper
+ * can create this record. A bare exit 75 is not a disk admission decision. */
+function capacityWaitRecord(state,error) {
+  if(error.packageCommandStarted!==true||error.packageCommandClosed!==true||error.nativeClosureUnconfirmed===true||
+    error.packageCommandExitCode!==75||error.packageCommandSignal!==null||
+    !capacitySchema.properties.reason.enum.includes(error.capacityReason)||typeof state.signature!=='string')return undefined;
+  const value={version:1,reason:error.capacityReason,sourceCommit:state.sha,signatureSha256:signatureHash(state.signature),failedAt:state.failedAt};
+  return recordedCapacityWait(state,value)?value:undefined;
+}
 
 /** Package opt-in only selects configured scripts; it cannot add a command. */
 function automaticRetryScripts(pkg,buildScript='build') {
@@ -24,7 +48,9 @@ function automaticRetryScripts(pkg,buildScript='build') {
 function automaticRetryDecision({state,target,signature,sourceCommit,intervalSeconds,pkg,runnerId,now=Date.now()}) {
   const scripts=automaticRetryScripts(pkg,target.buildScript??'build'),stage=state.stage;
   const script=stage==='build'?target.buildScript??'build':stage==='default'?'deploy':'deploy:'+stage;
-  if(!scripts.includes(script)||!Number.isInteger(intervalSeconds)||intervalSeconds<15||intervalSeconds>3600||!Number.isFinite(now)||
+  const capacityWait=recordedCapacityWait(state);
+  if(state.capacityWait!==undefined&&!capacityWait)return {due:false};
+  if(!Number.isInteger(intervalSeconds)||intervalSeconds<15||intervalSeconds>3600||!Number.isFinite(now)||
     !(['attention','build-failed'].includes(state.phase)||state.phase==='waiting'&&state.error)||state.failureCommandClosed!==true||
     state.nativeClosureUnconfirmed===true||state.signature!==signature||state.sha!==sourceCommit||!/^[a-f0-9]{40}$/.test(sourceCommit||'')||
     typeof state.failedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(state.failedAt))return {due:false};
@@ -32,7 +58,7 @@ function automaticRetryDecision({state,target,signature,sourceCommit,intervalSec
   if(stage!=='build'&&index<0||JSON.stringify(state.completedStages)!==JSON.stringify(stage==='build'?[]:target.stages.slice(0,index)))return {due:false};
   const failedAt=Date.parse(state.failedAt);
   if(!Number.isFinite(failedAt)||failedAt>now)return {due:false};
-  let ordinal=1;
+  let ordinal=1,capacityDeferred=false;
   if(state.execution!==undefined){
     let execution;try{execution=parsePipelineExecution(state.execution);}catch{return {due:false};}
     const steps=[{id:'build',script:target.buildScript??'build'},...target.stages.map(id=>({id,script:id==='default'?'deploy':'deploy:'+id}))];
@@ -40,8 +66,10 @@ function automaticRetryDecision({state,target,signature,sourceCommit,intervalSec
     const latest=execution.attempts.filter(attempt=>attempt.stepId===stage).sort((a,b)=>b.attempt-a.attempt)[0];
     if(!latest||latest.status!=='blocked'||latest.exitCode===null&&latest.signal===null||latest.completedAt===null||Date.parse(latest.completedAt)>failedAt)return {due:false};
     ordinal=latest.attempt;
+    capacityDeferred=capacityWait&&latest.exitCode===75&&latest.signal===null;
   }
-  const delayMs=Math.max(intervalSeconds*1000,Math.min(3600000,60000*2**Math.min(6,ordinal-1)));
-  return {due:now-failedAt>=delayMs,delayMs,stage,failedAt:state.failedAt};
+  if(!scripts.includes(script)&&!capacityDeferred)return {due:false};
+  const delayMs=capacityDeferred?intervalSeconds*1000:Math.max(intervalSeconds*1000,Math.min(3600000,60000*2**Math.min(6,ordinal-1)));
+  return {due:now-failedAt>=delayMs,delayMs,stage,failedAt:state.failedAt,...(capacityDeferred?{capacityDeferred:true}:{})};
 }
-module.exports={automaticRetryScripts,automaticRetryDecision};
+module.exports={automaticRetryScripts,automaticRetryDecision,capacityWaitRecord};

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed package build disk admission wait",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "reason", "sourceCommit", "signatureSha256", "failedAt"],
+  "properties": {
+    "version": { "const": 1 },
+    "reason": { "enum": ["low-space"] },
+    "sourceCommit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "signatureSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "failedAt": { "type": "string", "format": "date-time" }
+  }
+}

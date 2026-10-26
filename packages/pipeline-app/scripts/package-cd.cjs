@@ -18,7 +18,7 @@ const freshBuild = require('./package-cd-build-current.cjs');
 const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const {pausedClosedCommandFailure}=require('./package-cd-failed-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
-const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
+const {automaticRetryDecision,capacityWaitRecord}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
@@ -455,6 +455,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     // A new native child cannot inherit the previous command's closure proof,
     // including when optional execution telemetry is unavailable after a crash.
     state.failureCommandClosed = false;
+    delete state.capacityWait;
     persist();
   };
   const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
@@ -659,6 +660,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     state.phase = commandFailurePhase(error,state.stage,state.phase);
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
+    const capacityWait=capacityWaitRecord(state,error);
+    if(capacityWait)state.capacityWait=capacityWait;else delete state.capacityWait;
     await save();
     if (recoveredStage) error.recoveryCompleted = true;
     throw error;
