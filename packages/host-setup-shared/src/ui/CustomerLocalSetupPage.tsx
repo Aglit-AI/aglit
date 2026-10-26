@@ -422,7 +422,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
             <button className={button} disabled={busy || !sshUser.trim()} onClick={() => bridge && void run('Connecting mini computer…', () => bridge.enrollVm({ sshUser: sshUser.trim() }))}>Connect mini computer</button>
           </div>}
         </>}
-        {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Choose your AI provider next.</p>}
+        {state?.vm.state === 'enrolled' && <div className="flex justify-center">
+          <button type="button" className={primaryButton} disabled={busy} onClick={() => setSelectedStep(1)}>Continue</button>
+        </div>}
         {(factorySetup || vendorSetup) && (state?.vm.state === 'creating' || factoryPending) && <div className="flex justify-center"><button className={button}
           disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Cancel setup'}</button></div>}
       </section>
