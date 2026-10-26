@@ -87,7 +87,7 @@ $value=@{kind='aglit-native-tab-inspection-v1';windows=[NativeChromeTabs]::Inspe
 [IO.File]::WriteAllText($script,$worker,[Text.UTF8Encoding]::new($true))
 [IO.File]::WriteAllText((Join-Path $folder 'owner.json'),($r.owner|ConvertTo-Json -Compress))
 $name='Aglit Native Tab Inspection '+$nonce;$powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -STA -File "'+$script+'"'
+$arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -STA -File "'+$script+'"'
 if(Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue){throw 'Existing native inspection preserved'}
 $registered=$false
 try{
