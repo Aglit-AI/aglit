@@ -69,8 +69,9 @@ const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
 const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
 const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'google-services.json');
-const RELEASE_KEYSTORE_PATH = operatorRoots.bound ? path.join(operatorRoots.operatorPackageRoot,'android/app/release.keystore') : path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
-if(operatorRoots.bound){
+const useOperatorSigner = operatorRoots.bound || operatorRoots.operatorRoot !== repoRoot;
+const RELEASE_KEYSTORE_PATH = useOperatorSigner ? path.join(operatorRoots.operatorPackageRoot,'android/app/release.keystore') : path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+if(useOperatorSigner){
   readOperatorFile(RELEASE_KEYSTORE_PATH,{bound:true,optional:false,maximumBytes:1048576});
   process.env.ANDROID_RELEASE_KEYSTORE_PATH=RELEASE_KEYSTORE_PATH;
   process.env.AGLIT_PIPELINE_REQUIRE_RELEASE_SIGNER='1';
