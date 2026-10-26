@@ -178,7 +178,7 @@ export class CodexNativeControlService {
     if(!Array.isArray(targets)||targets.length>128)throw Error('Bounded native focus receipt required.');
     const matches=targets.filter(value=>value&&typeof value==='object'&&value.streamId===streamId);
     const routing=(value:CodexNativeTarget)=>JSON.stringify(Object.entries(value)
-      .filter(([key])=>!['appIcon','faviconUrl'].includes(key)).sort(([a],[b])=>a.localeCompare(b)));
+      .filter(([key,value])=>value!==undefined&&!['appIcon','faviconUrl'].includes(key)).sort(([a],[b])=>a.localeCompare(b)));
     if(matches.length!==1||matches[0].canFocus!==true||routing(matches[0])!==routing(target))
       throw Error('Original saved native focus target required.');
   }
