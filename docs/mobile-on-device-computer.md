@@ -342,7 +342,7 @@ same mounted chat through the labeled Collapse button. Its dock contains the
 three apps and clock; the duplicate home back, dock exit and settings controls
 are removed. A second Lucas computer was created through New employee and its
 Files app contained only the initial Documents, Downloads and README.md entries.
-Switching back to the original workspace remains an outstanding acceptance check.
+The later Mike checks below cover returning to the original workspace.
 
 The shared Host provider catalog and setup fields are reused. The iOS build links
 the desktop-pinned CLIProxyAPI SDK for Claude, Grok and Muse through a native
@@ -357,3 +357,28 @@ and shared modules without syntax diagnostics. The isolated guest worktree is
 checkout and VM identity were preserved. This is source-development evidence,
 not native mobile build proof: the guest lacks Xcode/mobile SDKs, has 4 GiB RAM,
 and its physical host had 16 GiB free after the fetch.
+
+### Fresh Mike VM native checks (2026-10-25)
+
+The replacement private QA VM runs macOS 27 with Xcode 27.1 and an iOS 27
+simulator. The pinned Go provider archive and native iOS application built there.
+The shared provider picker shows only providers supported by the native build;
+Grok opens its actual Safari OAuth sheet. Second-provider account sign-in,
+catalog and inference remain unverified; the user elected to continue without
+completing that sign-in. The proxy now initializes the SDK's management secret
+and invalidates a stopping lease before cleanup, retaining its handle for retries.
+
+A task-only native desktop composition outside Git used real account-registry
+references without changing `configured` or `provider_connected`. Manual native
+checks created files and a two-page website through Terminal, edited and saved
+`Documents/mike.txt` in CodeMirror, and read back `Edited on Mike` after app
+relaunch. The workspace website rendered in Browser. A separate HTTPS tab could
+be opened, selected and closed while preserving the local page. Creating another
+Lucas computer produced a clean workspace; selecting the original restored its
+site folder and the saved edit.
+
+These checks exercise the native tools and registry independently of provider
+login. They do not replace the earlier real Codex/shared-chat evidence or qualify
+production Aglit login/bootstrap, browser cookie sharing, or Android providers.
+The shared UI build also passed after integrating the latest desktop account
+reconnect changes from master.
