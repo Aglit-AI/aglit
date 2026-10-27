@@ -54,7 +54,14 @@ exports.default = async function notarizing(context) {
   }
 
   const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
-  return require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
+  await require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
+  // Notary waits can outlast the signing keychain's existing auto-lock timeout.
+  // Refresh once before electron-builder proceeds to final artifact signing.
+  try {
+    require('./utils/managed-macos-signing-keychain').prepareManagedMacSigningKeychain({ log: () => {}, warn: () => {} });
+  } catch {
+    throw new Error('Managed macOS signing keychain refresh failed after notarization; final artifact signing has not started.');
+  }
 };
 
 async function notarizeArtifact(appPath) {
