@@ -731,15 +731,20 @@ def capture_desktop_rebuild_cache(entry, source, sha, closed_at):
 
 
 def capture_desktop_copy_producer(source, sha, closed_at):
-    # Only this original before-pack implementation materializes these inputs.
+    # Only these exact original before-pack implementations materialize these inputs.
     # Never execute the packaging hook or infer custody from a package spelling.
     scripts = []
-    for name, digest in (
-            ('before-pack.js', '87d69018eadba0cd077d5ee73832acb884d9d8a8715f57e71b7243d46fa1f558'),
-            ('utils/provider-runtime-deps.js', '769e6ca4d69651c9917ab308e35f525d3c2c5539e6f69dcbdcb36bf5d62ff2e5')):
+    for name, digests in (
+            ('before-pack.js', {
+                '87d69018eadba0cd077d5ee73832acb884d9d8a8715f57e71b7243d46fa1f558',
+                # Historical hook: same copy sources, with undici/ws required and
+                # the cloudflared refresh after the provider dependency closure.
+                '1b6fb87e0679df2ab1d1254adf3232c6561880c7ee3068df216da5700cb98264',
+            }),
+            ('utils/provider-runtime-deps.js', {'769e6ca4d69651c9917ab308e35f525d3c2c5539e6f69dcbdcb36bf5d62ff2e5'})):
         file = source/'packages/desktop-app/scripts'/name
         raw, control = capture_pnpm_control(file, closed_at)
-        require(control['sha256'] == digest and raw == guards.git(source, 'show', sha+':'+str(file.relative_to(source)), timeout=10).stdout.encode(),
+        require(control['sha256'] in digests and raw == guards.git(source, 'show', sha+':'+str(file.relative_to(source)), timeout=10).stdout.encode(),
                 'capture-original-desktop-copy-producer-required')
         scripts.append(control)
         if name == 'before-pack.js': hook = raw.decode()
