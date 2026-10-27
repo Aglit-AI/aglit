@@ -31,7 +31,7 @@ process.on('message',message=>{void(async()=>{
   const vite=await import(pathToFileURL(path.join(path.dirname(vitePackage),'dist/node/index.js')).href);
   const onlySource={name:'aglit-original-source-only',enforce:'pre',configureServer(instance){instance.middlewares.use((req,res,next)=>{
    const name=new URL(req.url||'/','http://127.0.0.1').pathname;
-   if(!['GET','HEAD'].includes(req.method)||/^\/(?:api|remote-access|chats|agents|system|__aglit)(?:\/|$)/.test(name)){res.statusCode=404;res.end();return}next();
+   if(!['GET','HEAD'].includes(req.method)||(/^\/api(?:\/|$)/.test(name)&&!name.startsWith('/api/src/'))||/^\/(?:remote-access|chats|agents|system|__aglit)(?:\/|$)/.test(name)){res.statusCode=404;res.end();return}next();
   })}};
   const configFile=path.join(root,'packages/desktop-app/vite.config.ts');
   const loaded=await vite.loadConfigFromFile({command:'serve',mode:'development'},configFile,path.join(root,'packages/desktop-app'),'silent');
