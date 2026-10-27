@@ -12,6 +12,9 @@ inputs:
   - ../../scripts/sync
   - ../../scripts/vm/mac/customer-desktop-signing.schema.json
   - ../../scripts/vm/mac/customer-factory-qualification
+  - ../../scripts/vm/windows/complete-new-windows-guest-boot.ps1
+  - ../../scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1
+  - ../../scripts/vm/windows/provision-windows-virtual-disk.ps1
   - ../desktop-app/scripts/utils/build-info-fingerprint.js
   - ../host-setup-shared
   - ../model-proxy-service/src/oauth-proxy-library.ts
