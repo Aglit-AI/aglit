@@ -1,8 +1,8 @@
 'use strict';
 /** Automatic orchestration only. Native package activation and canonical API
  * policies remain in the installed parent and its existing signed supervisor. */
-function createAutomaticControllerAdoption({supervisor,sourcePreparer,initialCandidate,installedRuntime,onError=()=>{},intervalMs=60000}){
- if(!supervisor||!sourcePreparer&&!initialCandidate||!Number.isSafeInteger(intervalMs)||intervalMs<30000||intervalMs>3600000)throw Error('Bounded controller adoption configuration required');
+function createAutomaticControllerAdoption({supervisor,initialCandidate,installedRuntime,onError=()=>{},intervalMs=60000}){
+ if(!supervisor||typeof initialCandidate!=='function'||!Number.isSafeInteger(intervalMs)||intervalMs<30000||intervalMs>3600000)throw Error('Bounded controller adoption configuration required');
  let stopped=false,timer,current,lastInstalledCheck=0,lastError='',status={phase:'idle'};
  function report(message){status={...status,error:message};if(lastError!==message){lastError=message;onError(Error(message));}}
  async function reconcile(){
@@ -14,16 +14,12 @@ function createAutomaticControllerAdoption({supervisor,sourcePreparer,initialCan
   }
   const initial=supervisor.inspect();
   if(!initial.ready&&['idle','activating','interrupted'].includes(initial.phase)){
-   try{if(initial.phase==='interrupted'||(sourcePreparer||initial.phase==='activating')&&supervisor.hasSelection()){let candidate;if(initialCandidate){try{candidate=await initialCandidate();}catch{/* The selected generation retains its independent custody authority. */}}await supervisor.restore(candidate);}else if(initialCandidate)await supervisor.adopt(await initialCandidate());else await supervisor.restore();}catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
-  }
-  if(sourcePreparer&&supervisor.inspect().phase!=='installing'){
    try{
-    status={phase:'preparing-source'};
-    const candidate=await sourcePreparer.prepare(supervisor.inspect().sourceCommit);
-    if(stopped)return;
-    status={phase:'adopting-controller',sourceCommit:candidate.manifest.sourceCommit};
-    await supervisor.adopt(candidate);status={phase:'ready',sourceCommit:candidate.manifest.sourceCommit};lastError='';
-   }catch{report('Automatic controller adoption is waiting for verified source, owner transfer or process custody.');}
+    const candidate=await initialCandidate();
+    if(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection())await supervisor.restore(candidate);
+    else await supervisor.adopt(candidate);
+    lastError='';
+   }catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
   }
   if(stopped||!installedRuntime||Date.now()-lastInstalledCheck<600000)return;
   lastInstalledCheck=Date.now();
