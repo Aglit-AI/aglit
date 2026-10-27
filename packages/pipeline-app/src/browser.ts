@@ -138,6 +138,7 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   function attemptStatus(attempt?: Attempt) {
     if (!attempt) return 'Not recorded';
     if (attempt.historicalOnly && attempt.closureConfirmed !== true) return 'Unknown';
+    if (attempt.status === 'queued' && attempt.closureConfirmed && typeof attempt.resultPreview === 'string') return 'Pending';
     // The task runtime can report terminal state while its provider owner still
     // runs. Only the pipeline attempt's confirmed observation closes this step.
     if (attempt.task) return ({queued:'Waiting',running:'Running',succeeded:'Succeeded',blocked:'Blocked',cancelled:'Cancelled',unknown:'Unknown'} as const)[attempt.status];
@@ -275,11 +276,12 @@ export function pipelineBrowser(pageRoutes: PipelinePageRoute[], management: typ
   const openSteps = new Set<string>();
   function renderStep(view: Queue, step: Step, compact = false, name = stepName(step)) {
     const attempt = latestAttempt(view, step.id), current = fresh(view);
-    const waiting = compact && !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
+    const waiting = !attempt && !view.attemptsTruncated && view.run && ['queued', 'running'].includes(view.run.status);
     const status = !current ? 'Unknown' : waiting ? 'Waiting' : compact && !attempt && view.run?.status === 'superseded' ? 'Superseded' : attemptStatus(attempt);
     const outcome = attempt ? 'Attempt ' + attempt.attempt + (attempt.exitCode === null ? '' : ' · Exit ' + attempt.exitCode) : '';
     const text = compact ? outcome : (step.agent ? 'Agent: ' + step.agent : 'Script: ' + step.script) + (attempt ? ' · Attempt ' + attempt.attempt + (step.agent ? '' : ' · ' + (attempt.exitCode === null ? 'Exit not recorded' : 'Exit ' + attempt.exitCode)) : ' · Step attempts have not been reported.');
     const card = stageCard(name, status, text, current && attempt?.status === 'running');
+    if (attempt?.resultPreview) { const detail=element('p',attempt.resultPreview,'stage-message');detail.setAttribute('role','status');append(card,detail); }
     append(card, renderTargetMetadata(view, step.id));
     if (view.management?.canManage && view.run && !view.run.historicalOnly && attempt && !attempt.historicalOnly &&
         attempt.closureConfirmed === true && ['blocked','unknown'].includes(attempt.status)) {

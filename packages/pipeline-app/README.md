@@ -183,3 +183,31 @@ in addition to workspace dependency packages. The existing release-input reader
 uses manifests from the selected Git revision, including shared public-API worker
 sources imported by the desktop compiler. Input materialization does not alter
 bundler privacy substitutions, artifact admission, or release checks.
+
+## Command progress and external approval waits
+
+Supporting command supervisors set `AGLIT_PIPELINE_PENDING_RESULT_VERSION=1`.
+Commands that depend on pending results must require that capability before any
+submission or successful exit, so an older runner cannot treat a wait as success.
+
+Stages and command workflows can atomically replace the private file named by
+`AGLIT_PIPELINE_RESULT_FILE` with a UTF-8 JSON object (mode `0600`):
+
+```json
+{"version":1,"message":"Waiting for Apple TestFlight review","pending":true}
+```
+
+Messages appear directly under the stage and in its saved output, with existing
+credential redaction. While the command runs, updates are observed every two
+seconds. A successful exit with `pending: true` keeps the stage pending and holds
+dependent stages. The runner releases the closed command and checks the same
+frozen command again after five minutes, preserving earlier observations across
+controller restarts. Pending checks do not consume the failure retry budget.
+
+A polling command must save its original operation ID and query/resume that
+operation on subsequent invocations. It must not reserve another upload or repeat
+submission. Once the external service confirms approval, publish a message without
+`pending` (or with `pending: false`) and exit successfully. Rejection is an actual
+command failure. A malformed final result fails the stage instead of advancing it.
+A message never overrides a nonzero exit or uncertain native
+closure, and never supplies an approval or bypasses progression controls.

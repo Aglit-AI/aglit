@@ -29,7 +29,7 @@ function createExternalNodeService(deps,options){
     value=value||{};closed(value,['AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_STATE_DIRECTORY','AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT','AGLIT_DEPLOY_CONFIG_ROOT','AGLIT_PIPELINE_RUNNER_CONFIG']);
     if(Object.values(value).some(item=>typeof item!=='string'||item.length>65536||item.includes('\0'))||value.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&value.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==sourceCommit||value.AGLIT_PACKAGE_CD_STATE_DIRECTORY&&!path.isAbsolute(value.AGLIT_PACKAGE_CD_STATE_DIRECTORY))throw Error('Native target execution context differs');return value;
   }
-  function retainResult(row,receipt){if(receipt?.closureConfirmed!==true||!['succeeded','failed'].includes(receipt.status)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;try{row.result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});}catch{row.resultUnavailable=true;}}
+  function retainResult(row,receipt){if(!['running','waiting','succeeded','failed'].includes(receipt?.status)||(receipt.status!=='running'&&receipt.closureConfirmed!==true)||!receipt.result)return;const admitted=row.attemptDirectory?deps.read(path.join(row.attemptDirectory,'launch.json'),null):null;try{row.result=redactPipelineResult(receipt.result,{...(admitted?resolveCommandContext(admitted.commandContext,admitted.nativeEnvironment).environment:process.env),...admitted?.nativeEnvironment});}catch{row.resultUnavailable=true;}}
   const hostQueue=createHostPipelineQueue({isDraining:deps.isDraining,retainResult,getCertificate:()=>{init();return index.physicalHostCertificate||null;},setCertificate:value=>{index.physicalHostCertificate=value;save();},authorization,saveRow,readRow,active:()=>{init();return [...index.active];},finish:id=>{index.active=index.active.filter(value=>value!==id);save();}},options);
   async function releaseParentCustody(row){
     const handle=held.get(row.id);if(!handle){if(row.custodyReleasePending)return false;return true;}
@@ -37,7 +37,7 @@ function createExternalNodeService(deps,options){
     catch{row.custodyReleasePending=true;row.reason='Actual native command closed but its original parent lease release remains unconfirmed';saveRow(row);return false;}
   }
   async function observe(row){
-    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&row.status!=='waiting')index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
+    if(row.custodyReleasePending){if(await releaseParentCustody(row)){if(row.closureConfirmed===true&&(row.status!=='waiting'||row.executionStarted===true&&row.exitCode===0&&row.result))index.active=index.active.filter(id=>id!==row.id);saveRow(row);save();}else return;}
     if(row.hostExecution)return;
     if(!['running','interrupted'].includes(row.status)||!row.attemptDirectory)return;
     if(row.kind==='agent'){
@@ -58,9 +58,9 @@ function createExternalNodeService(deps,options){
       row.completedAt=receipt.completedAt;
       if(Number.isInteger(receipt.exitCode))row.exitCode=receipt.exitCode;
       if(receipt.error)row.reason=receipt.error;
-      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting')row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
+      if(row.closureConfirmed){if(!await releaseParentCustody(row)){saveRow(row);return;}if(row.status==='waiting'&&!(receipt.executionStarted===true&&receipt.exitCode===0&&receipt.result))row.notBefore=Date.now()+30000;else index.active=index.active.filter(id=>id!==row.id);save();}
       saveRow(row);
-    }
+    }else if(receipt.status==='running'){saveRow(row);}
   }
   async function createNativeAuthorization(input){
     closed(input,['sourceDeviceId','sourcePipelineId','repositoryUrl','branch','configPath','workspaceId','actorEmail','sourceKeyFingerprint','targetDeviceId']);init();
