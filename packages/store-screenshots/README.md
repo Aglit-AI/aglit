@@ -1,0 +1,47 @@
+# Store screenshots
+
+The canonical upload assets are in **`images/`**. Replace an image or update
+`images/catalog.json` (order/captions) and merge the change to master. Keep only
+approved final PNGs here. Raw captures, prompts, credentials and upload receipts
+stay outside Git. The catalog identifies each exact app, locale and device group.
+
+The **Store screenshots** package Pipeline routes its preparation command and
+agent workflow to **Agle** (`employee-6274c588cc041450`). Initial discovery admits
+the current pack once. Subsequent automatic runs watch only `images/`: unrelated
+app code, dependencies, scripts, documentation and pipeline-definition edits do
+not start screenshot delivery. Definitions still update for the next image change.
+This pipeline does not build or replace an app binary.
+
+`node scripts/prepare.cjs` checks the actual PNGs, dimensions, alpha and bounded
+catalog, then prints file hashes and per-group digests. The agent compares those
+digests with its durable store receipts and reconciles actual store state before
+writing. Thus an unchanged group is skipped, and an interrupted upload is read
+back instead of blindly repeated. The same tablet images intentionally serve both
+Google tablet groups. Windows intentionally reuses the human-approved edited
+Mac/shared UI artwork. These are marketing assets, not native feature acceptance.
+
+Distinct hashes do not prove distinct feature coverage. The agent visually audits
+each complete gallery and reads back its actual placements. The multiple-chat
+image shows three separate mini chat windows with previews, conversations, files
+and composers. Repeated budget crops and dashboard mosaics are rejected; exact
+duplicate image bytes inside one group also fail preparation. Store-sized exports
+use proportional sizing and white framing rather than stretching the interface.
+
+The workflow uploads, waits for processing, orders/captions, saves, reopens the
+listing and submits screenshot-only metadata changes. Existing store sessions,
+packages, release holds and reviews are preserved. A locked Apple placement or
+Microsoft certification is deferred in the same durable task until editable;
+independent Apple library staging is recorded separately from actual placement.
+Human sign-in and any action beyond that scope remain explicit blockers.
+
+Delivery receipts live on Agle at
+`~/.aglit-ai/pipelines/store-screenshots/delivery/`, outside this source directory.
+They include source and target digests, store/version/submission identities,
+uploaded/processed/placed/submitted/live states and inspected proof references.
+The agentic step is complete only after all requested groups are placed and
+submitted or verified already delivered; store approval and publication follow
+the existing release settings.
+
+The committed definition must be discovered by the registered repository's
+installed Pipeline controller before automation is live. A merge or a validated
+catalog alone does not prove Agle has run the workflow.

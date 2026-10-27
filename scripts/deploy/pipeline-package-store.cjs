@@ -5,6 +5,8 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const GiB = 1024 ** 3;
 const MINIMUM_FREE_BYTES = require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES;
+const allocatingAdmission = require('./heavy-deploy-lease-disk-admission.cjs');
+const RECOVERY_FREE_BYTES = allocatingAdmission.RESERVE_BYTES + allocatingAdmission.DEFAULT_ALLOWANCE_BYTES;
 async function privateDirectory(directory,authorize) {
   if(process.platform==='win32')return require('./pipeline-windows-private.cjs').ensurePrivateDirectory(directory,authorize);
   for (let p = directory; ; p = path.dirname(p)) {
@@ -124,8 +126,10 @@ async function retireStore({ store, run, pm, capacityRecovery = false }) {
   try {
     assertIdleLanes(storeRoot(store));
     const before = await capacity(store);
-    if (capacityRecovery && before.admitted) {
-      console.log(JSON.stringify({ pipelineCapacityRecovery: { state: 'not-needed', capacity: before } }));
+    // Explicit recovery must make room for the next default allocating command,
+    // not stop as soon as the smaller running/store reserve is available.
+    if (capacityRecovery && before.admitted && before.freeBytes >= RECOVERY_FREE_BYTES) {
+      console.log(JSON.stringify({ pipelineCapacityRecovery: { state: 'not-needed', requiredFreeBytes: RECOVERY_FREE_BYTES, capacity: before } }));
       return;
     }
     assertIdleLanes(storeRoot(store));

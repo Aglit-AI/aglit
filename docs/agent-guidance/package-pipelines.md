@@ -54,7 +54,27 @@ A stage's `command` names a script in that package's `package.json`. A workflow 
 
 `inputs` entries resolve relative to the owning package and supplement package/workspace dependency inputs. The config itself, lockfiles and package command definitions are build inputs. The cache directory is local to each execution device and is namespaced per pipeline/branch. Source snapshots and run plans remain bound to immutable commits; queue, gate and task history is durable state, not disposable cache. New configs include a visible Dependencies stage using a frozen filtered install and the existing dependency-install reuse proof. Build commands reuse one standalone source checkout per target/branch and platform/architecture/Node ABI under their original execution custody. They advance the frozen source in place only after predecessor closure, preserve ignored dependencies/compiler outputs, and refuse authored edits. Commit changes must not allocate another source or dependency tree. Existing admitted legacy sources retain their original recovery bindings. Content stores and platform/architecture/Node-scoped compiler caches persist across source revisions; native artifact and installed dependency-tree reuse retain their original signed job/lane authority.
 
-The repository currently has six independent deployment configs: Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times.
+The six original binary/service deployment configs are Public API, Web, Model proxy, Mobile, Desktop and Host. Pipeline and Team are shipped by Public API and remain dependencies of that pipeline rather than independently publishing the same Worker three times. The separate [Store screenshots](../../packages/store-screenshots/.aglit/pipelines.yaml) agent workflow runs on Agle without building app binaries.
+
+### Image-only agent delivery
+
+Approved iPhone, iPad, Android, Mac and Windows images live in
+[`packages/store-screenshots/images/`](../../packages/store-screenshots/images/catalog.json).
+Its catalog specifies order, captions, locale and device groups. The package
+Pipeline prepares the pack and runs an Agle agent using the store-screenshot skill.
+It reconciles existing uploads, updates only changed groups, saves and reads back
+actual placements, and submits screenshot-only metadata through normal store review.
+Locked reviews are deferred in the same task; automatic delivery does not cancel
+certification or alter existing release settings. Read the package README for
+receipts and the distinction between library staging, placement and publication.
+
+An optional `watch` list narrows subsequent automatic source admission to literal
+package-relative files/directories. The image pipeline uses `watch: [images]`, so
+code, root dependency and definition-only changes update its definition without
+starting a delivery run. Initial discovery still admits the current pack once.
+Inputs remain available in the frozen source; `watch` changes trigger selection,
+not source custody or access. Native publishers always retain mandatory publisher
+input freshness, and `selfUpdate: false`/existing operator gates still take priority.
 
 ```mermaid
 flowchart LR

@@ -51,7 +51,7 @@ function createHostPipelineQueue(deps,options){
   if(row.executionStarted===true&&receipt.executionStarted===false)throw Error('Physical execution evidence cannot move backwards');
   for(const key of ['status','startedAt','completedAt','exitCode','closureConfirmed','executionStarted','reason'])if(receipt[key]!==undefined)row[key]=receipt[key];
   deps.retainResult(row,receipt);row.hostLog=copy(observation.log);row.hostObservedAt=new Date().toISOString();
-  if(receipt.closureConfirmed===true&&['succeeded','failed'].includes(receipt.status)){row.hostFinalReceipt=copy(receipt);deps.finish(row.id);}
+  if(receipt.closureConfirmed===true&&(['succeeded','failed'].includes(receipt.status)||receipt.status==='waiting'&&receipt.exitCode===0&&receipt.executionStarted===true&&receipt.result)){row.hostFinalReceipt=copy(receipt);deps.finish(row.id);}
   deps.saveRow(row);return {...result,accepted:true};
  }
  return {getCommittedPhysicalHostOwner,commitPhysicalHostOwnerCertificate,exchangeHostPipeline,enqueue};
