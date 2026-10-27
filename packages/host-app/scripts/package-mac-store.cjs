@@ -1,6 +1,7 @@
 'use strict';
 // Package-owned distribution build/upload. Downloaded Host artifacts are never inputs.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync,execFileSync}=require('node:child_process'),{createRequire}=require('node:module');
+const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const uploader=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const artifact=require('../../../scripts/deploy/mac-app-store-artifact.cjs');
@@ -40,17 +41,17 @@ function nativeBuild(work,pin){
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
  for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
- const runtime=path.join(work,'runtime'),controller=path.join(work,'controller'),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
+ const runtime=path.join(work,'runtime'),controller=path.join(root,'packages/host-app/.build/customer-controller-'+randomUUID()),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
  // A sync deadline must not wait on a child ignoring TERM. Failure returns to
  // the existing outer heavy-lease owner, which drains its entire native group.
- const run=args=>{files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log],timeout:30*60*1000,killSignal:'SIGKILL'});need(!result.error&&result.status===0&&!result.signal);files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);};
- run(['scripts/deploy/build-mac-store-runtime.cjs','--output',runtime,'--node-headers',value.nodeHeaders,'--version',version,'--guest-manifest',env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST]);
+ const run=(stage,args)=>{try{files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log],timeout:30*60*1000,killSignal:'SIGKILL'});need(!result.error&&result.status===0&&!result.signal);files.unchanged(pin.path,original);unchangedProfile(value.profile,profile);}catch{throw Object.assign(Error('Mac App Store native build failed ('+stage+'); retain the original private output.'),{code:'AGLIT_MAC_STORE_NATIVE_BUILD',stage});}};
+ run('runtime',['scripts/deploy/build-mac-store-runtime.cjs','--output',runtime,'--node-headers',value.nodeHeaders,'--version',version,'--guest-manifest',env.AGLIT_CUSTOMER_VENDOR_BOOTSTRAP_MANIFEST]);
  Object.assign(env,{AGLIT_MAC_STORE_RUNTIME_MANIFEST:path.join(runtime,'runtime-build.json'),AGLIT_CUSTOMER_ENTRY_MANIFEST:path.join(runtime,'customer-host-entry.json'),AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:oauth});
- run(['packages/host-app/scripts/build.cjs',controller]);run(['scripts/dev/stage-oauth-proxy.mjs',oauth]);
+ run('controller',['packages/host-app/scripts/build.cjs',controller]);run('oauth',['scripts/dev/stage-oauth-proxy.mjs',oauth]);
  const own=createRequire(path.join(root,'packages/host-app/package.json'));
- run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
+ run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
  }finally{fs.closeSync(log);}
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
@@ -96,6 +97,6 @@ const buildMacAppStore=options=>macAppStore(options,true);
 const publishMacAppStore=options=>macAppStore(options,false);
 if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===4&&args[0]==='--native-build'&&/^[a-f0-9]{64}$/.test(args[3]));nativeBuild(args[1],{path:args[2],sha256:args[3]});}
- catch{console.error('Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
+ catch(error){console.error(error?.code==='AGLIT_MAC_STORE_NATIVE_BUILD'&&['runtime','controller','oauth','package'].includes(error.stage)?'Mac App Store native build failed ('+error.stage+'); retain the original private output.':'Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
 module.exports={parseRelease,requireSigningCredentials,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};
