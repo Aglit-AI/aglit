@@ -32,6 +32,9 @@ function readProfile(pin){
  return {bytes,stamp:profileStamp(before)};
 }
 function unchangedProfile(pin,original){const current=readProfile(pin);need(current.stamp===original.stamp&&current.bytes.equals(original.bytes));}
+// Use the compiler's existing task-local namespace; keep one release-scoped
+// controller output and bind its cleanup to the original source manifest.
+function controllerOutput(version,build){return path.join(root,'packages/host-app/.build','customer-controller-mac-store-'+version+'-'+build);}
 function nativeBuild(work,pin){
  need(process.platform==='darwin'&&process.arch==='arm64'&&path.dirname(work)===path.join(root,'.deploy-state/mac-app-store'));
  const {original,value}=descriptor(pin),version=value.marketingVersion,profile=readProfile(value.profile);
@@ -41,7 +44,7 @@ function nativeBuild(work,pin){
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
  for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
- const runtime=path.join(work,'runtime'),controller=path.join(work,'controller'),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
+ const runtime=path.join(work,'runtime'),controller=controllerOutput(version,value.buildNumber),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
  // A sync deadline must not wait on a child ignoring TERM. Failure returns to
@@ -64,10 +67,11 @@ function nativeBuild(work,pin){
 function cleanupUploadedWork(work,candidate,observed){
  const result={store:'mac-app-store',version:candidate.version,build:candidate.build,buildId:observed.buildId,disposition:'removed',removed:[],deferred:[]};
  for(const name of ['distribution','runtime','oauth-proxy','controller']){
-  const directory=path.join(work,name);
+  const directory=name==='controller'?controllerOutput(candidate.version,candidate.build):path.join(work,name);
   try{
    let stat;try{stat=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
    need(stat.isDirectory()&&!stat.isSymbolicLink());
+   if(name==='controller'){const admitted=require('../../../scripts/deploy/customer-controller-package.cjs').admit(path.join(directory,'customer-controller-build.json'),candidate.sourceCommit,root);need(admitted.manifest.version===candidate.version);admitted.verify();}
    fs.rmSync(directory,{recursive:true});result.removed.push(name);
   }catch{result.disposition='deferred';result.deferred.push(name);}
  }
