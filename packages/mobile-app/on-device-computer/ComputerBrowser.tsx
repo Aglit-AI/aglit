@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
+import { Alert, AppState, Linking, NativeEventEmitter, NativeModules, Platform, requireNativeComponent, ScrollView, Text, View, type ViewProps, type NativeSyntheticEvent } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
@@ -95,6 +95,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   };
   const listing = () => ({ active_tab_id: current.current.activeId, max_tabs: MAX_TABS, tabs: current.current.tabs.map(tab => ({ tab_id: tab.id, url: tab.url, title: tab.title, active: tab.id === current.current.activeId })) });
   const execute = async (action: BrowserAction, signal?: AbortSignal) => {
+    if (AppState.currentState !== 'active') throw new Error('Return to Aglit to continue browser work.');
     if (signal?.aborted || !mounted.current) throw new Error('Stopped');
     if ('tab_id' in action && action.tab_id !== undefined) owned(action.tab_id);
     if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) computerBrowserUrl(action.url!);
@@ -141,13 +142,21 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     const approvals = native ? new NativeEventEmitter(NativeModules.MobileVitreModule).addListener('MobileVitreApproval', raw => {
       const request = JSON.parse(raw);
       if (typeof request.tabId !== 'string' || !current.current.tabs.some(tab => tab.id === request.tabId)) return;
-      const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow);
+      const answer = (allow: boolean) => native.approveForTab(request.tabId, request.id, allow && AppState.currentState === 'active');
+      if (AppState.currentState !== 'active') { answer(false); return; }
       Alert.alert('Allow browser action?', `${request.website}\n\n${request.detail}${request.text ? `\n\n${request.text}` : ''}`, [
         { text: 'Cancel', style: 'cancel', onPress: () => answer(false) }, { text: 'Allow', onPress: () => answer(true) },
       ], { cancelable: true, onDismiss: () => answer(false) });
     }) : null;
+    const lifecycle = AppState.addEventListener('change', state => {
+      if (state === 'active') return;
+      for (const [id, tabId] of activeRequests.current) native?.cancelForTab(tabId, id);
+      for (const listeners of waiting.current.values()) for (const finish of [...listeners]) {
+        finish(new Error('Return to Aglit to continue browser work.'));
+      }
+    });
     return () => {
-      mounted.current = false; detach(); approvals?.remove();
+      mounted.current = false; detach(); approvals?.remove(); lifecycle.remove();
       for (const [id, tabId] of activeRequests.current) native?.cancelForTab(tabId, id);
       for (const listeners of waiting.current.values()) for (const finish of [...listeners]) finish(new Error('Browser closed'));
       waiting.current.clear(); registered.current.clear(); initialized.current.clear();

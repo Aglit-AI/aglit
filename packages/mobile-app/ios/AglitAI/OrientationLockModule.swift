@@ -4,28 +4,55 @@ import UIKit
 
 @objc(OrientationLockModule)
 class OrientationLockModule: NSObject {
+    @objc weak var bridge: RCTBridge?
+    private weak var orientationView: UIView?
+
     @objc
     func lockLandscape(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
-        DispatchQueue.main.async {
-            self.applyOrientation(.landscapeLeft, mask: .landscapeLeft) {
-                resolver(true)
-            }
-        }
+        requestOrientation(.landscapeLeft, mask: .landscapeLeft, viewTag: nil, resolver: resolver)
     }
 
     @objc
     func lockPortrait(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
-        DispatchQueue.main.async {
-            self.applyOrientation(.portrait, mask: .portrait) {
-                resolver(true)
-            }
-        }
+        requestOrientation(.portrait, mask: .portrait, viewTag: nil, resolver: resolver)
     }
 
     @objc
     func unlockAll(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        requestOrientation(nil, mask: .all, viewTag: nil, resolver: resolver)
+    }
+
+    @objc
+    func lockLandscapeForView(_ viewTag: NSNumber, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        requestOrientation(.landscapeLeft, mask: .landscapeLeft, viewTag: viewTag, resolver: resolver)
+    }
+
+    @objc
+    func lockPortraitForView(_ viewTag: NSNumber, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        requestOrientation(.portrait, mask: .portrait, viewTag: viewTag, resolver: resolver)
+    }
+
+    @objc
+    func unlockAllForView(_ viewTag: NSNumber, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        requestOrientation(nil, mask: .all, viewTag: viewTag, resolver: resolver)
+    }
+
+    private func requestOrientation(
+        _ targetOrientation: UIInterfaceOrientation?,
+        mask: UIInterfaceOrientationMask,
+        viewTag: NSNumber?,
+        resolver: @escaping RCTPromiseResolveBlock
+    ) {
         DispatchQueue.main.async {
-            self.applyOrientation(nil, mask: .all) {
+            if let viewTag {
+                self.orientationView = self.bridge?.uiManager.view(forReactTag: viewTag)
+            }
+            guard let window = self.orientationView?.window else {
+                // An old JS bundle or a pre-layout request has no scene authority.
+                resolver(false)
+                return
+            }
+            self.applyOrientation(targetOrientation, mask: mask, window: window) {
                 resolver(true)
             }
         }
@@ -60,30 +87,21 @@ class OrientationLockModule: NSObject {
     private func applyOrientation(
         _ targetOrientation: UIInterfaceOrientation?,
         mask: UIInterfaceOrientationMask,
+        window: UIWindow,
         completion: @escaping () -> Void
     ) {
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         AppDelegate.orientationLock = mask
-        let scenes = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
 
-        if let targetOrientation {
-            UIDevice.current.setValue(targetOrientation.rawValue, forKey: "orientation")
-        }
-
-        if #available(iOS 16.0, *) {
-            scenes
-                .compactMap { self.topViewController(from: self.keyWindow(for: $0)?.rootViewController) }
-                .forEach { viewController in
-                    viewController.setNeedsUpdateOfSupportedInterfaceOrientations()
-                }
+        if #available(iOS 16.0, *), let scene = window.windowScene {
+            self.topViewController(from: window.rootViewController)?
+                .setNeedsUpdateOfSupportedInterfaceOrientations()
             let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
-            scenes.forEach { scene in
-                scene.requestGeometryUpdate(preferences) { error in
-                    NSLog("[OrientationLock] requestGeometryUpdate failed: \(error.localizedDescription)")
-                }
+            scene.requestGeometryUpdate(preferences) { error in
+                NSLog("[OrientationLock] requestGeometryUpdate failed: \(error.localizedDescription)")
             }
+        } else if let targetOrientation {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            UIDevice.current.setValue(targetOrientation.rawValue, forKey: "orientation")
         }
 
         UIViewController.attemptRotationToDeviceOrientation()
@@ -98,10 +116,6 @@ class OrientationLockModule: NSObject {
             topViewController = presentedViewController
         }
         return topViewController
-    }
-
-    private func keyWindow(for scene: UIWindowScene) -> UIWindow? {
-        scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first
     }
 
     @objc

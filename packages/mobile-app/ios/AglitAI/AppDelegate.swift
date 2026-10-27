@@ -44,6 +44,10 @@ public class AppDelegate: ExpoAppDelegate {
     bindReactNativeFactory(factory)
 
 #if os(iOS) || os(tvOS)
+    // TODO: Move startup to UIWindow(windowScene:) with a complete SDK54 scene
+    // adapter. Expo's dev launcher requires root preparation before its launch
+    // subscriber runs; headless notification launches must still initialize
+    // subscribers without a scene. Preserve both paths during the migration.
     window = UIWindow(frame: UIScreen.main.bounds)
     factory.startReactNative(
       withModuleName: "main",

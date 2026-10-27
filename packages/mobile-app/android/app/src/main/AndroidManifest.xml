@@ -6,6 +6,7 @@
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -60,6 +61,10 @@
       android:name="ai.aglit.mobile.MobileVoiceForegroundService"
       android:exported="false"
       android:foregroundServiceType="microphone|mediaPlayback" />
+    <service
+      android:name="ai.aglit.mobile.MobileComputerExecutionService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
     <meta-data android:name="expo.modules.notifications.default_notification_icon" android:resource="@drawable/notification_icon"/>
     <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/notification_icon"/>
     <meta-data android:name="expo.modules.updates.ENABLED" android:value="false"/>

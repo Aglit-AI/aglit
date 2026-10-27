@@ -3,7 +3,7 @@ import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody, isOriginalRepository, originalControllerSourceDirectory, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
+import { createLegacyPipelineCustody, isOriginalRepository, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
@@ -12,7 +12,6 @@ import { revalidateNativePipelineAuthorization } from '../../middleware/native-p
 
 import { readOriginalAgleLaunchContextPolicy } from '@aglit-ai/pipeline-app/original-launch-context';
 import { createControllerSupervisor } from '@aglit-ai/pipeline-app/controller-supervisor';
-import { createControllerSourcePreparer } from '@aglit-ai/pipeline-app/controller-source';
 import { createAutomaticControllerAdoption, type InstalledControllerUpdater } from '@aglit-ai/pipeline-app/controller-adoption';
 import { getInstalledControllerCandidate, holdControllerGenerationFiles } from './pipeline-controller-installed';
 import { loadPrivatePipelineParent } from './pipeline-controller-private-parent';
@@ -239,37 +238,31 @@ export function getDevicePipelineRuntime(): Service {
     },
   });
   runtime = controller.service;
-  let sourcePreparer: ReturnType<typeof createControllerSourcePreparer> | undefined;
-  // Only the original managed Agle profile polls our privileged controller
-  // source. Other employee devices bootstrap the real installed signed worker.
-  const source = getLocalSessionDeviceId() === '6274c588cc041450' ? {
-    prepare: async (previousSourceCommit?: string) => {
-      const repositoryDirectory = originalControllerSourceDirectory();
-      sourcePreparer ??= createControllerSourcePreparer({ repositoryDirectory, stateRoot });
-      const candidate = await sourcePreparer.prepare(previousSourceCommit);
-      if (requiresPrivateSourceParent && !privateParent) {
-        if (!(await qualifyNewAdmission()).allowed || stopped || closing)
-          throw Error('Serving native parent required for private controller custody');
-        const prepared = await loadPrivatePipelineParent(candidate, stateRoot, getLocalSessionDeviceId());
-        if (stopped || closing) { await prepared.close(); throw Error('Pipeline parent is closing'); }
-        // The unavailable public fence has never admitted original work. Keep
-        // the verified private source held for this parent's entire lifetime;
-        // independent worker updates must not release its original SQL leases.
-        fence.close();
-        fence = prepared.hooks.custody;
-        custody = fence;
-        legacyEvidence = prepared.hooks.evidence;
-        readCommandContext = prepared.hooks.readCommandContext;
-        privateParent = prepared;
-        scheduleLegacyAdoption();
-      }
-      return candidate;
-    },
-  } : undefined;
+  // Controllers follow the verified installed Desktop. A master revision never
+  // creates another controller source checkout, dependency tree or build cache.
+  const installedCandidate = async () => {
+    const candidate = await getInstalledControllerCandidate();
+    if (getLocalSessionDeviceId() === '6274c588cc041450' && requiresPrivateSourceParent && !privateParent &&
+        candidate.manifest.files.some(file => file.path === 'packages/pipeline-app/src/legacy-pipeline-private-parent.cjs')) {
+      if (!(await qualifyNewAdmission()).allowed || stopped || closing)
+        throw Error('Serving native parent required for private controller custody');
+      const prepared = await loadPrivatePipelineParent(candidate, getLocalSessionDeviceId());
+      if (stopped || closing) { await prepared.close(); throw Error('Pipeline parent is closing'); }
+      fence.close();
+      fence = prepared.hooks.custody;
+      custody = fence;
+      legacyEvidence = prepared.hooks.evidence;
+      readCommandContext = prepared.hooks.readCommandContext;
+      privateParent = prepared;
+      scheduleLegacyAdoption();
+    }
+    // Public packages retain the existing deny until their original private
+    // handoff is available; ordinary owner-authorized packaged jobs still run.
+    return candidate;
+  };
   controllerAdoption = createAutomaticControllerAdoption({
     supervisor: controller,
-    initialCandidate: getInstalledControllerCandidate,
-    sourcePreparer: source,
+    initialCandidate: installedCandidate,
     installedRuntime: installedRuntimeUpdater,
     onError,
   });

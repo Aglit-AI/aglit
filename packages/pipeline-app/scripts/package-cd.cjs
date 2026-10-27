@@ -552,10 +552,25 @@ async function release(config, target, retry, stopped, recovery = {}) {
     if(recovery.packageSourceCommit) {
       if(!/^[a-f0-9]{40}$/.test(recovery.packageSourceCommit))throw Error('Complete package dispatch source required');
       const capacity=storage.configuration(directory,config.stateDirectory);
-      await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin',recovery.packageSourceCommit],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity);
-      await storage.run('git',['merge','--ff-only',recovery.packageSourceCommit],{cwd:directory,stdio:'inherit',shell:false},capacity);
+      let previousClosure;
+      const advanced=await freshBuild.advanceReusableSource({config,target,stateFile:statusFile,sourceCommit:recovery.packageSourceCommit,
+        assertClaim:()=>{if(stopped())throw Error('Source advancement stopped');recovery.assertAdmission?.();commandSuccessor?.assertUnchanged(false);},
+        assertReusable:previous=>{
+          if(typeof recovery.assertClosedCommandPredecessor!=='function')throw Error('Reusable source requires native closed-target admission');
+          const proof=recovery.assertClosedCommandPredecessor(previous.sourceCommit,target.id,state.checkedAt||state.completedAt);
+          if(!proof||proof.status!=='closed'||proof.target_id!==target.id||(proof.target_source_commit??proof.source_commit)!==previous.sourceCommit||
+              proof.exit_signal!==null||!Number.isSafeInteger(proof.worker_pid)||!proof.worker_birth||previousClosure&&JSON.stringify(proof)!==JSON.stringify(previousClosure))throw Error('Original reusable target closure changed');
+          previousClosure=proof;
+        }});
+      if(!advanced){
+        await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin',recovery.packageSourceCommit],{cwd:directory,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity);
+        await storage.run('git',['merge','--ff-only',recovery.packageSourceCommit],{cwd:directory,stdio:'inherit',shell:false},capacity);
+      }
     }else {
       if(workerMode)throw Error('Integrated package source observation unavailable; existing work is preserved');
+      const requestId=path.basename(path.dirname(statusFile));
+      if(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId)&&require('./package-cd-build-source.cjs').readSourceLayout(config.stateDirectory,target.id,requestId))
+        throw Error('Reusable source requires exact integrated package admission; existing work is preserved');
       git(directory, ['pull', '--ff-only', 'origin', config.branch]);
     }
   }
@@ -881,7 +896,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
           if(reported.recovery===undefined&&recoveries.get(target.id)?.available===true&&recoveries.get(target.id)?.request&&sourcePolicy.pausedCanary(reported,target)) {
             try{assertHistoricalCanaryRecovery(reported);historicalRecoveryEligible=true;}catch{/* Unknown or current recovery remains held. */}
           }
-          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&(!recoveries.get(target.id)?.request||completedRecoveryEligible||historicalRecoveryEligible)?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget,...(completedRecoveryEligible?{assertCompletedCanaryRecovery}:{}),...(historicalRecoveryEligible?{assertHistoricalCanaryRecovery}:{})}:{}),packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
+          const freshOptions={...(!recoveryJournal.deferred(target.id)&&!recoveryJournal.unresolved(target.id)&&(!recoveries.get(target.id)?.request||completedRecoveryEligible||historicalRecoveryEligible)?{assertSuccessfulPausedTarget:workerAdmission?.assertSuccessfulPausedTarget,...(completedRecoveryEligible?{assertCompletedCanaryRecovery}:{}),...(historicalRecoveryEligible?{assertHistoricalCanaryRecovery}:{})}:{}),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,packageSourceCommit:ordinarySuccessor?.nextSource||packageSourceCommit,...(ordinarySuccessor?{commandSuccessor:ordinarySuccessor}:{}),...(currentContext.record ? {stateFile:file,...(currentContext.record.status === 'active' ? {sourceCommit:currentContext.executionSource} : {}),assertAdmission:()=>freshBuild.assertActive(config,originalTarget,buildJournal,releaseSignature(config,originalTarget)),onSuperseded:()=>freshBuild.supersedeBuild(config,originalTarget,buildJournal,releaseSignature(config,originalTarget))} : {})};
           const deferred = recoveryJournal.deferred(target.id);
           const request = deferred ? storedRequest(deferred) : recoveries.get(target.id)?.request;
           if (request && (deferred || !options['--retry'])) {
@@ -1007,8 +1022,8 @@ async function runMain(setInvocation) {
   // lane. Its coordinator need not wait for unrelated workflows to drain.
   const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
     typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--status']&&!options['--plan'];
-  // Keep the canonical four-argument LaunchAgent stable. Its source-only
-  // launcher adopts integrated controller changes after admitted work drains.
+  // Keep the canonical four-argument LaunchAgent stable. Its installed watcher
+  // observes the configured targets; normal package updates replace its code.
   if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
     const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
     process.exitCode=result.exitCode;return;
