@@ -11,7 +11,7 @@ const RETIRED_PURPOSE_NOTES = [
   'Aglit is currently free and does not monetize access. We plan to soon open it up to anyone so they can turn their own computer into a remote employee for free. Monetization will be added at a later time.',
 ];
 const APP_PURPOSE_REVIEW_NOTE =
-  `${subscriptionCopy.description} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription includes one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. ${subscriptionCopy.teamAccess} The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.`;
+  `${subscriptionCopy.description} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription includes one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. ${subscriptionCopy.accountTrial} The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.`;
 
 function mergeAppReviewNotes(existingNotes, additionalNotes = '') {
   const existing = typeof existingNotes === 'string' ? existingNotes.trim() : '';

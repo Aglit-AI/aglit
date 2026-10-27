@@ -22,7 +22,7 @@ async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: A
   }
 }
 
-/** Account-scoped gate: the server verifies store ownership and current team membership. */
+/** Account-scoped gate: the server verifies the account trial and store ownership. */
 export function MobileSubscriptionGate({ client, accountEmail, onSignOut, children }: Props) {
   const dark = useColorScheme() === 'dark';
   const colors = dark ? { background: '#0a0a0a', foreground: '#fafafa', secondary: '#a3a3a3' }
@@ -64,11 +64,11 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
     return () => { mounted.current = false; foreground.remove(); clearInterval(timer); };
   }, [refresh]);
   useEffect(() => {
-    if (!status?.expiresAt || status.teamExempt) return;
+    if (!status?.expiresAt) return;
     const remaining = status.expiresAt - Date.now();
     if (remaining <= 0) return;
     const timer = setTimeout(() => {
-      setStatus(current => current && current.expiresAt && current.expiresAt <= Date.now() ? { ...current, entitled: false, hasSubscription: false } : current);
+      setStatus(current => current && current.expiresAt && current.expiresAt <= Date.now() ? { ...current, entitled: false, hasSubscription: false, trialActive: false } : current);
       void refresh().catch(() => {});
     }, Math.min(remaining, 2147483647));
     return () => clearTimeout(timer);
@@ -185,7 +185,7 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
         <TouchableOpacity accessibilityRole="button" disabled={busy || !iap.connected} onPress={() => void restore()}><Text style={[s.link, { color: colors.foreground }]}>Restore purchases</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void retry()}><Text style={[s.link, { color: colors.foreground }]}>Check access again</Text></TouchableOpacity>
       </View>
-      <Text style={[s.terms, { color: colors.secondary }]}>{subscriptionCopy.teamAccess}</Text>
+      <Text style={[s.terms, { color: colors.secondary }]}>{subscriptionCopy.accountTrial}</Text>
       <View style={s.links}><Text onPress={() => void Linking.openURL('https://aglit.ai/terms/')} style={[s.link, { color: colors.foreground }]}>Terms</Text><Text onPress={() => void Linking.openURL('https://aglit.ai/privacy/')} style={[s.link, { color: colors.foreground }]}>Privacy</Text></View>
       <TouchableOpacity accessibilityRole="button" onPress={onSignOut}><Text style={[s.link, { color: colors.foreground }]}>Use another account</Text></TouchableOpacity>
     </>}
