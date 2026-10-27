@@ -1022,8 +1022,8 @@ async function runMain(setInvocation) {
   // lane. Its coordinator need not wait for unrelated workflows to drain.
   const finiteTargetCoordinator=process.platform==='darwin'&&supportsDispatchReservation()&&!workerMode&&!invocation&&
     typeof options['--target']==='string'&&targets.length===1&&!options['--watch']&&!options['--status']&&!options['--plan'];
-  // Keep the canonical four-argument LaunchAgent stable. Its source-only
-  // launcher adopts integrated controller changes after admitted work drains.
+  // Keep the canonical four-argument LaunchAgent stable. Its installed watcher
+  // observes the configured targets; normal package updates replace its code.
   if(process.platform==='darwin'&&config.report?.key==='package-cd:agle'&&!invocation&&args.length===2&&args[0]==='--config'&&args[1]===configPath) {
     const result=await controller.runController({config,configPath,args,entryScript:__filename,publishStatus:()=>publishReadOnlyStatus(config,targets)});
     process.exitCode=result.exitCode;return;
