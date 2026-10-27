@@ -108,11 +108,36 @@ function closedGeneratedInputSource(stateDirectory,targetId,request,event,nextSo
   const fingerprint=digest(Buffer.from(JSON.stringify([targetId,f.sourceCommit,f.stage,f.failedAt,f.stateSha256,f.signature]))),root=path.join(stateDirectory,'recovery','closed-commands',targetId,fingerprint);
   requireBound(f.archiveFile===path.join(root,'failed-state.json')&&f.admissionFile===path.join(root,f.nextSource+'.'+f.admissionSha256+'.json'));
   const stateControl=control(f.archiveFile),admissionControl=control(f.admissionFile),state=JSON.parse(stateControl.bytes),native=f.nativeClosure;
-  requireBound(stateControl.sha256===f.archiveSha256&&admissionControl.sha256===f.admissionSha256&&state.id===targetId&&state.sha===f.sourceCommit&&state.signature===f.previousSignature&&state.stage===f.stage&&state.failedAt===f.failedAt&&state.failureCommandClosed===true&&['attention','build-failed','waiting'].includes(state.phase));
+  requireBound(stateControl.sha256===f.archiveSha256&&admissionControl.sha256===f.admissionSha256&&state.id===targetId&&state.sha===f.sourceCommit&&state.signature===f.previousSignature&&state.stage===f.stage&&state.failedAt===f.failedAt&&['attention','build-failed','waiting'].includes(state.phase));
   requireBound(native?.kind==='package-dispatch-closed-v1'&&native.targetId===targetId&&native.sourceCommit===f.sourceCommit&&native.owner===path.posix.basename(state.package||'')&&Number.isSafeInteger(native.worker?.pid)&&native.worker.pid>1&&typeof native.worker.birth==='string'&&native.worker.birth.length>0&&Number.isFinite(Date.parse(native.createdAt))&&Date.parse(native.createdAt)<=Date.parse(f.failedAt)&&Date.parse(f.failedAt)<=Date.parse(native.finishedAt)&&Number.isSafeInteger(native.closedPredecessors?.count)&&native.closedPredecessors.count>=0&&sha(native.closedPredecessors.sha256));
   const expected={kind:'aglit-closed-command-successor-v1',targetId,package:state.package,sourceCommit:f.sourceCommit,stage:f.stage,failedAt:f.failedAt,previousSignature:f.previousSignature,signature:f.signature,stateFile:f.stateFile,stateSha256:f.stateSha256,nextSource:f.nextSource,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor:native};
   requireBound(admissionControl.bytes.equals(Buffer.from(JSON.stringify(expected)+'\n')));
-  return {sourceCommit:f.sourceCommit,sourceProofSha256:digest(Buffer.from(JSON.stringify([stateControl.sha256,stateControl.identity,admissionControl.sha256,admissionControl.identity])))};
+  let reconciledProof;
+  if(state.failureCommandClosed!==true){
+    // The original successor producer supports positively reconciled failures
+    // without rewriting their immutable archived failureCommandClosed flag.
+    requireBound(state.failureCommandClosed===false&&state.nativeClosureUnconfirmed!==true&&targetId==='desktop-mac'&&state.package==='packages/desktop-app');
+    const target={id:targetId,package:state.package,directory:path.join(path.dirname(f.stateFile),'source')};
+    const dispatchRoot=path.join(stateDirectory,'package-dispatch'),journalFile=path.join(dispatchRoot,'journal.sqlite');
+    privateDirectory(dispatchRoot);
+    const journalStat=fs.lstatSync(journalFile);
+    requireBound(journalStat.isFile()&&!journalStat.isSymbolicLink()&&journalStat.nlink===1&&journalStat.uid===process.getuid()&&!(journalStat.mode&0o077)&&fs.realpathSync(journalFile)===journalFile);
+    const journal=new DatabaseSync(journalFile,{readOnly:true});
+    try{
+      journal.exec('PRAGMA busy_timeout=3000');
+      const previous=journal.prepare('SELECT * FROM attempts WHERE id=?').get(native.id);
+      const events=journal.prepare("SELECT kind,source_commit,at FROM events WHERE attempt_id=? AND owner=? AND kind LIKE 'worker-native-reconciled:%' LIMIT 2").all(native.id,native.owner);
+      requireBound(previous&&previous.status==='closed'&&previous.owner===native.owner&&previous.source_commit===native.packageSourceCommit&&previous.created_at===native.createdAt&&previous.finished_at===native.finishedAt&&previous.worker_pid===native.worker.pid&&previous.worker_birth===native.worker.birth&&previous.exit_code===native.worker.exitCode&&previous.exit_signal===null&&events.length===1&&/^worker-native-reconciled:[a-f0-9]{64}$/.test(events[0].kind)&&events[0].source_commit===f.sourceCommit&&Date.parse(events[0].at)>=Date.parse(previous.finished_at)&&Date.parse(events[0].at)<=Date.now());
+      const originalConfig=path.join(dispatchRoot,'reconciliations',native.id+'-inspected-v1','original-config.json');
+      const config=fs.existsSync(originalConfig)?JSON.parse(privateStateBytes(originalConfig)):{stateDirectory,branch:'master',targets:[target]};
+      requireBound(config.stateDirectory===stateDirectory&&config.branch==='master');
+      const verify=require('./package-cd-native-command-closure.cjs').readNativeCommandClosure(config,target,state,{bytes:stateControl.bytes,sha256:stateControl.sha256});
+      requireBound(typeof verify==='function');
+      reconciledProof=events[0].kind.slice('worker-native-reconciled:'.length);
+      verify({...previous,successor_source:f.nextSource,native_command_closure_sha256:reconciledProof});
+    }finally{journal.close();}
+  }
+  return {sourceCommit:f.sourceCommit,sourceProofSha256:digest(Buffer.from(JSON.stringify([stateControl.sha256,stateControl.identity,admissionControl.sha256,admissionControl.identity,...(reconciledProof?[reconciledProof]:[])])))};
 }
 
 function retainedFiles(target) {
