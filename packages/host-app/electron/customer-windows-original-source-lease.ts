@@ -21,11 +21,17 @@ export async function admitCustomerWindowsOriginalSourceLease(deps: {
   const connection = deps.currentConnection();
   let revoked = false;
   let unsubscribe: (() => void) | undefined;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  const revocations = new Set<() => void>();
   const close = () => {
+    const alreadyRevoked = revoked;
     revoked = true;
+    if (expiryTimer) clearTimeout(expiryTimer);
     unsubscribe?.(); unsubscribe = undefined;
     window.removeListener('closed', close);
     contents.removeListener('destroyed', close);
+    if (!alreadyRevoked) for (const listener of revocations) { try { listener(); } catch { /* Revocation remains final. */ } }
+    revocations.clear();
   };
   const assertContext = () => {
     if (revoked || process.platform !== 'win32' || process.arch !== 'x64' || !app.isPackaged ||
@@ -59,7 +65,13 @@ export async function admitCustomerWindowsOriginalSourceLease(deps: {
     contents.once('destroyed', close);
     unsubscribe = connection!.onInvalidated?.(close);
     await assertLive();
+    expiryTimer = setTimeout(close, Math.max(1, expiresAt - Date.now()));
+    expiryTimer.unref();
     return Object.freeze({ kind: 'aglit-original-windows-source-lease-v1' as const,
-      id: randomUUID(), expiresAt, assertLive, close });
+      id: randomUUID(), expiresAt, assertLive, close,
+      onRevoked(listener: () => void) {
+        if (revoked) { listener(); return () => {}; }
+        revocations.add(listener); return () => { revocations.delete(listener); };
+      } });
   } catch { close(); throw Error('Original local-test source lease unavailable'); }
 }

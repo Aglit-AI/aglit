@@ -1,0 +1,101 @@
+import { net, type WebContents } from 'electron';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
+
+type Lease = Awaited<ReturnType<typeof admitCustomerWindowsOriginalSourceLease>>;
+/** Supplied only by the native source producer after its process, source closure
+ * and loopback listener are admitted. A URL or source hash alone is no grant. */
+export type CustomerWindowsOwnedSourceRenderer = Readonly<{
+  origin: string;
+  assertCurrent(): Promise<Readonly<{ sourceSha256: string }>>;
+}>;
+
+/** The original Store window retains its SDK and sender origin. This serves only
+ * source documents/assets; it neither starts an API nor changes guest custody. */
+export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
+  contents: WebContents;
+  lease: Lease;
+  source: CustomerWindowsOwnedSourceRenderer;
+  restore(): Promise<void>;
+}) {
+  const source = deps.source, contents = deps.contents, session = contents.session;
+  const origin = new URL(source.origin);
+  if (origin.origin !== source.origin || origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' ||
+      !/^\d{4,5}$/.test(origin.port) || Number(origin.port) < 1025 || Number(origin.port) > 65535 ||
+      origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)
+    throw Error('Admitted loopback source renderer required');
+  let closed = false, mounted = false;
+  let unsubscribe: (() => void) | undefined;
+  const live = async () => {
+    try {
+      if (closed || contents.isDestroyed()) throw Error('Original source renderer closed');
+      await deps.lease.assertLive();
+      const snapshot = await source.assertCurrent();
+      if (!snapshot || Object.keys(snapshot).join(',') !== 'sourceSha256' || !/^[a-f0-9]{64}$/.test(snapshot.sourceSha256))
+        throw Error('Admitted source snapshot required');
+      await deps.lease.assertLive();
+      if (closed || contents.isDestroyed()) throw Error('Original source renderer closed');
+      return snapshot.sourceSha256;
+    } catch (error) { deps.lease.close(); throw error; }
+  };
+  const staticPrefixes = ['/@vite/', '/@fs/', '/@id/', '/src/', '/shared/', '/api/src/',
+    '/node_modules/', '/.cache/', '/assets/', '/images/', '/icons/', '/fonts/', '/locales/'];
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    unsubscribe?.(); unsubscribe = undefined;
+    if (mounted) { mounted = false; await session.protocol.unhandle('https'); }
+    // Loading the ordinary document also closes the source HMR socket. The
+    // lifecycle owner decides the destination; no source-selected navigation.
+    if (!contents.isDestroyed()) await deps.restore();
+  };
+  await live();
+  try {
+    await session.protocol.handle('https', async request => {
+      const url = new URL(request.url);
+      if (url.origin !== CUSTOMER_HOST_CONSOLE_ORIGIN)
+        return net.fetch(request, { bypassCustomProtocolHandlers: true });
+      if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 403 });
+      try {
+        const snapshot = await live(), document = request.headers.get('accept')?.includes('text/html');
+        if (url.pathname === '/assets/read' || !document && !staticPrefixes.some(prefix => url.pathname.startsWith(prefix)) &&
+            !['/@react-refresh', '/favicon.ico', '/favicon.png', '/logo-icon.png'].includes(url.pathname))
+          return new Response(null, { status: 403 });
+        const route = document ? '/index.html' + url.search : url.pathname + url.search;
+        const response = await net.fetch(new URL(route, source.origin).href, { method: request.method,
+          headers: { accept: request.headers.get('accept') ?? '*/*' }, credentials: 'omit',
+          referrerPolicy: 'no-referrer', redirect: 'manual' });
+        if (!response.ok || !response.body && request.method !== 'HEAD') return new Response(null, { status: 502 });
+        const chunks: Uint8Array[] = []; let size = 0;
+        if (response.body) for await (const chunk of response.body) {
+          size += chunk.length;
+          if (size > (document ? 1048576 : 64 * 1024 ** 2)) throw Error('Bounded source response required');
+          chunks.push(chunk);
+        }
+        const bytes = Buffer.concat(chunks);
+        if (snapshot !== await live()) return new Response(null, { status: 503 });
+        if (document && request.method !== 'HEAD' && !bytes.toString('utf8').includes('/src/main.tsx'))
+          throw Error('Original source renderer document required');
+        return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers: {
+          'content-type': response.headers.get('content-type') ?? 'application/octet-stream',
+          'cache-control': 'no-store', 'x-aglit-source-sha256': snapshot,
+        } });
+      } catch { return new Response(null, { status: 503 }); }
+    });
+    mounted = true;
+    unsubscribe = deps.lease.onRevoked(() => { void close().catch(() => undefined); });
+    await live();
+    return Object.freeze({
+      // The controller must compose this with its existing before-request
+      // handler. Vite's client uses this exact loopback HMR path; SDK routes and
+      // credentials continue through the ordinary native bridge.
+      async authorizeHmrRequest(target: URL): Promise<boolean> {
+        if (target.protocol !== 'ws:' || target.hostname !== '127.0.0.1' || target.port !== origin.port ||
+            target.pathname !== '/__vite_hmr_desktop' || target.username || target.password || target.hash) return false;
+        try { await live(); return true; } catch { return false; }
+      },
+      assertLive: live,
+      close,
+    });
+  } catch (error) { await close(); throw error; }
+}
