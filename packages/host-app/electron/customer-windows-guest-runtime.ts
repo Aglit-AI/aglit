@@ -26,6 +26,7 @@ import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
 import {customerWindowsResumeNativeApps,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -730,7 +731,8 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
  }
  private async stageCachedCodexPackage(signal:AbortSignal){
-  const source=this.deps.developmentApplication?.codexPackagePath?.();if(!source)return;
+  const developmentSource=this.deps.developmentApplication?.codexPackagePath?.();
+  if(this.deps.developmentApplication&&!developmentSource)return;
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled vendor cache guest required');
   const inspect=async(phase:'probe'|'seal')=>{
    const result=JSON.parse(await this.run(customerWindowsCodexCache,{owner:v.enrollment,phase},signal,120000));
@@ -739,13 +741,23 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    return result as {state:'installed'|'missing'|'present';path:string};
   };
   const target=await inspect('probe');if(target.state!=='missing')return;
-  const st=await fs.promises.lstat(source);
-  if(!path.win32.isAbsolute(source)||!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==customerWindowsCodexRelease.bytes||(await fs.promises.realpath(source)).toLowerCase()!==source.toLowerCase())throw Error('Pinned local vendor package required');
-  const hash=createHash('sha256');for await(const bytes of fs.createReadStream(source))hash.update(bytes);
-  if(hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed local vendor package required');
-  signal.throwIfAborted();
-  await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source,target.path],undefined,15*60*1000,signal));
-  if((await inspect('seal')).state!=='present')throw Error('Actual copied vendor cache required');
+  // The mutable vendor download URL can advance independently of this reviewed
+  // release. Production stages the exact packaged bytes through the same native
+  // probe/copy/seal path already used by the development composition.
+  const packaged=developmentSource?undefined:await openCustomerWindowsCodexResource(signal);
+  try{
+   const source=developmentSource??packaged!.path;
+   if(developmentSource){
+    const st=await fs.promises.lstat(source);
+    if(!path.win32.isAbsolute(source)||!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==customerWindowsCodexRelease.bytes||(await fs.promises.realpath(source)).toLowerCase()!==source.toLowerCase())throw Error('Pinned local vendor package required');
+    const hash=createHash('sha256');for await(const bytes of fs.createReadStream(source))hash.update(bytes);
+    if(hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed local vendor package required');
+   }
+   await packaged?.assertCurrent();signal.throwIfAborted();
+   await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source,target.path],undefined,15*60*1000,signal));
+   await packaged?.assertCurrent();
+   if((await inspect('seal')).state!=='present')throw Error('Actual copied vendor cache required');
+  }finally{await packaged?.close();}
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
@@ -762,6 +774,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const v=await this.load(),checkpoint=await this.activationCheckpoint();
   if(!v?.enrollment||v.state!=='enrolled'||!checkpoint?.agentId||!['installed','ready'].includes(checkpoint.state))throw Error('Original configured guest required');
   await this.assertEnrolledVm(v.vmId);
+  await this.stageCachedCodexPackage(signal);
   if(await this.run(customerWindowsResumeNativeApps,{owner:v.enrollment},signal,4*60*1000)!=='resumed')throw Error('Existing native guest tools unavailable');
   await this.assertEnrolledVm(v.vmId);
  }
@@ -780,6 +793,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    baseline=previous;
   }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  await this.stageCachedCodexPackage(signal);
   // Reuse the same native bootstrap admission and interactive task. A previous
   // installation receipt cannot prove that its Desktop process is still alive.
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);

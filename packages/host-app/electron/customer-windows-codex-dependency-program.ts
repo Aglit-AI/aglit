@@ -3,7 +3,7 @@ import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts
 export const customerWindowsCodexDependencyProgram=String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-if((($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'mode,root' -or $r.mode -cnotin @('automatic','dependency') -or ![IO.Path]::IsPathRooted($r.root)){throw 'Closed native Codex dependency required'}
+if((($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'mode,packagePath,root' -or $r.mode -cnotin @('automatic','dependency') -or ![IO.Path]::IsPathRooted($r.root) -or ($null -ne $r.packagePath -and ($r.packagePath -isnot [string] -or $r.packagePath.Length -gt 32768 -or $r.packagePath -match '[\r\n]' -or ![IO.Path]::IsPathRooted($r.packagePath)))){throw 'Closed native Codex dependency required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $item=Get-Item -LiteralPath $r.root -Force;$acl=Get-Acl -LiteralPath $r.root
 if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid -or !$acl.AreAccessRulesProtected){throw 'Private native dependency root required'}
@@ -24,7 +24,11 @@ $package=Join-Path $r.root 'official.msix'
 if(!(Test-Path -LiteralPath $package)){
  $temporary=Join-Path $r.root ('download-'+[guid]::NewGuid().ToString()+'.msix')
  try{
-  Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $temporary -MaximumRedirection 0 -TimeoutSec 240
+  if($null -ne $r.packagePath){
+   # The installed Host supplies only its independently pinned resource path.
+   # The private copy still passes the same full hash and publisher checks below.
+   [IO.File]::Copy($r.packagePath,$temporary,$false)
+  }else{Invoke-WebRequest -UseBasicParsing -Uri '${customerWindowsCodexRelease.url}' -OutFile $temporary -MaximumRedirection 0 -TimeoutSec 240}
   $file=Get-Item -LiteralPath $temporary -Force
   if(($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne ${customerWindowsCodexRelease.bytes} -or (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsCodexRelease.sha256}'){throw 'Reviewed official Codex package required'}
   Move-Item -LiteralPath $temporary -Destination $package

@@ -2,10 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import {app} from 'electron';
 import type { CustomerCodexCommand } from './customer-codex-login';
 import { customerWindowsCodexPackage } from './customer-windows-codex-package';
 import { customerWindowsPowerShell } from './customer-windows-native';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-guest-custody';
+import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
+import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 
 /** Acquire the same reviewed official app as guest bootstrap, then use its CLI,
  * never the GUI executable or a command discovered through PATH. */
@@ -36,6 +39,14 @@ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparseP
 [Console]::Write($cli)
 `;
   try{
+    if(app.isPackaged){
+      const packaged=await openCustomerWindowsCodexResource(signal);
+      try{
+        await packaged.assertCurrent();signal.throwIfAborted();
+        await fs.promises.copyFile(packaged.path,path.win32.join(directory,'native-baseline-'+customerWindowsCodexRelease.sha256+'.zip'),fs.constants.COPYFILE_EXCL);
+        await packaged.assertCurrent();signal.throwIfAborted();
+      }finally{await packaged.close();}
+    }
     const command=await new Promise<string>((resolve,reject)=>{
       const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-Command',program],
         {windowsHide:true,stdio:['pipe','pipe','pipe'],signal:cancellation.signal});
