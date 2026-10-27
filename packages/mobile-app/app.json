@@ -26,6 +26,7 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
+        "NSUserActivityTypes": ["INSendMessageIntent"],
         "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {
@@ -71,6 +72,7 @@
       ],
       "buildNumber": "401",
       "entitlements": {
+        "com.apple.developer.usernotifications.communication": true,
         "com.apple.developer.nfc.readersession.formats": [
           "TAG"
         ]
