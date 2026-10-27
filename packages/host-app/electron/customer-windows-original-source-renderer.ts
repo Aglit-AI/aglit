@@ -25,6 +25,7 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
       origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash)
     throw Error('Admitted loopback source renderer required');
   let closed = false, mounted = false;
+  let closing: Promise<void> | undefined;
   let unsubscribe: (() => void) | undefined;
   const live = async () => {
     try {
@@ -40,14 +41,17 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
   };
   const staticPrefixes = ['/@vite/', '/@fs/', '/@id/', '/src/', '/shared/', '/api/src/',
     '/node_modules/', '/.cache/', '/assets/', '/images/', '/icons/', '/fonts/', '/locales/'];
-  const close = async () => {
-    if (closed) return;
+  const close = (): Promise<void> => {
+    if (closing) return closing;
     closed = true;
-    unsubscribe?.(); unsubscribe = undefined;
-    if (mounted) { mounted = false; await session.protocol.unhandle('https'); }
-    // Loading the ordinary document also closes the source HMR socket. The
-    // lifecycle owner decides the destination; no source-selected navigation.
-    if (!contents.isDestroyed()) await deps.restore();
+    closing = Promise.resolve().then(async () => {
+      unsubscribe?.(); unsubscribe = undefined;
+      if (mounted) { mounted = false; await session.protocol.unhandle('https'); }
+      // Loading the ordinary document also closes the source HMR socket. The
+      // lifecycle owner decides the destination; no source-selected navigation.
+      if (!contents.isDestroyed()) await deps.restore();
+    });
+    return closing;
   };
   await live();
   try {
@@ -92,7 +96,11 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
       async authorizeHmrRequest(target: URL): Promise<boolean> {
         if (target.protocol !== 'ws:' || target.hostname !== '127.0.0.1' || target.port !== origin.port ||
             target.pathname !== '/__vite_hmr_desktop' || target.username || target.password || target.hash) return false;
-        try { await live(); return true; } catch { return false; }
+        try {
+          await live();
+          const document = new URL(contents.mainFrame.url);
+          return document.origin === CUSTOMER_HOST_CONSOLE_ORIGIN && !document.username && !document.password;
+        } catch { return false; }
       },
       assertLive: live,
       close,
