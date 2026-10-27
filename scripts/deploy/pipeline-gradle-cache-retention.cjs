@@ -43,6 +43,7 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
   requireCondition(!targets.some(target=>actual===target||actual.startsWith(target+path.sep)),'Configured source, runtime or artifact root is protected');
  }
  const close=await policy.acquireStore({store:path.join(pipeline,'shared','package-store'),jobId:'idle-gradle-cache-retention',wait:false});
+ try{
  let receipt={version:1,observedAt:Date.now(),action:'keep',freeBytesBefore:freeBytes(root)};
  let evidenceReady=false;
  try{
@@ -81,10 +82,11 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
  }catch(error){receipt={...receipt,action:receipt.intentPath?'interrupted-gradle-cache-retirement':'keep',reason:error.message};}
  finally{
   receipt.freeBytesAfter=freeBytes(root);receipt.netFreeBytes=receipt.freeBytesAfter-receipt.freeBytesBefore;
-  try{if(evidenceReady)durable(path.join(evidence,'receipt-'+Date.now()+'.json'),receipt,true);}finally{close();}
+  if(evidenceReady)durable(path.join(evidence,'receipt-'+Date.now()+'.json'),receipt,true);
  }
  console.log(JSON.stringify({gradleCacheRetention:receipt}));
  requireCondition(['would-retire-generated-gradle-cache','retired-generated-gradle-cache'].includes(receipt.action),'Gradle cache recovery deferred: '+(receipt.reason||receipt.action));
  return receipt;
+ }finally{close();}
 }
 module.exports={retireGradleCache};
