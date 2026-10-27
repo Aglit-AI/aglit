@@ -156,6 +156,16 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         await fs.promises.writeFile(temporary,encoded,{flag:'wx'});await fs.promises.rename(temporary,path.win32.join(directory,'codex-login.dpapi'));
       }finally{credential?.fill(0);normalized?.fill(0);encoded?.fill(0);await fs.promises.unlink(temporary).catch(()=>{});importing=false;}
     },
+    /** Setup presentation only: an indexed slot is not a live guest/login grant. */
+    async detectSetup(vmId?:string){
+      await live();
+      if(vmId){
+        if(!uuid.test(vmId))throw Error('Original enrolled mini computer required');
+        const index=await readIndex(vmId);
+        if(index.accounts.codex)return[{provider:'codex' as const,status:'available' as const,source:'protected-local-login' as const}];
+      }
+      return api.detect();
+    },
     async detect(vmId?:string){
       await live();
       if(vmId){

@@ -309,13 +309,15 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         throw new Error('This Windows setup requires its supported Codex connection');
       let stage: CustomerWindowsSetupSaveStage = 'state';
       try {
-        const state = await setup.getState();
+        await setup.getState();
         stage = 'models';
         // This bound includes the production package/profile and credential
         // proofs, which launch several bounded native checks. The model HTTP
         // request keeps its own 15-second limit; do not spend that preparation
         // time from a 20-second account deadline or skip any ownership check.
-        const view = await accounts.codexModels(AbortSignal.timeout(120000), state.vm.vmId);
+        // The setup picker observes the Host account before opening the VM.
+        // prepareGuest separately rechecks the preserved guest account's catalog.
+        const view = await accounts.codexModels(AbortSignal.timeout(120000));
         stage = 'owner'; assertWindow();
         stage = 'selection';
         if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
@@ -349,13 +351,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
         if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal,current.vm.vmId)];return{success:true};}
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal)];return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
     if (fields.action === 'detect-accounts') {
       detectedAccounts = await setup.detectAccounts(); modelAccounts = [];
       if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
-        try { const state = await setup.getState(); modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId)]; }
+        try { modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000))]; }
         catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
       }
       assertWindow(); return { success: true };
