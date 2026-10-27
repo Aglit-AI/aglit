@@ -15,8 +15,11 @@ const selectedRepository = createPublicReleaseSelection('desktop-app', process.e
 export type PublicDesktopUpdate = { archivePath: string; receipt: ReleaseReceipt };
 export type PublicDesktopBuild = { appPath: string; sourceCommit: string; version: string; fingerprint: string; archiveSha256: string };
 type PublicDesktopStageCustody = {directory:string;directoryIdentity:string;parent:string;parentIdentity:string;payloadRoot:string;payloadIdentity:string;unpublishedRetirementAllowed:boolean};
-type PreparedStage = {custody:PublicDesktopStageCustody;profileRoot:string;state:'available'|'consuming'|'consumed'};
+type PreparedStage = {custody:PublicDesktopStageCustody;profileRoot:string;state:'available'|'consuming'|'consumed';windowsWorker?:{manifestSha256:string;path:string;bytes:number;sha256:string}};
 const preparedStages=new WeakMap<PublicDesktopBuild,PreparedStage>();
+type WindowsWorkerAdmission = {appPath:string;rootIdentity:string;manifestSha256:string;worker:{path:string;bytes:number;sha256:string}};
+// These capabilities originate in a fresh verified public ZIP, never persisted claims.
+const windowsWorkers=new WeakMap<PublicDesktopBuild,WindowsWorkerAdmission>();
 const stageIdentity=(s:BigIntStats):string=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.birthtimeNs].join(':');
 type Preparation = { worker: Worker; cancelled: Int32Array; promise: Promise<unknown> };
 let preparation: Preparation | undefined;
@@ -80,7 +83,7 @@ export async function preparePublicDesktopActivation(input: PublicDesktopUpdate,
   try{return await runPreparation({ mode: 'update', update: { archivePath: archive, receipt }, profileRoot, repository }, message => {
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw Error('Invalid worker result');
     const value = message as Record<string, unknown>;
-    if (Object.keys(value).sort().join(',') !== 'appPath,archiveSha256,fingerprint,sourceCommit,stageCustody,version' ||
+    if (Object.keys(value).sort().join(',') !== 'appPath,archiveSha256,fingerprint,sourceCommit,stageCustody,version,windowsWorker' ||
         typeof value.appPath !== 'string' || !path.isAbsolute(value.appPath) ||
         !canonical(value.appPath).startsWith(canonical(admitted) + path.sep + 'native-activation-') ||
         value.sourceCommit !== receipt.sourceCommit || value.version !== receipt.version ||
@@ -94,14 +97,16 @@ export async function preparePublicDesktopActivation(input: PublicDesktopUpdate,
         canonical(platform==='mac'?stage.payloadRoot:path.join(stage.payloadRoot,'Aglit AI.exe'))!==canonical(value.appPath as string)||
         [stage.directoryIdentity,stage.parentIdentity,stage.payloadIdentity].some(stamp=>!/^\d+(?::\d+){5}$/.test(stamp)))throw Error('Original native preparation custody required');
     const build={appPath:value.appPath as string,sourceCommit:value.sourceCommit as string,version:value.version as string,fingerprint:value.fingerprint as string,archiveSha256:value.archiveSha256 as string};
-    preparedStages.set(build,{custody:stage,profileRoot,state:'available'});pendingBuild=build;
+    const worker=value.windowsWorker as PreparedStage['windowsWorker'];
+    if(platform==='win'?(!worker||Object.keys(worker).sort().join(',')!=='bytes,manifestSha256,path,sha256'||worker.path!=='electron/customer-windows-guest-worker.js'||!Number.isSafeInteger(worker.bytes)||worker.bytes<1||worker.bytes>64*1024*1024||![worker.sha256,worker.manifestSha256].every(hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash))):value.windowsWorker!==null)throw Error('Fixed public worker admission result required');
+    preparedStages.set(build,{custody:stage,profileRoot,state:'available',...(worker?{windowsWorker:Object.freeze({...worker})}:{})});pendingBuild=build;
     return build;
   });}catch(error){if(pendingBuild)await discardPublicDesktopActivation(pendingBuild);throw error;}
 }
 
 /** Consume only the actual fresh fixed-worker result, before any generation is
  * launched. HTTP fields and historical directories cannot create this owner. */
-export async function consumePublicDesktopActivation(build:PublicDesktopBuild,consume:(payloadRoot:string)=>Promise<void>):Promise<void>{
+export async function consumePublicDesktopActivation(build:PublicDesktopBuild,consume:(payloadRoot:string)=>Promise<void>,windowsDestination?:string):Promise<void>{
   const prepared=preparedStages.get(build);
   if(!prepared||prepared.state!=='available')throw Error('Original prepared public activation required');
   prepared.state='consuming';
@@ -112,8 +117,62 @@ export async function consumePublicDesktopActivation(build:PublicDesktopBuild,co
     const stat=await fs.lstat(name,{bigint:true});
     if(!stat.isDirectory()||stat.isSymbolicLink()||stageIdentity(stat)!==expected||canonical(await fs.realpath(name))!==canonical(name))throw Error('Prepared public activation custody changed');
   }
-  await consume(stage.payloadRoot);prepared.state='consumed';}
+  let worker:WindowsWorkerAdmission|undefined;
+  if(process.platform==='win32'&&windowsDestination){
+    const destination=path.resolve(windowsDestination),generations=path.dirname(path.dirname(destination));
+    if(path.basename(destination)!=='Aglit AI.exe'||path.basename(generations)!=='generations'||path.basename(path.dirname(generations))!=='.aglit-deploys')throw Error('Immutable public Windows destination required');
+    const root=path.join(stage.payloadRoot,'resources','app.asar.unpacked');
+    const manifest=path.join(root,'dist-electron','desktop-app','build-info.json');
+    const infoBytes=await readWindowsWorkerFile(manifest,8*1024*1024);
+    if(!prepared.windowsWorker||crypto.createHash('sha256').update(infoBytes).digest('hex')!==prepared.windowsWorker.manifestSha256)throw Error('Native admitted public manifest changed');
+    const info=JSON.parse(infoBytes.toString('utf8'));
+    if(info.dirty!==false||info.gitCommit!==build.sourceCommit||info.version!==build.version||info.fingerprint!==build.fingerprint||!Array.isArray(info.files))throw Error('Prepared public worker identity differs');
+    const rows=info.files.filter((row:{path?:unknown})=>row?.path==='electron/customer-windows-guest-worker.js'),row=rows[0];
+    if(rows.length!==1||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>64*1024*1024||!(/^[a-f0-9]{64}$/).test(row.sha256))throw Error('Closed public Windows worker required');
+    if(row.bytes!==prepared.windowsWorker.bytes||row.sha256!==prepared.windowsWorker.sha256||row.path!==prepared.windowsWorker.path)throw Error('Native admitted public worker differs');
+    const bytes=await readWindowsWorkerFile(path.join(root,'dist-electron','desktop-app',row.path),64*1024*1024);
+    if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('Prepared public worker hash differs');
+    worker={appPath:destination,rootIdentity:stage.payloadIdentity,manifestSha256:crypto.createHash('sha256').update(infoBytes).digest('hex'),worker:Object.freeze({path:row.path,bytes:row.bytes,sha256:row.sha256})};
+  }
+  await consume(stage.payloadRoot);
+  if(worker){
+    const root=path.dirname(worker.appPath),stat=await fs.lstat(root,{bigint:true});
+    if(stageIdentity(stat)!==worker.rootIdentity||canonical(await fs.realpath(root))!==canonical(root))throw Error('Consumed public Windows root changed');
+    windowsWorkers.set(build,Object.freeze(worker));
+  }
+  prepared.state='consumed';}
   catch(error){prepared.state='available';throw error;}
+}
+
+async function readWindowsWorkerFile(file:string,maximum:number):Promise<Buffer>{
+  const before=await fs.lstat(file);
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>maximum||
+    (await fs.realpath(file)).toLowerCase()!==file.toLowerCase())throw Error('Held public Windows worker file required');
+  const held=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW||0));
+  try{
+    if(fileStamp(await held.stat())!==fileStamp(before))throw Error('Public Windows worker changed');
+    const bytes=await held.readFile();
+    if(bytes.length!==before.size||fileStamp(await held.stat())!==fileStamp(before)||fileStamp(await fs.lstat(file))!==fileStamp(before))throw Error('Public Windows worker changed');
+    return bytes;
+  }finally{await held.close();}
+}
+
+/** Only this process's consumed public artifact can authorize selected Windows code.
+ * A restart must re-admit the actual public ZIP; serialized build metadata is insufficient. */
+export async function holdPublicDesktopWindowsWorker(build:PublicDesktopBuild,appPath:string):Promise<{
+  root:string;source:string;files:Array<{path:string;bytes:number;sha256:string}>;assertCurrent():void;close():Promise<void>;
+}>{
+  const admission=windowsWorkers.get(build);
+  if(process.platform!=='win32'||!admission||appPath!==admission.appPath)throw Error('Fresh consumed public Windows artifact required');
+  const appRoot=path.dirname(appPath),root=path.join(appRoot,'resources','app.asar.unpacked');
+  const manifest=path.join(root,'dist-electron','desktop-app','build-info.json'),worker=path.join(root,'dist-electron','desktop-app',admission.worker.path);
+  const native=await require('../deploy/runtime-release-windows-custody.cjs').holdPublicFiles(appRoot,[appPath,manifest,worker]);
+  try{
+    native.assertCurrent();
+    if(stageIdentity(await fs.lstat(appRoot,{bigint:true}))!==admission.rootIdentity||crypto.createHash('sha256').update(await readWindowsWorkerFile(manifest,8*1024*1024)).digest('hex')!==admission.manifestSha256)throw Error('Consumed public Windows artifact changed');
+    native.assertCurrent();
+    return {root,source:build.sourceCommit,files:[admission.worker],assertCurrent:()=>native.assertCurrent(),close:()=>native.close()};
+  }catch(error){await native.close();throw error;}
 }
 
 /** Request-local finally only, after consumer I/O closes. The fixed worker

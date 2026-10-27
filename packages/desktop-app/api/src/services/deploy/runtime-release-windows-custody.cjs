@@ -139,7 +139,7 @@ async function holdPublicFiles(root,files){
  if(process.platform!=='win32'||!path.isAbsolute(root)||!Array.isArray(files)||files.length<1||files.length>64||new Set(files.map(file=>file.toLowerCase())).size!==files.length)throw Error('Bounded installed Windows code required');
  const held=[],directories=new Set();
  for(const file of files){
-  if(typeof file!=='string'||!path.isAbsolute(file)||/[\\r\\n]/.test(file)||path.relative(root,file).startsWith('..')||path.isAbsolute(path.relative(root,file)))throw Error('Installed code escaped native root');
+  if(typeof file!=='string'||!path.isAbsolute(file)||/[\r\n]/.test(file)||path.relative(root,file).startsWith('..')||path.isAbsolute(path.relative(root,file)))throw Error('Installed code escaped native root');
   for(let current=path.dirname(file);;current=path.dirname(current)){directories.add(current);if(path.dirname(current)===current)break;}
  }
  for(const directory of directories)held.push({path:directory,directory:true});
