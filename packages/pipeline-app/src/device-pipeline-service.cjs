@@ -257,11 +257,19 @@ function createDevicePipelineService(options = {}) {
     return clone(resultValue);
   }
   async function affected(record, previous, current) {
-    if (!previous || previous.configRevision !== current.configRevision || !commitId(previous.sourceCommit)) return true;
+    if (!previous || !commitId(previous.sourceCommit)) return true;
+    if (!current.config.watch && previous.configRevision !== current.configRevision) return true;
     if (previous.sourceCommit === current.sourceCommit) return false;
     const changed=(await git(record,['diff','--name-only','-z',previous.sourceCommit,current.sourceCommit])).split('\0').filter(Boolean);
     const publisherScope=[...new Set([...(previous.publisherInputs||[]),...(current.publisherInputs||[])])];
     if(publisherScope.length&&changed.some(file=>affectsRelease(publisherScope,file)))return true;
+    // Asset-only workflows opt out of package/dependency/config churn. The
+    // definition still refreshes, but only an edit in a watched path admits a
+    // subsequent run. Native publishers retain their mandatory source scope.
+    if(current.config.watch)return current.config.watch.some(input=>{
+      const prefix=path.posix.join(current.packagePath,input);
+      return changed.some(file=>file===prefix||file.startsWith(prefix+'/'));
+    });
     const globalFiles = new Set(['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.npmrc']);
     return changed.some(file => globalFiles.has(file) || file===current.configPath || current.dependencyPaths.some(directory=>directory==='.' || file.startsWith(directory+'/')) ||
       (current.config.inputs || []).some(input=> {
