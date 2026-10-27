@@ -1,4 +1,5 @@
 import path from 'node:path';
+import {app} from 'electron';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -8,7 +9,10 @@ declare const __AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:Readonly<{path:string;bytes:n
 let nativeBinding:Readonly<{verifyPrivateDirectory:(directory:string)=>boolean}>|undefined;
 /** Admit immutable implementation bytes once; directory authority is NEVER cached. */
 export function prepareWindowsProfileAclBinding(resources:string):void {
-  if(typeof __AGLIT_WINDOWS_PROFILE_ACL_NATIVE__==='undefined')return;
+  if(typeof __AGLIT_WINDOWS_PROFILE_ACL_NATIVE__==='undefined'){
+    if(process.platform==='win32'&&app?.isPackaged)throw Error('Packaged native profile verifier required');
+    return;
+  }
   if(nativeBinding)return;
   const expected=__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__;
   if(process.platform!=='win32'||process.arch!=='x64'||path.resolve(resources)!==path.resolve(process.resourcesPath)||expected.path!=='windows-profile-acl.node'||!Number.isSafeInteger(expected.bytes)||expected.bytes<1||expected.bytes>4194304||! /^[a-f0-9]{64}$/.test(expected.sha256))throw Error('Original native profile verifier required');
@@ -23,6 +27,7 @@ export function prepareWindowsProfileAclBinding(resources:string):void {
 export function windowsProfileAcl(profile: string, created: boolean): boolean {
   try {
     if(!created&&typeof __AGLIT_WINDOWS_PROFILE_ACL_NATIVE__!=='undefined')return nativeBinding?.verifyPrivateDirectory(profile)===true;
+    if(!created&&process.platform==='win32'&&app?.isPackaged)return false;
     if (!process.env.SystemRoot || !/^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot)) throw Error('Native SystemRoot unavailable');
     const script = String.raw`
 $ErrorActionPreference='Stop'
