@@ -250,3 +250,14 @@ monitor integration, external diff commands and text-conversion drivers. A bound
 read-only guard must not create an index lock or run repository-defined converters.
 All four initial/final and interrupted-recovery paths use the same raw binary diff.
 Existing plans retain their original fingerprint and still reject any changed source.
+
+## Historical Desktop dependency copy producer
+
+Closed PackageCD captures also admit the exact frozen Desktop before-pack hook
+that refreshes cloudflared after copying the provider closure and includes
+`undici`/`ws` in its required runtime packages. Its exact SHA-256 and unchanged
+provider-runtime helper are qualified alongside the existing hook. Each installed
+producer still must match its original source commit byte for byte; the collector
+reads that producer's own required package names. This adds no retirement
+authority: original journal closure, source custody, native references, current
+and donor exclusions, and original cleanup locks remain required.

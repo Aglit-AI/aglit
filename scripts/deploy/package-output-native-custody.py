@@ -1138,6 +1138,80 @@ def validate_row(row):
          'Original component root witness required')
 
 
+
+# An original archive verifier may add this OS checksum-cache attribute after
+# sealing. Preserve the original witness and bind the one allowed drift to an
+# immutable per-component receipt; every later guard uses its exact snapshot.
+DMG_CHECKSUM_CACHE = b'com.apple.diskimages.recentcksum'.hex()
+
+def checksum_cache_projection(row, identity, observed_metadata):
+    need(row['kind'] == 'file'
+         and re.fullmatch(r'artifacts/Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg', row['role'])
+         and set(row['tree']['files']) == {'.'} and not row['tree']['directories']
+         and not row['tree']['symlinks'], 'Only exact original Host archive DMGs admit checksum cache drift')
+    original = row['tree']['files']['.']
+    previous = original['identity']
+    need(isinstance(identity, list) and len(identity) == 9
+         and all(type(a) is type(b) for a, b in zip(identity, previous))
+         and identity[:7] + identity[8:] == previous[:7] + previous[8:]
+         and type(identity[7]) is int and identity[7] >= previous[7],
+         'DMG drift changed more than original ctime')
+    old = original['metadata']
+    need(isinstance(observed_metadata, dict) and set(observed_metadata) == {'xattrs', 'aclSha512'}
+         and observed_metadata['aclSha512'] == old['aclSha512']
+         and isinstance(observed_metadata['xattrs'], list), 'DMG original ACL or metadata shape changed')
+    before, after = old['xattrs'], observed_metadata['xattrs']
+    added = [v for v in after if v not in before]
+    need(not any(v[0] == DMG_CHECKSUM_CACHE for v in before)
+         and len(after) == len(before) + 1 and len(added) == 1
+         and after == sorted(before + added)
+         and isinstance(added[0], list) and len(added[0]) == 3
+         and added[0][0] == DMG_CHECKSUM_CACHE
+         and isinstance(added[0][1], str) and re.fullmatch(r'[a-f0-9]{128}', added[0][1])
+         and type(added[0][2]) is int and 0 < added[0][2] <= 4096,
+         'Only the added native DMG checksum-cache attribute is admitted')
+    value = json.loads(json.dumps(row))
+    value['tree']['files']['.']['identity'] = identity
+    value['tree']['files']['.']['metadata'] = observed_metadata
+    return value
+
+
+def admit_checksum_cache(row, retirement, witness_sha, allocation_sha):
+    receipt_path = retirement / 'dmg-checksum-cache.json'
+    if not exists(receipt_path):
+        # Never infer a new admission from an already claimed payload or adopt a
+        # different artifact family. Interrupted claims retain their own journal.
+        if CONTEXT['allocation']['packageName'] != 'host-app' or row['kind'] != 'file' or not row['role'].endswith('.dmg'):
+            return row, None
+        if exists(retirement / 'payload-1') or not exists(Path(row['path'])):
+            return row, None
+        original = row['tree']['files']['.']
+        fd = os.open(row['path'], os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            identity, observed_metadata = stamp(os.fstat(fd)), metadata(fd)
+            if identity == original['identity'] and observed_metadata == original['metadata']:
+                return row, None
+            effective = project_device(checksum_cache_projection(row, identity, observed_metadata), CONTEXT['runDevice'])
+            node_guard(fd, effective['tree']['files']['.'], 'files')  # Includes ORIGINAL full SHA-512.
+            need(same_named(fd, Path(row['path']).lstat()) and volume(fd) == VOLUME,
+                 'Original DMG changed during checksum-cache admission')
+            authority()
+            node_guard(fd, effective['tree']['files']['.'], 'files')
+            write_new(receipt_path, {'kind': 'aglit-original-host-dmg-checksum-cache-v1', 'version': 1,
+                      'allocationSha256': allocation_sha, 'witnessSha256': witness_sha,
+                      'originalRowSha256': sha(encode(row)), 'identity': identity, 'metadata': observed_metadata})
+        finally:
+            os.close(fd)
+    raw, admitted = held_record(receipt_path, 65536)
+    need(CONTEXT['allocation']['packageName'] == 'host-app'
+         and set(admitted) == {'kind', 'version', 'allocationSha256', 'witnessSha256', 'originalRowSha256', 'identity', 'metadata'}
+         and admitted['kind'] == 'aglit-original-host-dmg-checksum-cache-v1'
+         and type(admitted['version']) is int and admitted['version'] == 1
+         and admitted['allocationSha256'] == allocation_sha and admitted['witnessSha256'] == witness_sha
+         and admitted['originalRowSha256'] == sha(encode(row)), 'Original DMG checksum-cache receipt changed')
+    return checksum_cache_projection(row, admitted['identity'], admitted['metadata']), (receipt_path, raw)
+
+
 def summary(witness, digest):
     return {'state': 'sealed', 'kind': witness['kind'], 'witnessSha256': digest,
             'witness': str(Path(CONTEXT['capsule']) / 'native-output-custody.json'),
@@ -1209,6 +1283,10 @@ def main():
          and intent.get('allocationSha256') == args.allocation_sha256
          and intent.get('originalRowSha256') == sha(encode(matches[0]))
          and intent.get('volumeUuid') == VOLUME, 'Exact original retirement intent changed')
+    # The persistent admission binds the ORIGINAL sealed row, not a run-local device number.
+    admitted_row, checksum_receipt = admit_checksum_cache(matches[0], retirement, digest, args.allocation_sha256)
+    row = project_device(admitted_row, CONTEXT['runDevice'])
+    CURRENT_PLAN = {'rows': [row]}
     if os.path.lexists(retirement / 'complete.json'):
         _, complete = held_record(retirement / 'complete.json')
         completed_journal = Journal(retirement)
@@ -1262,6 +1340,13 @@ def main():
         commit_frame({'componentId': args.component, 'witnessSha256': digest, 'commitToken': token})
         authority()
         need(private_bytes(witness_path) == raw, 'Original sealed witness changed before claim')
+        if checksum_receipt is not None:
+            need(private_bytes(checksum_receipt[0], 65536) == checksum_receipt[1],
+                 'Original DMG checksum-cache admission changed before claim')
+            if ready_fd is not None:
+                selected = claimed if exists(claimed) else Path(row['path'])
+                inspect_file(selected, row['tree']['files']['.'], claimed=selected == claimed)
+                need(same_named(ready_fd, selected.lstat()), 'Held original DMG changed after caller commit')
         before = os.statvfs(Path(row['path']).parent)
         result = drain_row(retirement, 1, row, journal)
         authority()
