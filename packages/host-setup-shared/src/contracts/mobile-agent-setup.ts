@@ -1,5 +1,8 @@
 import type { CustomerModelAccountView } from './customer-oauth-account';
 
+// Match the desktop provider login window, including interactive MFA.
+export const MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
+
 export const mobileOAuthProviders = ['codex', 'claude', 'grok', 'muse'] as const;
 export type MobileOAuthProvider = typeof mobileOAuthProviders[number];
 export type MobileAgentSetupStateInput = { provider: MobileOAuthProvider };

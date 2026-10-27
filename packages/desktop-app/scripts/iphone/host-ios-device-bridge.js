@@ -3543,16 +3543,16 @@ async function controlPage(res, url) {
   <style>
     :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     * { box-sizing: border-box; }
-    body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #111; color: #f5f5f5; display: grid; grid-template-rows: auto 1fr auto; }
-    header, footer { display: flex; gap: 8px; align-items: center; padding: 8px; background: #1b1b1b; border-color: #303030; }
+    body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #111; color: #f5f5f5; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
+    header, footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; background: #1b1b1b; border-color: #303030; }
     header { border-bottom: 1px solid #303030; }
     footer { border-top: 1px solid #303030; flex-wrap: wrap; }
     button, input { background: #2a2a2a; color: #f5f5f5; border: 1px solid #444; border-radius: 6px; padding: 7px 10px; font: inherit; }
     button { cursor: pointer; }
     button:hover { background: #383838; }
     input { min-width: 150px; }
-    main { min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
-    #screen { max-width: 100%; max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); width: auto; height: auto; background: #000; border: 1px solid #333; user-select: none; touch-action: none; }
+    main { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
+    #screen { position: absolute; inset: 8px; margin: auto; max-width: calc(100% - 16px); max-height: calc(100% - 16px); width: auto; height: auto; background: #000; border: 1px solid #333; user-select: none; touch-action: none; }
     #status { margin-left: auto; color: #bbb; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
@@ -3588,7 +3588,20 @@ async function controlPage(res, url) {
     let loadedScreenHeight = 0;
     const statusEl = document.getElementById('status');
     function setStatus(message) { statusEl.textContent = message; }
-    async function mobileAction(payload) {
+    let actionQueue = Promise.resolve(), actionGeneration = 0;
+    function mobileAction(payload) {
+      const generation = actionGeneration;
+      const operation = actionQueue.then(async () => {
+        if (generation !== actionGeneration) throw new Error('Previous input failed. Inspect the phone before trying again.');
+        try { return await performMobileAction(payload); }
+        catch (error) { actionGeneration += 1; throw error; }
+      });
+      // Keep click → type → submit ordered across HTTP connections. A failed
+      // input cancels dependent queued actions; it is never replayed.
+      actionQueue = operation.catch(() => {});
+      return operation;
+    }
+    async function performMobileAction(payload) {
       if (!udid) throw new Error('No iPhone connected');
       setStatus(payload.action + '...');
       const response = await fetch('/mobile-action', {

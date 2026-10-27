@@ -1,5 +1,5 @@
 import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
-import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { authorizeMobileProxy, mobileProxyAvailable, mobileProxyModels, prepareMobileProviderProxy, stopMobileProviderProxy } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
@@ -242,7 +242,7 @@ export class MobileCodexAdapter {
     const dismissal = new NativeEventEmitter(native as never).addListener('MobileCodexSignInDismissed', (event: { state?: string }) => {
       if (epoch === connection.generation && signInState && event.state === signInState) abort();
     });
-    const timer = setTimeout(abort, 300000);
+    const timer = setTimeout(abort, MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS);
     signal.addEventListener('abort', abort, { once: true });
     try {
       const result = await connection.request('account/login/start', { type: 'chatgpt' });
@@ -262,6 +262,7 @@ export class MobileCodexAdapter {
       // OAuth is complete. Return to setup before the separate model-access check,
       // so a slow verification turn does not leave the success page covering the app.
       if (epoch !== connection.generation || signal.aborted) throw new Error('Sign-in cancelled');
+      clearTimeout(timer);
       native?.closeSignIn();
       pendingAuthURL = null;
       onChallenge(null);
