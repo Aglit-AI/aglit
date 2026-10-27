@@ -10,7 +10,7 @@ function text(value, maximum, label) {
   if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid pipeline ' + label);
 }
 function parsePipelineConfig(value) {
-  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'stages'], 'configuration');
+  object(value, ['version', 'name', 'selfUpdate', 'description', 'cache', 'inputs', 'watch', 'stages'], 'configuration');
   if (value.version !== 1) throw Error('Unsupported pipeline config version');
   text(value.name, 160, 'name');
   if(value.selfUpdate!==undefined&&typeof value.selfUpdate!=='boolean')throw Error('Invalid pipeline self-update policy');
@@ -19,6 +19,11 @@ function parsePipelineConfig(value) {
   text(value.cache.directory, 1024, 'cache directory');
   if (value.inputs !== undefined && (!Array.isArray(value.inputs) || value.inputs.length > 128 ||
       value.inputs.some(input => typeof input !== 'string' || !input || input.length > 1024 || !/^[A-Za-z0-9._/*?{}-]+$/.test(input) || input.startsWith('/')))) throw Error('Invalid pipeline inputs');
+  if (value.watch !== undefined) {
+    if (!Array.isArray(value.watch) || !value.watch.length || value.watch.length > 128 ||
+        new Set(value.watch).size !== value.watch.length || value.watch.some(input => typeof input !== 'string' || input.length > 1024 ||
+          !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(input) || input.split('/').some(part => part === '.' || part === '..'))) throw Error('Invalid pipeline watch paths');
+  }
   let commands = 0, branches = 0;
   const keys = new Set();
   function command(item, workflow, scope) {

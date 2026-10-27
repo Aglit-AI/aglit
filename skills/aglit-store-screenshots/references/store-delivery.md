@@ -22,6 +22,29 @@ For Microsoft, select the original product and matching package/listing type bef
 
 Certification can make Microsoft's image fields read-only, even when the existing screenshot is only a setup form. Preserve that submission, prepare eligible functional replacements, and report the edit gate. Do not cancel certification to refresh images without an explicit instruction. Likewise, uploading an independent Apple Asset Library image does not replace a submitted version's locked placement; verify both asset processing and placement separately.
 
+## Canonical images and automatic delivery
+
+Audit the complete selected gallery visually, not only image counts, dimensions
+or distinct file hashes. Repeated crops of one budget dashboard failed the Mac
+listing brief: a workspace hero and a multiple-chat image are duplicates when
+they tell the same story. Multiple chats must look like separate mini chat
+windows, each with a preview, conversation and composer, without a giant
+background dashboard or duplicated finance panes. Read back the saved listing
+and compare the actual images and order with the reviewed pack. Asset Library
+upload without product-page placement is incomplete.
+
+Final approved upload assets belong in `packages/store-screenshots/images/`, with
+their exact destinations, order and captions in `images/catalog.json`. This is a
+functional store-asset directory, not a QA capture archive. Keep raw captures,
+prompts, credentials and receipts in the owning task/artifact space outside Git.
+The package's image-only Pipeline routes its agent workflow to Agle. Refer to
+`packages/store-screenshots/README.md` and its committed workflow for delivery
+authority, idempotent per-group receipts and continuation of locked placements.
+Use the catalog's approved artwork faithfully, including explicitly authorized
+reuse across platform listings; retain edited-artwork provenance and never treat
+it as native platform acceptance. A newly merged definition is not proof that the
+installed controller has discovered or executed it.
+
 ## Handoff
 
 Report prepared, uploaded, processed, submitted and live states independently, including the exact version/locale/placement when changed. Link the safe export pack, descriptions, manifest and an audited preview. Record native validation gaps and blocked requested scenes without presenting substitutes as equivalent proof.

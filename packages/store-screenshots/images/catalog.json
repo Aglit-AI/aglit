@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "artworkKind": "edited-shared-ui-marketing",
+  "targets": [
+    {
+      "id": "ios-iphone-en-us",
+      "store": "apple",
+      "appId": "6754395814",
+      "locale": "en-US",
+      "group": "ios-iphone",
+      "images": [
+        {
+          "file": "apple/iphone/01-markets.png",
+          "caption": "Stock updates, live previews, and saved files."
+        },
+        {
+          "file": "apple/iphone/02-finances.png",
+          "caption": "Organize monthly spending into a budget, dashboard, and useful files."
+        },
+        {
+          "file": "apple/iphone/03-recent-chats.png",
+          "caption": "Find and continue recent conversations with your personal assistant."
+        },
+        {
+          "file": "apple/iphone/04-computers.png",
+          "caption": "Select this phone or a remote Mac/Windows employee from the same interface."
+        },
+        {
+          "file": "apple/iphone/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
+        },
+        {
+          "file": "apple/iphone/06-multiple-chats.png",
+          "caption": "Keep markets, money, and website projects in separate chat windows."
+        }
+      ]
+    },
+    {
+      "id": "ios-ipad-en-us",
+      "store": "apple",
+      "appId": "6754395814",
+      "locale": "en-US",
+      "group": "ios-ipad",
+      "images": [
+        {
+          "file": "apple/ipad/01-monthly-budget.png",
+          "caption": "Organize monthly spending in a useful dashboard on your mini computer."
+        }
+      ]
+    },
+    {
+      "id": "mac-en-us",
+      "store": "apple",
+      "appId": "6826745396",
+      "locale": "en-US",
+      "group": "mac",
+      "images": [
+        {
+          "file": "apple/mac/01-multiple-chats.png",
+          "caption": "Open separate mini chats for markets, monthly finances and a website, each with a preview, conversation, saved files and composer."
+        },
+        {
+          "file": "apple/mac/02-desktop-controls.png",
+          "caption": "Open the desktop. Click, type, and take over."
+        }
+      ]
+    },
+    {
+      "id": "android-phone-en-us",
+      "store": "google-play",
+      "appId": "ai.aglit.mobile",
+      "locale": "en-US",
+      "group": "android-phone",
+      "images": [
+        {
+          "file": "google-play/phone/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
+        },
+        {
+          "file": "google-play/phone/06-multiple-chats.png",
+          "caption": "Keep markets, money, and website projects in separate chat windows."
+        },
+        {
+          "file": "google-play/phone/03-recent-chats.png",
+          "caption": "Find and continue recent conversations with your personal assistant."
+        },
+        {
+          "file": "google-play/phone/02-finances.png",
+          "caption": "Organize monthly spending into a budget, dashboard, and useful files."
+        },
+        {
+          "file": "google-play/phone/01-markets.png",
+          "caption": "Stock updates, live previews, and saved files."
+        }
+      ]
+    },
+    {
+      "id": "android-tablet-7-en-us",
+      "store": "google-play",
+      "appId": "ai.aglit.mobile",
+      "locale": "en-US",
+      "group": "android-tablet-7",
+      "images": [
+        {
+          "file": "google-play/tablet/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
+        },
+        {
+          "file": "google-play/tablet/06-multiple-chats.png",
+          "caption": "Keep markets, money, and website projects in separate chat windows."
+        }
+      ]
+    },
+    {
+      "id": "android-tablet-10-en-us",
+      "store": "google-play",
+      "appId": "ai.aglit.mobile",
+      "locale": "en-US",
+      "group": "android-tablet-10",
+      "images": [
+        {
+          "file": "google-play/tablet/05-desktop-controls.png",
+          "caption": "Expand the desktop stream, type, and use its real control rail."
+        },
+        {
+          "file": "google-play/tablet/06-multiple-chats.png",
+          "caption": "Keep markets, money, and website projects in separate chat windows."
+        }
+      ]
+    },
+    {
+      "id": "windows-desktop-en-us",
+      "store": "microsoft",
+      "appId": "9NXF276M579P",
+      "locale": "en-US",
+      "group": "windows-desktop",
+      "images": [
+        {
+          "file": "windows/01-workspace.png",
+          "caption": "Open separate mini chats for markets, monthly finances and a website, each with a preview, conversation, saved files and composer."
+        },
+        {
+          "file": "windows/02-desktop-controls.png",
+          "caption": "Expand the remote desktop and use the collapse, typing, lock and audio controls."
+        }
+      ]
+    }
+  ]
+}
