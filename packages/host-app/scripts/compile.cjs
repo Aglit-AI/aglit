@@ -38,7 +38,7 @@ function physicalSourceAllowed(relative){return physicalInputs.has(relative)||re
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
  if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
 }
