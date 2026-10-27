@@ -16,8 +16,14 @@ For Duo recognition, follow [Duo readiness and recognition](duo.md). An uploaded
 
 Inspect Google Play phone/tablet groups separately, the actual locale and listing, saved order and pending publishing state. Replace login-only material with useful app-in-use scenes. Do not treat saved metadata as published.
 
+Complete Google Play's asset-specific [AI-content declaration](https://support.google.com/googleplay/android-developer/answer/17262077) truthfully for generated or edited artwork. Select only the new affected assets; preserve unrelated icon and feature-graphic declarations. The asset-label dialog's Submit action can finish a metadata save without sending the listing for review. Read the actual dialog and final saved state; distinguish it from Send for review in Publishing overview. Confirm every requested phone/tablet group's saved count, order and processing state after the save, then re-open the listing overview for durable readback.
+
 For Microsoft, select the original product and matching package/listing type before changing assets. Follow its screenshot constraints and separate caption fields; native desktop screenshots need real Windows product proof. Preserve existing submission/release gates and distinguish saved assets, certification submission, approval and publication. Do not reuse a Mac window as evidence of Windows support.
+
+Certification can make Microsoft's image fields read-only, even when the existing screenshot is only a setup form. Preserve that submission, prepare eligible functional replacements, and report the edit gate. Do not cancel certification to refresh images without an explicit instruction. Likewise, uploading an independent Apple Asset Library image does not replace a submitted version's locked placement; verify both asset processing and placement separately.
 
 ## Handoff
 
 Report prepared, uploaded, processed, submitted and live states independently, including the exact version/locale/placement when changed. Link the safe export pack, descriptions, manifest and an audited preview. Record native validation gaps and blocked requested scenes without presenting substitutes as equivalent proof.
+
+For an all-store request, give a separate outcome for iOS/iPadOS, Android, Mac and Windows. Verify the listing actually uses the rich assets; a common artwork pack or a merge alone is insufficient. Keep prepared but blocked targets explicit so a later binary upload does not get mistaken for an image refresh.
