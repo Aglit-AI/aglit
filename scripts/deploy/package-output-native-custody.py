@@ -339,9 +339,12 @@ def native_rename(source_parent,source_name,target_parent,target_name):
     fn=N['LIB'].renameatx_np;fn.argtypes=[ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint];fn.restype=ctypes.c_int
     need(fn(source_parent,os.fsencode(source_name),target_parent,os.fsencode(target_name),4)==0,'Exclusive original app rename claim refused');os.fsync(source_parent);os.fsync(target_parent)
 
-def native_closed(paths,held=()):
+def native_closed(paths,held=(),command_pids=()):
     if isinstance(paths,(str,Path)):paths=[str(paths)]
     paths=[str(v)for v in paths];held=tuple(held)+tuple(EXTRA_HELD)
+    if command_pids:
+        owners={os.getpid(),os.getppid(),int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','0'))}
+        need(len(command_pids)<=3 and all(type(pid)is int and pid>0 and pid in owners for pid in command_pids),'Exact own native command owners required')
     expected={str(fd):(os.fstat(fd).st_dev,os.fstat(fd).st_ino)for fd in held}
     protected={(int(w['device']),int(w['identity'][0]))for row in (CURRENT_PLAN or {}).get('rows',[])for members in row['tree'].values()for w in members.values()}
     for args,timeout,maximum in [(['/bin/ps','-axo','pid=,ppid=,command=','-ww'],10,8*1024**2),(['/usr/bin/sudo','-n','/usr/sbin/lsof','-nP','-FpfnDi'],45,64*1024**2)]:
@@ -354,7 +357,7 @@ def native_closed(paths,held=()):
                 fd=record['fd'];need(pid==os.getpid() and fd in expected,'Other native inode/path cwd/open/mapped reference protected');s=os.fstat(int(fd));need((s.st_dev,s.st_ino)==expected[fd] and (identity==(s.st_dev,s.st_ino)or None in identity),'Own exact held native reference changed')
         for line in r.stdout.decode('utf8','strict').splitlines():
             if args[0]=='/bin/ps':
-                v=line.strip().split(None,2);need(len(v)==3,'Incomplete native argument inventory');need(not any(p in v[2]for p in paths),'Other exact output argument reference protected')
+                v=line.strip().split(None,2);need(len(v)==3,'Incomplete native argument inventory');need(int(v[0])in command_pids or not any(p in v[2]for p in paths),'Other exact output argument reference protected')
             elif line.startswith('p'):finish();pid=int(line[1:]);record=None
             elif line.startswith('f'):finish();record={'fd':line[1:],'names':[]}
             elif record is not None:

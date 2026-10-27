@@ -278,11 +278,14 @@ def scoped_manual_references(source):
     require(found.returncode in (0, 1) and not found.stderr.strip(), "manual-scoped-pgrep-unavailable")
     allowed = {os.getpid(), os.getppid(), int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))}
     require(all(int(pid) in allowed for pid in found.stdout.split()), "manual-live-command-reference")
-    # This walks the original dependency/build tree. A verified native pass on
-    # Agle took 63 seconds; 45 seconds made valid large installs uncollectable.
-    opened = guards.run(["/usr/sbin/lsof", "-nP", "-Fpn", "+D", str(source)], timeout=90, check=False)
-    require(opened.returncode == 1 and not opened.stdout.strip() and not opened.stderr.strip(),
-            "manual-live-open-cwd-map-reference-or-incomplete-inventory")
+    # Reuse the complete all-user native census instead of recursively walking
+    # every dependency entry. Only the already-admitted command owners may name
+    # the selected source; open/cwd/mapped references receive no PID exception.
+    native_spec = importlib.util.spec_from_file_location(
+        "capture_reference_custody", Path(__file__).with_name("package-output-native-custody.py"))
+    native = importlib.util.module_from_spec(native_spec)
+    native_spec.loader.exec_module(native)
+    native.native_closed(source, command_pids={pid for pid in allowed if pid > 0})
 
 
 def manual_pipeline_clone_identity(repo, source, sha, common, config):
