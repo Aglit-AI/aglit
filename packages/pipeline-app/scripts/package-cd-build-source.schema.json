@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PackageCD reusable build source binding",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "targetId", "requestId", "sourceCommit", "directory"],
+  "properties": {
+    "kind": {"const": "aglit-package-cd-reusable-source-v1"},
+    "version": {"const": 1},
+    "targetId": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+    "requestId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "directory": {"type": "string", "minLength": 1, "maxLength": 4096}
+  }
+}
