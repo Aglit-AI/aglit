@@ -21,6 +21,7 @@ import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
+import { customerWindowsSetupSaveFailure, customerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveStage } from '../../host-setup-shared/src/contracts/customer-windows-setup-save-failure';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
 import {openCustomerWindowsIsoDownload} from './customer-windows-iso-download';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
@@ -306,13 +307,29 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const next = parseCustomerLocalDraft(fields.input);
       if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
         throw new Error('This Windows setup requires its supported Codex connection');
-      const state = await setup.getState();
-      const view = await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId);
-      assertWindow();
-      if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
-      modelAccounts = [view];
-      const current = await choices.readStatus();
-      return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
+      let stage: CustomerWindowsSetupSaveStage = 'state';
+      try {
+        const state = await setup.getState();
+        stage = 'models';
+        // This bound includes the production package/profile and credential
+        // proofs, which launch several bounded native checks. The model HTTP
+        // request keeps its own 15-second limit; do not spend that preparation
+        // time from a 20-second account deadline or skip any ownership check.
+        const view = await accounts.codexModels(AbortSignal.timeout(120000), state.vm.vmId);
+        stage = 'owner'; assertWindow();
+        stage = 'selection';
+        if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
+        modelAccounts = [view];
+        stage = 'preferences'; const current = await choices.readStatus();
+        stage = 'apply';
+        return await setup.saveChoices(next, current?.draft ?? null, async () => {
+          stage = 'persist'; assertWindow(); const result = await choices.save(next); stage = 'apply'; return result;
+        }, current?.requiresSave ?? false);
+      } catch (error) {
+        const failure = customerWindowsSetupSaveFailure(stage, error);
+        console.error(JSON.stringify(failure));
+        throw new Error(customerWindowsSetupSaveFailureMessage(failure));
+      }
     }
     if (fields.action === 'check-native-setup') {
       const current = await setup.getState();

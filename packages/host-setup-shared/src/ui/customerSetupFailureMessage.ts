@@ -1,3 +1,5 @@
+import { parseCustomerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveFailure, type CustomerWindowsSetupSaveStage } from '../contracts/customer-windows-setup-save-failure';
+type WindowsSaveFailureCode = `SETUP_WINDOWS_SAVE_${Uppercase<CustomerWindowsSetupSaveStage>}_${Uppercase<CustomerWindowsSetupSaveFailure['errorClass']>}_${CustomerWindowsSetupSaveFailure['nativeCode']}`;
 const publicMessages = {
   SETUP_STORAGE_REQUIRED: 'Your Mac needs more free storage to prepare your mini computer. Free up space, then try again.',
   SETUP_STORAGE_CHECK_FAILED: 'Aglit couldn’t check storage for your mini computer. Reopen Aglit and try again. Your mini computer is preserved.',
@@ -26,11 +28,25 @@ const publicMessages = {
   SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
 } as const;
 
-export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages; message: string }>;
+export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages | WindowsSaveFailureCode; message: string }>;
 
 /** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
 export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
   const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
+  const windowsSave = parseCustomerWindowsSetupSaveFailureMessage(message);
+  if (windowsSave) {
+    const messages = {
+      state: 'Aglit couldn’t read this mini computer’s setup. Retry setup. Your mini computer is preserved.',
+      models: 'Aglit couldn’t check your connected account’s model choices. Try again.',
+      owner: 'Aglit couldn’t verify this setup window. Reopen setup and try again.',
+      selection: 'Choose an available model from your connected account, then try again.',
+      preferences: 'Aglit couldn’t read your saved AI choices. Your existing choices are preserved.',
+      apply: 'Aglit couldn’t apply your AI choices. Retry setup. Your mini computer is preserved.',
+      persist: 'Aglit couldn’t finish saving your AI choices. Reopen setup and check them before continuing.',
+    } as const;
+    return { code: `SETUP_WINDOWS_SAVE_${windowsSave.stage.toUpperCase()}_${windowsSave.errorClass.toUpperCase()}_${windowsSave.nativeCode}` as WindowsSaveFailureCode,
+      message: messages[windowsSave.stage] };
+  }
   const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
   const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup']],
