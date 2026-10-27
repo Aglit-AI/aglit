@@ -15,12 +15,26 @@ starts before GUI login. Re-running preserves an already-running job.
 `bash scripts/deploy/bootstrap-managed-mac-host.sh --check` verifies the settings
 without changing them. This step does not install or re-enroll Tailscale.
 
+The bootstrap also installs the system `ai.aglit.managed-host.wake-recovery`
+job. At boot and every 15 minutes it reasserts the sleep override and adds
+owned `wakeorpoweron` events on half-hour boundaries covering the next two
+hours. Existing events and repeating schedules are preserved. These hardware
+wake requests are a best-effort recovery aid during an upgrade; they do not
+prove that firmware or an OS installer will wake a closed-lid laptop. The
+existing Tailscale app's start-on-login preference is enabled for the setup
+account without changing its enrollment or app variant.
+
 Keep the host on AC power and verify the original LAN recovery route before a
 restart. The power policy does not unlock FileVault or sign in to macOS. GUI
 Tailscale, Chrome Remote Desktop and user-owned VM launchers may still wait for
 login. Test one host at a time, checking the new OS/boot, SSH, original VM identity
 and actual remote access before restarting the next host. Preserve the existing
 VPN identity, login security and original VM; no automatic reboot is performed.
+When the user authorizes concurrent upgrades during an onsite maintenance
+window, keep the working access/jump host until the other installers have
+started and arrange a sign-in/recovery fallback. An installer exit code of zero
+can accompany an insufficient-space refusal; read its output and verify the
+new OS/build after reboot before reporting success.
 
 1. Install macOS into the host's Tart VM. Complete first login as `admin`, enable
    Remote Login and verify guest SSH from the host with its authorized key.

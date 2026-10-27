@@ -723,11 +723,20 @@ const isPublicApiClientError = (
   );
 };
 
+type ProductPreviewImage = {
+  src: string;
+  alt: string;
+  width: number;
+  height: number;
+  portrait?: boolean;
+};
+
 type ProductScene = {
   id: string;
   title: string;
   shortTitle: string;
   caption: string;
+  preview?: ProductPreviewImage;
   mode: 'new-chat' | 'tasks' | 'chat';
   visual: 'browser' | 'terminal' | 'updates' | 'board' | 'drive' | 'email' | 'mobile';
 };
@@ -735,6 +744,12 @@ type ProductScene = {
 const PRODUCT_SCENES: ProductScene[] = [
   {
     id: 'new-chat',
+    preview: {
+      src: '/product-previews/desktop-controls.webp',
+      alt: 'Aglit desktop preview with a budget dashboard and controls for typing and taking over the computer.',
+      width: 1600,
+      height: 1000,
+    },
     title: 'An agent with its own mini computer',
     shortTitle: 'Computer work',
     caption: 'It opens apps, browses, runs terminal commands, and shows progress as it works.',
@@ -752,6 +767,13 @@ const PRODUCT_SCENES: ProductScene[] = [
   },
   {
     id: 'live-updates',
+    preview: {
+      src: '/product-previews/mobile-markets.webp',
+      alt: 'Aglit on a phone showing a dated market snapshot, browser preview, and saved research files.',
+      width: 851,
+      height: 1847,
+      portrait: true,
+    },
     title: 'Updates while the work happens',
     shortTitle: 'Live supervision',
     caption:
@@ -770,10 +792,17 @@ const PRODUCT_SCENES: ProductScene[] = [
   },
   {
     id: 'drive',
-    title: 'Google Drive as a working surface',
+    preview: {
+      src: '/product-previews/mobile-finances.webp',
+      alt: 'Aglit phone preview showing an illustrative monthly budget, dashboard, and useful files.',
+      width: 851,
+      height: 1848,
+      portrait: true,
+    },
+    title: 'Files you can open and use',
     shortTitle: 'Documents and data',
     caption:
-      'Read, create, and update Docs, Sheets, and shared files while leaving the final artifact open for review.',
+      'Turn research and numbers into documents, dashboards, and files you can open and review.',
     mode: 'new-chat',
     visual: 'drive',
   },
@@ -788,6 +817,13 @@ const PRODUCT_SCENES: ProductScene[] = [
   },
   {
     id: 'mobile',
+    preview: {
+      src: '/product-previews/mobile-computers.webp',
+      alt: 'Aglit phone computer selector showing this phone alongside remote Mac and Windows computers.',
+      width: 851,
+      height: 1848,
+      portrait: true,
+    },
     title: 'The workforce in your pocket',
     shortTitle: 'Mobile command',
     caption:
@@ -815,157 +851,35 @@ const WORKFLOW_CARDS = [
   },
 ] as const;
 
-function AppSceneChrome({ mode }: { mode: ProductScene['mode'] }) {
-  void mode;
+function ProductPreview({
+  image,
+  priority = false,
+}: {
+  image: ProductPreviewImage;
+  priority?: boolean;
+}) {
   return (
-    <div
-      className="aglit-entry-art"
-      aria-hidden="true"
-      onPointerMove={event => {
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const x = (event.clientX - bounds.left) / bounds.width - 0.5;
-        const y = (event.clientY - bounds.top) / bounds.height - 0.5;
-        event.currentTarget.style.setProperty('--hero-tilt-x', `${x * 5}deg`);
-        event.currentTarget.style.setProperty('--hero-tilt-y', `${y * -4}deg`);
-        event.currentTarget.style.setProperty('--hero-shine-x', `${50 + x * 30}%`);
-      }}
-      onPointerLeave={event => {
-        event.currentTarget.style.removeProperty('--hero-tilt-x');
-        event.currentTarget.style.removeProperty('--hero-tilt-y');
-        event.currentTarget.style.removeProperty('--hero-shine-x');
-      }}
+    <figure
+      className={`home-product-preview${image.portrait ? ' home-product-preview-portrait' : ''}`}
     >
-      <div className="aglit-entry-glow" />
-      <div className="aglit-entry-stage">
-        <div className="aglit-entry-plane" />
-        <article className="aglit-entry-shell">
-          <header className="aglit-entry-appbar">
-            <div className="aglit-entry-wordmark">Aglit</div>
-            <div className="aglit-entry-divider" />
-            <div className="aglit-entry-selector">
-              <i /> Agle Mac <span>/</span> My workspace <b>⌄</b>
-            </div>
-            <div className="aglit-entry-header-actions">
-              <button>+ New Chat</button>
-              <button className="active">✓</button>
-              <button>◌</button>
-              <button>◎</button>
-            </div>
-          </header>
-
-          <div className="aglit-entry-appbody">
-            <section className="aglit-entry-workspace">
-              <div className="aglit-entry-workspace-head">
-                <div>
-                  <small>WORKSPACE</small>
-                  <h3>Tasks</h3>
-                  <p>Assign work. Review proof. Keep moving.</p>
-                </div>
-                <button>+ New task</button>
-              </div>
-              <div className="aglit-entry-filterbar">
-                <span className="active">Board</span>
-                <span>List</span>
-                <span>Calendar</span>
-                <b>3 active</b>
-              </div>
-              <div className="aglit-entry-board">
-                <div className="aglit-entry-column">
-                  <div className="aglit-entry-column-head">
-                    <span>TO DO</span>
-                    <b>2</b>
-                  </div>
-                  <article>
-                    <small>OPERATIONS</small>
-                    <strong>Reconcile vendor invoices</strong>
-                    <p>Finance workspace · Today</p>
-                    <em>Ready</em>
-                  </article>
-                  <article>
-                    <small>RESEARCH</small>
-                    <strong>Map competitor launches</strong>
-                    <p>Browser + Sheets</p>
-                    <em>Queued</em>
-                  </article>
-                </div>
-                <div className="aglit-entry-column">
-                  <div className="aglit-entry-column-head">
-                    <span>IN PROGRESS</span>
-                    <b>1</b>
-                  </div>
-                  <article className="is-running">
-                    <small>LIVE COMPUTER</small>
-                    <strong>Prepare weekly pipeline review</strong>
-                    <p>Agle is working on your Mac</p>
-                    <div className="aglit-entry-progress">
-                      <i />
-                    </div>
-                  </article>
-                </div>
-                <div className="aglit-entry-column">
-                  <div className="aglit-entry-column-head">
-                    <span>DONE</span>
-                    <b>4</b>
-                  </div>
-                  <article className="is-done">
-                    <small>COMPLETED</small>
-                    <strong>Update account records</strong>
-                    <p>12 records · proof attached</p>
-                    <em>✓ Reviewed</em>
-                  </article>
-                  <article className="is-done">
-                    <small>COMPLETED</small>
-                    <strong>Publish launch brief</strong>
-                    <p>Docs + Slack</p>
-                    <em>✓ Delivered</em>
-                  </article>
-                </div>
-              </div>
-            </section>
-          </div>
-        </article>
-
-        <article className="aglit-entry-live-panel">
-          <div className="aglit-entry-live-head">
-            <span>
-              <i /> LIVE COMPUTER
-            </span>
-            <b>Browser</b>
-            <b>Terminal</b>
-            <em>00:42</em>
-          </div>
-          <div className="aglit-entry-live-canvas">
-            <div className="aglit-entry-browser">
-              <div className="aglit-entry-browser-bar">
-                <i />
-                <i />
-                <i />
-                <span>pipeline.company.com</span>
-              </div>
-              <div className="aglit-entry-browser-body">
-                <aside />
-                <main>
-                  <strong>Pipeline review</strong>
-                  <span />
-                  <span />
-                  <span />
-                </main>
-              </div>
-            </div>
-            <div className="aglit-entry-terminal-card">
-              <b>aglit %</b>
-              <span>syncing account data...</span>
-              <span>12 / 12 verified</span>
-              <strong>done</strong>
-            </div>
-          </div>
-          <div className="aglit-entry-composer">
-            <span>Ask Agle to adjust the work…</span>
-            <button>↑</button>
-          </div>
-        </article>
-      </div>
-    </div>
+      <a
+        href={image.src}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`View full-size preview: ${image.alt}`}
+      >
+        <img
+          src={image.src}
+          alt={image.alt}
+          width={image.width}
+          height={image.height}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          decoding="async"
+        />
+      </a>
+      <figcaption>Edited product preview · Open image for a closer look</figcaption>
+    </figure>
   );
 }
 
@@ -2735,8 +2649,16 @@ function MarketingHomePage() {
             </nav>
           </div>
 
-          <div className="hero-scene-wrap aglit-entry-wrap w-full">
-            <AppSceneChrome mode={PRODUCT_SCENES[0]!.mode} />
+          <div className="home-product-hero-wrap w-full">
+            <ProductPreview
+              priority
+              image={{
+                src: '/product-previews/desktop-workspace.webp',
+                alt: 'Aglit workspace preview with a browser dashboard, completed files, and separate chats for markets, finances, and a website.',
+                width: 1920,
+                height: 1080,
+              }}
+            />
           </div>
         </section>
 
@@ -2750,14 +2672,21 @@ function MarketingHomePage() {
           </div>
           <div className="home-capabilities-list">
             {PRODUCT_SCENES.map((scene, index) => (
-              <article key={scene.id}>
+              <article
+                key={scene.id}
+                className={scene.preview ? 'home-capability-with-preview' : undefined}
+              >
                 <span>0{index + 1}</span>
                 <div>
                   <small>{scene.shortTitle}</small>
                   <h2>{scene.title}</h2>
                 </div>
                 <p>{scene.caption}</p>
-                <CapabilityMachine visual={scene.visual} />
+                {scene.preview ? (
+                  <ProductPreview image={scene.preview} />
+                ) : (
+                  <CapabilityMachine visual={scene.visual} />
+                )}
               </article>
             ))}
           </div>

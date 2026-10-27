@@ -333,3 +333,21 @@ export function normalizeRegisteredDeviceCatalog(value: unknown): RegisteredDevi
   });
   return { devices, runtimeRegistrations };
 }
+
+/** Presence and volatile health samples must not rewrite registration indexes. */
+export function remoteDeviceRegistrationSignature(device: {
+  deviceId: string;
+  deviceName: string;
+  platform?: string;
+  appVersion?: string;
+  specs?: object;
+  enabled?: boolean;
+  agentEmailBoxes?: readonly object[];
+  managedWorkspaces?: readonly object[];
+}): string {
+  const stableSpecs = Object.entries(device.specs ?? {})
+    .filter(([key]) => key !== 'battery' && key !== 'storageFreeGb')
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([device.deviceId, device.deviceName, device.platform, device.appVersion,
+    device.enabled ?? true, stableSpecs, device.agentEmailBoxes ?? [], device.managedWorkspaces ?? []]);
+}

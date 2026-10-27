@@ -120,7 +120,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
 
       val notificationId = (data["id"] ?: data["sessionId"] ?: data.hashCode().toString()).hashCode()
       val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(context.applicationInfo.icon)
+        .setSmallIcon(R.drawable.notification_icon)
         .setContentTitle(data["title"] ?: "Aglit AI")
         .setContentText(data["message"] ?: data["body"] ?: "Action required")
         .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -162,6 +162,13 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
         builder.addAction(actionBuilder.build())
       }
 
+      val imageUrl = listOf("imageUrl", "proofImageUrl", "thumbnailUrl")
+        .firstNotNullOfOrNull { key -> data[key]?.takeIf { it.isNotBlank() } }
+      AglitNotificationAvatar.load(context, imageUrl)?.let { image ->
+        AglitNotificationAvatar.apply(context, builder, data, image, System.currentTimeMillis())
+      }
+      // Downloads can outlive notification trust or the signed action's expiry.
+      if (AglitNotificationCrypto.verifyAndDecrypt(context, proof) == null) return true
       (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
         .notify(notificationId, builder.build())
       return true
