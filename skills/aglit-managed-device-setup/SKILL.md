@@ -148,6 +148,18 @@ Do not claim this policy unlocks FileVault or guarantees unattended application
 recovery. Keep AC attached, preserve a verified existing recovery route, and
 validate one physical host at a time before another restart.
 
+The host bootstrap also installs `ai.aglit.managed-host.wake-recovery`: a
+root-owned boot/15-minute job reasserting the sleep override and maintaining
+owned one-shot `wakeorpoweron` events covering the next two hours. It preserves
+other wake events and repeating schedules, and enables start-on-login for the
+existing enrolled Tailscale GUI variant. On Milly, native scheduling and policy
+readback passed; closed-lid OS-installer wake remains unproven. GUI sign-in and
+FileVault can still prevent remote applications from returning. If the user
+explicitly authorizes concurrent disruptive upgrades during an onsite window,
+that overrides the default sequential rollout; keep the working jump host last.
+Read softwareupdate output even when it exits zero: Mike's insufficient-space
+refusal returned zero and did not initiate an upgrade.
+
 4. An existing login-user LaunchAgent may retain additional display/user-session
    assertions. It supplements the system boot job:
 

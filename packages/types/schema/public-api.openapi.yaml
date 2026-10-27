@@ -2631,6 +2631,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GenericObject'
+  /api/users/me/devices/{deviceId}/heartbeat:
+    post:
+      operationId: post_api_users_me_devices_deviceId_heartbeat
+      summary: Update presence for an enabled user-owned device
+      description: Requires the authenticated owner and an existing enabled registration. Updates telemetry only; never creates a registration or changes ownership, membership, routing, or access. Unknown fields are rejected before persistence.
+      security:
+        - bearerAuth: []
+        - sessionCookie: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicApiDeviceHeartbeatRequest'
+      responses:
+        '200':
+          description: Telemetry accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400':
+          description: Invalid or unknown telemetry fields
+        '401':
+          description: Authentication required
+        '404':
+          description: No enabled device owned by the authenticated user
+        '503':
+          description: Telemetry persistence unavailable
   /api/users/me/devices/{deviceId}:
     delete:
       operationId: delete_api_users_me_devices_deviceId

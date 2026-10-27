@@ -781,7 +781,16 @@ def capture_desktop_copy_producer(source, sha, closed_at):
     return allowed, {'scripts':scripts,'manifests':sorted(controls.values(),key=lambda row:row['path']),'entries':[]}
 
 
-def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None, materialized=False):
+def capture_locked_pnpm_snapshots(source, sha, closed_at):
+    lock, _ = capture_pnpm_control(source/'pnpm-lock.yaml', closed_at, 32*1024**2)
+    frozen = guards.git(source, 'show', sha+':pnpm-lock.yaml', timeout=10).stdout.encode()
+    require(lock == frozen, 'capture-original-registry-lock-required')
+    snapshots = lock.decode().split('\nsnapshots:\n')
+    require(2 <= len(snapshots) <= 3, 'capture-original-registry-snapshots-required')
+    return snapshots[1:]
+
+
+def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None, materialized=False, producer_path=None):
     # Admit a renamed package only against an original producer input, never
     # by the .ignored_ spelling alone. Workspace copies match committed bytes;
     # registry copies match the exact package/version in hoistedLocations.
@@ -804,13 +813,9 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
         require(expected == '@openai/codex-darwin-arm64' and registry_name == '@openai/codex'
                 and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-darwin-arm64', package['version']),
                 'capture-ignored-package-manifest-identity-required')
-        lock, _ = capture_pnpm_control(source/'pnpm-lock.yaml', closed_at, 32*1024**2)
-        frozen = guards.git(source, 'show', sha+':pnpm-lock.yaml', timeout=10).stdout.encode()
-        require(lock == frozen, 'capture-ignored-alias-original-lock-required')
-        snapshots = lock.decode().split('\nsnapshots:\n')
-        require(2 <= len(snapshots) <= 3, 'capture-ignored-alias-snapshot-required')
+        snapshots = capture_locked_pnpm_snapshots(source, sha, closed_at)
         owner = '@openai/codex@'+package['version'].removesuffix('-darwin-arm64')
-        blocks = [match for section in snapshots[1:] for match in re.finditer(r"(?m)^  '"+re.escape(owner)+r"':\n    optionalDependencies:\n((?:      '[^'\n]+': '[^'\n]+'\n)+)", section)]
+        blocks = [match for section in snapshots for match in re.finditer(r"(?m)^  '"+re.escape(owner)+r"':\n    optionalDependencies:\n((?:      '[^'\n]+': '[^'\n]+'\n)+)", section)]
         declaration = "      '"+expected+"': '"+registry_name+'@'+package['version']+"'\n"
         require(len(blocks) == 1 and declaration in blocks[0].group(1).splitlines(keepends=True),
                 'capture-ignored-alias-not-in-original-lock')
@@ -825,15 +830,28 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
                    'resolvedDirectory':str(project), 'native':sharing_stamp(project.lstat()),
                    'link':None, 'manifest':producer}
     else:
-        key = registry_name+'@'+package['version']; candidates = (locations or {}).get(key)
-        require(isinstance(candidates,list) and 0 < len(candidates) <= 128,
+        key = registry_name+'@'+package['version']; registry = locations or {}; keys = [key]
+        if key not in registry:
+            # pnpm records peer-qualified package IDs rather than bare versions.
+            # Recognize only complete IDs also present in the original frozen
+            # snapshot; the original producer route and bytes remain mandatory.
+            snapshots = capture_locked_pnpm_snapshots(source, sha, closed_at)
+            locked = {line[2:-1].removeprefix("'").removesuffix("'")
+                      for section in snapshots for line in section.splitlines()
+                      if line.startswith('  ') and not line.startswith('   ') and line.endswith(':')}
+            keys = [name for name in registry if name.startswith(key+'(') and name.endswith(')') and name in locked]
+        require(0 < len(keys) <= 128 and all(isinstance(registry.get(name),list)
+                and 0 < len(registry[name]) <= 128 for name in keys),
                 'capture-ignored-package-not-in-original-pnpm-locations')
+        candidates = [(name,relative) for name in keys for relative in registry[name]]
+        require(len(candidates) <= 128, 'capture-ignored-producer-location-bound')
         binding = None
-        for relative in candidates:
+        for key, relative in candidates:
             require(isinstance(relative,str) and not Path(relative).is_absolute()
                     and '..' not in Path(relative).parts, 'capture-ignored-producer-location-escape')
             logical = source/relative
-            require(logical != entry and 'node_modules' in logical.relative_to(source).parts,
+            if logical == entry: continue
+            require('node_modules' in logical.relative_to(source).parts,
                     'capture-ignored-producer-location-required')
             try: original = logical.lstat()
             except FileNotFoundError: continue
@@ -842,6 +860,7 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
             link = os.readlink(logical) if logical.is_symlink() else None
             resolved = logical.resolve(strict=True)
             require(source in resolved.parents, 'capture-ignored-producer-alias-outside-source')
+            if producer_path is not None and resolved != producer_path: continue
             current, producer = capture_pnpm_control(resolved/'package.json', closed_at)
             require(sharing_stamp(logical.lstat()) == sharing_stamp(original)
                     and (os.readlink(logical) if logical.is_symlink() else None) == link,
@@ -1022,7 +1041,7 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
             desktop_copy_names, desktop_package_copies = capture_desktop_copy_producer(source, sha, closed_at)
         name = entry.parent.name+'/'+entry.name if entry.parent.name.startswith('@') else entry.name
         if name not in desktop_copy_names: return False
-        row = capture_ignored_workspace(entry, source, sha, workspace_projects, closed_at, locations, materialized=True)
+        row = capture_ignored_workspace(entry, source, sha, workspace_projects, closed_at, locations, materialized=True, producer_path=desktop_copy_names[name])
         require(row['producer']['resolvedDirectory'] == str(desktop_copy_names[name])
                 and len(desktop_package_copies['entries']) < 512, 'capture-desktop-copy-original-input-required')
         desktop_package_copies['entries'].append(row)
