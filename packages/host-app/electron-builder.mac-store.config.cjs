@@ -11,6 +11,7 @@ const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
 const {localizeMacAppDisplayName,assertMacAppHelperLookup}=require('../../scripts/deploy/macos-app-display-name.cjs');
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
+const {preparePublicPayload,assertPublicPayload}=require('./scripts/mac-store-public-payload.cjs');
 const mode=process.env.AGLIT_MAC_STORE_MODE||'development',team='JXF6MR68Q8',bundle='ai.aglit.desktop.store';
 // A development number is not an App Store upload reservation. Distribution
 // publication separately requires the canonical upload intent for this sequence.
@@ -86,17 +87,22 @@ function copied(root){
 // app signer below always uses the exact profile certificate fingerprint.
 const signing={identity:mode==='distribution'?team:identity,provisioningProfile:profile,entitlements,entitlementsInherit:inherit,preAutoEntitlements:false,hardenedRuntime:false,gatekeeperAssess:false,notarize:false,
   sign:async options=>{
-    if(options.platform!=='mas'||!path.isAbsolute(options.app))throw Error('Actual MAS signing context required');
+    if(options.platform!=='mas'||options.app!==path.join(output,mode==='development'?'mas-dev-arm64':'mas-arm64','Aglit.app'))throw Error('Actual MAS signing context required');
     const root=path.join(fs.realpathSync(options.app),'Contents/Resources');assertInputs();copied(root);
     const builder=createRequire(own.resolve('electron-builder/package.json'));
     const signingRequire=createRequire(builder.resolve('app-builder-lib/package.json'));
     if(signingRequire('@electron/osx-sign/package.json').version!=='1.3.3')throw Error('Pinned MAS signer required');
     const osxSign=signingRequire('@electron/osx-sign');
+    preparePublicPayload(options.app,profileBytes);
+    const previousMask=process.umask(0o022);
+    try{
     await osxSign.signAsync({...options,identity,platform:'mas',type:mode,version:'43.4.1',provisioningProfile:profile,preAutoEntitlements:false,entitlements,entitlementsInherit:inherit,
       optionsForFile:file=>({entitlements:path.resolve(file)===path.join(root,'store-vm-engine')?engine:path.resolve(file)===path.resolve(options.app)?entitlements:inherit,
         hardenedRuntime:false,...(mode==='development'?{timestamp:'none'}:{}),
         ...(path.resolve(file)===path.join(root,'store-vm-engine')?{additionalArguments:['--identifier',bundle+'.vm-engine']}:
           path.resolve(file)===path.join(root,'cli-proxy-api/cli-proxy-api')?{additionalArguments:['--identifier',bundle+'.oauth-library']}:{})})});
+    }finally{process.umask(previousMask);}
+    assertPublicPayload(options.app);
     copied(root);
   }};
 module.exports={appId:bundle,productName:'Aglit',executableName:'Aglit',buildVersion:buildNumber,electronVersion:'43.4.1',artifactName:'Aglit-${version}-${arch}.${ext}',forceCodeSigning:true,asar:true,asarUnpack:[],publish:null,
