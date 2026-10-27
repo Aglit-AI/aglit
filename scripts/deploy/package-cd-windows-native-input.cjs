@@ -24,6 +24,7 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(sourceRoot),'data/managed-device-registry.json');
  if(hash(fleetBytes)!==fleet.sha256||!fleetBytes.equals(require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(custody.heldBytes(registry,1048576))))fail();
  if(packageName==='host-app'){
+  require('./customer-windows-codex-resource.cjs').admit({root:sourceRoot,source,file:value.inputs.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX.path});
   const baselinePin=value.inputs.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,baselineBytes=custody.heldBytes(baselinePin.path,16777216);if(hash(baselineBytes)!==baselinePin.sha256)fail();const baseline=JSON.parse(baselineBytes);
   require('./package-customer-mac.cjs').validate(require('./customer-windows-guest-archive.schema.json'),baseline);
   const archive=value.inputs.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,index=inputs.findIndex(([name])=>name==='AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE');

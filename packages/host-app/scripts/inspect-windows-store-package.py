@@ -28,6 +28,8 @@ def main():
             with file.open("rb") as stream:
                 original[key] = (file.stat().st_size, digest(stream))
     need(original and "Aglit AI.exe" in original and "resources/app.asar" in original, "Actual thin Host payload required")
+    pins = json.loads((pathlib.Path(__file__).resolve().parents[2] / "host-setup-shared/src/contracts/customer-windows-codex-release.json").read_text(encoding="utf-8"))
+    need(original.get("resources/customer-windows-codex.msix") == (pins["bytes"], pins["sha256"]), "Exact bundled official Windows Codex installer required")
     seen, payload, total = set(), {}, 0
     with zipfile.ZipFile(archive) as package:
         entries = package.infolist()

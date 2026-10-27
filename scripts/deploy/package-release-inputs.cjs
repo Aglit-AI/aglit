@@ -39,6 +39,7 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/customer-windows-guest-archive.schema.json',
  'scripts/deploy/customer-windows-guest-baseline.schema.json',
  'scripts/deploy/customer-windows-signature.cjs',
+ 'scripts/deploy/customer-windows-codex-resource.cjs',
  'scripts/deploy/deploy-startup-cleanup.cjs',
  'scripts/deploy/github-package-contract.cjs',
  'scripts/deploy/github-package-release.cjs',
