@@ -1,0 +1,65 @@
+import { app, type BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import type { CustomerHostProductConnection } from './customer-host-product-connection';
+import { customerHostConfiguredProfile, customerWindowsStoreMode, isNativeCustomerWindowsPackageResources, isPrivateCustomerProfile } from './customer-host-package';
+import { parseCustomerHostVmControlOwner } from '../../host-setup-shared/src/contracts/customer-host-vm-control';
+
+/** Main-only custody gate for the original LOCAL-TEST Store process. This lease
+ * admits no source path, executable, origin, renderer IPC or guest operation.
+ * Callers must separately admit source bytes and retain existing sender/route
+ * policies. A source launcher never opens or borrows the customer profile. */
+export async function admitCustomerWindowsOriginalSourceLease(deps: {
+  profile: string;
+  window: BrowserWindow;
+  assertOwner(): Promise<void>;
+  active(): boolean;
+  currentConnection(): CustomerHostProductConnection | null;
+  owner(): Promise<unknown>;
+}) {
+  const window = deps.window, contents = window.webContents;
+  const windowId = window.id, contentsId = contents.id;
+  const connection = deps.currentConnection();
+  let revoked = false;
+  let unsubscribe: (() => void) | undefined;
+  const close = () => {
+    revoked = true;
+    unsubscribe?.(); unsubscribe = undefined;
+    window.removeListener('closed', close);
+    contents.removeListener('destroyed', close);
+  };
+  const assertContext = () => {
+    if (revoked || process.platform !== 'win32' || process.arch !== 'x64' || !app.isPackaged ||
+        customerWindowsStoreMode() !== 'local-test' || !isNativeCustomerWindowsPackageResources(process.resourcesPath) ||
+        customerHostConfiguredProfile() !== deps.profile || app.getPath('userData') !== deps.profile ||
+        !isPrivateCustomerProfile(deps.profile) || !deps.active() || window.isDestroyed() ||
+        window.id !== windowId || contents.isDestroyed() || contents.id !== contentsId ||
+        window.webContents !== contents || !connection || deps.currentConnection() !== connection ||
+        connection.isLive?.() !== true) throw Error('Original local-test source custody required');
+  };
+  try {
+    assertContext();
+    await deps.assertOwner(); assertContext();
+    const original = parseCustomerHostVmControlOwner(await deps.owner());
+    if (!original.hostBinding.startsWith('customer-windows:')) throw Error('Original Windows source owner required');
+    const ownerBytes = JSON.stringify(original);
+    await deps.assertOwner(); assertContext();
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const assertLive = async () => {
+      try {
+        assertContext();
+        if (Date.now() >= expiresAt) throw Error('Source custody expired');
+        await deps.assertOwner(); assertContext();
+        const current = parseCustomerHostVmControlOwner(await deps.owner());
+        await deps.assertOwner(); assertContext();
+        if (Date.now() >= expiresAt || JSON.stringify(current) !== ownerBytes)
+          throw Error('Original source owner changed');
+      } catch { close(); throw Error('Original local-test source lease unavailable'); }
+    };
+    window.once('closed', close);
+    contents.once('destroyed', close);
+    unsubscribe = connection!.onInvalidated?.(close);
+    await assertLive();
+    return Object.freeze({ kind: 'aglit-original-windows-source-lease-v1' as const,
+      id: randomUUID(), expiresAt, assertLive, close });
+  } catch { close(); throw Error('Original local-test source lease unavailable'); }
+}
