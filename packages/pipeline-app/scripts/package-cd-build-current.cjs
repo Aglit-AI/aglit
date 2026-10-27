@@ -383,6 +383,42 @@ function includes(directory, source, target) {
   // their unselected executable sources/dependencies are not materialized.
   return [...new Set([...selected,...files,...fixed,...desktopHostInputs,...desktopReleaseInputs,...(target.inputs || [])])].filter(name => git(directory,['ls-tree',source,'--',name]));
 }
+async function prepareReusableSource({config,target,repository,directory,sourceCommit,assertClaim,assertReusable}){
+  const capacity=storage.configuration(repository,config.stateDirectory);
+  const run=async(command,args,{cwd,maxBuffer})=>{
+      const chunks=[];let size=0,overflow=false;
+      await storage.run(command,args,{cwd,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity,assertClaim,(stream,chunk)=>{
+        if(stream!=='stdout')return;size+=chunk.length;if(size>maxBuffer)overflow=true;else chunks.push(chunk);
+      },false);
+      if(overflow)throw Error('Bounded reusable Git output required');
+      return {stdout:Buffer.concat(chunks).toString('utf8')};
+    };
+  return require('../src/pipeline-build-source.cjs').prepareBuildSource({repository,directory,sourceCommit,sourcePaths:includes(repository,sourceCommit,target),
+    owner:'package-cd:'+target.id,run,mkdir:async parent=>{fs.mkdirSync(parent,{recursive:true,mode:0o700});privateDirectory(parent);},assertReusable});
+}
+/** Ordinary cycles must advance the same source through its owner receipt too.
+ * This neither grants a command nor migrates any legacy captured checkout. */
+async function advanceReusableSource({config,target,stateFile,sourceCommit,assertClaim,assertReusable}){
+  const requestId=path.basename(path.dirname(stateFile));
+  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId))return false;
+  const layout=sourceLayout.readSourceLayout(config.stateDirectory,target.id,requestId);
+  if(!layout)return false;
+  if(stateFile!==path.join(config.stateDirectory,'build-attempts',target.id,requestId,'state.json')||target.directory!==layout.directory||
+      typeof assertClaim!=='function'||typeof assertReusable!=='function'||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Bound ordinary reusable source required');
+  const reusable=require('../src/pipeline-build-source.cjs');
+  const previous=reusable.validateBuildSourceReceipt(JSON.parse(privateStateBytes(path.join(path.dirname(layout.directory),'source-owner.json'))));
+  if(previous.directory!==layout.directory||previous.owner!=='package-cd:'+target.id||git(layout.directory,['rev-parse','HEAD'])!==previous.sourceCommit)throw Error('Original reusable source receipt changed');
+  const repository=durableRepository({directory:previous.repository}).directory;
+  assertClaim();
+  if(sourceCommit!==previous.sourceCommit){
+    await assertReusable(previous);assertClaim();
+    await storage.run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','origin',sourceCommit],
+      {cwd:repository,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},storage.configuration(repository,config.stateDirectory),assertClaim);
+    git(repository,['merge-base','--is-ancestor',previous.sourceCommit,sourceCommit]);
+  }
+  await prepareReusableSource({config,target,repository,directory:layout.directory,sourceCommit,assertClaim,assertReusable});
+  return true;
+}
 async function admitBuild({config,target,request,journal,signature,recoveryJournal,readState,publish,sourceCommit,buildGate,assertClosedCommandPredecessor}) {
   request = parsePackageCdBuildRequest(JSON.stringify(request));
   if (!request) return;
@@ -472,7 +508,6 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
       if (!fs.existsSync(parent)) fs.mkdirSync(parent,{mode:0o700}); privateDirectory(parent);
     }
     preparationStep='selected-inputs';
-    const selected=includes(repository.directory,executionSource,target);
     // New attempts share source, node_modules and compiler caches. Old in-flight
     // captures remain readable at their original path and are never migrated.
     if(fs.existsSync(attempt.directory)&&!attempt.layout)throw Error('Existing source capture must retain its original owner');
@@ -481,17 +516,8 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     if(!attempt.layout)sourceLayout.writeSourceLayout(config.stateDirectory,target.id,request.requestId,executionSource,directory);
     attempt=paths(config,target,request);
     if(attempt.layout.sourceCommit!==executionSource||attempt.directory!==directory)throw Error('Reusable build source selection changed');
-    const run=async(command,args,{cwd,maxBuffer})=>{
-      const chunks=[];let size=0,overflow=false;
-      await storage.run(command,args,{cwd,stdio:'inherit',shell:false,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}},capacity,assertClaim,(stream,chunk)=>{
-        if(stream!=='stdout')return;size+=chunk.length;if(size>maxBuffer)overflow=true;else chunks.push(chunk);
-      },false);
-      if(overflow)throw Error('Bounded reusable Git output required');
-      return {stdout:Buffer.concat(chunks).toString('utf8')};
-    };
     preparationStep='source-materialization';
-    const prepared=await reusable.prepareBuildSource({repository:repository.directory,directory,sourceCommit:executionSource,sourcePaths:selected,
-      owner:'package-cd:'+target.id,run,mkdir:async parent=>{fs.mkdirSync(parent,{recursive:true,mode:0o700});privateDirectory(parent);},
+    const prepared=await prepareReusableSource({config,target,repository:repository.directory,directory,sourceCommit:executionSource,assertClaim,
       assertReusable:async previous=>{
         assertClaim();
         if(previous){
@@ -805,4 +831,4 @@ function supersedeBuild(config,target,journal,signature) {
   // A crash before this transaction is reconciled from those same fixed bytes.
   journal.supersede(target.id,current.request.requestId);
 }
-module.exports={originalQueueContext,supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
+module.exports={advanceReusableSource,originalQueueContext,supported,observeMaster,createBuildJournal,context,admitBuild,admitLatestCommandSuccessor,admitLatestPreparationSuccessor,snapshotPreparationSource,reconcileBuild,assertActive,continuesQueue,supersedeBuild,adoptCompletedStagePlan,retainedFiles};
