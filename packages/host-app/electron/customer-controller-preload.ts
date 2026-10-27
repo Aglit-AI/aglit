@@ -12,6 +12,7 @@ const request = (action: string, input?: unknown) => ipcRenderer.invoke('custome
 // Only the fixed first-party setup API. There is no generic API/auth/inference IPC.
 contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   platform: process.platform,
+  hostWindow: Object.freeze({showProduct:()=>ipcRenderer.invoke('customer-host-window-v1',{action:'show-product'})}),
   subscriptionLinks: Object.freeze({ open: (link: 'apple' | 'google' | 'microsoft' | 'terms' | 'privacy') => ipcRenderer.invoke('customer-subscription-link-v1', { link }) }),
   windowsStoreBilling: process.platform === 'win32' ? Object.freeze({
     request: (input: import('../../host-setup-shared/src/contracts/windows-store-billing').WindowsStoreBillingRequest) => ipcRenderer.invoke('customer-windows-store-billing-v1', input),

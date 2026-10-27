@@ -19,7 +19,7 @@ import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
-import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { customerWindowsSetupSaveFailure, customerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveStage } from '../../host-setup-shared/src/contracts/customer-windows-setup-save-failure';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
@@ -78,7 +78,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     assertRuntime();
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
-    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL()) || isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)))
       throw new Error('Open local setup to continue');
     return window;
   };

@@ -1,5 +1,8 @@
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
+import {customerHostVmResourceAssets} from './customer-host-vm-resources-page';
+import {captureCustomerHostStreamDiagnostics} from './customer-host-stream-diagnostics';
+import {customerHostWindowArguments} from '../../host-setup-shared/src/contracts/customer-host-window-actions';
 import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
@@ -32,7 +35,7 @@ import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner } from '
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { openCustomerManagedWindowsProductUi } from './customer-windows-managed-guest-ui';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
-import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP, customerHostLocalVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { isCustomerConsoleSignInNavigation } from './customer-console-navigation';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -140,10 +143,13 @@ async function startController() {
   if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
+  const nativeWindowAction=customerHostWindowArguments(process.argv);
+  if((nativeWindowAction.resources||nativeWindowAction.diagnostics)&&process.platform!=='win32')throw Error('Windows Host window action required');
   const miniComputer = process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
   const releaseSelector=customerPublicReleaseCheckArgument(process.argv);
   const restoreSelector=managedWindowsEmployeeRestoreArgument(process.argv);
   const prepareSelector=managedWindowsEmployeePrepareArgument(process.argv);
+  if((nativeWindowAction.resources||nativeWindowAction.diagnostics)&&(releaseSelector||restoreSelector||prepareSelector||process.argv.some(value=>value.startsWith('--aglit-host-generation-standby'))||isManagedExistingVmPackage(process.resourcesPath)))throw Error('Exclusive ordinary Host window action required');
   if (miniComputer && (releaseSelector || restoreSelector || prepareSelector || isManagedExistingVmPackage(process.resourcesPath)))
     throw Error('Additional mini computers require the ordinary customer Host');
   if(process.argv.some(value=>value.startsWith('--aglit-host-generation-standby'))&&(prepareSelector||restoreSelector||releaseSelector))throw Error('Exclusive original Host generation required');
@@ -177,6 +183,8 @@ async function startController() {
     try{const proof=await client.wait();process.stdout.write(JSON.stringify(proof)+'\n');app.exit(0);}catch{app.exit(1);}return;
   }
   if (!standby&&!app.requestSingleInstanceLock()) { app.exit(0); return; }
+  if(nativeWindowAction.diagnostics){app.releaseSingleInstanceLock();app.exit(1);return;}
+  if(nativeWindowAction.resources&&(standby||releaseSelector||restoreSelector||prepareSelector||isManagedExistingVmPackage(process.resourcesPath)))throw Error('Ordinary original Host resource controls required');
   let macStoreRuntime:Readonly<AdmittedMacStoreRuntime>|undefined;
   const assertRuntime = () => { if (!isCustomerHostRuntime()||(isCustomerMacStoreRuntime()&&!macStoreRuntime)) throw new Error('Native controller ownership changed'); };
   startupPhase = 'native-ready';
@@ -190,16 +198,19 @@ async function startController() {
   ]);
   const server = http.createServer((request, response) => {
     const asset = request.method === 'GET' && assets.get(request.url ?? '');
-    if (!asset) { response.writeHead(404); response.end(); return; }
-    response.writeHead(200, { 'content-type': asset.type, 'cache-control': 'no-store',
+    const resource=process.platform==='win32'&&request.method==='GET'?customerHostVmResourceAssets.get(request.url??''):undefined;
+    if (!asset&&!resource) { response.writeHead(404); response.end(); return; }
+    response.writeHead(200, { 'content-type': (resource??asset!).type, 'cache-control': 'no-store',
       'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
-    fs.createReadStream(path.join(__dirname, '../renderer', asset.path)).on('error', () => response.destroy()).pipe(response);
+    if(resource){response.end(resource.body);return;}
+    fs.createReadStream(path.join(__dirname, '../renderer', asset!.path)).on('error', () => response.destroy()).pipe(response);
   });
   server.headersTimeout = 10000; server.requestTimeout = 15000;
   await new Promise<void>((resolve, reject) => { server.once('error', () => reject(new Error('Local setup unavailable'))); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Local setup unavailable');
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
+  const resourceEntry=customerHostLocalVmSettingsEntry(entry);
   // Keep the active Host visible while reconnecting. Warm update candidates
   // stay private until the original generation hands over its window.
   const hostEnvironment=process.platform==='darwin'?customerHostNamespace().environment:
@@ -455,7 +466,7 @@ async function startController() {
     setup = mountCustomerWindowsFirstPartySetup({ registerIpc:false,qualification:downloadObserver.qualification,
       window:()=>window.isDestroyed()?null:window,origin,
       active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()),
-      onGuestReady:async(connection,reconnecting)=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await showPrimary();},
+      onGuestReady:async(connection,reconnecting)=>{nativeSdk.revoke();const old=product;product=connection;await old?.detach?.();if(!isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)&&(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN))await showPrimary();},
       onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();}
     });
   } else throw new Error('Supported native host required');
@@ -484,6 +495,11 @@ async function startController() {
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),
   });
   const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
+    if(process.platform==='win32'&&setup&&'stopOriginalVm'in setup){
+      await setup.stopOriginalVm();
+      await stopGuest(intent);
+      return;
+    }
     let failure: unknown;
     try { if (setup && 'custody' in setup) {
       if(intent==='host-close'){setup.assertSelectionIdle();const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled'){
@@ -507,6 +523,7 @@ async function startController() {
     await stopOriginal('host-close');
     await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
+    ipcMain.removeHandler('customer-host-window-v1');
     ipcMain.removeHandler('customer-host-computers-v1');
     // detach() joins the actual owned guestcontrol process. Failed opens also
     // remain tracked until close; neither a stopped VM nor revoked UI proves it.
@@ -525,6 +542,26 @@ async function startController() {
     event.preventDefault();
     app.quit();
   });
+  const showVmResources=async()=>{
+    if(process.platform!=='win32'||adopted||!setup||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())throw Error('Original Host resource controls unavailable');
+    await assertHostOwner();
+    await setup.vmControls.owner();
+    await assertHostOwner();
+    if(updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())throw Error('Original Host window changed');
+    await window.loadURL(resourceEntry);window.show();window.focus();
+  };
+  let diagnosticPending:Promise<unknown>|undefined;
+  const captureStreamDiagnostics=()=>{
+    if(process.platform!=='win32'||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())return Promise.reject(Error('Original active Host required'));
+    return diagnosticPending??=captureCustomerHostStreamDiagnostics({window,assertOwner:assertHostOwner,profile:app.getPath('userData')}).finally(()=>{diagnosticPending=undefined;});
+  };
+  if(process.platform==='win32'&&!adopted)ipcMain.handle('customer-host-window-v1',async(event,input)=>{
+    const allowed=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isCustomerHostLocalVmSettingsEntry(event.senderFrame.url,entry)&&!updating&&!closing&&!quitting&&(!standby||standby.active());
+    if(!allowed()||!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).join(',')!=='action'||input.action!=='show-product')throw Error('Original local resource window required');
+    await assertHostOwner();if(!allowed())throw Error('Original Host window changed');
+    if(!selectedProduct()?.isLive?.())throw Error('Start the original mini computer first');
+    await showPrimary();return {shown:true};
+  });
   const applicationMenu=Menu.buildFromTemplate([
     { label: 'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
@@ -533,6 +570,8 @@ async function startController() {
       { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed||managedVBox), click: () => { if(managedVBox){void stopGuest().then(()=>openManagedWindows()).catch(()=>dialog.showErrorBox('Managed desktop unavailable','The original managed mini computer could not be verified.'));return;}if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
+      {label:'Virtual machine resources',visible:process.platform==='win32'&&!adopted,accelerator:'CmdOrCtrl+,',click:()=>{void showVmResources().catch(()=>dialog.showErrorBox('Resources unavailable','The original mini computer is preserved. Finish its current action and try again.'));}},
+      {label:'Capture stream diagnostics',visible:process.platform==='win32',accelerator:'CmdOrCtrl+Shift+D',click:()=>{void captureStreamDiagnostics().catch(()=>dialog.showErrorBox('Diagnostics unavailable','Keep the original stream open and try again.'));}},
       { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal('user-stop').catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
     ...(process.platform==='win32'&&!isManagedExistingVmPackage(process.resourcesPath) ? [{ label: 'Mini computers', submenu: customerMiniComputerMenu({
@@ -543,11 +582,15 @@ async function startController() {
   app.on('activate', () => { if(standby&&!standby.active())return;if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   app.on('window-all-closed', () => app.quit());
   app.on('second-instance', (_event,argv,_directory,data) => {
+    let requested:ReturnType<typeof customerHostWindowArguments>;try{requested=customerHostWindowArguments(argv);}catch{return;}
+    if(requested.resources){void showVmResources().catch(()=>undefined);return;}
+    if(requested.diagnostics){void captureStreamDiagnostics().catch(()=>undefined);return;}
     if(argv.some(x=>x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))return;
     if(argv.some(x=>x.startsWith('--aglit-public-release-check'))){try{releaseCheck?.accept(data);}catch{/* Malformed selectors never focus or change native intent. */}return;}
  if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   try {
-    if (managed) await openGuest(managed.options);
+    if(nativeWindowAction.resources)await showVmResources();
+    else if (managed) await openGuest(managed.options);
     else if (managedWindows) { if (!await openManagedWindows()) { await cleanup(); quitting = true; app.quit(); return; } }
     else if(standby&&process.platform==='darwin'&&setup&&'standbyHostUpdate' in setup){await setup.standbyHostUpdate(standby.ticket.requestId);}
     else if(process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&setup&&'continueHostUpdate' in setup&&await setup.continueHostUpdate()){/* Same running factory VM, genuine native owner rebind. */}

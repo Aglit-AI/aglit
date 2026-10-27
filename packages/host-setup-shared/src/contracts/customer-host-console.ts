@@ -8,6 +8,16 @@ export const CUSTOMER_HOST_CONSOLE_ORIGIN = typeof __AGLIT_SOURCE_HOST_UI__ !== 
 export const CUSTOMER_HOST_SOURCE_UI_PREFIX = '/__aglit_development_ui';
 export const CUSTOMER_HOST_SETUP_PATH = '/setup/local-employee' as const;
 export const CUSTOMER_HOST_CONSOLE_SETUP = CUSTOMER_HOST_CONSOLE_ORIGIN + CUSTOMER_HOST_SETUP_PATH;
+export const CUSTOMER_HOST_LOCAL_VM_SETTINGS_PATH = '/setup/vm-resources' as const;
+export function customerHostLocalVmSettingsEntry(localEntry:string):string {
+  const entry=new URL(localEntry);
+  if(entry.protocol!=='http:'||entry.hostname!=='127.0.0.1'||!entry.port||entry.pathname!==CUSTOMER_HOST_SETUP_PATH||entry.search||entry.hash||entry.username||entry.password)
+    throw Error('Original local setup entry required');
+  return entry.origin+CUSTOMER_HOST_LOCAL_VM_SETTINGS_PATH;
+}
+export function isCustomerHostLocalVmSettingsEntry(value:string,localEntry:string):boolean {
+  try{return value===customerHostLocalVmSettingsEntry(localEntry);}catch{return false;}
+}
 export function isCustomerHostSetupEntry(value: string, localEntry: string): boolean {
   return value === localEntry || value === CUSTOMER_HOST_CONSOLE_SETUP;
 }
@@ -17,6 +27,7 @@ export function isCustomerHostVmSettingsEntry(value: string): boolean {
   return value === CUSTOMER_HOST_CONSOLE_ORIGIN + '/';
 }
 export function isCustomerHostSetupRequestEntry(value: string, localEntry: string, action: unknown): boolean {
+  if(isCustomerHostLocalVmSettingsEntry(value,localEntry))return ['read-vm-control','start-vm','read-resources','save-resources','stop-for-resources'].includes(action as string);
   return isCustomerHostSetupEntry(value, localEntry) || (isCustomerHostVmSettingsEntry(value) &&
     ['state', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'detect-accounts', 'connect-provider', 'oauth-provider', 'save', 'open-vm-setup', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'].includes(action as string));
 }
