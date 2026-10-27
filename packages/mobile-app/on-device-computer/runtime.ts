@@ -1,4 +1,5 @@
 import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { AppState } from 'react-native';
 import {
   createRuntimeApiClient, RUNTIME_API_ROUTE_DEFS,
   type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
@@ -223,8 +224,26 @@ export class OnDeviceComputer {
   }
 
   private async browserAction(input: BrowserAction, signal?: AbortSignal) {
+    const foregroundRequired = () => new Error('Return to Aglit to continue browser work. Browser interaction and approvals require the app to be active.');
+    if (AppState.currentState !== 'active') throw foregroundRequired();
+    if (signal?.aborted) throw signal.reason ?? new Error('Stopped');
     if (!this.browser) throw new Error('Open this computer in the app to use its browser');
-    return this.browser(input, signal);
+    const controller = new AbortController();
+    let rejectStopped: (error: Error) => void = () => {};
+    const stopped = new Promise<never>((_, reject) => { rejectStopped = reject; });
+    const cancel = (error: Error) => { controller.abort(error); rejectStopped(error); };
+    const forwardAbort = () => cancel(signal?.reason instanceof Error ? signal.reason : new Error('Stopped'));
+    signal?.addEventListener('abort', forwardAbort, { once: true });
+    const lifecycle = AppState.addEventListener('change', state => {
+      if (state !== 'active') cancel(foregroundRequired());
+    });
+    try {
+      if (signal?.aborted) forwardAbort();
+      if (AppState.currentState !== 'active') cancel(foregroundRequired());
+      // Native cancellation dismisses pending Vitre work. Race its promise so
+      // a hidden approval cannot leave the model waiting for an absent user.
+      return await Promise.race([this.browser(input, controller.signal), stopped]);
+    } finally { signal?.removeEventListener('abort', forwardAbort); lifecycle.remove(); }
   }
 
   createSessionRunner(session: MobileCodexSession) {

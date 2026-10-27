@@ -431,7 +431,12 @@ export class MobileCodexAdapter {
       const buffered = early.splice(0); earlySize = 0;
       for (const envelope of buffered) receive(envelope);
       await done;
-      await publications;
+      let publicationTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([publications, new Promise<never>((_, reject) => {
+          publicationTimer = setTimeout(() => reject(new Error('Saving the completed mobile messages timed out. The task remains interrupted; check saved messages before starting again.')), 5000);
+        })]);
+      } finally { clearTimeout(publicationTimer); }
       return output;
     } finally {
       for (const envelope of early.splice(0)) rejectCall(envelope);

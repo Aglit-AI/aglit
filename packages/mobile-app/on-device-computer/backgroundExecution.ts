@@ -28,6 +28,7 @@ export async function withMobileComputerExecution<T>(
   const native = NativeModules.MobileComputerExecutionModule as NativeExecution | undefined;
   const id = Crypto.randomUUID(), controller = new AbortController();
   let mode = 'foreground', closed = false, success = false;
+  let lastProgressAt = -Infinity;
   let interruption: Error | undefined;
   const stop = (error?: Error) => {
     if (controller.signal.aborted) return;
@@ -88,6 +89,9 @@ export async function withMobileComputerExecution<T>(
       signal: controller.signal,
       progress() {
         if (!closed && !controller.signal.aborted && mode !== 'foreground') {
+          const receiptAt = globalThis.performance?.now?.() ?? Date.now();
+          if (receiptAt >= lastProgressAt && receiptAt - lastProgressAt < 1000) return;
+          lastProgressAt = receiptAt;
           try { native?.progress(id); } catch { /* Progress is advisory; native expiry remains authoritative. */ }
         }
       },
