@@ -197,7 +197,9 @@ async function nativeChild(mode,inputFile,authorityFile){
  for(const bytes of errorChunks)bytes.fill(0);
  return{nativeClosed,success,failure};
 }
-async function authorize(authorityFile,inputFile){
+const writeActions=Object.freeze({'--authorize':'package-publication-authorize','--authorize-platform':'package-publication-authorize-platform','--latest-acquire':'package-publication-latest-acquire','--latest-release':'package-publication-latest-release'});
+async function authorize(authorityFile,inputFile,action='package-publication-authorize'){
+ need(Object.values(writeActions).includes(action),'package-publication-arguments-denied');
  const original=held(authorityFile),owner=parseOwner(JSON.parse(original.bytes));need(authorityFile===path.join(path.dirname(inputFile),'publication-authority.json')&&owner.input===inputFile);assertOwnerAncestor(owner.owner);
  const input=await admission(inputFile);
  try{need(input.original.sha256===owner.inputSha256&&same(binding(input.input),owner.binding));input.assertCurrent();
@@ -205,13 +207,25 @@ async function authorize(authorityFile,inputFile){
   need(native.kind===schema.$defs.child.properties.kind.const&&native.ownerPid===owner.owner.pid&&native.platform===process.platform&&Number.isSafeInteger(native.writerPid)&&native.writerPid>1&&Number.isSafeInteger(native.nativeOwnerPid)&&native.nativeOwnerPid>1);
   need(assertPublicationAncestor(native.writerPid).birth===native.writerBirth&&assertPublicationAncestor(native.nativeOwnerPid).birth===native.nativeOwnerBirth);
   need(process.platform==='win32'?native.group===null:native.group===native.writerPid&&native.nativeOwnerPid===native.writerPid);
-  const result=await client(owner)('package-publication-authorize');need(result.state==='active'&&result.authorized===true&&result.expiresAt>Date.now());
+  const result=await client(owner)(action);need(result.state==='active'&&result.authorized===true&&result.expiresAt>Date.now());
   unchanged(authorityFile,original);unchanged(nativeFile,nativeOriginal);assertOwnerAncestor(owner.owner);input.assertCurrent();return{authorized:true};
  }finally{input.close();}
 }
-function authorizePackagePublication(authorityFile,inputFile){
- const raw=execFileSync(process.execPath,[__filename,'--authorize',authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000,maxBuffer:4096,windowsHide:true});
- const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
+function authorizePackagePublication(authorityFile,inputFile,action='package-publication-authorize'){
+ const flag=Object.keys(writeActions).find(key=>writeActions[key]===action);need(flag,'package-publication-arguments-denied');
+ const deadline=performance.now()+180000;let contention;
+ for(;;){
+ const remaining=deadline-performance.now();if(contention&&remaining<=0)throw contention;
+ try{
+  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.min(120000,remaining)):120000;
+  const raw=execFileSync(process.execPath,[__filename,flag,authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:4096,windowsHide:true});
+  const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
+ }catch(error){
+  // Only explicit contention of the short latest gate is retried. Ownership,
+  // credentials, unknown transport outcomes and source failures remain closed.
+  if(action!=='package-publication-latest-acquire'||error.status!==1||error.signal||String(error.stderr).trim()!=='package-publication-coordinator-http-423'||performance.now()>=deadline)throw error;
+  contention=error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.min(1000,deadline-performance.now()));
+ }}
 }
 async function incompleteDraft(authorityFile,releaseId,settle){
  need(process.platform==='darwin'&&process.getuid()>0&&Number.isSafeInteger(releaseId)&&releaseId>0,'package-publication-incomplete-draft-denied');
@@ -440,7 +454,7 @@ async function main(){const a=process.argv.slice(2);
   const result=await client(owner)('package-publication-inspect');unchanged(a[1],original);return result;
  }
  if(a.length===2&&a[0]==='--input')return own(a[1]);
- if(a.length===4&&a[0]==='--authorize'&&a[2]==='--input')return authorize(a[1],a[3]);
+ if(a.length===4&&Object.hasOwn(writeActions,a[0])&&a[2]==='--input')return authorize(a[1],a[3],writeActions[a[0]]);
  if(a.length===3&&a[0]==='--writer-gate'||a.length===2&&a[0]==='--verify-gate'){
   need(['darwin','win32'].includes(process.platform)&&fs.readFileSync(0,'utf8')==='run\n');const args=a[0]==='--verify-gate'?['--native-verify',a[1]]:['--native-write',a[1],a[2]];const result=spawnSync(process.execPath,[path.join(__dirname,'github-package-release.cjs'),...args],{cwd:ROOT,env:process.env,stdio:'inherit',windowsHide:true});need(!result.error&&result.status===0&&!result.signal);return;
  }throw Error('package-publication-arguments-denied');

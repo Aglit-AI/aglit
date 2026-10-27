@@ -389,7 +389,7 @@ function publishPlatformPointer(repo,receipt,directory,beforePromotion=()=>{}) {
   const {package:packageName,platform}=parseReceipt(receipt),tag=`updates-${platform}`,name=`github-release-${platform}.json`;
   const candidate=path.join(directory,name);
   need(immutableFile(candidate).size<=65536 && fs.readFileSync(candidate,'utf8')===JSON.stringify(receipt)+'\n','platform-pointer-receipt');
-  // The Pipeline package/channel owner serializes this after public
+  // The Pipeline package/channel/platform owner serializes this after public
   // version readback. The only mutable upload is this OS's closed receipt.
   const original=publishedAt(repo,receipt.version);need(original,'platform-pointer-original-unavailable');publication(original,receipt);
   const previous=platformPointer(repo,packageName,platform);
@@ -616,7 +616,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       // Exact immutable reuse can reconcile its monotonic OS pointer. New bytes
       // must still be the latest net relevant source after native inspection.
       if(!alreadyPublished)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
-      const authority=require('./package-publication-owner.cjs').authorizePackagePublication(authorityPath,inputPath);
+      const authority=require('./package-publication-owner.cjs').authorizePackagePublication(authorityPath,inputPath,'package-publication-authorize-platform');
       need(authority?.authorized===true,'publication-authorization');authorized=true;
       admitted.assertUnchanged();held.assertUnchanged();
     };
@@ -634,7 +634,15 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
       else gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);
       // Keep the platform receipt last: clients cannot admit a partial append.
       for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});}
-      if(!previous){const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);}
+      if(!previous){
+        const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
+        const owner=require('./package-publication-owner.cjs');nativeWriteAdmission();
+        owner.authorizePackagePublication(authorityPath,inputPath,'package-publication-latest-acquire');
+        gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);
+        // A failed/unknown native mutation retains the gate until the existing
+        // owner proves its child closed; never release it merely on a timeout.
+        owner.authorizePackagePublication(authorityPath,inputPath,'package-publication-latest-release');
+      }
     }
     const release=publishedAt(repo,version),published=publication(release,receipt);
     publishPlatformPointer(repo,receipt,directory,()=>latestSourceAdmission(packageName,platform,source,admitted.policyAdmission));
