@@ -443,3 +443,28 @@ adapter also still needs actual cold-load and owned reload acceptance.
 Host installs the admitted Desktop once and preserves the enrolled VM. Configured reconnect starts the original VM and reconnects transport without replaying the original Desktop inventory or checking Codex, plugins, or tool validation. Desktop owns current official guest Codex discovery, initial native setup and compatibility recovery. Tool readiness remains separate from product connection readiness and grants no tool authority.
 
 The private transport executable is still admitted against the original baseline in the current implementation; separating that stable transport from Desktop updates remains an open migration, not a completed property. Store source-adapter admission also requires canonical non-reparse Git metadata; a checkout whose common Git directory traverses OneDrive can be rejected before any HMR is admitted.
+
+
+### Original Store source adapter cold loading (2026-10-27)
+
+Installed 5.0.99 rejected its first source document after Vite returned HTML 200.
+A bounded capture reproduced four optimized dependency filenames beginning with
+`@` (`@noble_*` and `@tanstack_*`) that the generated-input matcher excluded.
+The generated-input matcher now permits `@` only under the same task-local Vite
+deps directory; the existing closed path, file, owner, hash and epoch checks remain.
+The fixed producer finishes the renderer entry warmup before announcing readiness
+so its first admitted graph does not race optimized dependency generation.
+
+Nested lease checks also amplified each asset's pre/post captures into up to 48
+PowerShell owner queries without overlap. Source checks now keep explicit live
+custody boundaries in the native producer instead of duplicating them inside the
+checkout observer. Concurrent owner and enrollment reads share only the ongoing
+native principal observation; no settled authority or TTL is introduced.
+
+The installed-99 diagnostic lease reached `renderer-source-ready` after a temporary
+source-only ESM adjustment, but the visible renderer stayed on its startup failure
+screen. That is not HMR, reply or tool acceptance. The lease was stopped, its exact
+producer exited, temporary source diagnostics were reverted, and the original
+Host/engine occurrences stayed running. Require two visible renderer edits and a
+revert without re-navigation or VM restart, then a fresh visible reply, before
+claiming the development loop works. Backend generation reload remains separate.

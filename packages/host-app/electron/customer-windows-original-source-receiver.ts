@@ -145,13 +145,13 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
   // One asynchronous native observation batches local-drive/ancestor/private
   // ACL and bounded worktree metadata. Only in-flight requests coalesce.
   let checkoutPending:Promise<void>|undefined;
-  const assertCheckout = async (sourceRoot:string,sourceCommit:string,lease:Lease) => {
+  const assertCheckout = async (sourceRoot:string,sourceCommit:string) => {
     if(!customerWindowsSourceLocalPath(sourceRoot)||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Closed local source checkout required');
     return checkoutPending??=(async()=>{
-      await lease.assertLive();
+      // The native producer brackets this observation with its live custody
+      // checks. Nesting those checks here multiplies native queries per asset.
       if(await runCustomerWindowsVerification(nativeAdmission,{mode:'source',path:sourceRoot,commit:sourceCommit})!=='admitted')
         throw Error('Source worktree unavailable');
-      await lease.assertLive();
     })().finally(()=>{checkoutPending=undefined;});
   };
   const handle = async (requestId:string):Promise<CustomerWindowsOriginalSourceResponse> => {
@@ -193,8 +193,8 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
           if(current?.lease===lease)current=undefined;
         });
         try{
-          const assertSourceRoot=()=>assertCheckout(request.sourceRoot,request.sourceCommit,lease);
-          failureStage='checkout';await assertSourceRoot();
+          const assertSourceRoot=()=>assertCheckout(request.sourceRoot,request.sourceCommit);
+          failureStage='checkout';await lease.assertLive();await assertSourceRoot();await lease.assertLive();
           failureStage='node';const node=await prepareCustomerWindowsOriginalSourceNode(lease);
           failureStage='producer';producer=await startCustomerWindowsOriginalSourceProducer({profile:deps.profile,sourceRoot:request.sourceRoot,
             baseline:installedCustomerWindowsGuestBaseline(),lease,node,assertSourceRoot});

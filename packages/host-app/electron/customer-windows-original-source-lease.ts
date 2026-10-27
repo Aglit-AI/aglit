@@ -57,9 +57,11 @@ export async function admitCustomerWindowsOriginalSourceLease(deps: {
       try {
         assertContext();
         if (Date.now() >= expiresAt) throw Error('Source custody expired');
-        await deps.assertOwner(); assertContext();
-        const current = parseCustomerHostVmControlOwner(await deps.owner());
-        await deps.assertOwner(); assertContext();
+        // Both observations are fresh. Run them together so their shared native
+        // principal query coalesces only while in flight; no settled result is reused.
+        const [, currentOwner] = await Promise.all([deps.assertOwner(), deps.owner()]);
+        assertContext();
+        const current = parseCustomerHostVmControlOwner(currentOwner);
         if (Date.now() >= expiresAt || JSON.stringify(current) !== ownerBytes)
           throw Error('Original source owner changed');
       } catch { close(); throw Error('Original local-test source lease unavailable'); }

@@ -11,6 +11,7 @@ export type CustomerWindowsSourceSnapshot = Readonly<{
  * and loopback listener are admitted. A URL or source hash alone is no grant. */
 export type CustomerWindowsOwnedSourceRenderer = Readonly<{
   origin: string;
+  /** Fixed native producer checks the same live lease before/after each capture. */
   assertCurrent(): Promise<CustomerWindowsSourceSnapshot>;
   snapshotAfterResponse(): Promise<CustomerWindowsSourceSnapshot>;
 }>;
@@ -35,7 +36,8 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
   const live = async (afterResponse = false) => {
     try {
       if (closed || contents.isDestroyed()) throw Error('Original source renderer closed');
-      await deps.lease.assertLive();
+      // This fixed native producer validates live custody before observing any
+      // source bytes. Revalidate here after its capture and closed-shape checks.
       const snapshot = await (afterResponse ? source.snapshotAfterResponse() : source.assertCurrent());
       if (!snapshot || Object.keys(snapshot).sort().join(',') !== 'files,sourceSha256' || !/^[a-f0-9]{64}$/.test(snapshot.sourceSha256) ||
           !Array.isArray(snapshot.files) || snapshot.files.length < 1 || snapshot.files.length > 5000)
