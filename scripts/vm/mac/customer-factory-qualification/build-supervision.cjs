@@ -62,8 +62,8 @@ async function reportBuildFailure(error,stage,component) {
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
-  'scripts/deploy/with-heavy-deploy-lease.js': '32c53e5ade7a086f722aca02c44f23b6d4ea6509a2994b735f8aa751b1d28bd1',
-  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': 'b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3',
+  'scripts/deploy/with-heavy-deploy-lease.js': 'ef47733af24b32a1abffbdf011899d0c6dfa20a17b37d1e9be90b8cf879dae8a',
+  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': '526dadf3640d5cf18b394a60f04b3a1e9e5df3e88c9866061e63376c82fab286',
   'scripts/deploy/package-output-lifecycle.cjs': '396147bd4ca275f5b073a1f964ee0304fe47cea5345613d7bc059e76a91dc9c3',
   'scripts/deploy/package-output-native-group.cjs': '764df1cc7f175e068694a133f544eb1bb1fee2a6f23224eef9ab54dca74e8f8d',
   'scripts/deploy/package-output-native-occurrence.py': 'f081db4359a759c0dd557a40eb0f18005ffe2acc8d05fa338a8a1db8406d7ba0',

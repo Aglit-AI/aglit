@@ -24,7 +24,8 @@ function load(old=false){
  const fakeProcess={platform:process.platform,arch:process.arch,getuid:process.getuid,geteuid:process.geteuid,ppid:low,pid:7004,execPath:process.execPath,versions:process.versions,argv:[process.execPath,path.join(root,'scripts/deploy/package-customer-mac-native-guest-archive.cjs')],env};
  const require_=name=>name==='node:child_process'?{execFileSync,spawn(){throw Error('No process may start');}}:name==='node:os'?{...os,userInfo:()=>({...os.userInfo(),homedir:home}),getPriority:()=>priority}:realRequire(name);
  require_.main=null;
- const code=old?text.replace("'scripts/deploy/with-heavy-deploy-lease.js': '32c53e5ade7a086f722aca02c44f23b6d4ea6509a2994b735f8aa751b1d28bd1'","'scripts/deploy/with-heavy-deploy-lease.js': '57f73f6fc64b441b6d494314fa5256a59b56393bb2c694b847d5cf14a93fefc2'"):text;
+ const code=old?text.replace("'scripts/deploy/with-heavy-deploy-lease.js': 'ef47733af24b32a1abffbdf011899d0c6dfa20a17b37d1e9be90b8cf879dae8a'","'scripts/deploy/with-heavy-deploy-lease.js': '57f73f6fc64b441b6d494314fa5256a59b56393bb2c694b847d5cf14a93fefc2'"):text;
+ if(old)assert.notEqual(code,text,'Old-pin reproduction must change the active source pin');
  vm.runInNewContext(code,{require:require_,module:mod,exports:mod.exports,__dirname:path.dirname(path.join(root,relative)),__filename:path.join(root,relative),process:fakeProcess,Buffer,console,setTimeout,clearTimeout,setInterval,clearInterval},{filename:file});return mod.exports.admitCanonicalQueues;
 }
 try{
