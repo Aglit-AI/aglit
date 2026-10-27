@@ -12,7 +12,7 @@ const argv = process.argv.slice(2);
 const separator = argv.indexOf('--');
 if (separator < 0 || separator === argv.length - 1) {
   console.error(
-    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] [--disk-mode allocating|maintenance] [--disk-allowance-bytes bytes] [--disk-output-root absolute-path] -- command [args]'
+    'Usage: with-heavy-deploy-lease.js [--label name] [--wait-ms ms] [--maintenance-script deploy.js] [--disk-mode allocating|maintenance] [--disk-floor disabled] [--disk-allowance-bytes bytes] [--disk-output-root absolute-path] -- command [args]'
   );
   process.exit(2);
 }
