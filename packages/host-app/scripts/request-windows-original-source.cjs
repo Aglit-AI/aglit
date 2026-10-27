@@ -128,4 +128,4 @@ async function main(){
  // Queued is not acceptance. Preserve the private request/receipt for diagnosis.
  process.stdout.write(JSON.stringify({kind:'aglit-windows-original-source-pending-v1',requestId,status:'response-pending',backendReload:'unavailable'})+'\n');process.exitCode=2;
 }
-main().catch(error=>{process.stderr.write((error instanceof Error?error.message:'Original source request unavailable')+'\n');process.exitCode=1;});
+main().catch(()=>{process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>\n');process.exitCode=1;});

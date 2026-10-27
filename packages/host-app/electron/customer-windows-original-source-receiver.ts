@@ -162,7 +162,9 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
       directory=path.join(directory,segment);await admitPath(directory,true,true);
     }
     const raw=await runCustomerWindowsVerification(nativeAdmission,{mode:'request',directory,path:path.join(directory,'request.json')});
-    const request=parseCustomerWindowsOriginalSourceRequest(JSON.parse(raw));
+    let request:ReturnType<typeof parseCustomerWindowsOriginalSourceRequest>;
+    try{request=parseCustomerWindowsOriginalSourceRequest(JSON.parse(raw));}
+    catch{throw Error('Closed original source request required');}
     if(request.requestId!==requestId||request.host.pid!==process.pid||request.host.createdAt!==birth)
       throw Error('Original source request Host occurrence mismatch');
     // No source load, Node extraction or protocol effect precedes closed input
