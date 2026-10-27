@@ -781,10 +781,19 @@ const FAILED_STAGE_INPUT_COMPAT=Object.freeze({
  'github-publication-input':Object.freeze(['1827392e44fcaa1f8ad1abd8c72b18f0e07e9c3e857ec9f9b74f02ce67eaa1cc','7e6a7f375590469cc12e800eeea0fd6adf5cd43c4b546b81155e8e40cfe347b2'])
 });
 function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){const p=FAILED_STAGE_INPUT_COMPAT[expected?.consumer];return platform==='mac'&&expected?.adopted===true&&Boolean(p)&&p.includes(expected.sourceSha256)&&p.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
-// These exact publishers differ only in committed branding inspection inputs.
-// Their package-output-use admission and input selectors are unchanged.
-const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143']);
+// Branding inspection and platform publication ownership differ; these exact
+// publishers retain the same first-byte package-output-use admission/selectors.
+const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f']);
+// The successor adds build:mac-app-store in setting(); admit/add/verify/close
+// are byte-identical. This is input custody compatibility, not build approval.
+const REVIEWED_HOST_NATIVE_INPUT_SOURCES=Object.freeze(['733afcd883b07fea2e119ea30abf2a814d760d8cb314e012e6cf51f93ae76d52','5601d43c164c454ce539fcdbc90ebf26819da216d9bd0c94954971d0e4cf355c']);
+function reviewedHostNativeInputCompatible(expected,actualSha256,helperSha256,ownHelperSha256){return expected?.adopted===true&&['host-native-input-contract','host-cd-native-input'].includes(expected.consumer)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
+ if(platform==='mac'&&expected?.consumer==='host-native-input-contract'&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(control.sha256)){
+  const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
+  if(!reviewedHostNativeInputCompatible(expected,control.sha256,helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
+  controls.push({path:control.path,reviewedHostNativeInputCompatibility:{consumer:expected.consumer,expectedSourceSha256:expected.sourceSha256,actualSourceSha256:control.sha256,helperSha256:helper.control.sha256,inputScopeOnly:true,buildApprovalClaim:false}});return true;
+ }
  if(platform==='mac'&&expected?.adopted===true&&expected.consumer==='github-existing-publication-input'&&REVIEWED_ICON_INSPECTION_PUBLISHERS.includes(expected.sourceSha256)&&REVIEWED_ICON_INSPECTION_PUBLISHERS.includes(control.sha256)){
   const helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
   if(!REVIEWED_ADMISSION_HELPERS.includes(helper.control.sha256)||!sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256)||owners.some(owner=>!sourcePredatesOccurrence(helper.control,owner)||!lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid))))return false;
@@ -840,7 +849,7 @@ function nativeInputReaderCoverage(root,consumer,inventory,controls,owners=[]){
   exactPath(root);const expected=inventory.find(row=>row.consumer===consumer);need(expected?.adopted===true&&SHA.test(expected.sourceSha256||''),'Current native-input consumer is not adopted');
   const ownRoot=path.resolve(__dirname,'../..'),relative=path.relative(ownRoot,expected.file);need(!relative.startsWith('..')&&!path.isAbsolute(relative),'Closed native-input consumer source required');
   const consumerSource=readControl(path.join(root,relative),controls,{json:false,maximum:2*1024**2}),ownHelper=readControl(path.join(__dirname,'package-output-use.cjs'),controls,{json:false,maximum:2*1024**2}),helper=readControl(path.join(root,'scripts/deploy/package-output-use.cjs'),controls,{json:false,maximum:2*1024**2});
-  need(consumerSource.control.sha256===expected.sourceSha256&&sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256),'Native-input reader differs from the reviewed first-byte contract');
+  need(consumerSource.control.sha256===expected.sourceSha256&&sameInputAdmissionHelper(helper.control.sha256,ownHelper.control.sha256)||reviewedHostNativeInputCompatible(expected,consumerSource.control.sha256,helper.control.sha256,ownHelper.control.sha256),'Native-input reader differs from the reviewed first-byte contract');
   for(const owner of owners){need(sourcePredatesOccurrence(consumerSource.control,owner)&&sourcePredatesOccurrence(helper.control,owner),'Native-input source changed after current occurrence began');need(lifecycle.sameOccurrence(owner,lifecycle.occurrence(owner.pid)),'Native-input reader occurrence changed');}
   controls.push({path:consumerSource.control.path,qualifiedNativeInputReader:consumer,helperSha256:helper.control.sha256,currentOccurrences:owners,configuredFutureReaderSourceOnly:owners.length===0});return true;
  }catch(error){controls.push({path:root,nativeInputReaderCoverage:false,consumer,reasonCode:'source-or-native-occurrence-unqualified'});return false;}
