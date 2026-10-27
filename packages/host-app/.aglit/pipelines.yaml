@@ -60,6 +60,20 @@ stages:
           metadata:
             - label: App Store Connect (manual review and release)
               url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+      mac-store:
+        - id: build
+          name: Build Mac App Store package
+          command: build:mac-app-store
+          enabledByDefault: false
+          runner:
+            platform: darwin
+        - id: upload
+          name: Mac App Store Upload
+          command: deploy:mac-app-store
+          enabledByDefault: false
+          metadata:
+            - label: App Store Connect (manual review and release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
       windows:
         - id: build
           name: Build

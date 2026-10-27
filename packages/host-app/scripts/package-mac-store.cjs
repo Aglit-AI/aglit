@@ -53,8 +53,8 @@ function nativeBuild(work,pin){
  run([own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
  }finally{fs.closeSync(log);}
 }
-async function publishMacAppStore({source,nativeAdmission}){
- need(process.platform==='darwin'&&process.arch==='arm64'&&nativeAdmission?.macAppStore);
+async function macAppStore({source,nativeAdmission},buildOnly){
+ need(process.platform==='darwin'&&process.arch==='arm64'&&nativeAdmission?.macAppStore&&/^[a-f0-9]{64}$/.test(nativeAdmission.identity));
  const pin=nativeAdmission.macAppStore,{original,value}=descriptor(pin);
  const profileSnapshot=readProfile(value.profile),profile=profileSnapshot.bytes;
  const key=files.read(value.appStoreConnect.keyPath);need(key);
@@ -65,7 +65,7 @@ async function publishMacAppStore({source,nativeAdmission}){
   requireSigningCredentials(require('../../../scripts/deploy/release-credentials.cjs').loadReleaseCredentials());
   require('../../../scripts/deploy/macos-signing-keychain.cjs').prepareManagedMacSigningKeychain();
   files.exclusiveDirectory(work);
-  files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,createdAt:Date.now()})+'\n');
+  files.exclusive(path.join(work,'build-intent.json'),JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,createdAt:Date.now()})+'\n');
   const environment=require('./cd-native-inputs.cjs').buildEnvironment(process.env,nativeAdmission);
   const result=spawnSync(process.execPath,[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','mac-app-store-distribution','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--native-build',work,pin.path,pin.sha256],{cwd:root,env:environment,stdio:'inherit'});
   need(!result.error&&result.status===0&&!result.signal);await nativeAdmission.verify();
@@ -75,15 +75,16 @@ async function publishMacAppStore({source,nativeAdmission}){
   const app=path.join(directory,'Aglit.app');
   artifact.verifyApplication(app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(pkg,artifact.admitInstallerIdentity(value.installerIdentity));
   const held=await files.holdAssets(path.dirname(pkg),[path.basename(pkg)],4*1024**3);
-  try{files.exclusive(recordFile,JSON.stringify({source,descriptorSha256:original.sha256,app,candidate:{appId:uploader.appId,bundleId:uploader.bundleId,version:value.marketingVersion,build:value.buildNumber,sourceCommit:source,file:pkg,sha256:held.assets[0].sha256}})+'\n');held.assertUnchanged();}finally{held.close();}
+  try{files.exclusive(recordFile,JSON.stringify({source,descriptorSha256:original.sha256,nativeBuildInputSha256:nativeAdmission.identity,app,candidate:{appId:uploader.appId,bundleId:uploader.bundleId,version:value.marketingVersion,build:value.buildNumber,sourceCommit:source,file:pkg,sha256:held.assets[0].sha256}})+'\n');held.assertUnchanged();}finally{held.close();}
  }
  const record=files.read(recordFile);need(record);const saved=JSON.parse(record.bytes);
- need(saved&&Object.keys(saved).sort().join(',')==='app,candidate,descriptorSha256,source'&&saved.source===source&&saved.descriptorSha256===original.sha256&&saved.candidate?.version===value.marketingVersion&&saved.candidate.build===value.buildNumber&&saved.candidate.sourceCommit===source&&saved.candidate.file===path.join(work,'distribution/mas-arm64','Aglit-'+value.marketingVersion+'-arm64.pkg')&&saved.app===path.join(work,'distribution/mas-arm64/Aglit.app'));
+ need(saved&&Object.keys(saved).sort().join(',')==='app,candidate,descriptorSha256,nativeBuildInputSha256,source'&&saved.source===source&&saved.descriptorSha256===original.sha256&&saved.nativeBuildInputSha256===nativeAdmission.identity&&saved.candidate?.version===value.marketingVersion&&saved.candidate.build===value.buildNumber&&saved.candidate.sourceCommit===source&&saved.candidate.file===path.join(work,'distribution/mas-arm64','Aglit-'+value.marketingVersion+'-arm64.pkg')&&saved.app===path.join(work,'distribution/mas-arm64/Aglit.app'));
  const held=await files.holdAssets(path.dirname(saved.candidate.file),[path.basename(saved.candidate.file)],4*1024**3);
  try{
  need(held.assets[0].sha256===saved.candidate.sha256);
  const custody=async()=>{held.assertUnchanged();files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);unchangedProfile(value.profile,profileSnapshot);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');};
  const verify=async()=>{await custody();artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
+ if(buildOnly){await verify();console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,uploaded:false,submittedForReview:false,released:false}));return;}
  const appleRequest=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
  const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
  const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
@@ -91,8 +92,10 @@ async function publishMacAppStore({source,nativeAdmission}){
  console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,...result,submittedForReview:false,released:false}));
  }finally{held.close();}
 }
+const buildMacAppStore=options=>macAppStore(options,true);
+const publishMacAppStore=options=>macAppStore(options,false);
 if(require.main===module){
  try{const args=process.argv.slice(2);need(args.length===4&&args[0]==='--native-build'&&/^[a-f0-9]{64}$/.test(args[3]));nativeBuild(args[1],{path:args[2],sha256:args[3]});}
  catch{console.error('Mac App Store distribution build is unconfirmed; retain the original private output.');process.exitCode=1;}
 }
-module.exports={parseRelease,requireSigningCredentials,readProfile,unchangedProfile,nativeBuild,publishMacAppStore};
+module.exports={parseRelease,requireSigningCredentials,readProfile,unchangedProfile,nativeBuild,buildMacAppStore,publishMacAppStore};

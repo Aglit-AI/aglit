@@ -10,7 +10,7 @@ const root=path.resolve(__dirname,'../../..'),state=path.join(root,'.deploy-stat
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const assets=(directory,version)=>receiptCustody.assets(directory,version,'host-app',platform);
-async function prepareNativeBuild(source){
+async function prepareNativeBuild(source,requireMacAppStore=false){
  const selector=process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
  if(platform==='win'&&(selector!==undefined||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined)){
   const native=require('../../../scripts/deploy/package-cd-windows-native-input.cjs');
@@ -29,6 +29,7 @@ async function prepareNativeBuild(source){
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
  try{
+ if(requireMacAppStore&&!admission.macAppStore)throw Error('Pinned Mac App Store native inputs required');
  const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
@@ -41,7 +42,7 @@ async function prepareNativeBuild(source){
  // only the configured descriptor path, never individual input overrides.
  for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
  Object.assign(process.env,preparedTools.environment);
- return{identity:admission.identity,async verify(){await admission.verify();preparedTools.verify();},close(){return admission.close();}};
+ return{identity:admission.identity,environment:admission.environment,macAppStore:admission.macAppStore,async verify(){await admission.verify();preparedTools.verify();},close(){return admission.close();}};
  }catch(error){await admission.close();throw error;}
 }
 function nativeReceiptFile(built){
@@ -93,14 +94,24 @@ async function main(){
   if(!['--channel','--windows-signing-policy'].includes(key)||Object.hasOwn(options,key)||!value)throw Error('Use optional --channel canary|stable and --windows-signing-policy.');
   options[key]=value;
  }
- if(!platform||!['build','deploy','verify-canary','verify-production','mac-app-store'].includes(args[0]))throw Error('Use build, deploy, verify-canary, verify-production or mac-app-store on the original native runner.');
- if(args[0]==='mac-app-store'&&(platform!=='mac'||Object.keys(options).length))throw Error('Mac App Store upload accepts no overrides and requires the original Mac runner.');
+ if(!platform||!['build','deploy','verify-canary','verify-production','mac-app-store-build','mac-app-store'].includes(args[0]))throw Error('Use build, deploy, verify-canary, verify-production, mac-app-store-build or mac-app-store on the original native runner.');
+ const macStore=args[0]==='mac-app-store'||args[0]==='mac-app-store-build';
+ if(macStore&&(platform!=='mac'||Object.keys(options).length))throw Error('Mac App Store build/upload accepts no overrides and requires the original Mac runner.');
  const verificationChannel=args[0]==='verify-canary'?'canary':args[0]==='verify-production'?'stable':null;
  const channel=options['--channel']??verificationChannel??'stable';
  if(!['canary','stable'].includes(channel)||verificationChannel&&channel!==verificationChannel)throw Error('Use the required canary or stable verification channel.');
  let policy=options['--windows-signing-policy']??process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY??(platform==='win'?'unsigned-user-accepted':'signed');
  if(!['signed','unsigned-user-accepted','unsigned-build-only'].includes(policy)||platform!=='win'&&policy!=='signed')throw Error('Explicit Windows signing policy required');
  const source=git('rev-parse','HEAD');
+ if(macStore){
+  const nativeAdmission=await prepareNativeBuild(source,true);
+  try{
+   if(!nativeAdmission?.macAppStore)throw Error('Pinned Mac App Store native inputs required');
+   const store=require('./package-mac-store.cjs');
+   await store[args[0]==='mac-app-store-build'?'buildMacAppStore':'publishMacAppStore']({source,nativeAdmission});
+  }finally{await nativeAdmission?.close();}
+  return;
+ }
  if(args[0]==='build'){
   if(platform==='mac'&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source)execFileSync(process.execPath,[path.join(root,'scripts/deploy/package-publication-owner.cjs'),'--preflight-mac'],{cwd:root,stdio:'pipe'});
   const nativeAdmission=await prepareNativeBuild(source);
@@ -137,12 +148,6 @@ async function main(){
   built.platform!==platform||built.windowsSigningPolicy!==policy||typeof built.directory!=='string'||!path.isAbsolute(built.directory)||
   JSON.stringify(built.assets)!==JSON.stringify(await assets(built.directory,built.version)))throw Error('Built source/version/platform/policy or artifact bytes changed; run pnpm run build again.');
  await verifyNativeReceipt(built);
- if(args[0]==='mac-app-store'){
-  const nativeAdmission=await require('./cd-native-inputs.cjs').admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:process.env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT});
-  try{receiptFiles.unchanged(state,originalReceipt);await require('./package-mac-store.cjs').publishMacAppStore({source,nativeAdmission});receiptFiles.unchanged(state,originalReceipt);}
-  finally{await nativeAdmission?.close();}
-  return;
- }
  let acceptance;
  try{
  if(policy==='unsigned-build-only'){
