@@ -9,8 +9,9 @@ function entries(app){
   const stat=fs.lstatSync(file);
   if(stat.uid!==process.getuid())fail();
   if(stat.isSymbolicLink()){
-   const relative=path.relative(app,fs.realpathSync(file));
-   if(!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))fail();
+   const target=fs.realpathSync(file),relative=path.relative(app,target);
+   if(stat.nlink!==1||!relative||relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))fail();
+   rows.push({file,stat,link:fs.readlinkSync(file),target});
    return;
   }
   if(!stat.isDirectory()&&(!stat.isFile()||stat.nlink!==1)||fs.realpathSync(file)!==file)fail();
@@ -20,7 +21,16 @@ function entries(app){
  visit(app);if(!rows[0].stat.isDirectory())fail();return rows;
 }
 function modes(app,normalize){
- for(const {file,stat}of entries(app)){
+ for(const {file,stat,link,target}of entries(app)){
+  if(stat.isSymbolicLink()){
+   const same=(a,b)=>a.isSymbolicLink()&&a.dev===b.dev&&a.ino===b.ino&&a.uid===b.uid&&a.nlink===b.nlink&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
+   const before=fs.lstatSync(file),targetStamp=()=>{const s=fs.lstatSync(target);return[s.dev,s.ino,s.uid,s.nlink,s.mode,s.size,s.mtimeMs,s.ctimeMs].join(':');},originalTarget=targetStamp();
+   if(!same(before,stat)||before.mode!==stat.mode||fs.readlinkSync(file)!==link||fs.realpathSync(file)!==target)fail();
+   if(normalize)fs.lchmodSync(file,0o755); // Changes the admitted link, never its target.
+   const after=fs.lstatSync(file);
+   if(!same(after,before)||(after.mode&0o7777)!==0o755||fs.readlinkSync(file)!==link||fs.realpathSync(file)!==target||targetStamp()!==originalTarget)fail();
+   continue;
+  }
   const mode=stat.isDirectory()||stat.mode&0o111?0o755:0o644;
   const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{
