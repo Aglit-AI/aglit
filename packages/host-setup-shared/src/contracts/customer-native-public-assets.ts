@@ -121,8 +121,21 @@ function prepareCustomerNativePublicAssets(input) {
  const equal=(file,value,privatePath=true,executable=false)=>{const st=inspect(file,false,privatePath);if(!windows&&Boolean(st.mode&0o100)!==executable)fail();if(!windows&&!privatePath&&(st.uid!==uid||(st.mode&0o022)))fail();return bytes(file).equals(value);};
  const write=(file,value,privatePath=true,executable=false)=>{if(fs.existsSync(file)){if(windows&&privatePath)protectWindows([file]);if(!equal(file,value,privatePath,executable))fail();return;}const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,executable?0o700:0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}inspect(file,false,privatePath);if(windows&&privatePath)createdWindowsPaths.add(file);};
  const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
- const priorWindowsResources=()=>Object.entries(versions).filter(([version,value])=>/^\d+\.\d+\.\d+\.\d+$/.test(version)&&value.plugin===reviewed.plugin)
-  .map(([version])=>({version,resources:path.join(path.dirname(app),'OpenAI.Codex_'+version+'_x64__2p2nqsd0c76g0','app','resources')}));
+ // A prior generated path is a locator to reconcile, never executable authority.
+ // Derive it without filesystem I/O: the old Store leaf may no longer exist.
+ // Full-object equality below still rejects every unknown/custom field.
+ const priorWindowsResources=previous=>{
+  if(!windows)return [];
+  const cli=previous?.mcpServers?.cua_repl?.env?.CODEX_CLI_PATH??previous?.codexCliPath;
+  if(typeof cli!=='string'||cli.length>1024)return [];
+  const prefix=path.join(path.dirname(app),'OpenAI.Codex_'),suffix=path.join('','_x64__2p2nqsd0c76g0','app','resources','codex.exe');
+  if(!cli.startsWith(prefix)||!cli.endsWith(suffix))return [];
+  const version=cli.slice(prefix.length,cli.length-suffix.length);
+  if(!/^\d+\.\d+\.\d+\.\d+$/.test(version)||version.length>64)return [];
+  const resources=path.join(path.dirname(app),'OpenAI.Codex_'+version+'_x64__2p2nqsd0c76g0','app','resources');
+  if(path.join(resources,'codex.exe')!==cli)return [];
+  return [{version,resources}];
+ };
  // Preserve exact old public configuration outside the inventoried plugin tree.
  // Unknown fields are never dropped: callers prove the entire prior object first.
  const replaceGenerated=(file,oldBytes,nextBytes,label)=>{
@@ -140,7 +153,7 @@ function prepareCustomerNativePublicAssets(input) {
   const normalized=JSON.parse(JSON.stringify(previous));
   for(const key of ['SKY_CUA_NATIVE_PIPE','SKY_CUA_NATIVE_PIPE_DIRECTORY','NODE_REPL_UNTRUSTED_ENV_ALLOWLIST'])normalized.mcpServers.cua_repl.env[key]=next.mcpServers.cua_repl.env[key];
   if(canonical(normalized)===canonical(next))return true;
-  return priorWindowsResources().some(prior=>{
+  return priorWindowsResources(previous).some(prior=>{
    const expected=JSON.parse(JSON.stringify(next)),server=expected.mcpServers.cua_repl,modules=path.join(prior.resources,'cua_node/bin/node_modules'),node=path.join(prior.resources,'cua_node/bin/node.exe');
    server.command=node;server.args=[path.join(modules,'@oai/cua-repl/bin/cua-repl.mjs')];
    Object.assign(server.env,{NODE_REPL_NODE_MODULE_DIRS:modules,NODE_REPL_NODE_PATH:node,NODE_REPL_TRUSTED_CODE_PATHS:root+path.delimiter+modules,
@@ -208,7 +221,7 @@ function prepareCustomerNativePublicAssets(input) {
  const hostConfigPath=path.join(path.dirname(host),'extension-host-config.json'),hostConfigBytes=Buffer.from(JSON.stringify(hostConfig,null,2)+'\n');
  if(windows&&fs.existsSync(hostConfigPath)&&!bytes(hostConfigPath).equals(hostConfigBytes)){
   const oldBytes=bytes(hostConfigPath),previous=JSON.parse(oldBytes.toString('utf8'));
-  if(!priorWindowsResources().some(prior=>canonical(previous)===canonical({...hostConfig,
+  if(!priorWindowsResources(previous).some(prior=>canonical(previous)===canonical({...hostConfig,
     codexCliPath:path.join(prior.resources,'codex.exe'),nodePath:path.join(prior.resources,'cua_node/bin/node.exe'),nodeReplPath:path.join(prior.resources,'cua_node/bin/node_repl.exe')})))fail();
   replaceGenerated(hostConfigPath,oldBytes,hostConfigBytes,'extension-host-config');
  }else write(hostConfigPath,hostConfigBytes);
