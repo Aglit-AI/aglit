@@ -1,6 +1,7 @@
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
+import { customerWindowsOriginalSourceSelector, createCustomerWindowsOriginalSourceReceiver } from './customer-windows-original-source-receiver';
 import {customerHostVmResourceAssets} from './customer-host-vm-resources-page';
 import {captureCustomerHostStreamDiagnostics} from './customer-host-stream-diagnostics';
 import {customerHostWindowArguments} from '../../host-setup-shared/src/contracts/customer-host-window-actions';
@@ -146,6 +147,8 @@ async function startController() {
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
   const nativeWindowAction=customerHostWindowArguments(process.argv);
+  const sourceSelector=customerWindowsOriginalSourceSelector(process.argv);
+  if(sourceSelector&&(process.platform!=='win32'||customerWindowsStoreMode()!=='local-test'||nativeWindowAction.resources||nativeWindowAction.diagnostics||process.argv.some(value=>value.startsWith('--aglit-host-generation-standby')||value.startsWith('--aglit-public-release-check')||value.startsWith('--aglit-managed-windows-employee-'))||isManagedExistingVmPackage(process.resourcesPath)))throw Error('Exclusive original Store source request required');
   if((nativeWindowAction.resources||nativeWindowAction.diagnostics)&&process.platform!=='win32')throw Error('Windows Host window action required');
   const miniComputer = process.platform==='win32'?customerMiniComputerArgument(process.argv):undefined;
   const releaseSelector=customerPublicReleaseCheckArgument(process.argv);
@@ -161,6 +164,12 @@ async function startController() {
   if(releaseSelector&&(process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Existing original Windows release owner required');
   startupPhase = 'private-profile';
   if (!configureCustomerHostProfile(app)) throw new Error('Original private controller profile required');
+  if(sourceSelector){
+    // A source request can reach only an existing original primary. Never
+    // initialize a Host generation, setup owner or VM for this invocation.
+    if(app.requestSingleInstanceLock()){app.releaseSingleInstanceLock();app.exit(1);return;}
+    app.exit(0);return;
+  }
   if(prepareSelector){
     // Only a new exclusive primary may run the reviewed headless factory.
     if(!app.requestSingleInstanceLock()){app.exit(1);return;}
@@ -374,10 +383,20 @@ async function startController() {
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
     callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':selectedProduct()!.token}:headers});
   });
-  window.webContents.session.webRequest.onBeforeRequest(createCustomerHostBeforeRequest({
+  let sourceReceiver:ReturnType<typeof createCustomerWindowsOriginalSourceReceiver>|undefined;
+  const ordinaryBeforeRequest=createCustomerHostBeforeRequest({
     macStore:isCustomerMacStoreRuntime(),consoleOrigin:CUSTOMER_HOST_CONSOLE_ORIGIN,
     currentUrl:()=>window.webContents.getURL(),selectedProduct,productOrigin,guestApiPort:managed?.options.guestApiPort,
-  }));
+  });
+  window.webContents.session.webRequest.onBeforeRequest((details,callback)=>{
+    let target:URL;try{target=new URL(details.url);}catch{ordinaryBeforeRequest(details,callback);return;}
+    if(target.protocol==='ws:'&&target.pathname==='/__vite_hmr_desktop'){
+      const originalFrame=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&details.webContentsId===window.webContents.id&&details.frame===window.webContents.mainFrame;
+      if(!originalFrame()){callback({cancel:true});return;}
+      void (sourceReceiver?.authorizeHmrRequest(target)??Promise.resolve(false)).then(allowed=>callback({cancel:!allowed||!originalFrame()}),()=>callback({cancel:true}));return;
+    }
+    ordinaryBeforeRequest(details,callback);
+  });
   const directMedia=process.platform==='win32'&&!adopted?customerWindowsConsommeMedia({contents:window.webContents,setupOrigin:new URL(entry).origin,
     active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&(!standby||standby.active()),assertOwner:assertHostOwner,
     connection:()=>selectedProduct()??null,transport:async()=>{
@@ -520,6 +539,7 @@ async function startController() {
     if (failure) throw failure;
   };
   const cleanup = () => closing ??= (async () => {
+    await sourceReceiver?.dispose();
     storeBilling.dispose();
     macStoreBilling?.dispose();
     await physicalPipelines?.dispose();
@@ -560,6 +580,13 @@ async function startController() {
     await window.loadURL(resourceEntry);window.show();window.focus();
   };
   let diagnosticPending:Promise<unknown>|undefined;
+  if(process.platform==='win32'&&!adopted&&customerWindowsStoreMode()==='local-test')sourceReceiver=createCustomerWindowsOriginalSourceReceiver({
+    window,profile:app.getPath('userData'),assertOwner:assertHostOwner,
+    active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&!computers?.hasAdditionalComputers()&&(!standby||standby.active()),
+    currentConnection:()=>selectedProduct()??null,
+    owner:async()=>{const current=computers?computers.current().setup:setup;if(!current)throw Error('Original source setup required');return current.vmControls.owner();},
+    restore:async()=>{if(!updating&&!closing&&!quitting&&!window.isDestroyed())await showPrimary();},
+  });
   const captureStreamDiagnostics=()=>{
     if(process.platform!=='win32'||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())return Promise.reject(Error('Original active Host required'));
     return diagnosticPending??=captureCustomerHostStreamDiagnostics({window,assertOwner:assertHostOwner,profile:app.getPath('userData')}).finally(()=>{diagnosticPending=undefined;});
@@ -592,6 +619,9 @@ async function startController() {
   app.on('activate', () => { if(standby&&!standby.active())return;if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (managed) { if (!window.isDestroyed()) { window.show(); window.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   app.on('window-all-closed', () => app.quit());
   app.on('second-instance', (_event,argv,_directory,data) => {
+    if(argv.some(value=>value.startsWith('--aglit-original-source-request'))){
+      try{const request=customerWindowsOriginalSourceSelector(argv);if(request)void sourceReceiver?.handleRequest(request).catch(()=>undefined);}catch{/* Malformed source selectors never change native intent. */}return;
+    }
     let requested:ReturnType<typeof customerHostWindowArguments>;try{requested=customerHostWindowArguments(argv);}catch{return;}
     if(requested.resources){void showVmResources().catch(()=>undefined);return;}
     if(requested.diagnostics){void captureStreamDiagnostics().catch(()=>undefined);return;}
