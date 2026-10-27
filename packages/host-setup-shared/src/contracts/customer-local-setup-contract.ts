@@ -227,3 +227,16 @@ export function parseCustomerNativeValidation(value: unknown, installationId: st
     reason: result.reason as CustomerLocalNativeValidation['reason'],
     ...(result.state === 'validated' ? { validatedAt: result.validatedAt as number } : {}) };
 }
+
+/** A configured guest can open its product UI to perform native onboarding.
+ * This does not promote installation to validated readiness. */
+export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): boolean {
+  return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
+    ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
+    setup.vm.runtime?.state === 'ready' &&
+    // Windows tool readiness belongs to Desktop and cannot block reconnecting
+    // its already configured product. This grants no native tool authority.
+    (setup.platform.os === 'windows' || !setup.vm.nativeValidation ||
+      ['waiting-for-native-onboarding', 'validating', 'validated'].includes(setup.vm.nativeValidation.state));
+}
+
