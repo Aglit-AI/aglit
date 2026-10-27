@@ -113,3 +113,12 @@ execution evidence. This frame is distinct from a before-start waiting outcome.
 The observation closes before native completion recording, receipt publication,
 first sealing and retention. Windows and older immutable reservations retain their
 existing admission behavior. Original physical-host guards remain separate.
+
+Original Host archive DMGs can gain the native `com.apple.diskimages.recentcksum`
+cache attribute after sealing. The native collector admits only that single added
+attribute and ctime change while the original full SHA-512, volume, inode, birth,
+size, modes, ownership, links, flags and ACL remain unchanged. A versioned private
+`dmg-checksum-cache.json` receipt binds the original witness/row and the exact new
+metadata snapshot; it never rewrites the original seal or strips metadata. Normal
+strict held-file checks and the fresh one-use caller commit remain mandatory.
+Other metadata changes and unknown interrupted claims remain protected.
