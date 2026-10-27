@@ -50,7 +50,7 @@ def current(config_file,target_id,capsule,database):
     need(config.get('stateDirectory')==STATE and config.get('branch')=='master' and config.get('report',{}).get('key')=='package-cd:agle','Original package configuration required')
     targets=[t for t in config.get('targets',[])if t.get('id')==target_id]
     need(len(targets)==1 and targets[0].get('package')=='packages/desktop-app' and targets[0].get('platform')=='darwin','Original Mac Desktop target required')
-    selected_db=sqlite3.connect('file:'+STATE+'/build-current.sqlite?mode=ro',uri=True,timeout=0);selected_db.row_factory=sqlite3.Row
+    selected_db=common.locked_database(STATE+'/build-current.sqlite','PRAGMA schema_version')
     try:
         selected=selected_db.execute('SELECT * FROM attempts WHERE target_id=?',(target_id,)).fetchone();need(selected is not None,'Original selected capture required');selected=dict(selected)
         request=native.strict(selected['request_bytes']);request_id=request.get('requestId');need(UUID.fullmatch(request_id or '')and selected['request_id']==request_id and request.get('targetId')==target_id and selected['status']in('active','completed','superseded'),'Original retained capture required')
@@ -95,8 +95,9 @@ def inspect_native(binding):
     return {'kind':'aglit-package-cd-native-inspection-v1','processSha256':sha(raw.stdout),'pathsSha256':sha(encode(binding['paths'])),'recordedGroupsClosed':True,'nativeArgumentsCwdOpenMappedReferencesAbsent':True,'guestUuid':'A3563E4D-769F-501D-AE02-EB1E49615E00'}
 
 def settle(config_file,target_id,capsule,plan_file,apply):
-    tooling=source();identity();native.bound();lane=common.locked_database(STATE+'/package-dispatch/desktop-app-lease.sqlite','BEGIN EXCLUSIVE');db=sqlite3.connect('file:'+STATE+'/package-dispatch/journal.sqlite?mode=rw',uri=True,timeout=0);db.row_factory=sqlite3.Row;db.execute('PRAGMA synchronous=FULL')
+    tooling=source();identity();native.bound();lane=common.locked_database(STATE+'/package-dispatch/desktop-app-lease.sqlite','BEGIN EXCLUSIVE');db=None
     try:
+        db=common.locked_database(STATE+'/package-dispatch/journal.sqlite','PRAGMA schema_version')
         binding,state_bytes,config_bytes=current(config_file,target_id,capsule,db);digest=sha(encode(binding));observed=inspect_native(binding)
         now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
         if not apply:
@@ -113,7 +114,9 @@ def settle(config_file,target_id,capsule,plan_file,apply):
             db.execute('INSERT INTO events(owner,attempt_id,kind,source_commit,at)VALUES(?,?,?,?,?)',('desktop-app',attempt['id'],'worker-native-reconciled:'+sha(encode(receipt)),binding['sourceCommit'],now));db.commit()
             return {'reconciled':True,'receipt':str(evidence/'receipt.json'),'receiptSha256':sha(encode(receipt)),'originalFailedStatePreserved':True,'publicationSucceeded':False,'commandsStarted':False}
         except BaseException:db.rollback();raise
-    finally:db.close();lane.close()
+    finally:
+        if db is not None:db.close()
+        lane.close()
 
 def main():
     need(sys.flags.isolated and not sys.flags.optimize,'Use /usr/bin/python3 -I -B')
