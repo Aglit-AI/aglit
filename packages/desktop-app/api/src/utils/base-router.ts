@@ -9,9 +9,10 @@ try {
 } catch {
   // Not running in Electron context (standalone API mode)
 }
-import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, matchRoute } from '@aglit-ai/types';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { csrfMiddleware } from '../middleware/csrf-middleware';
 import { RouteDefinition, RouteRegistry } from './route-registry';
 import { NativeExecutionAdmissionError, SystemSettingsService } from '../services/system-settings-service';
@@ -32,6 +33,8 @@ export interface BaseRouterConfig {
   executionScopeDefault?: 'employee' | 'local-control';
   mergeParams?: boolean; // Merge params from parent router (for sub-routers)
 }
+
+const desktopSettingsRequests = new WeakSet<object>();
 
 export class BaseRouter {
   private router: Router;
@@ -83,6 +86,13 @@ export class BaseRouter {
 
       // Create middleware array
       const middlewares: any[] = [];
+      const operation = matchRoute(method, `/${this.prefix}${path === '/' ? '' : path}`);
+      if (operation && RUNTIME_API_ROUTE_DEFS[operation.operationId].desktopSettingsOnly) {
+        middlewares.push((req: Request, res: Response, next: () => void) => {
+          if (!customerGuestConsoleReceipt(req)) return res.status(403).json({ error: 'desktop_agent_settings_required' });
+          next();
+        });
+      }
 
       // Add CSRF middleware if enabled globally for state-changing methods, unless explicitly disabled
       if (
@@ -283,7 +293,7 @@ export class BaseRouter {
    * Register generic IPC handler that routes calls based on method and path
    * Made static and public so it can be called once from main.ts
    */
-  static registerGlobalIPCHandler() {
+  static registerGlobalIPCHandler(ownsSettingsFrame?: (contents: any, frame: any) => boolean) {
     // Skip IPC registration if not in Electron (standalone API mode)
     if (!ipcMain) {
       console.log('[API] Skipping IPC handler registration (standalone mode)');
@@ -304,7 +314,7 @@ export class BaseRouter {
       ipcMain.handle(
         'api',
         async (
-          _event,
+          event,
           request: {
             method: string;
             path: string;
@@ -314,6 +324,12 @@ export class BaseRouter {
           }
         ) => {
           try {
+            const matched = matchRoute(request.method, BaseRouter.normalizeIpcRequestPath(request.path).split('?')[0]);
+            if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly) {
+              if (!ownsSettingsFrame?.(event.sender, event.senderFrame))
+                throw new Error('Change Anywhere Access in desktop agent settings.');
+              desktopSettingsRequests.add(request);
+            }
             if (request.path.includes('tools/execute')) {
               const toolName = (request.body?.params?.name as string) || 'unknown';
               console.log(
@@ -406,6 +422,11 @@ export class BaseRouter {
       );
       throw new Error(`No route found for ${request.method} ${request.path}`);
     }
+
+    const matched = matchRoute(request.method, resolvedPath);
+    if (matched && RUNTIME_API_ROUTE_DEFS[matched.operationId].desktopSettingsOnly &&
+        (!options?.isIpc || !desktopSettingsRequests.delete(request)))
+      throw new Error('Change Anywhere Access in desktop agent settings.');
 
     const { route, params } = routeMatch;
     const enrichedRequest = options?.isIpc ? { ...request, isIpc: true } : request;
