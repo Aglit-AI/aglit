@@ -51,7 +51,12 @@ function nativeBuild(work,pin){
  Object.assign(env,{AGLIT_MAC_STORE_RUNTIME_MANIFEST:path.join(runtime,'runtime-build.json'),AGLIT_CUSTOMER_ENTRY_MANIFEST:path.join(runtime,'customer-host-entry.json'),AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY:oauth});
  run('controller',['packages/host-app/scripts/build.cjs',controller]);run('oauth',['scripts/dev/stage-oauth-proxy.mjs',oauth]);
  const own=createRequire(path.join(root,'packages/host-app/package.json'));
+ // Only the public app/installer producer inherits this mask. Its private
+ // work, input custody and log were created under the original operator mask.
+ const packageMask=process.umask(0o022);
+ try{
  run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
+ }finally{process.umask(packageMask);}
  }finally{fs.closeSync(log);}
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
