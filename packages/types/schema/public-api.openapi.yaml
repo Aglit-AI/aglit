@@ -2259,7 +2259,7 @@ paths:
   /api/subscriptions/mobile:
     get:
       operationId: getMobileSubscription
-      summary: Current store subscription and live team exemption for the authenticated account
+      summary: Current 30-day account trial and verified store subscription for the authenticated account
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
@@ -3612,14 +3612,17 @@ components:
       description: Account entitlement shared across all platforms. Buying again on another platform is not required.
       type: object
       additionalProperties: false
-      required: [userId, hasSubscription, teamExempt, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
+      required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
         hasSubscription: { type: boolean }
-        teamExempt: { type: boolean }
+        teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
+        trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
+        trialExpiresAt: { type: [number, 'null'], description: End of the 30-day account trial in Unix milliseconds. }
+        trialActive: { type: boolean }
         entitled: { type: boolean }
         store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
-        expiresAt: { type: [number, 'null'] }
+        expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; the later of an active account trial and active subscription. }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
         googleAccountId: { type: string }

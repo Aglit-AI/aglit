@@ -2,8 +2,7 @@ import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-ty
 import type { MobileStoreSubscription } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { verifyMicrosoftSubscription } from './microsoft-subscription-service';
-import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
-import { requestTeamPolicy } from './team-access-state';
+import { accountSubscriptionTrial } from './account-subscription-trial';
 
 export const MOBILE_SUBSCRIPTION_PRODUCT = 'ai.aglit.anywhere.monthly';
 export const MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
@@ -42,6 +41,7 @@ export async function billingAccountIds(userId: string) {
 export function billingState(env: MobileBillingEnv, userId: string) {
   const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
   return {
+    readAccount: async () => (await users.getUser(userId)).user,
     readStoreSubscriptions: async (): Promise<StoreSubscription[]> => {
       const { user } = await users.getUser(userId);
       return Object.values(user.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
@@ -57,16 +57,6 @@ export function billingState(env: MobileBillingEnv, userId: string) {
         hasSubscription: Object.values(subscriptions).some(value => value?.active && value.expiresAt > Date.now()) });
     },
   };
-}
-/** Same strongly consistent membership records as Teams. Pending/revoked invitations grant no exemption. */
-export async function hasMobileTeamExemption(env: MobileBillingEnv, email: string) {
-  if (TEAM_ACCESS_CATALOG.length > 100) throw new Error('Team catalog exceeds billing limit');
-  for (let start = 0; start < TEAM_ACCESS_CATALOG.length; start += 3) {
-    const memberships = await Promise.all(TEAM_ACCESS_CATALOG.slice(start, start + 3).map(team =>
-      requestTeamPolicy<{ status: string } | null>(env, team, { action: 'mine', email })));
-    if (memberships.some(member => member?.status === 'accepted')) return true;
-  }
-  return false;
 }
 async function signJwt(pem: string, algorithm: 'ES256' | 'RS256', header: object, payload: object) {
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
@@ -160,7 +150,8 @@ export async function verifyMacStoreSubscription(env: MobileBillingEnv, userId: 
 }
 export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id: string; email: string }, schedule = true) {
   const state = billingState(env, user.id);
-  const [teamExempt, stored, ids] = await Promise.all([hasMobileTeamExemption(env, user.email), state.readStoreSubscriptions(), billingAccountIds(user.id)]);
+  const [account, ids] = await Promise.all([state.readAccount(), billingAccountIds(user.id)]);
+  const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
   let verificationUnavailable: unknown;
   for (const record of stored) {
@@ -179,16 +170,18 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     await state.writeStoreSubscription(current);
     verified.push(current);
   }
-  const subscription = verified.find(record => record.active && record.expiresAt > Date.now()) ?? verified[0];
+  const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
+  const subscription = verified.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? verified[0];
   const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
-  if (!teamExempt && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
   if (schedule) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
       schedule(userId: string, at: number): Promise<void>;
     };
-    await scheduler.schedule(user.id, teamExempt ? Date.now() + 60 * 60 * 1000 : hasSubscription ? Math.min(subscription!.expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
+    await scheduler.schedule(user.id, expiresAt ? Math.min(expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
-  return { userId: user.id, hasSubscription, teamExempt, entitled: hasSubscription || teamExempt, store: subscription?.store ?? null,
-    expiresAt: subscription?.expiresAt ?? null, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: hasSubscription || trial.trialActive, store: subscription?.store ?? null,
+    expiresAt, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }
