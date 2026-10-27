@@ -17,6 +17,7 @@ export function customerWindowsConsommeMedia(deps: {
   const contents = deps.contents, initial = contents.getWebRTCIPHandlingPolicy();
   const policy = 'default_public_and_private_interfaces';
   let serial = 0, selected = false, disposed = false;
+  let admittedMainOrigin: string | null = null;
   let bound: CustomerHostProductConnection | null = null, unsubscribe: (() => void) | undefined;
   const origin = (value: string): string | null => {
     try { const url = new URL(value); return !url.username && !url.password && ['http:', 'https:'].includes(url.protocol) ? url.origin : null; }
@@ -30,7 +31,7 @@ export function customerWindowsConsommeMedia(deps: {
     mediaOrigin(url, connection) || origin(url) === deps.setupOrigin;
   const reset = () => {
     ++serial;
-    const restore = selected; selected = false; bound = null;
+    const restore = selected; selected = false; bound = null; admittedMainOrigin = null;
     const cancel = unsubscribe; unsubscribe = undefined;
     try { cancel?.(); } catch { /* Policy restoration still runs. */ }
     if (restore && !contents.isDestroyed() && contents.getWebRTCIPHandlingPolicy() === policy)
@@ -68,6 +69,7 @@ export function customerWindowsConsommeMedia(deps: {
       if (sequence !== serial || bound !== connection || connection.isLive?.() !== true) {
         const cancel = unsubscribe; unsubscribe = undefined; cancel?.(); return;
       }
+      admittedMainOrigin = origin(target);
       contents.setWebRTCIPHandlingPolicy(policy); selected = true;
     } catch { if (sequence === serial) reset(); }
   };
@@ -76,9 +78,20 @@ export function customerWindowsConsommeMedia(deps: {
       const connection = deps.connection();
       if (!deps.active() || selected && connection !== bound || connection?.isLive?.() !== true ||
           !mediaOrigin(details.url, connection) || !details.isMainFrame && origin(details.url) !== origin(contents.getURL())) reset();
+      else if (details.isMainFrame && selected) admittedMainOrigin = origin(details.url);
     } catch { reset(); }
   };
-  const frameCreated = () => { reset(); };
+  const frameCreated = (_event: Electron.Event, details: { frame: Electron.WebFrameMain }) => {
+    try {
+      const frame = details.frame, url = frame.url, target = origin(url);
+      // A cross-process main-frame creation belongs to the already admitted
+      // navigation. Keep its policy before module scripts can create a peer.
+      // New child/foreign frames still restore privacy before their code runs.
+      if (frame.parent !== null || !selected || !admittedMainOrigin || !deps.active() ||
+          deps.connection() !== bound || bound?.isLive?.() !== true ||
+          target !== admittedMainOrigin && url !== '' && url !== 'about:blank') reset();
+    } catch { reset(); }
+  };
   const committed = (_event: Electron.Event, url: string, _code: number, _status: string, isMainFrame: boolean) => {
     try { if (!isMainFrame || !mediaOrigin(url, deps.connection())) reset(); } catch { reset(); }
   };

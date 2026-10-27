@@ -3,11 +3,16 @@ import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contra
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 
 type Lease = Awaited<ReturnType<typeof admitCustomerWindowsOriginalSourceLease>>;
+export type CustomerWindowsSourceSnapshot = Readonly<{
+  sourceSha256: string;
+  files: readonly Readonly<{ path: string; bytes: number; sha256: string }>[];
+}>;
 /** Supplied only by the native source producer after its process, source closure
  * and loopback listener are admitted. A URL or source hash alone is no grant. */
 export type CustomerWindowsOwnedSourceRenderer = Readonly<{
   origin: string;
-  assertCurrent(): Promise<Readonly<{ sourceSha256: string }>>;
+  assertCurrent(): Promise<CustomerWindowsSourceSnapshot>;
+  snapshotAfterResponse(): Promise<CustomerWindowsSourceSnapshot>;
 }>;
 
 /** The original Store window retains its SDK and sender origin. This serves only
@@ -27,20 +32,31 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
   let closed = false, mounted = false;
   let closing: Promise<void> | undefined;
   let unsubscribe: (() => void) | undefined;
-  const live = async () => {
+  const live = async (afterResponse = false) => {
     try {
       if (closed || contents.isDestroyed()) throw Error('Original source renderer closed');
       await deps.lease.assertLive();
-      const snapshot = await source.assertCurrent();
-      if (!snapshot || Object.keys(snapshot).join(',') !== 'sourceSha256' || !/^[a-f0-9]{64}$/.test(snapshot.sourceSha256))
+      const snapshot = await (afterResponse ? source.snapshotAfterResponse() : source.assertCurrent());
+      if (!snapshot || Object.keys(snapshot).sort().join(',') !== 'files,sourceSha256' || !/^[a-f0-9]{64}$/.test(snapshot.sourceSha256) ||
+          !Array.isArray(snapshot.files) || snapshot.files.length < 1 || snapshot.files.length > 5000)
         throw Error('Admitted source snapshot required');
+      let previous = '', total = 0;
+      for (const row of snapshot.files) {
+        if (!row || Object.keys(row).sort().join(',') !== 'bytes,path,sha256' || typeof row.path !== 'string' ||
+            row.path.length > 512 || !/^[A-Za-z0-9_@+./-]+$/.test(row.path) || row.path <= previous ||
+            row.path.split('/').some(part => !part || part === '.' || part === '..') ||
+            !Number.isSafeInteger(row.bytes) || row.bytes < 0 || row.bytes > 16 * 1024 ** 2 ||
+            (total += row.bytes) > 128 * 1024 ** 2 || !/^[a-f0-9]{64}$/.test(row.sha256))
+          throw Error('Closed source file snapshot required');
+        previous = row.path;
+      }
       await deps.lease.assertLive();
       if (closed || contents.isDestroyed()) throw Error('Original source renderer closed');
-      return snapshot.sourceSha256;
+      return snapshot;
     } catch (error) { deps.lease.close(); throw error; }
   };
   const staticPrefixes = ['/@vite/', '/@fs/', '/@id/', '/src/', '/shared/', '/api/src/',
-    '/node_modules/', '/.cache/', '/assets/', '/images/', '/icons/', '/fonts/', '/locales/'];
+    '/node_modules/', '/.cache/', '/content/', '/assets/', '/images/', '/icons/', '/fonts/', '/locales/'];
   const close = (): Promise<void> => {
     if (closing) return closing;
     closed = true;
@@ -77,12 +93,19 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
           chunks.push(chunk);
         }
         const bytes = Buffer.concat(chunks);
-        if (snapshot !== await live()) return new Response(null, { status: 503 });
+        const after = await live(true), currentFiles = new Map(after.files.map(row => [row.path, row]));
+        // A cold Vite transform discovers more modules. New graph nodes are
+        // allowed only while every previously observed file remains identical.
+        // An edit, removal or replacement still rejects the fetched response.
+        if (snapshot.files.some(row => {
+          const current = currentFiles.get(row.path);
+          return !current || current.bytes !== row.bytes || current.sha256 !== row.sha256;
+        })) return new Response(null, { status: 503 });
         if (document && request.method !== 'HEAD' && !bytes.toString('utf8').includes('/src/main.tsx'))
           throw Error('Original source renderer document required');
         return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers: {
           'content-type': response.headers.get('content-type') ?? 'application/octet-stream',
-          'cache-control': 'no-store', 'x-aglit-source-sha256': snapshot,
+          'cache-control': 'no-store', 'x-aglit-source-sha256': after.sourceSha256,
         } });
       } catch { return new Response(null, { status: 503 }); }
     });
@@ -102,7 +125,7 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
           return document.origin === CUSTOMER_HOST_CONSOLE_ORIGIN && !document.username && !document.password;
         } catch { return false; }
       },
-      assertLive: live,
+      assertLive: async () => (await live()).sourceSha256,
       close,
     });
   } catch (error) { await close(); throw error; }

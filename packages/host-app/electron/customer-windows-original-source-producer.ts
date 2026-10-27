@@ -7,6 +7,7 @@ import { customerHostConfiguredProfile } from './customer-host-package';
 import { ensureCustomerWindowsPrivateDirectory } from './customer-windows-private-custody';
 import { parseCustomerWindowsGuestBaseline } from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
+import type { CustomerWindowsSourceSnapshot } from './customer-windows-original-source-renderer';
 
 /** Fixed source-only server. Never starts an API, package manager or arbitrary
  * command. Imported source/Vite configuration belongs to the admitted checkout. */
@@ -37,7 +38,7 @@ process.on('message',message=>{void(async()=>{
   const loaded=await vite.loadConfigFromFile({command:'serve',mode:'development'},configFile,path.join(root,'packages/desktop-app'),'silent');
   if(!loaded)throw Error();configDependencies=[configFile,...loaded.dependencies];
   const configured=loaded.config;
-  server=await vite.createServer({...configured,configFile:false,root:path.join(root,'packages/desktop-app'),
+  server=await vite.createServer({...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
    clearScreen:false,logLevel:'silent',plugins:[onlySource,...(configured.plugins||[])],server:{...configured.server,proxy:{},host:'127.0.0.1',port,strictPort:true,open:false,allowedHosts:['127.0.0.1'],
    hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{strict:true}}});
   await server.listen();
@@ -64,11 +65,16 @@ const localDirectory = (v: unknown): v is string => typeof v === 'string' && v.l
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)) && path.win32.resolve(v) === v;
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const identity = (s: fs.Stats) => [s.dev,s.ino,s.size,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
+// Optimized modules are generated renderer inputs, never authored source or a
+// backend closure. Admit only Vite's fixed task-local deps directory and hash
+// its currently loaded bytes alongside the authored graph.
+const generatedDependency = (v: string) => /^packages\/desktop-app\/\.cache\/vite\/desktop\/deps\/[A-Za-z0-9_./-]+\.(?:js|json)$/.test(v);
 const sourcePath = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 512 &&
   /^[A-Za-z0-9_@+./-]+$/.test(v) && v.split('/').every(p => p && p !== '.' && p !== '..' && !/[. ]$/.test(p) &&
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p) &&
-    !/^(?:\.git|node_modules|\.env(?:\..*)?|\.ssh|\.codex|\.cache|auth\.json|credentials(?:\..*)?|user-data)$/i.test(p)) &&
-  /\.(?:tsx?|[cm]?js|json|css|html|svg|yaml|yml|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(v);
+    !/^(?:\.git|node_modules|\.env(?:\..*)?|\.ssh|\.codex|auth\.json|credentials(?:\..*)?|user-data)$/i.test(p) &&
+    (!/^\.cache$/i.test(p) || generatedDependency(v))) &&
+  /\.(?:tsx?|[cm]?js|json|css|html|svg|yaml|yml|md|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(v);
 
 /** Renderer evidence is the currently loaded Vite module graph plus config
  * dependencies, read afresh. It is NOT the backend compiler/source-container
@@ -103,7 +109,7 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
   const written = await fs.promises.lstat(entry);
   if (!written.isFile() || written.isSymbolicLink() || written.nlink !== 1 || hash(await fs.promises.readFile(entry)) !== hash(bytes))
     throw Error('Fixed Vite producer bootstrap required');
-  const env: NodeJS.ProcessEnv = {NODE_ENV:'development',AGLIT_SOURCE_HOST_UI:'1',ELECTRON_RUN_AS_NODE:'1',TEMP:privateLeaf,TMP:privateLeaf};
+  const env: NodeJS.ProcessEnv = {NODE_ENV:'development',AGLIT_SOURCE_HOST_UI:'1',AGLIT_VITE_ENABLE_CHECKER:'0',ELECTRON_RUN_AS_NODE:'1',TEMP:privateLeaf,TMP:privateLeaf};
   for (const name of ['SystemRoot','windir','SystemDrive','USERPROFILE','APPDATA','LOCALAPPDATA','ProgramFiles','ProgramFiles(x86)','ProgramW6432','ComSpec','PATHEXT'])
     if (process.env[name]) env[name] = process.env[name];
   if (!env.SystemRoot || !localDirectory(env.SystemRoot)) throw Error('Native Windows source environment required');
@@ -112,7 +118,7 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
   await deps.node.assertCurrent(); await deps.lease.assertLive(); await deps.assertSourceRoot();
   const child = spawn(deps.node.path,[entry],{cwd:privateLeaf,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
   child.stdout?.resume(); child.stderr?.resume();
-  let exited = false, sequence = 0, pending: Promise<{sourceSha256:string}> | undefined;
+  let exited = false, sequence = 0, pending: Promise<CustomerWindowsSourceSnapshot> | undefined;
   let stopping: Promise<void> | undefined, expiry: ReturnType<typeof setTimeout> | undefined, heartbeat: ReturnType<typeof setInterval> | undefined;
   const closed = new Promise<void>((resolve,reject) => { child.once('error',reject); child.once('close',()=>{exited=true;resolve();}); });
   // Attach a rejection handler immediately, including while readiness is pending.
@@ -152,6 +158,7 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
         const snapshot=await exchange({type:'snapshot',id},v=>v&&Object.keys(v).sort().join(',')==='files,id,type'&&v.type==='snapshot'&&v.id===id);
         if(!Array.isArray(snapshot.files)||snapshot.files.length<1||snapshot.files.length>5000)throw Error('Bounded renderer source graph required');
         const files=snapshot.files as unknown[];let previous='',total=0;const digest=createHash('sha256');
+        const sourceFiles:{path:string;bytes:number;sha256:string}[]=[];
         const heldFiles:{handle:FileHandle;file:string;stat:fs.Stats}[]=[];
         try{for(const relative of files){
           if(!sourcePath(relative)||relative<=previous)throw Error('Closed renderer source graph required');previous=relative;
@@ -162,16 +169,25 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
           const handle=await fs.promises.open(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
           heldFiles.push({handle,file,stat:before});
           const held=await handle.stat(),content=await handle.readFile();if(identity(held)!==identity(before)||identity(await handle.stat())!==identity(held)||identity(await fs.promises.lstat(file))!==identity(held)||content.length!==before.size)throw Error('Renderer source changed during capture');digest.update(relative+'\0').update(content);
+          sourceFiles.push(Object.freeze({path:relative,bytes:content.length,sha256:hash(content)}));
         }
         for(const held of heldFiles)if(identity(await held.handle.stat())!==identity(held.stat)||identity(await fs.promises.lstat(held.file))!==identity(held.stat))throw Error('Renderer source epoch changed');
         }finally{await Promise.all(heldFiles.map(item=>item.handle.close()));}
-        await deps.lease.assertLive();await deps.assertSourceRoot();liveChild();return{sourceSha256:digest.digest('hex')};
+        await deps.lease.assertLive();await deps.assertSourceRoot();liveChild();return Object.freeze({sourceSha256:digest.digest('hex'),files:Object.freeze(sourceFiles)});
       }catch{await close();throw Error('Original renderer source producer unavailable');}
     })().finally(()=>{pending=undefined;});
     expiry=setTimeout(()=>{void close().catch(()=>{});},Math.max(1,deps.lease.expiresAt-Date.now()));
     let checking=false;
     heartbeat=setInterval(()=>{if(checking||stopping)return;checking=true;void Promise.all([deps.lease.assertLive(),deps.assertSourceRoot()]).catch(()=>close()).finally(()=>{checking=false;}).catch(()=>{});},15000);
     expiry.unref();heartbeat.unref();
-    return Object.freeze({origin:origin.origin,assertCurrent,close});
+    const snapshotAfterResponse = async () => {
+      // This call begins after the response body has finished. Join any older
+      // observation only as a barrier, then start/join a later byte capture.
+      // Its file reads therefore cannot predate this response boundary.
+      const earlier = pending;
+      if (earlier) await earlier;
+      return assertCurrent();
+    };
+    return Object.freeze({origin:origin.origin,assertCurrent,snapshotAfterResponse,close});
   }catch{await close();throw Error('Original Vite source producer unavailable');}
 }

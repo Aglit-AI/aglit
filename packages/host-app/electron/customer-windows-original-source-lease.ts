@@ -50,7 +50,10 @@ export async function admitCustomerWindowsOriginalSourceLease(deps: {
     const ownerBytes = JSON.stringify(original);
     await deps.assertOwner(); assertContext();
     const expiresAt = Date.now() + 10 * 60 * 1000;
-    const assertLive = async () => {
+    let checking: Promise<void> | undefined;
+    // Share only the currently running native observation, never a settled
+    // authority result or time-based permission cache.
+    const assertLive = () => checking ??= Promise.resolve().then(async () => {
       try {
         assertContext();
         if (Date.now() >= expiresAt) throw Error('Source custody expired');
@@ -60,7 +63,7 @@ export async function admitCustomerWindowsOriginalSourceLease(deps: {
         if (Date.now() >= expiresAt || JSON.stringify(current) !== ownerBytes)
           throw Error('Original source owner changed');
       } catch { close(); throw Error('Original local-test source lease unavailable'); }
-    };
+    }).finally(() => { checking = undefined; });
     window.once('closed', close);
     contents.once('destroyed', close);
     unsubscribe = connection!.onInvalidated?.(close);
