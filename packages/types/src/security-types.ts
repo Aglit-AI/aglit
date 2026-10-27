@@ -124,7 +124,8 @@ export type RemoteChallengeVerificationFailure =
   | 'already_verified'
   | 'two_factor_disabled'
   | 'encryption_key_missing'
-  | 'encryption_key_invalid';
+  | 'encryption_key_invalid'
+  | 'signing_key_invalid';
 
 export interface RemoteChallengeVerificationResult {
   success: boolean;

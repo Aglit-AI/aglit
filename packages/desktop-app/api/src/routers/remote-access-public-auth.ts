@@ -501,6 +501,8 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
   signingKeyRegistered: boolean;
   encryptionKeyRegistered: boolean;
 } | null> => {
+  if (!(await getSystemSettingsService().isAnywhereAccessEnabled()))
+    throw new Error('Anywhere Access is disabled.');
   const normalizedEmail = userEmail.trim().toLowerCase();
   if (!normalizedEmail) {
     return null;
@@ -595,9 +597,7 @@ const resolveWorkspaceRemoteSessionBootstrap = async (
     throw new Error('Encryption public key is required.');
   }
 
-  // Use the service (single source of truth). For managed devices it defaults to
-  // false (no 2FA) unless the user has explicitly configured requireAnywhereAccessTwoFactor=true
-  // in settings -- that config is now respected.
+  // Code-free account and key admission is authoritative; legacy code flags are ignored.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
   const codeInBody = typeof body?.code === 'string' ? body.code.trim() : '';
   const challengeIdInBody = typeof body?.challengeId === 'string' ? body.challengeId.trim() : '';
@@ -863,9 +863,7 @@ const handleDeviceRemoteRouteAuthSessionCreate = async (
     return true;
   }
 
-  // Single source of truth from SystemSettingsService (respects explicit user
-  // configuration of requireAnywhereAccessTwoFactor even on managed devices;
-  // only defaults to false for managed when the setting is not explicitly set).
+  // Retain the response field for older clients; account and device keys now authorize access.
   const twoFactorRequired = await getSystemSettingsService().isAnywhereAccessTwoFactorRequired();
 
   const encryptionPublicKey =
@@ -2273,6 +2271,11 @@ export const handleCreatePublicRouteAuthSession = async (
 ): Promise<void> => {
   identityProofResponse(req, res);
   try {
+    if (isDeviceRemoteAuthRequest(req, req.body ?? null) &&
+        !(await getSystemSettingsService().isAnywhereAccessEnabled())) {
+      res.status(403).json({ authenticated: false, error: 'anywhere_access_disabled' });
+      return;
+    }
     const body = req.body as PublicAuthRequestBody | undefined;
     if (await handleDeviceRemoteRouteAuthSessionCreate(req, res, body)) {
       return;

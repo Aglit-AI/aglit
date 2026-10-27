@@ -1,3 +1,4 @@
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { admitCustomerHostPipelineExchange } from './customer-host-pipeline-admission';
 import { admitCustomerGuestConsole, customerGuestConsoleDenialReason, CustomerGuestToolInputError } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
@@ -41,6 +42,19 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     return;
   }
   const definition = RUNTIME_API_ROUTE_DEFS[matched.operationId];
+  if (definition.desktopSettingsOnly) {
+    if (context === 'remote') { res.status(403).json({ error: 'desktop_agent_settings_required' }); return; }
+    requireLocalSdkHttpAuthorization(req, res, error => {
+      if (error) { next(error); return; }
+      void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(async () => {
+        const owner = customerGuestConsoleReceipt(req);
+        if (!owner) throw new Error('Original desktop owner required');
+        await owner.assertCurrent();
+        if (!req.aborted && !res.destroyed && !res.writableEnded) next();
+      }).catch(() => { if (!res.headersSent) res.status(403).json({ error: 'desktop_agent_settings_required' }); });
+    });
+    return;
+  }
   if (definition.rejectUnknownQuery && Object.keys(req.query).some(key => !definition.queryParams.includes(key))) {
     res.status(400).json({ error: 'unknown_query_parameter' });
     return;
