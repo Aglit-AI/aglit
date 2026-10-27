@@ -688,14 +688,16 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
 
 
 def customer_automation_prompt(texts, button_labels):
-    """The observed stock dialog for this app's one known Automation target."""
-    title = '“Aglit AI” wants access to control “System Events”.'
-    body = 'Allowing control will provide access to documents and data in “System Events”, and to perform actions within that app.'
+    """Recognize only this app's observed, fixed Automation targets."""
     usage = 'Aglit needs to control other apps for desktop automation workflows.'
     if (button_labels not in ({'Allow', "Don't Allow"}, {'Allow', 'Don’t Allow'}) or usage not in texts):
         return None
-    if ((title in texts and body in texts) or title + ' ' + body in texts or title + '\n' + body in texts):
-        return 'automation-system-events'
+    for target, prompt in (('System Events', 'automation-system-events'),
+                           ('Google Chrome', 'automation-google-chrome')):
+        title = f'“Aglit AI” wants access to control “{target}”.'
+        body = f'Allowing control will provide access to documents and data in “{target}”, and to perform actions within that app.'
+        if ((title in texts and body in texts) or title + ' ' + body in texts or title + '\n' + body in texts):
+            return prompt
     return None
 
 
@@ -1078,6 +1080,10 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
                 action_name, button = matches[0] if settle_first_login else matches[0][:2]
+                if action_name == 'automation-google-chrome':
+                    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
+                         '=identifier "com.google.Chrome" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
+                         '/Applications/Google Chrome.app'])
                 if settle_first_login and action_name in first_login_actions:
                     time.sleep(0.2)
                     continue
