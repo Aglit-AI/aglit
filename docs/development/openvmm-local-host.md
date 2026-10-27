@@ -436,3 +436,10 @@ versioned receipts with `toolVerification: not-performed`. Its payload delivery,
 actual wrapper/browser/computer use, fresh-peer video/input and final Store
 submission remain unverified. The existing signed-sandbox renderer/API source
 adapter also still needs actual cold-load and owned reload acceptance.
+
+
+### Windows Host and Desktop ownership
+
+Host installs the admitted Desktop once and preserves the enrolled VM. Configured reconnect starts the original VM and reconnects transport without replaying the original Desktop inventory or checking Codex, plugins, or tool validation. Desktop owns current official guest Codex discovery, initial native setup and compatibility recovery. Tool readiness remains separate from product connection readiness and grants no tool authority.
+
+The private transport executable is still admitted against the original baseline in the current implementation; separating that stable transport from Desktop updates remains an open migration, not a completed property. Store source-adapter admission also requires canonical non-reparse Git metadata; a checkout whose common Git directory traverses OneDrive can be rejected before any HMR is admitted.

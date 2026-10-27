@@ -16,8 +16,6 @@ import {windowsReleaseGuestProgram,WINDOWS_RELEASE_GUEST_NATIVE} from './custome
 import {managedWindowsReleaseGuestProgram} from './customer-windows-managed-release-guest';
 import {parseManagedPublicReleaseToolsInput,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,type ManagedPublicReleaseToolsInput,type ManagedPublicReleaseToolsProof} from '../../host-setup-shared/src/contracts/managed-public-release-tools.cjs';
 import fs from 'node:fs';
-import {customerWindowsCodexCache} from './customer-windows-codex-cache';
-import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsDefaultGuestCredential,validCustomerWindowsGuestCredential,validCustomerWindowsChosenPassword,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import {customerWindowsGuestProgram} from './customer-windows-guest-program';
 import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline,customerWindowsInstallDevelopmentBaseline,customerWindowsGuestArchivePath} from './customer-windows-guest-baseline-install';
@@ -25,8 +23,7 @@ import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsSharedAppResume,customerWindowsDevelopmentAppResume,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
-import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
+import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -46,9 +43,8 @@ import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRest
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
-// Enclose the nested Chrome/Codex downloads (4m each), AppX registration
-// (9m), native connection (90s), asset worker (180s), and remaining bounded work.
-// The previous 8m outer timer expired before the 9m registration could finish.
+// Bound only the admitted Desktop installation and Limited startup.
+// Guest dependency setup and recovery run inside Desktop.
 const customerWindowsApplicationBootstrapTimeoutMs=25*60*1000;
 type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
@@ -734,38 +730,8 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
   await this.assertEnrolledVm(v.vmId);return {vmId:v.vmId,owner:v.enrollment,baseline,sourceCommit,version,files};
  }
- private async stageCachedCodexPackage(signal:AbortSignal){
-  const developmentSource=this.deps.developmentApplication?.codexPackagePath?.();
-  if(this.deps.developmentApplication&&!developmentSource)return;
-  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled vendor cache guest required');
-  const inspect=async(phase:'probe'|'seal')=>{
-   const result=JSON.parse(await this.run(customerWindowsCodexCache,{owner:v.enrollment,phase},signal,120000));
-   const leaf='native-baseline-'+customerWindowsCodexRelease.sha256+'.zip';
-   if(!result||Object.keys(result).sort().join(',')!=='path,state'||!['installed','missing','present'].includes(result.state)||typeof result.path!=='string'||!path.win32.isAbsolute(result.path)||!result.path.endsWith('\\Aglit Customer Guest\\'+leaf))throw Error('Fixed native vendor cache required');
-   return result as {state:'installed'|'missing'|'present';path:string};
-  };
-  const target=await inspect('probe');if(target.state!=='missing')return;
-  // The mutable vendor download URL can advance independently of this reviewed
-  // release. Production stages the exact packaged bytes through the same native
-  // probe/copy/seal path already used by the development composition.
-  const packaged=developmentSource?undefined:await openCustomerWindowsCodexResource(signal);
-  try{
-   const source=developmentSource??packaged!.path;
-   if(developmentSource){
-    const st=await fs.promises.lstat(source);
-    if(!path.win32.isAbsolute(source)||!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==customerWindowsCodexRelease.bytes||(await fs.promises.realpath(source)).toLowerCase()!==source.toLowerCase())throw Error('Pinned local vendor package required');
-    const hash=createHash('sha256');for await(const bytes of fs.createReadStream(source))hash.update(bytes);
-    if(hash.digest('hex')!==customerWindowsCodexRelease.sha256)throw Error('Reviewed local vendor package required');
-   }
-   await packaged?.assertCurrent();signal.throwIfAborted();
-   await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source,target.path],undefined,15*60*1000,signal));
-   await packaged?.assertCurrent();
-   if((await inspect('seal')).state!=='present')throw Error('Actual copied vendor cache required');
-  }finally{await packaged?.close();}
- }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
-  await this.stageCachedCodexPackage(signal);
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs)),sourceCommit,version);
   await this.assertEnrolledVm(vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&receipt.state==='installed'){
@@ -773,27 +739,6 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId,sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
   }
   return receipt;
- }
- async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
-  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
-  await this.assertEnrolledVm(v.vmId);
-  const selected=this.applicationSource().baseline;
-  let baseline=selected;
-  const retained=this.deps.developmentApplication?.baselineForSource;
-  if(selected.kind==='aglit-development-windows-guest-v1'&&retained){
-   const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:selected.sourceCommit},signal));
-   if(!prior||Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Original installed development copy required');
-   const previous=retained(prior.sourceCommit);if(!previous)throw Error('Retained installed development build required');
-   const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-   if(previous.sourceCommit!==prior.sourceCommit||previous.version!==prior.version||createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex')!==prior.manifestSha256)throw Error('Original installed development manifest required');
-   baseline=previous;
-  }
-  const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-  // Reconnect admits the same immutable Desktop and Limited interactive task.
-  // Desktop owns guest OS/native-tool migrations and their versioned receipts.
-  const resumed=await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppResume():customerWindowsSharedAppResume,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs);
-  if(resumed!=='resumed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
-  await this.assertEnrolledVm(v.vmId);
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */

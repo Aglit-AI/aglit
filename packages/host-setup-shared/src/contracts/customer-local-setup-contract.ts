@@ -111,16 +111,11 @@ export const customerWindowsApplicationBootstrapSchema = {
     },
     {
       type: 'object', additionalProperties: false,
-      required: ['state', 'sourceCommit', 'version', 'chromeVersion', 'chromeInstalledByBootstrap',
-        'vendorAppVersion', 'vendorAppSignatureKind', 'nativeRuntimeHandoff'],
+      required: ['state', 'sourceCommit', 'version', 'nativeRuntimeHandoff'],
       properties: {
         state: { const: 'installed' },
         sourceCommit: { type: 'string', pattern: '^[a-f0-9]{40}$' },
         version: { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+$' },
-        chromeVersion: { type: 'string', minLength: 1, maxLength: 100 },
-        chromeInstalledByBootstrap: { type: 'boolean' },
-        vendorAppVersion: { type: 'string', minLength: 1, maxLength: 100 },
-        vendorAppSignatureKind: { const: 'Store' },
         nativeRuntimeHandoff: { const: 'unverified' },
       },
     },
@@ -130,9 +125,7 @@ export type CustomerWindowsApplicationBootstrap = {
   state: 'waiting-for-codex-installation'; sourceCommit: string; version: string;
   nativeRuntimeHandoff: 'unverified';
 } | {
-  state: 'installed'; sourceCommit: string; version: string; chromeVersion: string;
-  chromeInstalledByBootstrap: boolean; vendorAppVersion: string;
-  vendorAppSignatureKind: 'Store'; nativeRuntimeHandoff: 'unverified';
+  state: 'installed'; sourceCommit: string; version: string; nativeRuntimeHandoff: 'unverified';
 };
 export function parseCustomerWindowsActivation(value: unknown): CustomerWindowsActivationCheckpoint {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native Windows setup checkpoint unavailable');
@@ -154,10 +147,6 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
       v.sourceCommit !== sourceCommit || !/^[a-f0-9]{40}$/.test(sourceCommit) ||
       v.version !== version || !/^\d+\.\d+\.\d+$/.test(version) || v.nativeRuntimeHandoff !== 'unverified')
     throw new Error('Closed source-bound Windows app setup receipt required');
-  if (v.state === 'installed' && (typeof v.chromeVersion !== 'string' || !v.chromeVersion.length || v.chromeVersion.length > 100 ||
-      typeof v.chromeInstalledByBootstrap !== 'boolean' || typeof v.vendorAppVersion !== 'string' ||
-      !v.vendorAppVersion.length || v.vendorAppVersion.length > 100 || v.vendorAppSignatureKind !== 'Store'))
-    throw new Error('Native Windows app installation receipt unavailable');
   return { ...v } as CustomerWindowsApplicationBootstrap;
 }
 export type CustomerWindowsVmEngine='openvmm'|'hyper-v';

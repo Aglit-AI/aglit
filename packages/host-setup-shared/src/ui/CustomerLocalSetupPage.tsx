@@ -1,3 +1,4 @@
+import { canOpenCustomerHostProduct } from '../contracts/customer-host-platform-adapter';
 import type { CustomerHostComputersBridge } from '../contracts/customer-host-computers';
 import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
@@ -266,7 +267,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     if (embedded || initializing || !bridge || step !== 3 || busy || error ||
         !draftComplete || requiresConfigurationSave || automaticActivation.current ||
         actionBusy.current || actionCancelled.current || (state?.platform.os==='windows'
-          ? state?.vm.configuration?.state==='ready'&&state.vm.nativeValidation?.state==='validated'
+          ? Boolean(state&&canOpenCustomerHostProduct(state))
           : state?.vm.runtime?.state==='ready'||state?.vm.runtime?.state==='starting'||state?.vm.runtime?.state==='recovering'||
             state?.vm.configuration?.state==='bootstrapping'||state?.vm.manuallyStopped===true||
             state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error')) return;

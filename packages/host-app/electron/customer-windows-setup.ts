@@ -304,7 +304,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');
-      await runtime.resumeInstalledSharedApplication(signal);return {state:'resumed' as const};
+      await custody.open(deps.backgroundVm?'headless':'separate',signal);await runtime.waitForEnrollment(signal);return {state:'resumed' as const};
     }),
     refreshDevelopmentApplication:(detach:()=>Promise<void>) => exclusive(async signal=>{
       if(!await runtime.needsDevelopmentApplicationRefresh(signal))return false;
@@ -331,7 +331,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           if(JSON.stringify(await custody.ownerRecord())!==JSON.stringify(original))throw Error('Original mini computer changed during reconnect');
           return{agentId:checkpoint.agentId,...(checkpoint.agentId===customerWindowsPreservedRootAgentId?{preservedRoot:true as const}:{})};
         }
-        const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);reportActivation('Preparing automatic Windows sign-in…');await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);reportActivation('Checking the Windows desktop session…');await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};reportActivation('Preparing your selected Codex account…');await deps.prepareGuest?.(connection,signal);reportActivation('Installing Aglit, Codex and Chrome…');const bootstrap=await runtime.installSharedApplication(signal);
+        const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);reportActivation('Preparing automatic Windows sign-in…');await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);reportActivation('Checking the Windows desktop session…');await runtime.ensureFirstDesktopSession(signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};reportActivation('Preparing your selected Codex account…');await deps.prepareGuest?.(connection,signal);reportActivation('Installing Aglit Desktop…');const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
           await runtime.recordActivation('waiting-for-codex-installation');configuration={state:'waiting-for-codex-installation'};
           return {state:'waiting-for-codex-installation' as const};

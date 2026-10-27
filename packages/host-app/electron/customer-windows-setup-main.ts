@@ -10,7 +10,7 @@ import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../ho
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
-import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
+import { bootstrapCustomerHostComputer, canOpenCustomerHostProduct } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
@@ -592,7 +592,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     openReadyProductUi:async()=>{
     assertRuntime();const state=await platformSetup.adapter.getSetupState(platformSetup.currentId(), new AbortController().signal);
-    if(state.vm.configuration?.state !== 'ready' || state.vm.runtime?.state !== 'ready' || state.vm.nativeValidation?.state !== 'validated')return null;
+    if(!canOpenCustomerHostProduct(state))return null;
     return(await setup.getConnection()).openProductUi();
   } };
 }
