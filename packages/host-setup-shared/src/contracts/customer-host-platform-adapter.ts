@@ -115,7 +115,9 @@ export function canOpenCustomerHostProduct(setup: CustomerLocalSetupState): bool
   return setup.vm.state === 'enrolled' && Boolean(setup.vm.configuration?.agentId) &&
     ['installed', 'ready'].includes(setup.vm.configuration?.state ?? '') &&
     setup.vm.runtime?.state === 'ready' &&
-    (!setup.vm.nativeValidation ||
+    // Windows tool readiness belongs to Desktop and cannot block reconnecting
+    // its already configured product. This grants no native tool authority.
+    (setup.platform.os === 'windows' || !setup.vm.nativeValidation ||
       ['waiting-for-native-onboarding', 'validating', 'validated'].includes(setup.vm.nativeValidation.state));
 }
 
