@@ -93,7 +93,12 @@ print(json.dumps({'argv':a,'owner':o}))`;
   const relative='packages/pipeline-app/scripts/package-cd.cjs',parentRoot=observed.argv[1].slice(0,-('/'+relative).length);
   need(fs.realpathSync(parentRoot)===parentRoot,'Original immutable launcher root required');
   const entry=hold(observed.argv[1],rows);entry.name='launcher:'+relative;
-  const profile=require('./package-output-reader-policy.cjs').bootstrap.find(p=>p.files[relative]===heldHash(entry));
+  const profile=require('./package-output-reader-policy.cjs').bootstrap.find(p=>{
+    if(p.files[relative]!==heldHash(entry))return false;
+    const candidates=[];
+    try{return Object.entries(p.files).every(([name,digest])=>heldHash(name===relative?entry:hold(path.join(parentRoot,name),candidates))===digest);}
+    finally{for(const row of candidates)fs.closeSync(row.fd);}
+  });
   need(profile,'Unreviewed immutable launcher source contract');
   for(const [name,digest]of Object.entries(profile.files)){
     let row=name===relative?entry:hold(path.join(parentRoot,name),rows);row.name='launcher:'+name;
