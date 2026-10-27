@@ -206,7 +206,7 @@ async function startController() {
   const hostEnvironment=process.platform==='darwin'?customerHostNamespace().environment:
     createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))()==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
   const customerMacApp=isCustomerMacStoreRuntime()||isCustomerVendorPackage(process.resourcesPath);
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...(process.platform==='win32'?customerHostWindowOptions(process.platform):{width:1000,height:800,titleBarStyle:'hidden' as const,autoHideMenuBar:true,trafficLightPosition:{x:16,y:28},backgroundColor:'#ffffff'}), show: !standby,
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...customerHostWindowOptions(process.platform), show: !standby,
     webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.on('page-title-updated', event => { event.preventDefault(); });
