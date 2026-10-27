@@ -46,6 +46,10 @@ import {parseManagedWindowsDesktopReleaseChannel,parseManagedWindowsEmployeeRest
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
+// Enclose the nested Chrome/Codex downloads (4m each), AppX registration
+// (9m), native connection (90s), asset worker (180s), and remaining bounded work.
+// The previous 8m outer timer expired before the 9m registration could finish.
+const customerWindowsApplicationBootstrapTimeoutMs=25*60*1000;
 type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
   user:CustomerWindowsGuestUser;password:string;credentialPolicy?:'shared-admin-v1';state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
@@ -762,7 +766,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const {vmId,owner,baseline,sourceCommit,version,files}=await this.stageSharedApplication(signal);
   await this.stageCachedCodexPackage(signal);
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner,sourceCommit,version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs)),sourceCommit,version);
   await this.assertEnrolledVm(vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&receipt.state==='installed'){
    const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
@@ -796,7 +800,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   await this.stageCachedCodexPackage(signal);
   // Reuse the same native bootstrap admission and interactive task. A previous
   // installation receipt cannot prove that its Desktop process is still alive.
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs)),baseline.sourceCommit,baseline.version);
   if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
   await this.assertEnrolledVm(v.vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication&&process.env.NODE_ENV==='development'){
