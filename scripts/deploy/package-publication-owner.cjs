@@ -376,7 +376,13 @@ async function unpublishedHeld(authorityFile,settle,gate){
  const config=read(owner.configPath,true);
  phase='native-proof';
  const native=require('./package-publication-windows-recovery.cjs').prepare({owner,input,terminalStage:stage,children,completionSha256,githubExecutable:config.githubExecutable,read:file=>{need(file===completionPath);return completion;}});
- need(!Object.hasOwn(input,'sourceAdmission'),'package-publication-unpublished-source');
+ phase='source-admission';
+ // Abandonment preserves the frozen source reference but cannot publish a build
+ // or qualify a successor; its current Pipeline run may legitimately advance.
+ if(Object.hasOwn(input,'sourceAdmission')){
+  need(input.sourceAdmission.file===path.join(input.sourceRoot,'.deploy-state','desktop-app-source-admission.json'),'package-publication-unpublished-source');
+  read(input.sourceAdmission.file);need(originals.at(-1).original.sha256===input.sourceAdmission.sha256,'package-publication-unpublished-source');
+ }
  function assertClosed(){
   phase='source-admission';for(const row of originals)unchanged(row.file,row.original,row.configuration);
   need(files.read(path.join(workspace,'publication-writer-result.json'))===null,'package-publication-result-already-recorded');phase='native-proof';native.assertClosed();
@@ -386,7 +392,7 @@ async function unpublishedHeld(authorityFile,settle,gate){
   try{return JSON.parse(execFileSync(native.gh,['api',...args,'--hostname','github.com'],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
   catch(error){if(absent&&error.status===1&&/\(HTTP 404\)/.test(String(error.stderr))){try{if(JSON.parse(String(error.stdout)).status==='404')return null;}catch{}}throw Error('package-publication-unpublished-read-unavailable');}
  }
- function snapshot(){phase='github';
+ function snapshot(){assertClosed();phase='github';
   const repository=github(['repos/'+repo]);need(Number.isSafeInteger(repository.id)&&repository.id>0&&repository.full_name===repo&&repository.private===false&&repository.archived===false&&repository.permissions?.push===true,'package-publication-unpublished-repository');
   const query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){databaseId isDraft}}}';
   const graph=github(['graphql','-f','query='+query,'-f','owner=Aglit-AI','-f','name=desktop-app-release-canary','-f','tag='+tag]);
