@@ -24,6 +24,8 @@ function parse(bytes){
  return value;
 }
 function readNativeCommandClosure(config,target,state,original){
+ const inspected=require('./package-cd-inspected-command-closure.cjs').readInspectedCommandClosure(config,target,state,original);
+ if(inspected)return inspected;
  const desktopReboot=require('./package-cd-desktop-reboot-closure.cjs').readDesktopRebootClosure(config,target,state,original);
  if(desktopReboot)return desktopReboot;
  const reboot=require('./package-cd-android-reboot-closure.cjs').readAndroidRebootClosure(config,target,state,original);
