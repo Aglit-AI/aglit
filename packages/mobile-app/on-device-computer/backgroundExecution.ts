@@ -65,7 +65,7 @@ export async function withMobileComputerExecution<T>(
         let admissionOpen = true;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const admission = native.begin(id, title.slice(0, 160));
+          const admission = native.begin(id, title.slice(0, 120));
           void admission.then(() => { if (!admissionOpen || closed) void end(); }, () => {});
           const granted = await Promise.race([
             admission,
