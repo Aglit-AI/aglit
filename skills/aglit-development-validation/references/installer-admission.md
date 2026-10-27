@@ -228,6 +228,19 @@ from live effect admission; repeatedly compiling WHP probes inside provisioning
 metadata reads can exhaust account model-discovery deadlines. Recheck the live
 host and private directory at each native effect, as the existing custody path does.
 
+Classify an owned SSH occurrence before diagnosing its lifetime: finite guest
+programs and the intentionally persistent `ui.ps1` relay have different closure
+requirements. A healthy guest service does not identify which startup step has
+finished. On Windows, an AUMID/COM launch does not automatically persist the
+controller's console-only program traces; do not assume a Host log receipt exists.
+Use current native PID/birth/parent evidence and closed command classifications.
+For a bounded exact-relay diagnosis, distinguish private readiness, channel open,
+actual HTTP bytes and EOF closure. Keep tokens and response bodies private, and
+settle the probe's exact guest children and ProxyCommand child even when SSH has
+already exited. Such a diagnostic does not replace installed model/tool, advancing
+video, input and reconnect acceptance. Record parser anomalies rather than
+declaring an overall protocol pass from HTTP 200 alone.
+
 A persistent OpenVMM VMGS container alone is not TPM identity proof. The evaluated
 prebuilt OpenVMM/OpenHCL path reported `no_persistent_secrets` and ephemeral TPM
 stores; its EK SHA256 changed after engine restart while UUID/SID stayed intact.
