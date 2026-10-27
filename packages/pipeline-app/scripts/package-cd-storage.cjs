@@ -82,7 +82,21 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   if(onOutput!==undefined&&(typeof onOutput!=='function'||options.stdio!=='inherit'))throw Error('Command output capture requires an inherited terminal');
   let admission;
   let result,outcome;
-  let child, pressure, spawnFailure, spawnCloseDeadline, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false;
+  let child, pressure, spawnFailure, spawnCloseDeadline, closed = false, ready = false, windowsTreeStop, escalation, abort, rejectCommand, pressureAt, forced = false, closureReported = false;
+  const logPressure = message => {
+    if(onOutput&&child?.pid)try{onOutput('stderr',Buffer.from(message+'\n'));}catch{onOutput=undefined;console.error('Package command log capture unavailable.');}
+  };
+  const unconfirmedClosure = error => {
+    if(pressure){
+      if(!closureReported){
+        closureReported=true;
+        const warning='Native package closure unconfirmed; inspect detached descendants before retry';
+        pressure.message+='; '+warning;logPressure(warning);
+      }
+      error=pressure;
+    }
+    return Object.assign(error,outcome,{nativeClosureUnconfirmed:true,capacityReason:pressure?.capacityReason||error.capacityReason,packageCommandStarted:Boolean(child?.pid),packageCommandClosed:false});
+  };
   const groupAlive = () => {
     if (!child?.pid) return false;
     try { process.kill(-child.pid, 0); return true; }
@@ -106,8 +120,13 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
   try {
     admission = assertCapacity(config);
     stop = budget.watch(config, error => {
+      if(pressure)return;
       pressureAt = Date.now();
       pressure = Object.assign(error, { capacityReason: error.capacityReason || 'inventory' });
+      const diagnostics=pressure.capacityDiagnostics;
+      if(Number.isSafeInteger(diagnostics?.lastFreeBytes)&&diagnostics.lastFreeBytes>=0&&diagnostics.minimumBytes===budget.RUNNING_RESERVE_BYTES)
+        pressure.message+='; originalHostFreeBytes='+diagnostics.lastFreeBytes+'; requiredBytes='+diagnostics.minimumBytes;
+      logPressure(pressure.message);
       signal('SIGTERM');
       // The native heavy-lease owner drains its detached group after five
       // seconds. Let that owner finish before escalating its enclosing group.
@@ -180,11 +199,11 @@ async function run(command, args, options, config, beforeStart, onOutput, forwar
           if (forced) throw Object.assign(Error(`Forced package group ${child.pid} shutdown requires detached-descendant inspection before retry`), { nativeClosureUnconfirmed: true });
         }
       }
-    } catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+    } catch (error) { throw unconfirmedClosure(error); }
     finally {
       if (stop) {
         try { await stop(); }
-        catch (error) { throw Object.assign(error, outcome, { nativeClosureUnconfirmed: true, capacityReason: pressure?.capacityReason || error.capacityReason, packageCommandStarted: Boolean(child?.pid) }); }
+        catch (error) { throw unconfirmedClosure(error); }
       }
     }
   }
