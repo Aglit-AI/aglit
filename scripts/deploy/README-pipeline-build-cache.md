@@ -102,7 +102,7 @@ bytes. Reuse never changes the original compilation provenance. The cache remain
 limited to three archives and 192 MiB; only capacity pressure evicts the oldest
 verified entries. Unknown owners or content are preserved for inspection. Fresh installs prefer the package manager's cached
 packages, retain the frozen lockfile and fetch only for the current OS/CPU with
-network concurrency four. Mutable build outputs stay in the candidate worktree.
+network concurrency four. Mutable build outputs stay in the target/ABI reusable source directory; Pipeline does not create candidate Git worktrees.
 
 The bounded private runner log now records `runtimeJobTiming` with exact job ID,
 source, phase, elapsed milliseconds and cache hit where applicable. Phases are

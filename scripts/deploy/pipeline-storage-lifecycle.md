@@ -7,6 +7,16 @@ provenance is still checked for every job, and dependency fingerprints still dec
 whether installation is needed. Authored edits and unknown publication custody
 block reuse. An unfinished or uncertain publication keeps its original preparation
 until the original job is reconciled; it never causes an unbounded second slot.
+Pipeline must not create Git worktrees, including for controller updates. Device
+controllers use their verified installed Desktop generation; legacy PackageCD
+uses its configured installed entry. Build commands use a standalone Git checkout
+at `<target-cache>/builds/<platform>-<arch>-node<ABI>/reusable-v1/source`.
+Dependencies and compiler caches persist there across commits. Each attempt keeps
+small immutable source/config provenance rather than a new dependency tree.
+
+Keep final publication staging separate from reusable build inputs. Remove only
+the exact owned staging payload after independently verified upload/publication;
+retain durable receipts and unknown/failed upload payloads for reconciliation.
 Historical per-revision sources remain under their existing recovery/retention ownership.
 
 Retain historical compiler installations while configuration still references them.
