@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/host-app",
-  "version": "5.0.95",
+  "version": "5.0.96",
   "private": true,
   "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
   "type": "commonjs",

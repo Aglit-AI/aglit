@@ -14,10 +14,12 @@ function read(file, maximum=33554432) {
  } finally {fs.closeSync(fd);}
 }
 function parse(value) {
- record(value,schema.required);
+ record(value,[...schema.required,...(Object.hasOwn(value??{},'windowsProfileAcl')?['windowsProfileAcl']:[])]);
  if(value.kind!==schema.properties.kind.const||! /^[a-f0-9]{40}$/.test(value.sourceCommit)||! /^\d+\.\d+\.\d+$/.test(value.version)||!Array.isArray(value.files)||value.files.length!==files.length||!Array.isArray(value.sourceInputs)||value.sourceInputs.length<1||value.sourceInputs.length>2000)throw Error('Controller source and fixed build closure required');
  const seen=new Set();for(const row of value.files){record(row,['path','bytes','sha256']);if(!files.includes(row.path)||seen.has(row.path)||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>33554432||! /^[a-f0-9]{64}$/.test(row.sha256))throw Error('Controller file pin required');seen.add(row.path);}
  const sources=new Set();for(const row of value.sourceInputs){record(row,['path','sha256']);if(typeof row.path!=='string'||row.path.length>512||row.path.startsWith('/')||row.path.split('/').some(x=>!x||x==='.'||x==='..')||/[\x00-\x1f\x7f]/.test(row.path)||sources.has(row.path)||! /^[a-f0-9]{64}$/.test(row.sha256))throw Error('Actual compiler input pin required');sources.add(row.path);}
+ if(Object.hasOwn(value,'windowsProfileAcl')){const row=value.windowsProfileAcl;record(row,['path','bytes','sha256']);
+  if(row.path!=='windows-profile-acl.node'||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>4194304||! /^[a-f0-9]{64}$/.test(row.sha256)||!sources.has('packages/host-app/native/windows-profile-acl.cpp')||!sources.has('packages/host-app/scripts/build-windows-profile-acl.cjs'))throw Error('Source-bound native profile ACL binding required');}
  return value;
 }
 function admit(manifestPath, source, repo) {

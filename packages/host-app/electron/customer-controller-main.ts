@@ -46,7 +46,7 @@ import { createCustomerHostComputers } from './customer-host-computers';
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
 import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from './customer-windows-computer-context';
 import { parseCustomerHostComputersRequest } from '../../host-setup-shared/src/contracts/customer-host-computers';
-import { configureCustomerHostProfile, customerHostNamespace, isCustomerControllerPackage, customerWindowsStoreMode } from './customer-host-package';
+import { configureCustomerHostProfile, customerHostNamespace, isCustomerControllerPackage, customerWindowsStoreMode, prepareWindowsCustomerProfileVerifier } from './customer-host-package';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { createCustomerControllerStorage } from './customer-controller-storage';
 import { prepareCustomerControllerStorage } from './customer-controller-storage-preparation';
@@ -155,6 +155,7 @@ async function startController() {
     throw Error('Additional mini computers require the ordinary customer Host');
   if(process.argv.some(value=>value.startsWith('--aglit-host-generation-standby'))&&(prepareSelector||restoreSelector||releaseSelector))throw Error('Exclusive original Host generation required');
   if(prepareSelector&&(releaseSelector||restoreSelector||process.platform!=='win32'))throw Error('Exclusive original Windows preparation owner required');
+  prepareWindowsCustomerProfileVerifier();
   if(restoreSelector&&(releaseSelector||process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Exclusive original Windows restore owner required');
   if(releaseSelector&&(process.platform!=='win32'||!isPrivateCustomerProfile(path.join(app.getPath('appData'),'Aglit Customer Host'))))throw Error('Existing original Windows release owner required');
   startupPhase = 'private-profile';

@@ -1,4 +1,4 @@
-import {windowsProfileAcl} from './customer-windows-profile-acl';
+import {windowsProfileAcl,prepareWindowsProfileAclBinding} from './customer-windows-profile-acl';
 import storeIdentity from '../windows-store-identity.json';
 import { selectCustomerHostNamespace } from '../../host-setup-shared/src/contracts/customer-host-environment';
 import fs from 'node:fs';
@@ -80,6 +80,15 @@ ${nativeCustomerStoreIdentityScript}
     ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',source],{encoding:'utf8',input:JSON.stringify({storeMode,pid:process.pid,packageFullName:path.basename(packageRoot),packageRoot}),timeout:15000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore']}).trim();
   if(result!=='package')throw Error('Original native package resources required');
   nativeWindowsPackageRoot=packageRoot;
+}
+/** Establish the native package witness before the first private-profile query. */
+export function prepareWindowsCustomerProfileVerifier():void {
+  if(process.platform!=='win32')return;
+  if(customerWindowsStoreMode()){
+    attestNativeCustomerWindowsPackageRoot();
+    if(!isNativeCustomerWindowsPackageResources(process.resourcesPath))throw Error('Original native package verifier resources required');
+  }
+  prepareWindowsProfileAclBinding(process.resourcesPath);
 }
 export function prepareWindowsCustomerHostProfile(profile:string,qualificationScopeId?:string,storeMode?:'store'|'local-test'):void {
   if(storeMode!==undefined&&(!['store','local-test'].includes(storeMode)||customerWindowsStoreMode()!==storeMode||qualificationScopeId))throw Error('Original Store profile required');

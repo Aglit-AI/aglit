@@ -124,7 +124,7 @@ if(!managed){
 // The signed public installer is ~1GB. Keep it outside in-memory resource
 // tuples and stream native held-file hashes for admission and copied-byte checks.
 const codexResource=managed?null:require('../../scripts/deploy/customer-windows-codex-resource.cjs').admit({root:repo,source:entry.sourceCommit,file:input('AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX')});
-const publicResources=[...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const publicResources=[[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const resourceLimit=name=>name.startsWith('windows-openvmm/')?128*1024**2:4*1024**2;
 const verifyInputs=()=>{controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
