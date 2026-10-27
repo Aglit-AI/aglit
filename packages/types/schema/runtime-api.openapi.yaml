@@ -5678,6 +5678,13 @@ paths:
           description: Invalid scope, input, or expired credential
         '401':
           description: Missing or invalid scoped credential
+  /system/settings:
+    get:
+      $ref: 'api.openapi.yaml#/paths/~1system~1settings/get'
+  /system/settings/anywhere-access:
+    put:
+      $ref: 'api.openapi.yaml#/paths/~1system~1settings~1anywhere-access/put'
+
   /system/user-settings:
     get:
       operationId: getUserSettings

@@ -1077,7 +1077,7 @@ function captureDependencyGraphInputs(source,control,controls,references){
  // Before installation neither file exists. A partially published/unknown
  // graph stays protected rather than being guessed to have no old inputs.
  if(!metadata&&!workspace)return;
- need(metadata&&workspace&&metadata.value.layoutVersion===5&&metadata.value.nodeLinker==='hoisted'&&object(workspace.value.projects)&&Object.keys(workspace.value.projects).length<=128,'Unknown current PNPM dependency input contract');
+ need(metadata&&workspace&&metadata.value.layoutVersion===5&&object(workspace.value.projects)&&Object.keys(workspace.value.projects).length<=128&&(metadata.value.nodeLinker==='hoisted'||metadata.value.nodeLinker==='isolated'&&metadata.value.packageManager==='pnpm@12.6.0'&&workspace.value.settings?.nodeLinker==='isolated'),'Unknown current PNPM dependency input contract');
  for(const k of ['storeDir','virtualStoreDir']){const p=metadata.value[k];need(typeof p==='string'&&p.length>0&&p.length<=4096&&!/[\x00-\x1f\x7f]/.test(p),'Unknown current PNPM input location');const input=path.isAbsolute(p)?exactPath(p):path.resolve(modules,p);ref(references,metadata.control,'current-pnpm-'+k,input);}
  for(const directory of Object.keys(workspace.value.projects)){exactPath(directory);ref(references,workspace.control,'current-pnpm-workspace-project',directory);}
 }

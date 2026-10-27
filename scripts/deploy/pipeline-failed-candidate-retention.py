@@ -792,8 +792,25 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
             'capture-ignored-package-directory-protected')
     raw, manifest = capture_pnpm_control(entry/'package.json', closed_at)
     package = json.loads(raw)
-    require(package.get('name') == expected and isinstance(package.get('version'),str),
-            'capture-ignored-package-manifest-identity-required')
+    require(isinstance(package.get('version'),str), 'capture-ignored-package-manifest-identity-required')
+    registry_name = package.get('name')
+    if registry_name != expected:
+        # Codex publishes its platform payload under an npm alias. Admit only
+        # that exact alias in the original committed pnpm snapshot, then still
+        # require byte-identical manifest custody at its declared hoisted input.
+        require(expected == '@openai/codex-darwin-arm64' and registry_name == '@openai/codex'
+                and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-darwin-arm64', package['version']),
+                'capture-ignored-package-manifest-identity-required')
+        lock, _ = capture_pnpm_control(source/'pnpm-lock.yaml', closed_at, 32*1024**2)
+        frozen = guards.git(source, 'show', sha+':pnpm-lock.yaml', timeout=10).stdout.encode()
+        require(lock == frozen, 'capture-ignored-alias-original-lock-required')
+        snapshots = lock.decode().split('\nsnapshots:\n')
+        require(2 <= len(snapshots) <= 3, 'capture-ignored-alias-snapshot-required')
+        owner = '@openai/codex@'+package['version'].removesuffix('-darwin-arm64')
+        blocks = [match for section in snapshots[1:] for match in re.finditer(r"(?m)^  '"+re.escape(owner)+r"':\n    optionalDependencies:\n((?:      '[^'\n]+': '[^'\n]+'\n)+)", section)]
+        declaration = "      '"+expected+"': '"+registry_name+'@'+package['version']+"'\n"
+        require(len(blocks) == 1 and declaration in blocks[0].group(1).splitlines(keepends=True),
+                'capture-ignored-alias-not-in-original-lock')
     matches = [p for p, value in projects.items() if value == expected and p != source]
     if matches:
         require(len(matches) == 1 and matches[0].parent == source/'packages',
@@ -805,7 +822,7 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
                    'resolvedDirectory':str(project), 'native':sharing_stamp(project.lstat()),
                    'link':None, 'manifest':producer}
     else:
-        key = expected+'@'+package['version']; candidates = (locations or {}).get(key)
+        key = registry_name+'@'+package['version']; candidates = (locations or {}).get(key)
         require(isinstance(candidates,list) and 0 < len(candidates) <= 128,
                 'capture-ignored-package-not-in-original-pnpm-locations')
         binding = None

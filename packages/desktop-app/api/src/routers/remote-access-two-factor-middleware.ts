@@ -182,6 +182,10 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       res.status(405).json({ error: 'Authenticated response body required' });
       return;
     }
+    if (!(await container.resolve(SystemSettingsService).isAnywhereAccessEnabled())) {
+      res.status(403).json({ authenticated: false, error: 'anywhere_access_disabled' });
+      return;
+    }
     const twoFactorRequired = await resolveTwoFactorRequirement();
     const service = container.resolve(RemoteSessionService);
     const { session, reason, token, source } = await validateSessionForRequest(remoteReq, service);

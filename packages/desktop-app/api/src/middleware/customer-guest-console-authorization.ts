@@ -31,7 +31,7 @@ import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, parseSessionAssetReference, type 
 const operations = new Set([
   'getAgentModelCatalog', 'updateAgentModelSelection',
   'getAgentDevices','attachAgentDevice','listEmployeeStreamDevices',
-  'getUserSettings','updateUserSettings',
+  'getUserSettings','updateUserSettings','getSystemSettings','updateAnywhereAccess',
   'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
@@ -126,9 +126,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     !!phones?.assignments[0].additionalDeviceIds.includes(id);
   const inventoryPartition = managed?.workspaceId ?? phones?.scope.workspaceId;
   if (local && req.body?.deviceId === `agent:${receipt.agentId}`) req.body.deviceId = deviceId;
-  if(operationId==='getUserSettings'||operationId==='updateUserSettings'){
+  if(operationId==='updateAnywhereAccess') {
+    if(Object.keys(params).length || Object.keys(req.query).length ||
+       !req.body || Array.isArray(req.body) || Object.keys(req.body).join(',')!=='enableAnywhereAccess' ||
+       typeof req.body.enableAnywhereAccess!=='boolean') throw Error('Closed native settings input required');
+  }
+  if(operationId==='getUserSettings'||operationId==='getSystemSettings'||operationId==='updateUserSettings'){
     if(Object.keys(params).length||Object.keys(req.query).length)throw Error('Closed native settings scope required');
-    if(operationId==='getUserSettings'){
+    if(operationId==='getUserSettings'||operationId==='getSystemSettings'){
       if(req.body!==undefined&&(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length))throw Error('Closed native settings input required');
     }else{
       const schema=RUNTIME_API_ROUTE_DEFS.updateUserSettings.requestBodySchema;

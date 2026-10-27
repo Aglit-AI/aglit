@@ -9400,7 +9400,7 @@ async function initializeServices() {
       });
 
       // Register global IPC handler for all routers
-      BaseRouter.registerGlobalIPCHandler();
+      BaseRouter.registerGlobalIPCHandler(isOwnedLocalProductFrame);
       const localChatSettings = container.resolve(SystemSettingsService);
       await localChatSettings.admitLocalExecution().catch(() => {});
       registerNativeChatReads({
