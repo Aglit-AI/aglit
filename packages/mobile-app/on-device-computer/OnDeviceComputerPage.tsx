@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
+import { findNodeHandle, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, Text, View } from 'react-native';
 import type { OnDeviceComputerState } from '@aglit-ai/types/generated/runtime-api-types';
 import { OnDeviceComputer } from './runtime';
 import { getLocalComputer, type WindowSurface } from './localHost';
@@ -73,8 +73,7 @@ export function ComputerDesktop({ computer, onClose, onConfigured, onSetup, onMi
       if (mounted.current) setDesktop(next);
     });
     const unsubscribeTerminal = computer.subscribeTerminal(() => { if (mounted.current) setTerminalOutput(computer.terminalHistory()); });
-    const appState = AppState.addEventListener('change', next => { if (next !== 'active') computer.stop(); });
-    return () => { mounted.current = false; computer.stop(); unsubscribeDesktop(); unsubscribeTerminal(); appState.remove(); };
+    return () => { mounted.current = false; computer.stop(); unsubscribeDesktop(); unsubscribeTerminal(); };
   }, [computer]);
 
   const refresh = async () => {

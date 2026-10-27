@@ -55,8 +55,15 @@
   return self;
 }
 - (NSDictionary *)getSettings {
-  return @{ @"deviceId": self.deviceId ?: @"aglit-mini-computer", @"width": @(self.width),
-            @"height": @(self.height), @"frameRate": self.captureView ? @10 : @15 };
+  NSMutableDictionary *settings = [@{ @"deviceId": self.deviceId ?: @"aglit-mini-computer",
+                                     @"frameRate": self.captureView ? @10 : @15 } mutableCopy];
+  // ReplayKit may start before its first sample. Unknown dimensions stay absent
+  // until actual pixels arrive; the physical display is not the scene's size.
+  if (self.width > 0 && self.height > 0) {
+    settings[@"width"] = @(self.width);
+    settings[@"height"] = @(self.height);
+  }
+  return settings;
 }
 // RN re-enabling an ended track must not silently restart recording permission.
 - (void)startCapture {}
@@ -268,7 +275,7 @@
   WKSnapshotConfiguration *configuration = [WKSnapshotConfiguration new];
   configuration.rect = webView.bounds;
   configuration.afterScreenUpdates = NO;
-  CGFloat screenScale = MAX(1.0, webView.window.screen.scale);
+  CGFloat screenScale = MAX(1.0, webView.traitCollection.displayScale);
   configuration.snapshotWidth = @(MIN(1024, webView.bounds.size.width * ((UIGraphicsImageRendererFormat *)renderer.format).scale) / screenScale);
   [webView takeSnapshotWithConfiguration:configuration completionHandler:^(UIImage *snapshot, NSError *error) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -485,8 +492,6 @@ RCT_EXPORT_METHOD(snapshotDesktopView:(nonnull NSNumber *)viewTag resolver:(RCTP
   controller.streamId = streamId;
   controller.diagnostic = diagnostic;
   controller.captureView = view;
-  controller.width = (int)(UIScreen.mainScreen.bounds.size.width * UIScreen.mainScreen.scale);
-  controller.height = (int)(UIScreen.mainScreen.bounds.size.height * UIScreen.mainScreen.scale);
   controller.deviceId = viewRender ? @"aglit-desktop-view-render" : diagnostic ? @"aglit-diagnostic-video" : @"aglit-mini-computer";
   self.active = controller;
   __weak typeof(self) weakSelf = self;

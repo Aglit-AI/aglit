@@ -2,7 +2,7 @@ import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { createMobileAgentSetup } from './mobileSetup';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, findNodeHandle, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { findNodeHandle, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { ComputerDesktop } from './OnDeviceComputerPage';
 import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
@@ -45,8 +45,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
       Object.assign(value.bridge, { setup: setup.adapter });
       setConfigured(value.computer.state().configured); setHost(value);
     }).catch(failure => { if (!cancelled) setError(failure.message); });
-    const lifecycle = AppState.addEventListener('change', state => { if (state !== 'active') opened?.computer.stop(); });
-    return () => { cancelled = true; disposeSetup?.(); lifecycle.remove(); opened?.bridge.invalidate(); opened?.computer.stop(); };
+    return () => { cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
   const showDesktop = desktop;
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>

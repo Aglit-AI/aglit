@@ -41,7 +41,7 @@ function nativeBuild(work,pin){
  // Use the same code-owned v2 input names as native admission. The runtime
  // creates this release's entry before the controller compiler consumes it.
  for(const name of require('./cd-native-inputs-v2.schema.json').properties.inputs.required)need(typeof env[name]==='string'&&path.isAbsolute(env[name])&&path.resolve(env[name])===env[name]);
- const runtime=path.join(work,'runtime'),controller=path.join(root,'packages/host-app/.build/customer-controller-'+randomUUID()),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
+ const runtime=path.join(work,'runtime'),controller=path.join(work,'controller'),output=path.join(work,'distribution'),oauth=path.join(work,'oauth-proxy');
  const log=fs.openSync(path.join(work,'native-build.log'),'wx',0o600);
  try{
  // A sync deadline must not wait on a child ignoring TERM. Failure returns to
@@ -58,6 +58,23 @@ function nativeBuild(work,pin){
  run('package',[own.resolve('electron-builder/cli.js'),'--publish','never','--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app/electron-builder.mac-store.config.cjs'),'--mac','mas','--arm64']);
  }finally{process.umask(packageMask);}
  }finally{fs.closeSync(log);}
+}
+// These directories are private Store-only producer/staging outputs, never a
+// downloaded-app baseline. Keep the small original intents and receipts.
+function cleanupUploadedWork(work,candidate,observed){
+ const result={store:'mac-app-store',version:candidate.version,build:candidate.build,buildId:observed.buildId,disposition:'removed',removed:[],deferred:[]};
+ for(const name of ['distribution','runtime','oauth-proxy','controller']){
+  const directory=path.join(work,name);
+  try{
+   let stat;try{stat=fs.lstatSync(directory);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+   need(stat.isDirectory()&&!stat.isSymbolicLink());
+   fs.rmSync(directory,{recursive:true});result.removed.push(name);
+  }catch{result.disposition='deferred';result.deferred.push(name);}
+ }
+ // Cleanup never changes a verified upload into a retry, including on disk-full
+ // receipt failure. The terminal upload receipt is durable before removal.
+ try{files.exclusive(path.join(work,'upload-cleanup-'+randomUUID()+'.json'),JSON.stringify({...result,checkedAt:new Date().toISOString()})+'\n');}catch{}
+ return result;
 }
 async function macAppStore({source,nativeAdmission},buildOnly){
  need(process.platform==='darwin'&&process.arch==='arm64'&&nativeAdmission?.macAppStore&&/^[a-f0-9]{64}$/.test(nativeAdmission.identity));
@@ -85,18 +102,34 @@ async function macAppStore({source,nativeAdmission},buildOnly){
  }
  const record=files.read(recordFile);need(record);const saved=JSON.parse(record.bytes);
  need(saved&&Object.keys(saved).sort().join(',')==='app,candidate,descriptorSha256,nativeBuildInputSha256,source'&&saved.source===source&&saved.descriptorSha256===original.sha256&&saved.nativeBuildInputSha256===nativeAdmission.identity&&saved.candidate?.version===value.marketingVersion&&saved.candidate.build===value.buildNumber&&saved.candidate.sourceCommit===source&&saved.candidate.file===path.join(work,'distribution/mas-arm64','Aglit-'+value.marketingVersion+'-arm64.pkg')&&saved.app===path.join(work,'distribution/mas-arm64/Aglit.app'));
+ const uploadedFile=path.join(work,'uploaded-build.json'),uploaded=files.read(uploadedFile);
+ const metadataCustody=async()=>{files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);unchangedProfile(value.profile,profileSnapshot);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');};
+ const appleRequest=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
+ if(uploaded){
+  const terminal=JSON.parse(uploaded.bytes);
+  need(terminal.kind==='aglit-mac-store-uploaded-build-v1'&&JSON.stringify(terminal.candidate)===JSON.stringify(saved.candidate)&&terminal.processingState==='VALID'&&typeof terminal.buildId==='string');
+  const intent=files.read(path.join(work,'upload-intent.json'));need(intent?.bytes.equals(Buffer.from(JSON.stringify(saved.candidate)+'\n')));
+  const request=async route=>{await metadataCustody();files.unchanged(uploadedFile,uploaded);const result=await appleRequest(route);await metadataCustody();files.unchanged(uploadedFile,uploaded);return result;};
+  await uploader.admitStore(request,saved.candidate);const observed=await uploader.observeBuild(request,saved.candidate);
+  need(observed?.processingState==='VALID'&&observed.buildId===terminal.buildId);
+  const cleanup=cleanupUploadedWork(work,saved.candidate,observed);
+  console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,...observed,reusedUploadedBuild:true,cleanup,submittedForReview:false,released:false}));return;
+ }
  const held=await files.holdAssets(path.dirname(saved.candidate.file),[path.basename(saved.candidate.file)],4*1024**3);
+ let uploadedBuild;
  try{
  need(held.assets[0].sha256===saved.candidate.sha256);
- const custody=async()=>{held.assertUnchanged();files.unchanged(pin.path,original);files.unchanged(recordFile,record);files.unchanged(value.appStoreConnect.keyPath,key);unchangedProfile(value.profile,profileSnapshot);await nativeAdmission.verify();need(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()===source&&execFileSync('git',['status','--porcelain','--untracked-files=no'],{cwd:root,encoding:'utf8'}).trim()==='');};
+ const custody=async()=>{held.assertUnchanged();await metadataCustody();};
  const verify=async()=>{await custody();artifact.verifyApplication(saved.app,{version:value.marketingVersion,build:value.buildNumber,profile,source});artifact.verifyPackage(saved.candidate.file,artifact.admitInstallerIdentity(value.installerIdentity));};
  if(buildOnly){await verify();console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,built:true,uploaded:false,submittedForReview:false,released:false}));return;}
- const appleRequest=require('../../../scripts/deploy/pipeline-mobile-stores.cjs').createAppleApiClient({...value.appStoreConnect,privateKey:key.bytes});
  const request=async route=>{await custody();const result=await appleRequest(route);await custody();return result;};
  const command=async validate=>{await verify();await uploader.runAltool(saved.candidate,value.appStoreConnect,validate);await verify();};
- const result=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command,onObservation:value=>console.log(JSON.stringify(value))});
- console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,...result,submittedForReview:false,released:false}));
+ uploadedBuild=await uploader.upload({candidate:saved.candidate,directory:work,verify,request,command,onObservation:value=>console.log(JSON.stringify(value))});
+ need(uploadedBuild.processingState==='VALID');await custody();
+ files.exclusive(uploadedFile,JSON.stringify({kind:'aglit-mac-store-uploaded-build-v1',candidate:saved.candidate,...uploadedBuild,checkedAt:new Date().toISOString()})+'\n');
  }finally{held.close();}
+ const cleanup=cleanupUploadedWork(work,saved.candidate,uploadedBuild);
+ console.log(JSON.stringify({store:'mac-app-store',version:value.marketingVersion,build:value.buildNumber,...uploadedBuild,cleanup,submittedForReview:false,released:false}));
 }
 const buildMacAppStore=options=>macAppStore(options,true);
 const publishMacAppStore=options=>macAppStore(options,false);

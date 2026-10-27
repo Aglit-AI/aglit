@@ -6,8 +6,8 @@ import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  Modal,
   AppState,
+  findNodeHandle,
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
   Platform,
@@ -55,6 +55,7 @@ import {
 import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
+import { MobileAppModal } from './components/common/MobileAppModal';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -331,7 +332,7 @@ async function requestRemoteAuthenticate(
   }
 }
 
-function AppContent(): React.JSX.Element {
+function AppContent({ orientationViewTag }: { orientationViewTag: number | null }): React.JSX.Element {
   const nativeWindow = useWindowDimensions();
   const [authenticatedSafeAreaLayout, setAuthenticatedSafeAreaLayout] = useState({
     frameWidth: 0,
@@ -921,11 +922,16 @@ function AppContent(): React.JSX.Element {
   const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
+    if (orientationViewTag === null) return;
     // Fullscreen desktop viewing must not turn the phone. The WebView offers an
     // explicit Rotate control for the stream when the viewer wants it sideways.
     const orientationUpdate = shouldShowNativeLogin
-      ? OrientationLockModule?.lockPortrait?.()
-      : OrientationLockModule?.unlockAll();
+      ? OrientationLockModule?.lockPortraitForView
+        ? OrientationLockModule.lockPortraitForView(orientationViewTag)
+        : OrientationLockModule?.lockPortrait?.()
+      : OrientationLockModule?.unlockAllForView
+        ? OrientationLockModule.unlockAllForView(orientationViewTag)
+        : OrientationLockModule?.unlockAll();
     void orientationUpdate?.catch(error => {
       console.warn(
         shouldShowNativeLogin
@@ -934,7 +940,7 @@ function AppContent(): React.JSX.Element {
         error
       );
     });
-  }, [shouldShowNativeLogin]);
+  }, [orientationViewTag, shouldShowNativeLogin]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (!hasSession || !initialLinkHydrationReady || !initialScopedLaunchHydratedRef.current || !mobileWebChatDeviceId) {
@@ -2954,13 +2960,11 @@ function AppContent(): React.JSX.Element {
           onLayout={handleAuthenticatedSafeAreaContentLayout}
         />
       </SafeAreaView>
-      <Modal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
-        <MobileAdaptiveViewport>
+      <MobileAppModal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
         {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
           computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
           sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
-        </MobileAdaptiveViewport>
-      </Modal>
+      </MobileAppModal>
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
@@ -3063,6 +3067,11 @@ function AppContent(): React.JSX.Element {
 }
 
 export default function App(): React.JSX.Element {
+  const orientationViewRef = useRef<View | null>(null);
+  const [orientationViewTag, setOrientationViewTag] = useState<number | null>(null);
+  const handleRootLayout = useCallback(() => {
+    setOrientationViewTag(findNodeHandle(orientationViewRef.current));
+  }, []);
   const [, fontLoadError] = useFonts({
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
@@ -3077,9 +3086,11 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <MobileAdaptiveViewport>
-        <AppContent />
-      </MobileAdaptiveViewport>
+      <View ref={orientationViewRef} collapsable={false} onLayout={handleRootLayout} style={{ flex: 1 }}>
+        <MobileAdaptiveViewport>
+          <AppContent orientationViewTag={orientationViewTag} />
+        </MobileAdaptiveViewport>
+      </View>
     </>
   );
 }
