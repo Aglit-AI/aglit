@@ -10,19 +10,20 @@ import { CustomerWindowsInferenceCustody } from '../../../../../electron/custome
 import { assertCustomerNativeBrowserSession } from './customer-native-browser-client';
 import { customerNativePublicAssetsSource, customerNativePublicAssetsGuardCount } from '../../../../../../host-setup-shared/src/contracts/customer-native-public-assets';
 import { customerWindowsNativeAppConnection } from '../../../../../../host-app/electron/customer-windows-native-app-connection';
+import { customerWindowsInitialCodexInstallSource } from './customer-windows-initial-codex';
 
-const reviewed = Object.freeze({ version:'26.1023.6123.0', plugin:'26.1023.50603', files:[
-  {path:'cua_node/bin/node_modules/@oai/browser-desktop/scripts/browser-service.mjs',bytes:2110036,sha256:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb'},
-  {path:'plugins/openai-bundled/plugins/chrome/extension-host/windows/x64/extension-host.exe',bytes:879408,sha256:'e3e1f3bd7400f1f2e2be8cb1c7dfcea50c05ebdb20b38efcf2813f5701c69286'},
-  {path:'plugins/openai-bundled/plugins/chrome/scripts/installManifest.mjs',bytes:12864,sha256:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2'},
-  {path:'plugins/openai-bundled/plugins/chrome/scripts/browser-client.mjs',bytes:170160,sha256:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'},
-] });
+const criticalFiles = Object.freeze([
+  {path:'cua_node/bin/node_modules/@oai/browser-desktop/scripts/browser-service.mjs'},
+  {path:'plugins/openai-bundled/plugins/chrome/extension-host/windows/x64/extension-host.exe'},
+  {path:'plugins/openai-bundled/plugins/chrome/scripts/installManifest.mjs'},
+  {path:'plugins/openai-bundled/plugins/chrome/scripts/browser-client.mjs'},
+]);
 const digest = (value:Buffer|string) => createHash('sha256').update(value).digest('hex');
 const worker = customerNativePublicAssetsSource + String.raw`
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',value=>{input+=value;if(input.length>16384)process.exit(1)});
 process.stdin.on('end',()=>{try{
  const result=prepareCustomerNativePublicAssets(JSON.parse(input));
- if(result.prepared!==true||result.pluginVersion!=='26.1023.50603'||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();
+ if(result.prepared!==true||typeof result.pluginVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(result.pluginVersion)||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();
  process.stdout.write(JSON.stringify({state:'prepared',pluginVersion:result.pluginVersion}));
 }catch{process.stdout.write(JSON.stringify({state:'failed',stage:customerNativePublicAssetsStage,guard:customerNativePublicAssetsGuard}));process.exitCode=1}});
 `;
@@ -33,7 +34,7 @@ export const customerWindowsNativePublicAssetWorkerSha256 = digest(worker);
 const launchNativeApp = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'activationAllowed,owner,packageFullName,profile' -or $r.activationAllowed -isnot [bool]){throw 'Closed native launch required'}
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'activationAllowed,manifestSha256,owner,packageFullName,pluginVersion,profile,vendorVersion' -or $r.activationAllowed -isnot [bool] -or $r.vendorVersion -cnotmatch '^\d+\.\d+\.\d+\.\d+$' -or $r.pluginVersion -cnotmatch '^\d+\.\d+\.\d+$' -or $r.manifestSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Closed native launch required'}
 Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
 public static class AglitNativeInteractiveOwner {
@@ -66,11 +67,11 @@ function Assert-OriginalOwner {
 function Registered-Package {
  $packages=@(Get-AppxPackage -Name 'OpenAI.Codex')
  if($packages.Count -ne 1){throw 'Original signed Store package required'};$package=$packages[0]
- if($package.Status -ne 'Ok' -or $package.SignatureKind -ne 'Store' -or $package.Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $package.Version.ToString() -cne '26.1023.6123.0' -or $package.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or $package.PackageFullName -cne $r.packageFullName){throw 'Reviewed signed Store package required'}
+ if($package.Status -ne 'Ok' -or $package.SignatureKind -ne 'Store' -or $package.Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $package.Version.ToString() -cne $r.vendorVersion -or $package.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or $package.PackageFullName -cne $r.packageFullName){throw 'Current signed Store package required'}
  $expected=Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps') $package.PackageFullName
  if($package.InstallLocation -ine $expected){throw 'Canonical signed Store root required'}
  $manifest=Join-Path $expected 'AppxManifest.xml';$item=Get-Item -LiteralPath $manifest -Force
- if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 1048576 -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4d4762cb70db75f1297b84c0df3121585e9e8a2f9fd67b0db947969553440c08'){throw 'Reviewed current native application manifest required'}
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 1048576 -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.manifestSha256){throw 'Current native application manifest changed'}
  return $package
 }
 Assert-OriginalOwner
@@ -80,7 +81,7 @@ $apps=@($manifest.Package.Applications.Application|Where-Object {$_.Id -ceq 'App
 if($apps.Count -ne 1 -or $apps[0].Executable -inotmatch '^app[\\/]ChatGPT\.exe$' -or $apps[0].EntryPoint -cne 'Windows.FullTrustApplication'){throw 'Reviewed native application entry required'}
 $target='shell:AppsFolder\'+$package.PackageFamilyName+'!'+$apps[0].Id
 $name='Aglit Browser App '+$r.owner.installationId
-$vendorMcp=Join-Path ([Environment]::GetFolderPath('UserProfile')) '.codex\plugins\cache\openai-bundled\unified-computer-use\26.1023.50603\.mcp.json'
+$vendorMcp=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$r.pluginVersion+'\.mcp.json')
 ` + customerWindowsNativeAppConnection + String.raw`
 $initialLive=Test-AglitNativeComputerConnection $vendorMcp $package.InstallLocation $sid
 $image=Join-Path $package.InstallLocation ([string]$apps[0].Executable)
@@ -119,29 +120,52 @@ if($current.InstallLocation -cne $package.InstallLocation){throw 'Native package
 [pscustomobject]@{state=$(if($ready){'live'}else{'unavailable'});initialConnection=$(if($initialLive){'live'}else{'not-live'});initialApp=$(if($present){'present'}else{'absent'});activationRequested=$activated;interactiveSession=[int]$session;packageFullName=$package.PackageFullName}|ConvertTo-Json -Compress
 `;
 export const customerWindowsNativeAppLaunchSha256=digest(launchNativeApp);
+const initialMarker='\nfunction Registered-Package';
+if(launchNativeApp.split(initialMarker).length!==2)throw Error('Fixed native initial-owner prelude required');
+const initialInstallProgram=launchNativeApp.slice(0,launchNativeApp.indexOf(initialMarker)).replace(
+ "'activationAllowed,manifestSha256,owner,packageFullName,pluginVersion,profile,vendorVersion' -or $r.activationAllowed -isnot [bool] -or $r.vendorVersion -cnotmatch '^\\d+\\.\\d+\\.\\d+\\.\\d+$' -or $r.pluginVersion -cnotmatch '^\\d+\\.\\d+\\.\\d+$' -or $r.manifestSha256 -cnotmatch '^[a-f0-9]{64}$'",
+ ()=>"'operationId,owner,profile' -or $r.operationId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$'")+String.raw`
+Assert-OriginalOwner
+if(@(Get-AppxPackage -Name 'OpenAI.Codex').Count){[Console]::Write('{"state":"existing"}');exit}
+$parent=Join-Path (Join-Path $profile 'native-public-assets-v1') $r.operationId
+$item=Get-Item -LiteralPath $parent -Force;$acl=Get-Acl -LiteralPath $parent
+if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid -or !$acl.AreAccessRulesProtected){throw 'Original private initial setup required'}
+foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -cnotin @($sid,'S-1-5-18')){throw 'Original initial setup grants preserved'}}
+`+customerWindowsInitialCodexInstallSource+String.raw`
+Assert-OriginalOwner
+if($vendorPackage.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0'){throw 'Official current-user package required'}
+[Console]::Write('{"state":"registered"}')
+`;
+export const customerWindowsInitialCodexInstallSha256=digest(initialInstallProgram);
 
 const vendorProbe = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $packages=@(Get-AppxPackage -Name 'OpenAI.Codex')
-if($packages.Count -ne 1 -or $packages[0].Status -ne 'Ok' -or $packages[0].SignatureKind -ne 'Store' -or $packages[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $packages[0].Version.ToString() -cne '26.1023.6123.0' -or $packages[0].PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0'){
+if($packages.Count -eq 0){[Console]::Write('{"state":"missing"}');exit}
+if($packages.Count -ne 1 -or $packages[0].Status -ne 'Ok' -or $packages[0].SignatureKind -ne 'Store' -or $packages[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $packages[0].Version.ToString() -cnotmatch '^\d+\.\d+\.\d+\.\d+$' -or $packages[0].PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0'){
  [Console]::Write('{"state":"unsupported"}');exit
 }
 $package=$packages[0];$expected=Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'WindowsApps') $package.PackageFullName
 if($package.InstallLocation -ine $expected){throw 'Canonical registered native Store root required'}
 $resources=Join-Path $expected 'app\resources'
+ $files=@()
 foreach($row in $r.files){
  $file=Join-Path $resources ($row.path.Replace('/','\'));$item=Get-Item -LiteralPath $file -Force
- if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -ne $row.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256){[Console]::Write('{"state":"unsupported"}');exit}
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 16777216){[Console]::Write('{"state":"unsupported"}');exit}
+ $files+= [pscustomobject]@{path=$row.path;bytes=[long]$item.Length;sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()}
 }
+$pluginVersion=$null
 foreach($name in @('unified-computer-use','chrome')){
  $file=Join-Path $resources ('plugins\openai-bundled\plugins\'+$name+'\.codex-plugin\plugin.json')
  $item=Get-Item -LiteralPath $file -Force
  if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 65536){throw 'Bounded native plugin manifest required'}
  $manifest=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
- if($manifest.name -cne $name -or $manifest.version -cne '26.1023.50603'){[Console]::Write('{"state":"unsupported"}');exit}
+ if($manifest.name -cne $name -or $manifest.version -cnotmatch '^\d+\.\d+\.\d+$' -or ($pluginVersion -and $manifest.version -cne $pluginVersion)){[Console]::Write('{"state":"unsupported"}');exit};$pluginVersion=[string]$manifest.version
 }
-[pscustomobject]@{state='reviewed';resources=$resources;packageFullName=$package.PackageFullName;version=$package.Version.ToString()}|ConvertTo-Json -Compress
+$file=Join-Path $expected 'AppxManifest.xml';$item=Get-Item -LiteralPath $file -Force
+if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt 1048576){throw 'Bounded current Store manifest required'}
+[pscustomobject]@{state='registered';resources=$resources;packageFullName=$package.PackageFullName;version=$package.Version.ToString();pluginVersion=$pluginVersion;manifestSha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant();files=$files}|ConvertTo-Json -Depth 5 -Compress
 `;
 
 // The child cannot receive its input until it belongs to this finite Job.
@@ -188,20 +212,23 @@ try{
 `;
 
 export type CustomerWindowsNativeAssetsReceipt = Readonly<{
-  kind:'aglit-customer-windows-native-assets-receipt-v2';operationId:string;agentId:string;sessionId:string;
-  ownerSha256:string;workerSha256:string;launchHelperSha256:string;reviewedVendorVersion:'26.1023.6123.0';reviewedPluginVersion:'26.1023.50603';
+  kind:'aglit-customer-windows-native-assets-receipt-v3';operationId:string;agentId:string;sessionId:string;
+  ownerSha256:string;workerSha256:string;launchHelperSha256:string;initialInstallerSha256:string;
+  vendor?:Readonly<{version:string;pluginVersion:string;packageFullName:string;manifestSha256:string;componentsSha256:string}>;
+  initialInstall:'not-needed'|'requested'|'registered'|'existing-registration';
   state:'prepared'|'unsupported'|'failed';toolVerification:'not-performed';nativeRuntimeHandoff:'unverified'|'live-verified';
   recordedAt:string;stage?:number;guard?:number;nativeApp?:NativeAppConnection;
 }>;
-type NativeAppConnection=Readonly<{state:'live'|'unavailable';initialConnection:'live'|'not-live';initialApp:'present'|'absent';activationRequested:boolean;interactiveSession:number;packageFullName:'OpenAI.Codex_26.1023.6123.0_x64__2p2nqsd0c76g0'}>;
+type NativeAppConnection=Readonly<{state:'live'|'unavailable';initialConnection:'live'|'not-live';initialApp:'present'|'absent';activationRequested:boolean;interactiveSession:number;packageFullName:string}>;
 export class CustomerWindowsNativeAssetMigrationError extends Error {
-  constructor(readonly reason:'unsupported-vendor'|'owner-or-session-unavailable'|'worker-failed'|'native-app-unavailable',readonly receipt?:CustomerWindowsNativeAssetsReceipt){
-    super(reason==='unsupported-vendor'?'The installed official Codex native asset version requires review.':
+  constructor(readonly reason:'unsupported-vendor'|'owner-or-session-unavailable'|'worker-failed'|'native-app-unavailable'|'compatibility-required',readonly receipt?:CustomerWindowsNativeAssetsReceipt){
+    super(reason==='unsupported-vendor'?'A valid current-user official Codex Store registration is unavailable.':
+      reason==='compatibility-required'?'The current official Codex native component contract requires compatibility review. Existing configuration was preserved.':
       reason==='native-app-unavailable'?'The original signed Codex app did not provide its verified native connection before the deadline.':
       reason==='worker-failed'?'Native public asset preparation failed; existing permissions and unknown configuration were preserved.':'Original native Guest session authority is unavailable.');
   }
 }
-type Vendor = {state:'reviewed';resources:string;packageFullName:string;version:'26.1023.6123.0'};
+type Vendor = {state:'registered';resources:string;packageFullName:string;version:string;pluginVersion:string;manifestSha256:string;files:Array<{path:string;bytes:number;sha256:string}>};
 let pending: {key:string;promise:Promise<CustomerWindowsNativeAssetsReceipt>} | undefined;
 
 function powerShell(script:string,input:unknown,signal:AbortSignal,maximumMs:number):Promise<string>{
@@ -232,7 +259,9 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
   const profile=PathManager.getUserDataPath(),owner=readCustomerGuestLocalOwner(profile);
   if(owner?.kind!=='customer-windows-local-guest-owner-v1')throw new CustomerWindowsNativeAssetMigrationError('owner-or-session-unavailable');
   const custody=new CustomerWindowsInferenceCustody(profile,owner),ownerSha256=digest(JSON.stringify(owner));
-  const deadline=AbortSignal.timeout(180000);
+  // Enclose missing-app download/registration as well as launch and asset work.
+  // A caller's earlier cancellation always wins.
+  const deadline=AbortSignal.timeout(20*60*1000);
   const signal=scope.signal?AbortSignal.any([scope.signal,deadline]):deadline;
   const assertScope=async()=>{
     signal.throwIfAborted();custody.assertOwner();custody.prove(profile,true);
@@ -250,26 +279,46 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     const operationId=path.win32.basename(directory),receiptPath=path.win32.join(directory,'receipt.json');
     let nativeApp:NativeAppConnection|undefined;
     let nativeConnectionVerified=false;
+    let registered:Vendor|undefined,initialInstall:CustomerWindowsNativeAssetsReceipt['initialInstall']='not-needed';
     const record=(state:CustomerWindowsNativeAssetsReceipt['state'],facts:{stage?:number;guard?:number}={})=>{
-      const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v2',operationId,
+      const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v3',operationId,
         agentId:scope.agentId,sessionId:scope.sessionId,ownerSha256,workerSha256:customerWindowsNativePublicAssetWorkerSha256,
-        launchHelperSha256:customerWindowsNativeAppLaunchSha256,reviewedVendorVersion:reviewed.version,reviewedPluginVersion:reviewed.plugin,state,toolVerification:'not-performed',nativeRuntimeHandoff:nativeConnectionVerified?'live-verified':'unverified',
+        launchHelperSha256:customerWindowsNativeAppLaunchSha256,initialInstallerSha256:customerWindowsInitialCodexInstallSha256,initialInstall,
+        ...(registered?{vendor:Object.freeze({version:registered.version,pluginVersion:registered.pluginVersion,packageFullName:registered.packageFullName,manifestSha256:registered.manifestSha256,componentsSha256:digest(JSON.stringify(registered.files))})}:{}),
+        state,toolVerification:'not-performed',nativeRuntimeHandoff:nativeConnectionVerified?'live-verified':'unverified',
         recordedAt:new Date().toISOString(),...(nativeApp?{nativeApp}:{}),...facts});
       custody.writeNew(receiptPath,Buffer.from(JSON.stringify(value)));return value;
     };
-    const vendor=async():Promise<Vendor|null>=>{
-      await assertScope();const value=JSON.parse(await powerShell(vendorProbe,{files:reviewed.files},signal,15000));await assertScope();
+    const vendor=async():Promise<Vendor|'missing'|null>=>{
+      await assertScope();const value=JSON.parse(await powerShell(vendorProbe,{files:criticalFiles},signal,15000));await assertScope();
       if(value&&Object.keys(value).join(',')==='state'&&value.state==='unsupported')return null;
-      if(!value||Object.keys(value).sort().join(',')!=='packageFullName,resources,state,version'||value.state!=='reviewed'||value.version!==reviewed.version||
-        value.packageFullName!=='OpenAI.Codex_26.1023.6123.0_x64__2p2nqsd0c76g0'||typeof value.resources!=='string'||!path.win32.isAbsolute(value.resources))throw Error('Closed registered native assets required');
+      if(value&&Object.keys(value).join(',')==='state'&&value.state==='missing')return 'missing';
+      if(!value||Object.keys(value).sort().join(',')!=='files,manifestSha256,packageFullName,pluginVersion,resources,state,version'||value.state!=='registered'||typeof value.version!=='string'||value.version.length>64||!/^\d+\.\d+\.\d+\.\d+$/.test(value.version)||
+        value.packageFullName!=='OpenAI.Codex_'+value.version+'_x64__2p2nqsd0c76g0'||typeof value.resources!=='string'||!path.win32.isAbsolute(value.resources)||!value.resources.endsWith('\\WindowsApps\\'+value.packageFullName+'\\app\\resources')||
+        typeof value.pluginVersion!=='string'||value.pluginVersion.length>64||!/^\d+\.\d+\.\d+$/.test(value.pluginVersion)||typeof value.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.manifestSha256)||
+        !Array.isArray(value.files)||value.files.length!==criticalFiles.length||value.files.some((row:unknown,index:number)=>!row||typeof row!=='object'||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||
+          (row as Vendor['files'][0]).path!==criticalFiles[index].path||!Number.isSafeInteger((row as Vendor['files'][0]).bytes)||(row as Vendor['files'][0]).bytes<1||(row as Vendor['files'][0]).bytes>16*1024*1024||typeof (row as Vendor['files'][0]).sha256!=='string'||!/^[a-f0-9]{64}$/.test((row as Vendor['files'][0]).sha256)))throw Error('Closed current official native assets required');
       return value;
     };
     try{
-    const before=await vendor();if(!before)throw new CustomerWindowsNativeAssetMigrationError('unsupported-vendor',record('unsupported'));
+    let discovered=await vendor();
+    if(discovered==='missing'){
+      const initialFile=path.win32.join(directory,'initial-codex.ps1');custody.writeNew(initialFile,Buffer.from(initialInstallProgram));
+      if(digest(custody.read(initialFile,256*1024))!==customerWindowsInitialCodexInstallSha256)throw Error('Fixed initial setup source required');
+      await assertScope();initialInstall='requested';
+      const output=JSON.parse(await powerShell(initialInstallProgram,{owner,profile,operationId},signal,14*60*1000));
+      await assertScope();if(!output||Object.keys(output).join(',')!=='state'||!['registered','existing'].includes(output.state))throw Error('Closed current-user registration proof required');
+      initialInstall=output.state==='registered'?'registered':'existing-registration';
+      if(digest(custody.read(initialFile,256*1024))!==customerWindowsInitialCodexInstallSha256)throw Error('Initial setup source changed');
+      discovered=await vendor();
+    }
+    if(!discovered||discovered==='missing')throw new CustomerWindowsNativeAssetMigrationError('unsupported-vendor',record('unsupported'));
+    const before=discovered;registered=before;
     const launchFile=path.win32.join(directory,'launch-native-app.ps1');custody.writeNew(launchFile,Buffer.from(launchNativeApp));
     if(digest(custody.read(launchFile,256*1024))!==customerWindowsNativeAppLaunchSha256)throw Error('Fixed native launch source required');
     await assertScope();
-    const connection=JSON.parse(await powerShell(launchNativeApp,{activationAllowed:true,owner,profile,packageFullName:before.packageFullName},signal,65000));
+    const launchInput={owner,profile,packageFullName:before.packageFullName,vendorVersion:before.version,pluginVersion:before.pluginVersion,manifestSha256:before.manifestSha256};
+    const connection=JSON.parse(await powerShell(launchNativeApp,{activationAllowed:true,...launchInput},signal,65000));
     await assertScope();
     if(!connection||Object.keys(connection).sort().join(',')!=='activationRequested,initialApp,initialConnection,interactiveSession,packageFullName,state'||
       !['live','unavailable'].includes(connection.state)||!['live','not-live'].includes(connection.initialConnection)||!['present','absent'].includes(connection.initialApp)||
@@ -304,13 +353,13 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     await assertScope();if(JSON.stringify(before)!==JSON.stringify(await vendor()))throw Error('Native Store registration changed');
     if(output&&Object.keys(output).sort().join(',')==='guard,stage,state'&&output.state==='failed'&&Number.isSafeInteger(output.stage)&&output.stage>=0&&output.stage<=20&&
       Number.isSafeInteger(output.guard)&&output.guard>=-1&&output.guard<customerNativePublicAssetsGuardCount)
-      throw new CustomerWindowsNativeAssetMigrationError('worker-failed',record('failed',{stage:output.stage,guard:output.guard}));
-    if(!output||Object.keys(output).sort().join(',')!=='pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==reviewed.plugin)throw Error('Closed native asset preparation required');
+      throw new CustomerWindowsNativeAssetMigrationError([3,10,12,13].includes(output.stage)?'compatibility-required':'worker-failed',record('failed',{stage:output.stage,guard:output.guard}));
+    if(!output||Object.keys(output).sort().join(',')!=='pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==before.pluginVersion)throw Error('Closed native asset preparation required');
     if(nativeNode().size!==nodeBytes||await nodeHash()!==nodeSha256)throw Error('Bundled Node changed');
     if(digest(custody.read(file,1024*1024))!==customerWindowsNativePublicAssetWorkerSha256)throw Error('Compiled native worker changed');
     if(digest(custody.read(launchFile,256*1024))!==customerWindowsNativeAppLaunchSha256)throw Error('Compiled native launch source changed');
     await assertScope();
-    const finalConnection=JSON.parse(await powerShell(launchNativeApp,{activationAllowed:false,owner,profile,packageFullName:before.packageFullName},signal,20000));
+    const finalConnection=JSON.parse(await powerShell(launchNativeApp,{activationAllowed:false,...launchInput},signal,20000));
     await assertScope();
     if(!finalConnection||Object.keys(finalConnection).sort().join(',')!=='activationRequested,initialApp,initialConnection,interactiveSession,packageFullName,state'||
       finalConnection.state!=='live'||finalConnection.initialConnection!=='live'||!['present','absent'].includes(finalConnection.initialApp)||finalConnection.activationRequested!==false||
