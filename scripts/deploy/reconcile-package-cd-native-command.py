@@ -4,7 +4,7 @@
 Never rewrites target state, retries, publishes, collects payloads or signals work.
 Only an exited held worker with complete recorded native groups is eligible.
 """
-import argparse,datetime,hashlib,importlib.util,json,os,re,sqlite3,sys,time
+import argparse,datetime,hashlib,importlib.util,json,os,re,signal,sqlite3,sys,time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[1]
@@ -94,21 +94,21 @@ def inspect_native(binding):
     return {'kind':'aglit-package-cd-native-inspection-v1','processSha256':sha(raw.stdout),'pathsSha256':sha(encode(binding['paths'])),'recordedGroupsClosed':True,'nativeArgumentsCwdOpenMappedReferencesAbsent':True,'guestUuid':'A3563E4D-769F-501D-AE02-EB1E49615E00'}
 
 def settle(config_file,target_id,capsule,plan_file,apply):
-    tooling=source();identity();lane=common.locked_database(STATE+'/package-dispatch/desktop-app-lease.sqlite','BEGIN EXCLUSIVE');db=sqlite3.connect('file:'+STATE+'/package-dispatch/journal.sqlite?mode=rw',uri=True,timeout=0);db.row_factory=sqlite3.Row;db.execute('PRAGMA synchronous=FULL')
+    tooling=source();identity();native.bound();lane=common.locked_database(STATE+'/package-dispatch/desktop-app-lease.sqlite','BEGIN EXCLUSIVE');db=sqlite3.connect('file:'+STATE+'/package-dispatch/journal.sqlite?mode=rw',uri=True,timeout=0);db.row_factory=sqlite3.Row;db.execute('PRAGMA synchronous=FULL')
     try:
         binding,state_bytes,config_bytes=current(config_file,target_id,capsule,db);digest=sha(encode(binding));observed=inspect_native(binding)
         now=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
         if not apply:
             plan=validate({'kind':'aglit-package-cd-inspected-command-plan-v1','bindingSha256':digest,'inspectedAt':now},'package-cd-inspected-command-plan.schema.json');common.exclusive_or_same(str(plan_file),encode(plan));return {'inspected':True,'bindingSha256':digest,'plan':str(plan_file),'stateUnchanged':True,'commandsStarted':False}
         plan=validate(read_json(plan_file),'package-cd-inspected-command-plan.schema.json');age=time.time()-datetime.datetime.fromisoformat(plan['inspectedAt'].replace('Z','+00:00')).timestamp();need(0<=age<=180 and plan['bindingSha256']==digest,'Fresh exact inspection plan required')
-        db.execute('BEGIN IMMEDIATE')
+        native.bound();db.execute('BEGIN IMMEDIATE')
         try:
             fresh,st,cf=current(config_file,target_id,capsule,db);need(encode(fresh)==encode(binding)and st==state_bytes and cf==config_bytes,'Original held binding changed before settlement')
             root=Path(STATE)/'package-dispatch/reconciliations';root.mkdir(mode=0o700,exist_ok=True);common.directory(str(root));evidence=root/(binding['attempt']['id']+'-inspected-v1');evidence.mkdir(mode=0o700,exist_ok=True);common.directory(str(evidence))
             receipt=validate({'kind':'aglit-package-cd-inspected-command-closure-v1','targetId':target_id,'sourceCommit':binding['sourceCommit'],'dispatchAttemptId':binding['attempt']['id'],'stateSha256':binding['stateSha256'],'configSha256':binding['configSha256'],'bindingSha256':digest,'nativeInspectionSha256':sha(encode(observed)),'toolingSourceCommit':tooling,'inspectedAt':now,'workerExitCode':1,'publicationSucceeded':False,'sameSourceRetryAuthorized':False},'package-cd-inspected-command-closure.schema.json')
             for name,data in [('original-state.json',state_bytes),('original-config.json',config_bytes),('binding.json',encode(binding)),('native-inspection.json',encode(observed)),('receipt.json',encode(receipt))]:common.exclusive_or_same(str(evidence/name),data)
             need(current(config_file,target_id,capsule,db)[0]==binding and source()==tooling,'Original inspection custody changed before commit')
-            attempt=binding['attempt'];need(db.execute("UPDATE attempts SET status='closed' WHERE id=? AND status='held'",(attempt['id'],)).rowcount==1,'Original held attempt changed');need(db.execute("UPDATE owners SET active_id=NULL WHERE owner='desktop-app' AND active_id=?",(attempt['id'],)).rowcount==1,'Original active owner changed')
+            native.bound();attempt=binding['attempt'];need(db.execute("UPDATE attempts SET status='closed' WHERE id=? AND status='held'",(attempt['id'],)).rowcount==1,'Original held attempt changed');need(db.execute("UPDATE owners SET active_id=NULL WHERE owner='desktop-app' AND active_id=?",(attempt['id'],)).rowcount==1,'Original active owner changed')
             db.execute('INSERT INTO events(owner,attempt_id,kind,source_commit,at)VALUES(?,?,?,?,?)',('desktop-app',attempt['id'],'worker-native-reconciled:'+sha(encode(receipt)),binding['sourceCommit'],now));db.commit()
             return {'reconciled':True,'receipt':str(evidence/'receipt.json'),'receiptSha256':sha(encode(receipt)),'originalFailedStatePreserved':True,'publicationSucceeded':False,'commandsStarted':False}
         except BaseException:db.rollback();raise
@@ -116,6 +116,7 @@ def settle(config_file,target_id,capsule,plan_file,apply):
 
 def main():
     need(sys.flags.isolated and not sys.flags.optimize,'Use /usr/bin/python3 -I -B')
+    signal.signal(signal.SIGTERM,native.stop);signal.signal(signal.SIGINT,native.stop)
     p=argparse.ArgumentParser(allow_abbrev=False);p.add_argument('--config',required=True);p.add_argument('--target',required=True);p.add_argument('--capsule',required=True);mode=p.add_mutually_exclusive_group(required=True);mode.add_argument('--inspect');mode.add_argument('--apply');a=p.parse_args()
     need(re.fullmatch('[a-z0-9][a-z0-9-]{0,63}',a.target),'Exact configured target required')
     for value in(a.config,a.capsule,a.inspect or a.apply):need(os.path.isabs(value)and os.path.normpath(value)==value and os.path.realpath(value)==value,'Canonical inspection paths required')
