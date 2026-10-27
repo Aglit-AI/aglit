@@ -9,6 +9,7 @@ class SharedKeychainPackage : ReactPackage {
     listOf(
       SharedKeychainModule(reactContext),
       MobileVoiceSessionModule(reactContext),
+      MobileComputerExecutionModule(reactContext),
       MobileKeyboardModule(reactContext),
       MobileWebAuthnModule(reactContext)
     )
