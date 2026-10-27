@@ -3,6 +3,7 @@ import { ComputerSetupAdvancedSettings } from './ComputerSetupAdvancedSettings';
 import { parseComputerSetupResources, type ComputerSetupResources } from '../contracts/customer-computer-resources';
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
+import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
@@ -25,15 +26,6 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
     {recovery && <p className="mt-2">{recovery}</p>}
     <p className="mt-2 select-text text-xs font-normal text-neutral-500">Error code: <code>{failure.code}</code></p>
   </div>;
-}
-
-function SetupComputerMark() {
-  return <svg aria-hidden="true" viewBox="0 0 72 72" className="mx-auto h-[72px] w-[72px]" fill="none">
-    <rect x="1" y="1" width="70" height="70" rx="21" fill="#f5f7fa" />
-    <rect x="17" y="21" width="38" height="27" rx="5" fill="white" stroke="#182230" strokeWidth="1.5" />
-    <path d="M23 42h26M31 53h10M36 48v5" stroke="#182230" strokeWidth="1.5" strokeLinecap="round" />
-    <path d="M27 29h8M27 34h18" stroke="#98a2b3" strokeWidth="1.5" strokeLinecap="round" />
-  </svg>;
 }
 
 export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false }: { embedded?: boolean; accountsOnly?: boolean } = {}) {
@@ -282,7 +274,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state, reconnecting]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', '', '', ''];
+  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
@@ -301,24 +293,22 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   </button>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
-      <h1 className="text-2xl font-semibold">{draft.employeeName || customerDefaultEmployeeName} is stopped</h1>
+      <CustomerSetupStateHeader active={busy} title={<>{draft.employeeName || customerDefaultEmployeeName} is stopped</>}
+        description={<>{pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}{error ? <SetupFailureAlert failure={error} /> : <p>Your mini computer and saved settings are preserved.</p>}</>} />
       <div className="flex justify-center gap-3">
         <button type="button" className={primaryButton} disabled={busy || initializing || !bridge}
           onClick={() => void run('Starting your mini computer…', () => bridge!.activateVm())}>Start</button>
         {hostComputers && <button type="button" className={button} disabled={busy || initializing}
           onClick={() => void run('Preparing your new employee…', () => hostComputers.create())}>New Hire</button>}
       </div>
-      {pending && <p role="status" className="text-sm text-neutral-500">{pending}</p>}
-      {error && <SetupFailureAlert failure={error} />}
     </div>
   </main>;
   const finishingFailed = Boolean(error || state?.vm.configuration?.state === 'error' || state?.vm.runtime?.state === 'error');
   if (!embedded && (step === 3 || reconnecting) && !busy && finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       {backNavigation}
-      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{reconnecting ? 'Connection paused' : 'Setup paused'}</h1>
-      <SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" />
-      <p className="text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p>
+      <CustomerSetupStateHeader title={reconnecting ? 'Connection paused' : 'Setup paused'} titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
+        description={<><SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" /><p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
       {(!draftComplete || requiresConfigurationSave) && !reconnecting
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
@@ -328,9 +318,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   if (loadingOnly || reconnecting && !finishingFailed) return <main className="relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     {backNavigation}
     <div className="w-full max-w-md space-y-6 text-center">
-      <CustomerProgressRing />
-      <h1 className="text-[28px] font-semibold tracking-[-0.035em]">{!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}</h1>
-      <p role="status" className="text-sm leading-6 text-neutral-500">{progressLabel}</p>
+      <CustomerSetupStateHeader active titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
+        title={!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}
+        description={progressLabel} descriptionRole="status" descriptionClassName="text-sm leading-6 text-neutral-500" />
       {state && <button className={button} disabled={!bridge || stopping}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
@@ -343,12 +333,12 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
       `}</style>
       <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
-      {!embedded && <header className="space-y-4 text-center">
-        {step === 0 && !initializing && !centeredProgress && !busy && <div className="pb-3"><SetupComputerMark /></div>}
-        {(initializing || centeredProgress || busy || progressing && step !== 1) && <CustomerProgressRing />}
-        <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.035em]">{centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}</h1>
-        <p hidden={!centeredProgress && !descriptions[step]} role={centeredProgress?'status':undefined} className="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500">{centeredProgress?progressLabel:descriptions[step]}</p>
-      </header>}
+      {!embedded && <CustomerSetupStateHeader active={initializing || centeredProgress || busy || progressing && step !== 1}
+        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
+        titleClassName="text-[28px] font-semibold leading-tight tracking-[-0.035em]"
+        description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
+        descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
+      {!embedded && error && <SetupFailureAlert failure={error} />}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
         onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
@@ -523,7 +513,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
 
       {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…') && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
-      {error && <SetupFailureAlert failure={error} />}
+      {embedded && error && <SetupFailureAlert failure={error} />}
       {step === 2 && error?.code === 'SETUP_PROVIDER_REFRESH_FAILED' && !guestCodexPreserved && <div className="flex justify-center">
         <button type="button" className={button} disabled={busy} onClick={() => bridge && void run('Checking ChatGPT…', async () => {
           await bridge.detectAccounts();
