@@ -217,6 +217,7 @@
     "tsyringe": "^4.10.0",
     "undici": "7.30.1",
     "unified": "^11.0.5",
+    "ws": "8.21.0",
     "zustand": "^5.0.8",
     "@aglit-ai/root-workspace": "workspace:*"
   },

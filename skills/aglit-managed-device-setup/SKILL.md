@@ -130,7 +130,26 @@ sudo pmset -a displaysleep 0
 sudo pmset -a womp 1
 ```
 
-3. Prefer a login-user LaunchAgent so the keep-awake assertion survives the initiating SSH session and restarts on login:
+3. On physical hosts, install boot-time lid-sleep protection through the host
+   bootstrap after enrolling Tailscale and verifying SSH:
+
+```bash
+pnpm run bootstrap:managed-mac-host
+bash scripts/deploy/bootstrap-managed-mac-host.sh --check
+```
+
+This configures `pmset -a disablesleep 1` and the root-owned system LaunchDaemon
+`ai.aglit.managed-host.keep-awake` running `/usr/bin/caffeinate -ims` before GUI
+login. Idle `sleep 0` and a login-user agent alone did not keep Milly awake after
+an unattended closed-lid upgrade. On Brian, the system job and sleep override
+survived a closed-lid normal reboot; LAN SSH and Screen Sharing returned before
+login, while GUI Tailscale, CRD and the original VM returned after Mac sign-in.
+Do not claim this policy unlocks FileVault or guarantees unattended application
+recovery. Keep AC attached, preserve a verified existing recovery route, and
+validate one physical host at a time before another restart.
+
+4. An existing login-user LaunchAgent may retain additional display/user-session
+   assertions. It supplements the system boot job:
 
 ```bash
 mkdir -p ~/Library/LaunchAgents
@@ -162,14 +181,19 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.aglit.keep-awake.p
 launchctl kickstart -k "gui/$(id -u)/com.aglit.keep-awake"
 ```
 
-If no GUI domain is available, use a background process as a temporary fallback:
+If no GUI domain is available, a background process is only a temporary
+session-level fallback, not boot-time protection:
 
 ```bash
 nohup caffeinate -dimsu >/tmp/aglit-caffeinate.log 2>&1 &
 pgrep -fl caffeinate
 ```
 
-4. Re-check `pmset -g assertions`. If the machine still sleeps with the lid closed, inspect `pmset -g log`, charger negotiation, and clamshell/external-power state before changing broader settings.
+5. Re-check `pmset -g assertions` and the host bootstrap's `--check`. If the machine still sleeps with the lid closed, inspect `pmset -g log`, charger negotiation, and clamshell/external-power state before changing broader settings. `IOPMrootDomain.SleepDisabled` is the override readback; `AppleClamshellCausesSleep` can remain true. After reboot, verify the new boot time, sleep override, system job, real SSH, GUI login state and original VM identity. Do not change automatic login, FileVault, Tailscale identity or permissions merely to make a reboot test pass.
+
+For Screen Sharing sign-in, automated keystrokes can drop capitals or symbols.
+After a rejected automated credential submission, stop and hand that exact field
+to the user; do not repeat entries until macOS imposes an account lockout.
 
 ## Windows Keep-Awake
 

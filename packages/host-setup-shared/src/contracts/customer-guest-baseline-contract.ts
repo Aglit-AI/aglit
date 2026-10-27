@@ -1,4 +1,5 @@
 import { createHash, createPublicKey } from 'node:crypto';
+import type {CustomerDevelopmentGuestBaseline} from './customer-development-guest-baseline';
 
 type CustomerGuestArchive = Readonly<{
   platform: 'darwin'; arch: 'arm64';
@@ -11,6 +12,7 @@ export type CustomerGuestBaseline = CustomerGuestArchive & (
   | Readonly<{ kind: 'aglit-customer-native-guest-baseline-v1';
       runtimeReleaseKeyId: string; runtimeReleasePublicKey: string; runtimeReleaseFeedUrl: string; portableGitSha256: string }>
 );
+export type NativeCustomerGuestBaseline = CustomerGuestBaseline | CustomerDevelopmentGuestBaseline;
 export function parseCustomerGuestBaseline(value: unknown): CustomerGuestBaseline {
   const archive = !!value && typeof value === 'object' && 'kind' in value && value.kind === 'aglit-customer-native-guest-archive-v2';
   const keys = archive

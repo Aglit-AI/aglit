@@ -408,12 +408,15 @@ const MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_MAC_CODEX_NATIVE_PACKAGE,
   'undici',
+  'ws',
 ];
 const MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`, 'package.json'),
   path.join('undici', 'package.json'),
   path.join('undici', 'index.js'),
+  path.join('ws', 'package.json'),
+  path.join('ws', 'index.js'),
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;

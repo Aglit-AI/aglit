@@ -9,7 +9,9 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
-import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -78,17 +80,26 @@ export async function runCustomerGuestCommand(
   args: readonly string[],
   assertLive: () => Promise<void>,
   signal: AbortSignal,
-  timeoutMs = 120000
+  timeoutMs = 120000,
+  phase: 'command' | 'keepawake' | 'prepare-install' | 'install' = 'command'
 ): Promise<void> {
   await assertLive();
   if (signal.aborted) throw new Error('Customer guest activation revoked');
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(executable, [...args], { stdio: 'ignore', signal });
+    const child = spawn(executable, [...args], { stdio: ['ignore','ignore','pipe'], signal });
+    const stderrHash = createHash('sha256');
+    let noSpace=false,stderrTail='';
+    child.stderr!.on('data', bytes => {stderrHash.update(bytes);const text=stderrTail+bytes.toString();
+      noSpace ||= text.includes('No space left on device');stderrTail=text.slice(-64);});
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('exit', code => {
+    child.once('close', (code, childSignal) => {
       clearTimeout(timer);
-      code === 0 ? resolve() : reject(new Error('Customer guest command failed'));
+      code === 0 ? resolve() : reject(Object.assign(new Error((phase === 'prepare-install' && code === 73 || phase === 'install' && noSpace)
+        ? 'Mini computer disk space is insufficient for installation' : phase === 'command'
+        ? 'Customer guest command failed' : `Customer guest command failed: ${phase}`),{
+        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex')},
+      }));
     });
   });
   await assertLive();
@@ -117,6 +128,10 @@ export async function stageCustomerGuestArtifact(
       throw new Error('Customer guest artifact digest mismatch');
     }
     return staged;
+  } catch(error) {
+    if(error instanceof Error && Object.getOwnPropertyDescriptor(error,'code')?.value==='ENOSPC')
+      throw Error('Mac disk space is insufficient for installation');
+    throw error;
   } finally {
     await input.close();
   }
@@ -157,11 +172,19 @@ export async function restoreCustomerMacGuest(
 }
 
 /** Fixed guest-side install/start program. No account/SDK/provider credentials are transferred. */
+function customerGuestRuntimeEnvironment(apiPort:number):Record<string,string> {
+  return {SERVER_PORT:String(apiPort),AGLIT_LOCAL_GUEST:'1',AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED:'0',
+    AGLIT_REMOTE_ACCESS_ENABLED:'0',AGLIT_REMOTE_ACCESS_DEVICE_ID:'',AGLIT_MANAGED_DEVICE_ID:'',
+    AGLIT_MANAGED_DEVICE:'0',AGLIT_MANAGED_RUNTIME:'0',AGLIT_RUNTIME_MODE:'production',NODE_ENV:'production',
+    AGLIT_API_SDK_IPC_CONFIG_PATH:'',AGLIT_SDK_IPC_CONFIG_PATH:'',AGLIT_SDK_IPC_DIR:'',
+    AGLIT_DEPLOY_GENERATION_ID:'',AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT:''};
+}
+
 export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
-  const baseline = nativeBaseline && parseCustomerGuestBaseline(nativeBaseline);
+  const baseline = nativeBaseline && admittedCustomerGuestBaseline(nativeBaseline);
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;
@@ -254,23 +277,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert ProgramArguments.0 -string "$installed/Contents/MacOS/$executable" "$plist"',
     ...(baseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables -json "{}" "$plist"',
-    ...Object.entries({
-      SERVER_PORT: String(apiPort),
-      AGLIT_LOCAL_GUEST: '1',
-      AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED: '0',
-      AGLIT_REMOTE_ACCESS_ENABLED: '0',
-      AGLIT_REMOTE_ACCESS_DEVICE_ID: '',
-      AGLIT_MANAGED_DEVICE_ID: '',
-      AGLIT_MANAGED_DEVICE: '0',
-      AGLIT_MANAGED_RUNTIME: '0',
-      AGLIT_RUNTIME_MODE: 'production',
-      NODE_ENV: 'production',
-      AGLIT_API_SDK_IPC_CONFIG_PATH: '',
-      AGLIT_SDK_IPC_CONFIG_PATH: '',
-      AGLIT_SDK_IPC_DIR: '',
-      AGLIT_DEPLOY_GENERATION_ID: '',
-      AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: '',
-    }).map(([key, value]) => '/usr/bin/plutil -insert EnvironmentVariables.' + key + ' -string ' + shellQuote(value) + ' "$plist"'),
+    ...Object.entries(customerGuestRuntimeEnvironment(apiPort)).map(([key, value]) => '/usr/bin/plutil -insert EnvironmentVariables.' + key + ' -string ' + shellQuote(value) + ' "$plist"'),
     ...(gitBaseline ? ['/usr/bin/plutil -insert EnvironmentVariables.PATH -string "$installed/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_ELECTRON_USER_DATA_PATH -string "$root/profile" "$plist"',
@@ -280,6 +287,61 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'launchctl bootstrap "gui/$uid" "$plist"',
     'launchctl print "gui/$uid/' + label + '" >/dev/null',
     'complete=1',
+  ].join('\n');
+}
+
+/** Reconnect verifies the exact admitted payload without another guest archive
+ * or app copy. Version/build-info claims alone never admit an installed app. */
+export function customerGuestExistingAppCommand(vmId:string,teamId:string,identity:Readonly<CustomerGuestArchiveIdentity>,apiPort=49117,nativeBaseline?:CustomerGuestBaseline):string {
+  if(!name.test(vmId)||!/^[A-Z0-9]{10}$/.test(teamId)||
+    !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,127}$/.test(identity.executable)||identity.executable.includes('..')||
+    ![identity.executableSha256,identity.asarSha256,identity.resourcesSha256].every(value=>/^[a-f0-9]{64}$/.test(value))||
+    !Number.isInteger(apiPort)||apiPort<1||apiPort>65535)throw Error('Invalid guest reconnect attestation');
+  const label='ai.aglit.customer-guest.'+vmId;
+  const baseline=nativeBaseline&&admittedCustomerGuestBaseline(nativeBaseline);
+  const spec=JSON.stringify({label,executable:identity.executable,supervisor:Boolean(baseline),
+    portableGit:baseline?.kind==='aglit-customer-native-guest-baseline-v1',environment:customerGuestRuntimeEnvironment(apiPort)});
+  const verifyPlist=String.raw`import os,sys,json,stat,plistlib
+spec=json.loads(sys.argv[2]);root=os.path.join(os.path.expanduser('~'),'Library/Application Support/Aglit Customer Guest')
+app=os.path.join(root,'Aglit AI.app');env=spec['environment'];env['AGLIT_USER_DATA_PATH']=os.path.join(root,'profile');env['AGLIT_ELECTRON_USER_DATA_PATH']=os.path.join(root,'profile')
+if spec['portableGit']: env['PATH']=os.path.join(app,'Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/bin')+':/usr/bin:/bin:/usr/sbin:/sbin'
+expected={'Label':spec['label'],'ProgramArguments':[os.path.join(app,'Contents/MacOS',spec['executable'])]+(['--aglit-runtime-supervisor'] if spec['supervisor'] else []),'EnvironmentVariables':env,'RunAtLoad':True,'KeepAlive':True,'Umask':63}
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
+try:
+ before=os.fstat(fd)
+ if not stat.S_ISREG(before.st_mode) or before.st_uid!=os.getuid() or before.st_nlink!=1 or before.st_mode&0o077 or not 0<before.st_size<=32768: raise RuntimeError('Original customer runtime definition required')
+ data=os.read(fd,32769);value=plistlib.loads(data)
+ stamp=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+ if len(data)!=before.st_size or stamp(before)!=stamp(os.fstat(fd)) or stamp(before)!=stamp(os.lstat(sys.argv[1])) or value!=expected or type(value.get('RunAtLoad')) is not bool or type(value.get('KeepAlive')) is not bool: raise RuntimeError('Original customer runtime definition required')
+finally: os.close(fd)
+`;
+  return [
+    'set -eu',
+    'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"',
+    'test -z "${AGLIT_MANAGED_DEVICE_ID-}${AGLIT_REMOTE_ACCESS_DEVICE_ID-}${AGLIT_DEPLOY_GENERATION_ID-}"',
+    'case "${AGLIT_MANAGED_DEVICE-0}:${AGLIT_MANAGED_RUNTIME-0}" in 0:0|false:false|:) ;; *) exit 1;; esac',
+    'root="$HOME/Library/Application Support/Aglit Customer Guest"',
+    'test ! -L "$root"',
+    'installed="$root/Aglit AI.app"',
+    'test ! -L "$installed"',
+    'if test ! -e "$installed"; then exit 75; fi',
+    'test -d "$installed"',
+    'test "$(stat -f %u "$root")" = "$(id -u)"',
+    'test "$(stat -f %Lp "$root")" = 700',
+    '/usr/bin/codesign --verify --deep --strict -R '+shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "'+teamId+'"')+' "$installed"',
+    'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$installed/Contents/Info.plist")" = ai.aglit.desktop',
+    'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$installed/Contents/Info.plist")" = '+shellQuote(identity.executable),
+    ...Object.entries({'Contents/_CodeSignature/CodeResources':identity.resourcesSha256,'Contents/Resources/app.asar':identity.asarSha256,
+      ['Contents/MacOS/'+identity.executable]:identity.executableSha256}).flatMap(([file,hash])=>[
+      'test ! -L "$installed/"'+shellQuote(file),
+      'test "$(/usr/bin/shasum -a 256 "$installed/"'+shellQuote(file)+' | /usr/bin/cut -d " " -f 1)" = '+shellQuote(hash),
+    ]),
+    'plist="$root/runtime.plist"',
+    'test -f "$plist"; test ! -L "$plist"',
+    '/usr/bin/python3 -I -c '+shellQuote(verifyPlist)+' "$plist" '+shellQuote(spec),
+    'uid="$(id -u)"',
+    'if ! launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootstrap "gui/$uid" "$plist"; fi',
+    'launchctl print "gui/$uid/'+label+'" >/dev/null',
   ].join('\n');
 }
 
@@ -298,13 +360,23 @@ export async function installCustomerGuestApp(
     throw new Error('Customer guest requires enrolled private SSH transport');
   const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
-  await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal);
+  const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
+  try {
+    await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestExistingAppCommand(vmId,teamId,identity,apiPort,appArchive.nativeBaseline)],assertLive,signal,120000,'install');
+    return;
+  } catch(error) {
+    // Only absence admits fresh installation. Changed or unverifiable apps
+    // preserve their original runtime, data and account state.
+    if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
+  }
+  await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal, 120000, 'keepawake');
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {
     const archive = await stageCustomerGuestArtifact(appArchive, directory, 'app.zip');
     await runCustomerGuestCommand('ssh', [...sshArgs, destination,
-      'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"'],
-      assertLive, signal);
+      'set -eu; umask 077; root="$HOME/Library/Application Support/Aglit Customer Guest"; test ! -L "$root"; mkdir -p "$root"; test "$(stat -f %u "$root")" = "$(id -u)"; chmod 700 "$root"; test ! -e "$root/incoming.zip"; test ! -L "$root/incoming.zip"; '+
+      '/usr/bin/python3 -c '+shellQuote('import os,sys; s=os.statvfs(sys.argv[1]); sys.exit(0 if s.f_bavail*s.f_frsize >= int(sys.argv[2]) else 73)')+' "$root" '+shellQuote(String(identity.archiveBytes+identity.expandedBytes+256*1024**2))],
+      assertLive, signal, 120000, 'prepare-install');
     // Stream the archive via SSH to a fixed path; no remote scp path interpretation.
     await assertLive();
     if (signal.aborted) throw new Error('Customer guest activation revoked');
@@ -317,7 +389,7 @@ export async function installCustomerGuestApp(
       child.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('Guest app transfer failed')); });
       void pipeline(fs.createReadStream(archive), child.stdin!).catch(error => { child.kill(); reject(error); });
     });
-    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal);
+    await runCustomerGuestCommand('ssh', [...sshArgs, destination, command], assertLive, signal, 120000, 'install');
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
   }

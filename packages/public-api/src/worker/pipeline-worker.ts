@@ -161,7 +161,7 @@ pipelineApp.get('/api/pipeline/package-cd', async c => {
     let report:ReturnType<typeof parsePackageCdReport>;
     try { report=key===packageCdRunner.key?parsePackageCdRunnerReport(text):parsePackageCdReport(text); } catch { return c.json({key,report:null,gates:[],recoveries:[],builds:[],mobileStoreObservationsVersion:1}); }
     const gates=await Promise.all(report.targets.flatMap(target=>(key===packageCdRunner.key?packageCdRunner.stages:packageCdGateStages(target)).map(async stage=>{
-      try { return {targetId:target.id,stage,available:true,value:parsePackageCdGate(await kv.get(packageCdGateKey(key,target.id,stage)))}; }
+      try { const value=parsePackageCdGate(await kv.get(packageCdGateKey(key,target.id,stage)));if(value.revision===0&&target.gateObservations?.some(gate=>gate.stage===stage&&gate.revision===0&&gate.enabled===false))value.enabled=false;return {targetId:target.id,stage,available:true,value}; }
       catch { return {targetId:target.id,stage,available:false}; }
     })));
     const recoveries=await readPackageCdRecoveries(kv,key,report.targets);

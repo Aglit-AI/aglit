@@ -1,4 +1,5 @@
-import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
+import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { authorizeMobileProxy, mobileProxyAvailable, mobileProxyModels, prepareMobileProviderProxy, stopMobileProviderProxy } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
@@ -12,7 +13,7 @@ export type MobileProviderEvent =
   | { type: 'tool_complete'; id: string; input: ExecuteOnDeviceComputerToolInput; result: { text: string; path?: string; url?: string } }
   | { type: 'tool_error'; id: string; input?: ExecuteOnDeviceComputerToolInput; error: string }
   | { type: 'thread'; threadId: string };
-export type MobileCodexSession = { threadId?: string; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
+export type MobileCodexSession = { threadId?: string; timing?: MobileTurnTiming; instructions: string; publish(event: MobileProviderEvent): Promise<void> };
 export function mobileComputerInstructions(assistant: string, systemPrompt = '') {
   const schema = RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!;
   return `You are ${assistant}, the assistant in an Aglit on-device mini computer.\n` +
@@ -174,13 +175,16 @@ export class MobileCodexAdapter {
     return (Array.isArray(result.data) ? result.data : []).filter((entry: any) => typeof entry.model === 'string' && !entry.hidden)
       .map((entry: any) => ({ id: String(entry.model), name: typeof entry.displayName === 'string' ? entry.displayName : String(entry.model) }));
   }
-  async connected() {
+  async connected(timing?: MobileTurnTiming) {
     this.bindSelection();
     if (!this.available) return false;
     await connection.open();
-    if (connection.provider !== 'codex') return connection.verifiedProxy && (await mobileProxyModels()).length > 0;
-    const result = await connection.request('account/read', { refreshToken: false });
-    return result.account?.type === 'chatgpt';
+    timing?.mark('runtime_ready');
+    const connected = connection.provider !== 'codex'
+      ? connection.verifiedProxy && (await mobileProxyModels()).length > 0
+      : (await connection.request('account/read', { refreshToken: false })).account?.type === 'chatgpt';
+    timing?.mark('account_ready');
+    return connected;
   }
   async disconnect() {
     this.bindSelection();
@@ -238,7 +242,7 @@ export class MobileCodexAdapter {
     const dismissal = new NativeEventEmitter(native as never).addListener('MobileCodexSignInDismissed', (event: { state?: string }) => {
       if (epoch === connection.generation && signInState && event.state === signInState) abort();
     });
-    const timer = setTimeout(abort, 300000);
+    const timer = setTimeout(abort, MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS);
     signal.addEventListener('abort', abort, { once: true });
     try {
       const result = await connection.request('account/login/start', { type: 'chatgpt' });
@@ -255,6 +259,13 @@ export class MobileCodexAdapter {
       onChallenge({ url: result.authUrl });
       await openCodexSignIn(result.authUrl);
       await completed;
+      // OAuth is complete. Return to setup before the separate model-access check,
+      // so a slow verification turn does not leave the success page covering the app.
+      if (epoch !== connection.generation || signal.aborted) throw new Error('Sign-in cancelled');
+      clearTimeout(timer);
+      native?.closeSignIn();
+      pendingAuthURL = null;
+      onChallenge(null);
       // A completed real harness turn establishes model access, not merely a saved login.
       await this.verifyModel(model, signal);
     } finally {
@@ -281,11 +292,16 @@ export class MobileCodexAdapter {
   }
 
   async run(message: string, model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {
-    if (!await this.connected()) throw new Error('Connect your provider account in computer settings first.');
-    return this.turn(message, model, assistant, signal, true, systemPrompt);
+    const timing = this.session?.timing ?? startMobileTurnTiming();
+    try {
+      if (!await this.connected(timing)) throw new Error('Connect your provider account in computer settings first.');
+      const output = await this.turn(message, model, assistant, signal, true, systemPrompt, timing);
+      timing.mark('provider_complete');
+      return output;
+    } catch (error) { timing.mark('provider_error'); throw error; }
   }
 
-  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = ''): Promise<string> {
+  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming): Promise<string> {
     await connection.open();
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
     if (!this.thread || this.thread.model !== model || this.thread.assistant !== assistant || this.thread.tools !== visible || this.thread.generation !== connection.generation) {
@@ -305,6 +321,7 @@ export class MobileCodexAdapter {
       this.thread = { id: result.thread.id, model, assistant, tools: visible, generation: connection.generation };
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
+    timing?.mark('thread_ready');
     const threadId = this.thread.id;
     const toolController = new AbortController();
     const stopTools = () => toolController.abort();
@@ -337,6 +354,8 @@ export class MobileCodexAdapter {
         return;
       }
       if (eventTurnId !== turnId) { rejectCall(envelope); return; }
+      if (serverCall || (envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) ||
+          (envelope.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text)) timing?.mark('first_response');
       if (envelope.id !== undefined && envelope.method) {
         if (!visible || envelope.method !== 'item/tool/call' || params?.threadId !== threadId) {
           void connection.reply(envelope.id).catch(error => finish(error)); return;
@@ -393,6 +412,7 @@ export class MobileCodexAdapter {
       });
       turnId = result.turn?.id;
       if (typeof turnId !== 'string') throw new Error('Codex did not start a turn');
+      timing?.mark('turn_started');
       if (signal.aborted) abort();
       const buffered = early.splice(0); earlySize = 0;
       for (const envelope of buffered) receive(envelope);

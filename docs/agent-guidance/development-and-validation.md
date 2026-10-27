@@ -2,6 +2,70 @@
 
 This guide now lives in the [aglit-development-validation skill](../../skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
 
+## Fast Desktop iteration
+
+Keep the existing signed sandbox Host, original VM, signed native helpers,
+development account and profile for ordinary Desktop JavaScript changes. Reuse
+the running development owner; do not start a second API against its profile or
+ports. Host rebuilds, native signing and notarization belong to native changes
+and release validation, not the renderer/API edit loop.
+
+### Per-edit loop
+
+1. Identify the renderer, API or native owner and capture the exact error before
+   changing it.
+2. Edit only the affected component. Reuse the existing renderer HMR or supported
+   reload of the owned API, preserving the signed helpers, account and profile.
+3. Immediately exercise one actual changed action and inspect its visible result
+   and owner logs. Fix the next observed failure without rerunning passed,
+   unaffected steps.
+4. Finish related fixes before the final signed native/full-setup acceptance
+   required for the task. Pipeline and release packaging are additional checks;
+   neither is the first functional check.
+
+Use the supported entries and signed-guest boundary below. If the backend reload
+adapter is missing, report that concrete gap; a full Host rebuild is not an
+ordinary JavaScript iteration workaround.
+
+General Desktop source entries, with their development configuration (these do
+not replace the Host-enrolled launcher):
+
+```sh
+pnpm run dev:lean
+pnpm --dir packages/desktop-app run dev:web
+pnpm --dir packages/desktop-app run dev:api
+```
+
+`dev:lean` selects the existing Desktop stack without native-helper bootstrap;
+missing native artifacts fail explicitly. The other two commands are individual
+service entries, not additional processes to run beside that stack. `dev:web`
+serves Vite renderer HMR. `dev:api` starts the standalone `api/dev-server.ts`
+watcher: router and first-party tool changes reload in place; service changes
+reinitialize services. Normal Electron development instead bundles the embedded
+API into a replacement JavaScript generation, through the [existing Electron watcher lifecycle](../../packages/desktop-app/scripts/DEV-ELECTRON.md). An `rs` on the
+existing watcher requests that lifecycle. These are existing source-development
+entries, not a command to replace an installed customer runtime or its account.
+
+In Host-enrolled **source-launcher mode**, the
+[Host guest source launcher](../../packages/host-app/dev/source-runtime.ts) launches
+`run-dev-electron.js` with
+`AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER=1`, a pinned `AGLIT_DEV_PREBUILT_ENTRY`, the
+existing `Aglit Customer Guest/profile`, and `AGLIT_DEV_AUTO_RESTART=0`. Its Host
+already owns Vite and the guest UI forward. The [prebuilt watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js) skips source
+compilation and file watching; `rs` reuses that same entry, so it does not load
+edited API/tool source. Its Vite-served renderer supports HMR, but a guest-local JavaScript
+generation/reload adapter is still needed for that signed prebuilt backend. It
+must preserve the signed container/helper bytes, original account/profile,
+source admission and generation drain guards. Do not patch an admitted
+`host-builds/<hash>` directory, overwrite its launcher, or rebuild Host as a
+substitute. This adapter gap does not change final native release acceptance.
+
+The separate [local packaged guest producer](../../packages/host-app/dev/local-packaged-customer-guest.cjs)
+builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the
+API and Electron builders, and packages static assets into the signed app's
+ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
+whole-journey and package acceptance, rather than the per-edit loop.
+
 ### Explicit lean desktop preset
 
 Use `pnpm run dev:lean` (or `node scripts/dev/dev.js --preset=lean`) when the

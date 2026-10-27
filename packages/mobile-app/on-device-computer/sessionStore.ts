@@ -1,3 +1,4 @@
+import { startMobileTurnTiming, type MobileTurnTiming } from './mobileTurnTiming';
 import { nativeActivityIdentity } from './nativeActivityStreams';
 import type { ActiveSessionSnapshot, LiveStream, SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 
@@ -17,7 +18,7 @@ export type NativeProviderEvent =
   | { type: 'thread'; threadId: string };
 export type NativeSessionRunner = { run(message: string, signal: AbortSignal): Promise<string | void> };
 export type NativeSessionRunnerFactory = (
-  session: { sessionId: string; threadId?: string },
+  session: { sessionId: string; threadId?: string; timing?: MobileTurnTiming },
   publish: (event: NativeProviderEvent) => Promise<void>,
 ) => NativeSessionRunner;
 
@@ -208,6 +209,7 @@ export class NativeSessionStore {
   }
   async run(sessionId: string, text: string, clientMessageId?: string, accepted?: () => void) {
     this.assertCanRun(sessionId, text);
+    const timing = startMobileTurnTiming(); timing.mark('accepted');
     const controller = new AbortController(); this.active.set(sessionId, controller);
     let stopped = false;
     let eventWrites = Promise.resolve();
@@ -219,13 +221,14 @@ export class NativeSessionStore {
         conversation.messages.push(message); conversation.lastActivity = message.timestamp;
         if (conversation.messages.length === 1) { conversation.title = text.slice(0, 100); conversation.sessionContext.titleSource = 'first_message'; }
       });
+      timing.mark('message_saved');
       this.emit(sessionId, 'message_added', { message: clone(message), data: clone(message) });
       this.emit(sessionId, 'active_chats_changed');
       this.emit(sessionId, 'session_title_updated', { title: this.entry(sessionId).conversation.title });
       this.emit(sessionId, 'message_start');
       accepted?.();
       let assistantPublished = false;
-      const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId }, event => {
+      const runner = this.runner({ sessionId, threadId: this.entry(sessionId).threadId, timing }, event => {
         if (event.type === 'message_added') assistantPublished = true;
         eventWrites = eventWrites.then(() => this.publish(sessionId, event));
         void eventWrites.catch(() => {});
@@ -242,9 +245,11 @@ export class NativeSessionStore {
       await this.mutate(() => { this.entry(sessionId).interrupted = false; });
       this.emit(sessionId, 'message_stream_end');
       this.emit(sessionId, 'session_finalized');
+      timing.mark('complete');
     } catch (error) {
       await eventWrites.catch(() => {});
       stopped = controller.signal.aborted;
+      timing.mark(stopped ? 'stopped' : 'error');
       if (!stopped) this.emit(sessionId, 'provider_error', { message: error instanceof Error ? error.message : 'Mobile provider failed' });
       this.emit(sessionId, 'session_stop', { reason: stopped ? 'user' : 'error' });
       throw error;

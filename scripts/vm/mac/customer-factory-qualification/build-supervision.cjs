@@ -68,7 +68,7 @@ const sourcePins = Object.freeze({
   'scripts/deploy/package-output-native-group.cjs': '764df1cc7f175e068694a133f544eb1bb1fee2a6f23224eef9ab54dca74e8f8d',
   'scripts/deploy/package-output-native-occurrence.py': 'f081db4359a759c0dd557a40eb0f18005ffe2acc8d05fa338a8a1db8406d7ba0',
   'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
-  'scripts/dev/low-resource-run.js': 'c3106ec09686bfe0157425d67ac51f937bb5ddb137bb79f2edacbe0628cf7cf3',
+  'scripts/dev/low-resource-run.js': 'e047a5dc74594f5a1470e585ec904b0f9b5458821664221738e8d3bc0abcd7cf',
   'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
   'scripts/dev/process-owner-watchdog.js': 'ecb97f451b61dbdaa694d2c14b8b881ab3b5e8a6b19147d6fc67c933b5295b5c',
 });

@@ -1,4 +1,5 @@
 import apiClient from '@/api/api-client';
+import { customerHostConfiguredAgentId, isCustomerHostGuestView } from '@/api/customer-host-transport';
 import { typedApi } from '@/api/desktop-api';
 import {
   buildAglitWorkspaces,
@@ -494,6 +495,7 @@ const includeActiveAccessReference = (
 };
 
 const shouldUseDirectRemoteReferenceFetch = (): boolean => {
+  if (isCustomerHostGuestView()) return false;
   if (typeof window === 'undefined') {
     return false;
   }
@@ -501,6 +503,7 @@ const shouldUseDirectRemoteReferenceFetch = (): boolean => {
 };
 
 const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
+  if (isCustomerHostGuestView()) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return (
     isElectronDesktopContext() &&
@@ -510,11 +513,13 @@ const shouldUseBareDeviceLocalWorkspaceFetch = (): boolean => {
 };
 
 const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
+  if (isCustomerHostGuestView()) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return remoteScope.enabled && Boolean(remoteScope.deviceId);
 };
 
 const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
+  if (isCustomerHostGuestView()) return false;
   const remoteScope = useRemoteScopeStore.getState();
   return Boolean(remoteScope.enabled && remoteScope.deviceId && remoteScope.activeContext);
 };
@@ -766,6 +771,8 @@ export function useWorkspace(options?: {
     [workspaceCacheKey, scopeFilters]
   );
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
+    // A customer guest exposes its configured assistant, not a remote workspace catalogue.
+    if (isCustomerHostGuestView()) return [];
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
@@ -829,6 +836,13 @@ export function useWorkspace(options?: {
     setRefreshing(true);
 
     try {
+      if (isCustomerHostGuestView()) {
+        await refreshAgents({ force: true });
+        setReferences([]);
+        setHasLoadedReferences(true);
+        await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+        return;
+      }
       if (shouldUseBareDeviceLocalWorkspaceFetch()) {
         const localRefreshResponse = (await fetchDirectLocalJson('/workspaces/refresh', {
           method: 'POST',
@@ -990,12 +1004,13 @@ export function useWorkspace(options?: {
   ]);
 
   const rootAgent = useMemo(
-    () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
+    () => agents.find(agent => agent.id === (isCustomerHostGuestView()
+      ? customerHostConfiguredAgentId() : ROOT_AGENT_ID)) ?? null,
     [agents]
   );
 
   const shouldApplyActiveAccessReference = useMemo(() => {
-    if (!effectiveActiveAccess) {
+    if (isCustomerHostGuestView() || !effectiveActiveAccess) {
       return false;
     }
     return Boolean(options?.forcedReferenceId) || shouldUseDirectRemoteReferenceFetch();
@@ -1016,7 +1031,7 @@ export function useWorkspace(options?: {
       }),
     [effectiveActiveAccess, agents, resolvedReferences, rootAgent]
   );
-  const routedReferenceId =
+  const routedReferenceId = isCustomerHostGuestView() ? null :
     options?.forcedReferenceId?.trim() ||
     (remoteRuntime.enabled ? effectiveActiveAccess?.workspaceId?.trim() || null : null);
   const explicitlySelectedWorkspace = useMemo<AglitWorkspace | null>(() => {

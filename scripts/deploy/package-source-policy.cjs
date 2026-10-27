@@ -110,4 +110,4 @@ function observeSuccessor(state,target,newest,relevant){
  if(qualified){if(relevant)state.queuedSource=newest;else delete state.queuedSource;}
  return qualified;
 }
-module.exports={pausedCanary,buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};
+module.exports={pausedCanary,buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission,parseAdmission:parse};

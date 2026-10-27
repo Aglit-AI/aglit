@@ -509,6 +509,17 @@ function createXcodeBuildArtifacts(label) {
 }
 
 function buildWithHostCodeSigning(buildArgs, options) {
+  buildArgs.push(...require('../../../scripts/mobile/device-native-inputs.cjs').prepareDeviceNativeInputs(ROOT_DIR));
+  if (['1', 'true'].includes(process.env.AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH)) {
+    const clean = value => value?.trim().replace(/^"+|"+$/g, '');
+    const keyId = clean(process.env.APP_STORE_CONNECT_KEY_ID || process.env.ASC_KEY_ID || process.env.APP_STORE_CONNECT_API_KEY_ID);
+    const issuerId = clean(process.env.APP_STORE_CONNECT_ISSUER_ID || process.env.ASC_ISSUER_ID || process.env.APP_STORE_CONNECT_API_ISSUER_ID);
+    const configuredPath = clean(process.env.APP_STORE_CONNECT_KEY_PATH || process.env.ASC_KEY_PATH || process.env.APP_STORE_CONNECT_API_KEY_PATH);
+    if (!keyId || !issuerId || !configuredPath) throw new Error('Configured App Store Connect authentication is incomplete');
+    const keyPath = path.resolve(WORKSPACE_ROOT, configuredPath);
+    if (!fs.existsSync(keyPath)) throw new Error('Configured App Store Connect signing key is unavailable');
+    buildArgs.push('-authenticationKeyPath', keyPath, '-authenticationKeyID', keyId, '-authenticationKeyIssuerID', issuerId);
+  }
   const keychainPath = IOS_CODE_SIGN_KEYCHAIN;
   const canUseKeychain = unlockCodeSignKeychain(keychainPath);
   const originalKeychains = listUserKeychains();
@@ -517,7 +528,7 @@ function buildWithHostCodeSigning(buildArgs, options) {
   if (canUseKeychain) {
     buildArgs.push(
       'CODE_SIGN_IDENTITY=Apple Development',
-      'DEVELOPMENT_TEAM=8DVJD3J343',
+      `DEVELOPMENT_TEAM=${process.env.APPLE_TEAM_ID || 'JXF6MR68Q8'}`,
       'APS_ENVIRONMENT=development',
       `OTHER_CODE_SIGN_FLAGS=--keychain ${keychainPath}`
     );

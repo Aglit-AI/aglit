@@ -5,6 +5,23 @@ images are optional backups; routine bootstrap does not restore or replace a VM.
 
 ## macOS
 
+First enroll the **physical host** in Tailscale and verify Remote Login with a
+real SSH command from the intended controller. On that physical Mac, run
+`pnpm run bootstrap:managed-mac-host` (or
+`sudo /bin/bash scripts/deploy/bootstrap-managed-mac-host.sh`). This installs
+the system `ai.aglit.managed-host.keep-awake` LaunchDaemon running Apple's
+`caffeinate -ims` and enables `pmset -a disablesleep 1`, so lid sleep protection
+starts before GUI login. Re-running preserves an already-running job.
+`bash scripts/deploy/bootstrap-managed-mac-host.sh --check` verifies the settings
+without changing them. This step does not install or re-enroll Tailscale.
+
+Keep the host on AC power and verify the original LAN recovery route before a
+restart. The power policy does not unlock FileVault or sign in to macOS. GUI
+Tailscale, Chrome Remote Desktop and user-owned VM launchers may still wait for
+login. Test one host at a time, checking the new OS/boot, SSH, original VM identity
+and actual remote access before restarting the next host. Preserve the existing
+VPN identity, login security and original VM; no automatic reboot is performed.
+
 1. Install macOS into the host's Tart VM. Complete first login as `admin`, enable
    Remote Login and verify guest SSH from the host with its authorized key.
    Bootstrap currently expects guest user `admin` and noninteractive sudo. Keep

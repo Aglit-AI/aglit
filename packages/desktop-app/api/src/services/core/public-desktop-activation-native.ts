@@ -6,6 +6,7 @@ import {isMainThread} from 'node:worker_threads';
 import {parseReceipt,type ReleaseReceipt} from '../../../../../../scripts/deploy/github-package-contract.cjs';
 import {createPublicReleaseSelection} from '../../../../../../scripts/deploy/public-release-selection.cjs';
 import {prepareManagedWindowsFullBundle} from '../../../../../../scripts/deploy/managed-windows-full-bundle.cjs';
+import {assertDesktopUpdateAllocationCapacity,publicDesktopZipExpandedBytes} from './public-desktop-download-capacity';
 
 let selectionRoot:string|undefined;
 const selectedRepository=createPublicReleaseSelection('desktop-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>{if(!selectionRoot)throw Error('Original update profile required');return selectionRoot;});
@@ -70,6 +71,7 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
   const asset=receipt.assets[platform==='mac'?1:2];
   const stat=fs.lstatSync(archive,{bigint:true});if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1n||stat.size!==BigInt(asset.size))throw Error('Actual public ZIP required');
   const originalStageParent=fs.lstatSync(admitted,{bigint:true});
+  assertDesktopUpdateAllocationCapacity(profileRoot,asset.size,'archive copy');
   const directory=fs.mkdtempSync(path.join(admitted,'native-activation-')),zip=path.join(directory,'release.zip'),extracted=path.join(directory,'app');
   const originalStageIdentity=stageIdentity(fs.lstatSync(directory,{bigint:true}));
   const identity=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].join(':');
@@ -103,6 +105,9 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
     const sha256=crypto.createHash('sha256'),sha512=crypto.createHash('sha512'),buffer=Buffer.alloc(128*1024);let count,total=0;
     while((count=fs.readSync(fd,buffer,0,buffer.length,total))){assertRunning();total+=count;if(total>asset.size)throw Error('Public ZIP exceeded inspected bytes');sha256.update(buffer.subarray(0,count));sha512.update(buffer.subarray(0,count));}
     if(total!==asset.size||sha256.digest('hex')!==asset.sha256||sha512.digest('base64')!==asset.sha512||identity(fs.fstatSync(fd,{bigint:true}))!==identity(copiedZip))throw Error('Public ZIP digest differs');
+    const expandedBytes=publicDesktopZipExpandedBytes(fd,asset.size);
+    if(identity(fs.fstatSync(fd,{bigint:true}))!==identity(copiedZip))throw Error('Public ZIP changed during allocation inventory');
+    assertDesktopUpdateAllocationCapacity(profileRoot,expandedBytes,'extraction');
   fs.mkdirSync(extracted,{mode:0o700});
   let appPath:string;
   if(platform==='mac'){

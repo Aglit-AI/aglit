@@ -59,6 +59,23 @@ function runSecurityTool(args, { allowFail = false } = {}) {
   return `${result.stdout || ''}${result.stderr || ''}`;
 }
 
+function unlockExistingManagedKeychains(keychains) {
+  const unlock = spawnSync('/usr/bin/python3', [
+    path.join(__dirname, 'managed-macos-unlock-keychains.py'),
+  ], { input: JSON.stringify(keychains), encoding: 'utf8', timeout: 75_000 });
+  if (unlock.error || unlock.status !== 0) {
+    throw new Error('Managed macOS keychain unlock failed; existing signing access preserved.');
+  }
+}
+
+function unlockManagedMacLoginKeychain() {
+  const credentials = loadReleaseCredentials();
+  const password = credentials.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD;
+  const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
+  if (!normalizeOptionalString(password) || !fs.existsSync(loginKeychainPath)) throw Error('Controller credential recovery requires the login password in the original private release credential file and the original login keychain.');
+  unlockExistingManagedKeychains([{ path: loginKeychainPath, password }]);
+}
+
 function prepareManagedMacSigningKeychain({ log = console.log, warn = console.warn } = {}) {
   const credentials = loadReleaseCredentials();
   const keychainPath = resolveManagedMacCodeSignKeychainPath(credentials);
@@ -89,16 +106,11 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
         normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) || password,
     });
   }
-  const unlock = spawnSync('/usr/bin/python3', [
-    path.join(__dirname, 'managed-macos-unlock-keychains.py'),
-  ], { input: JSON.stringify(keychains), encoding: 'utf8', timeout: 75_000 });
-  if (unlock.error || unlock.status !== 0) {
-    throw new Error('Managed macOS keychain unlock failed; existing signing access preserved.');
-  }
+  unlockExistingManagedKeychains(keychains);
   // Preserve the existing key-item ACLs and partition lists. Signing itself
   // remains the authority on whether the configured key permits this operation.
   log(`Managed macOS signing keychain unlocked: ${keychainPath}`);
   return keychainPath;
 }
 
-module.exports = { prepareManagedMacSigningKeychain, runSecurityTool };
+module.exports = { prepareManagedMacSigningKeychain, unlockManagedMacLoginKeychain, runSecurityTool };

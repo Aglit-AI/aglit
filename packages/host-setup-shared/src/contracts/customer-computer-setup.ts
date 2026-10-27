@@ -13,18 +13,19 @@ export const computerSetupTerms = {
   ] },
 } as const;
 export type ComputerSetupPlatform = keyof typeof computerSetupTerms;
+export type ComputerSetupTerms = Readonly<{version:string;documents:readonly Readonly<{id:string;label:string;url:string}>[]}>;
 export type ComputerSetupInput = { accepted: true; termsVersion: string; media: 'automatic' | 'downloaded'; resources?: ComputerSetupResources };
-export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform): ComputerSetupInput {
+export function parseComputerSetupInput(value: unknown, os: ComputerSetupPlatform,terms:ComputerSetupTerms=computerSetupTerms[os]): ComputerSetupInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Accept the computer setup license terms first');
   const v = value as Record<string, unknown>;
   if (!['accepted,media,termsVersion', 'accepted,media,resources,termsVersion'].includes(Object.keys(v).sort().join(',')) || v.accepted !== true ||
-      v.termsVersion !== computerSetupTerms[os].version || !['automatic', 'downloaded'].includes(v.media as string) ||
+      v.termsVersion !== terms.version || !['automatic', 'downloaded'].includes(v.media as string) ||
       (os !== 'windows' && v.media !== 'automatic')) throw Error('Current computer setup license acceptance required');
   return { accepted: true, termsVersion: v.termsVersion as string, media: v.media as ComputerSetupInput['media'], ...(Object.prototype.hasOwnProperty.call(v, 'resources') ? { resources: parseComputerSetupResources(v.resources) } : {}) };
 }
-export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform): string {
+export function computerSetupTermUrl(input: unknown, os: ComputerSetupPlatform,terms:ComputerSetupTerms=computerSetupTerms[os]): string {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'term') throw Error('One setup license document required');
-  const document = computerSetupTerms[os].documents.find(document => document.id === (input as { term?: unknown }).term);
+  const document = terms.documents.find(document => document.id === (input as { term?: unknown }).term);
   if (!document) throw Error('Unknown setup license document');
   return document.url;
 }

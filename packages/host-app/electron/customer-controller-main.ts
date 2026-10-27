@@ -3,11 +3,12 @@ import { createCustomerHostBeforeRequest } from './customer-host-before-request'
 import {customerHostVmResourceAssets} from './customer-host-vm-resources-page';
 import {captureCustomerHostStreamDiagnostics} from './customer-host-stream-diagnostics';
 import {customerHostWindowArguments} from '../../host-setup-shared/src/contracts/customer-host-window-actions';
+import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
 import { admitCustomerMacStoreRuntime, isCustomerMacStoreRuntime, type AdmittedMacStoreRuntime } from './customer-mac-store-runtime';
 import { mountCustomerWindowsStoreBilling } from './customer-windows-store-billing';
 import {customerMiniComputerRoot} from './customer-mini-computers';
 import {runCustomerPublicQualification} from './customer-public-qualification-driver';
-import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
+import {closeCustomerHostVm,type CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import {createPublicReleaseSelection} from '../../../scripts/deploy/public-release-selection.cjs';
 import {mountCustomerHostPipelineLifecycle} from './customer-host-pipeline-lifecycle';
 import { customerMiniComputerArgument } from '../../host-setup-shared/src/contracts/customer-mini-computers';
@@ -215,7 +216,8 @@ async function startController() {
   // stay private until the original generation hands over its window.
   const hostEnvironment=process.platform==='darwin'?customerHostNamespace().environment:
     createPublicReleaseSelection('host-app',process.env.AGLIT_PUBLIC_RELEASE_URL,()=>app.getPath('userData'))()==='https://github.com/Aglit-AI/host-app-release-canary'?'canary':'production';
-  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...(process.platform==='win32'?customerHostWindowOptions(process.platform):{width:1000,height:800,titleBarStyle:'hidden' as const,autoHideMenuBar:true,trafficLightPosition:{x:16,y:28},backgroundColor:'#ffffff'}), show: !standby,
+  const customerMacApp=isCustomerMacStoreRuntime()||isCustomerVendorPackage(process.resourcesPath);
+  const window = new BrowserWindow({ title: 'Aglit Mini Computer', ...customerHostWindowOptions(process.platform), show: !standby,
     webPreferences: { additionalArguments:['--aglit-host-environment='+hostEnvironment], contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.on('page-title-updated', event => { event.preventDefault(); });
@@ -377,9 +379,14 @@ async function startController() {
   let presentationGeneration=0;
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
-    const fallback=selectedProduct()?.url??entry;
+    const currentProduct=selectedProduct();
+    const developmentGuest=isCustomerMacStoreRuntime()&&installedCustomerDevelopmentGuestBaseline()!==undefined;
+    // The signed development guest owns the UI under test as well as its API.
+    // Reuse the native-console SPA entry; public Console can serve older code.
+    const fallback=developmentGuest&&currentProduct?new URL('/setup/local-employee',currentProduct.url).href:currentProduct?.url??entry;
+    const target=releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:developmentGuest?fallback:adopted?CUSTOMER_HOST_CONSOLE_ORIGIN+'/':CUSTOMER_HOST_CONSOLE_SETUP;
     let deadline:ReturnType<typeof setTimeout>|undefined;
-    try{await Promise.race([window.loadURL(releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:adopted?CUSTOMER_HOST_CONSOLE_ORIGIN+'/':CUSTOMER_HOST_CONSOLE_SETUP),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
+    try{await Promise.race([window.loadURL(target),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
     catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}
     finally{if(deadline)clearTimeout(deadline);}
     if(!window.isDestroyed()&&(!standby||standby.active()))window.show();
@@ -418,7 +425,7 @@ async function startController() {
         sshCategory:typeof value?.sshStderrCategory==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(value.sshStderrCategory)?value.sshStderrCategory:null}));
     },
   });
-  const stopGuest=async(intent?:CustomerHostVmCloseIntent)=>{if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}if(intent==='host-close'&&setup&&'custody'in setup)await setup.custody.suspendVendorGuestExplicitly();nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(setup&&'custody'in setup){if(intent==='user-stop')await setup.custody.stopVendorGuestExplicitly();else if(intent==='host-close')await setup.custody.suspendVendorGuestExplicitly();}return status;};
+  const stopGuest=async(intent?:CustomerHostVmCloseIntent)=>{const originalSetup=setup;if(managedWindowsRecovery){await managedWindowsRecovery.stop();return controller.getStatus();}if(managedRecovery){await managedRecovery.stop();return controller.getStatus();}if(intent==='host-close'&&originalSetup&&'custody'in originalSetup)await closeCustomerHostVm(intent,{save:()=>originalSetup.custody.suspendVendorGuestExplicitly(),stop:()=>originalSetup.custody.stopVendorGuestExplicitly()});if(originalSetup&&'closeOriginalVm'in originalSetup)await originalSetup.closeOriginalVm(intent??'user-stop');nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();if(managedWindows)return controller.getStatus();const status=await controller.stop(undefined,intent);if(intent==='user-stop'&&originalSetup&&'custody'in originalSetup)await closeCustomerHostVm(intent,{save:()=>originalSetup.custody.suspendVendorGuestExplicitly(),stop:()=>originalSetup.custody.stopVendorGuestExplicitly()});return status;};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating||closing||quitting||window.isDestroyed())throw new Error('Host connection is closing or updating');
     if(managedRecovery){
@@ -440,11 +447,10 @@ async function startController() {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}), qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
-      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'),
+      guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'), openProduct:()=>showPrimary(),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
         if (current.state !== 'enrolled' || current.vmId !== active.vmId || active.state === 'stopped') return false;
-        if(isCustomerVendorPackage(process.resourcesPath)||isCustomerMacStoreRuntime()){await setup.custody.openSetup();return true;}
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
     const originalSetup = setup;
@@ -495,15 +501,10 @@ async function startController() {
     observe: value => console.info(JSON.stringify({ kind: 'aglit-native-host-vm-control-v1', ...value })),
   });
   const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
-    if(process.platform==='win32'&&setup&&'stopOriginalVm'in setup){
-      await setup.stopOriginalVm(intent==='host-close');
-      await stopGuest(intent);
-      return;
-    }
     let failure: unknown;
     try { if (setup && 'custody' in setup) {
       if(intent==='host-close'){setup.assertSelectionIdle();const current=await setup.custody.current();if(current.vmId&&current.state!=='enrolled'){
-        if('closeOriginalSetup' in setup.custody)await setup.custody.closeOriginalSetup();else throw new Error('Finish the original mini computer setup before closing');}}
+        if(!('closeOriginalSetup' in setup.custody))throw new Error('Finish the original mini computer setup before closing');}}
       else await setup.custody.cancelFactorySetup();
     } } catch (error) { failure = error; }
     if(failure&&intent==='host-close')throw failure;
@@ -533,7 +534,7 @@ async function startController() {
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
     await downloadObserver.cleanup();
-    await setup?.dispose(); accounts?.dispose();
+    await setup?.dispose(); await accounts?.dispose();
   })().catch(error => { closing = undefined; throw error; });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
     .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
@@ -565,9 +566,9 @@ async function startController() {
   });
   const applicationMenu=Menu.buildFromTemplate([
     { label: 'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
-    { label: 'Mini computer', submenu: [
+    { label: customerMacApp?'Settings':'Mini computer', submenu: [
       { id:'host-public-update-status',label:isCustomerMacStoreRuntime()?'Updates: Managed by App Store':customerWindowsStoreMode()!==undefined?'Updates: Managed by Microsoft Store':'Updates: Not checked',enabled:false },
-      { label: 'Show mini computer', click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if(isCustomerMacStoreRuntime()&&setup&&'custody'in setup){void setup.custody.openSetup().catch(()=>dialog.showErrorBox('Mini computer unavailable','The original mini computer could not be opened. Open setup and try again.'));return;} if (!window.isDestroyed()) { window.show(); window.focus(); } } },
+      { label: 'Show mini computer', visible: !isCustomerMacStoreRuntime()&&!isCustomerVendorPackage(process.resourcesPath), click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
       { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed||managedVBox), click: () => { if(managedVBox){void stopGuest().then(()=>openManagedWindows()).catch(()=>dialog.showErrorBox('Managed desktop unavailable','The original managed mini computer could not be verified.'));return;}if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
@@ -643,7 +644,7 @@ async function startController() {
             await controller.detachFactoryForUpdate();await downloadObserver.preflightCleanup();
             nativeSdk.dispose();server.closeAllConnections();
             await new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());});
-            await downloadObserver.cleanup();currentSetup.dispose();accounts?.dispose();return preservation;
+            await downloadObserver.cleanup();await currentSetup.dispose();await accounts?.dispose();return preservation;
           }catch(error){if(!armed){updating=false;releaseIdle();}throw error;}
         },exitAfterAcknowledgement:async()=>{quitting=true;app.quit();}});
     }
@@ -666,7 +667,7 @@ async function startController() {
               });
               nativeSdk.dispose();server.closeAllConnections();
               await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
-              currentSetup.dispose();accounts?.dispose();return preservation;
+              await currentSetup.dispose();await accounts?.dispose();return preservation;
             } catch (error) { updating = false;releaseIdle();throw error; }
           },
           exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },

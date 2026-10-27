@@ -357,6 +357,7 @@ for (const pattern of [
   'node_modules/@aglit-ai/sdk/**',
   'node_modules/@aglit-ai/types/**',
   'node_modules/undici/**',
+  'node_modules/ws/**',
 ]) {
   if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }

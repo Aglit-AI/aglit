@@ -203,8 +203,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   const bounded = async (work: Promise<unknown>, milliseconds: number) => { let timer: ReturnType<typeof setTimeout> | undefined; try { await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Original guest broker did not settle')), milliseconds); })]); } finally { if (timer) clearTimeout(timer); } };
   let listenCompletion: Promise<void> | undefined;
   const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
-  let jobPoll: Promise<void> | undefined, pollOffset = 0;
-  const idle = setInterval(() => { if (closed) return; try { const snapshot = selectedRuntime(); if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; } } catch { abort(); }
+  let jobPoll: Promise<void> | undefined, pollOffset = 0, snapshotUnavailable = false;
+  const idle = setInterval(() => { if (closed) return; try { const snapshot = selectedRuntime(); if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; } snapshotUnavailable = false; } catch {
+    // Unknown selected-runtime observations cannot retire the singleton broker or
+    // its original job leases. Every request still rechecks native custody; new
+    // metadata/work admission fails closed until a selected runtime is observed.
+    if (!snapshotUnavailable) console.warn('[CustomerGuestModelService] Runtime observation unavailable', { phase: 'idle', code: 'snapshot-observation-unavailable' });
+    snapshotUnavailable = true;
+  }
     if (jobPoll || !affinities.size) return; const rows = [...affinities]; const picked = Array.from({ length: Math.min(4, rows.length) }, (_, i) => rows[(pollOffset + i) % rows.length]); pollOffset = (pollOffset + picked.length) % rows.length;
     jobPoll = Promise.all(picked.map(async ([sessionId, affinity]) => { const observation = await observe(sessionId);
       if (observation.state === 'inactive' || observation.state === 'revoked') forgetAffinity(sessionId, affinity);

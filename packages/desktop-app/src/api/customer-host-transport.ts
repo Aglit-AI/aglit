@@ -30,6 +30,8 @@ export const subscribeCustomerHostTransport=(listener:()=>void)=>{transportListe
 const setLocalView=(next:boolean)=>{if(!next)configuredLocalAgent=null;if(next===localView)return;localView=next;transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Presentation observers cannot interrupt transport selection. */}}};
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
 export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());
+/** Routing hint from the original guest response; never an authorization grant. */
+export const customerHostConfiguredAgentId=()=>isCustomerHostGuestView()?configuredLocalAgent:null;
 /** Compare native presentation scope only after the original guest authenticated the read. */
 export function customerHostChatDeviceMatches(expected:string|null|undefined,observed:string|null|undefined,agentId:string|null|undefined):boolean{
  if(!observed||observed===expected)return true;

@@ -18,7 +18,7 @@ const freshBuild = require('./package-cd-build-current.cjs');
 const {preserveUnstartedBuild}=require('./package-cd-unstarted-build.cjs');
 const {pausedClosedCommandFailure}=require('./package-cd-failed-build.cjs');
 const { retryAdmission } = require('./package-cd-retry-admission.cjs');
-const {automaticRetryDecision}=require('./package-cd-automatic-retry.cjs');
+const {automaticRetryDecision,capacityWaitRecord}=require('./package-cd-automatic-retry.cjs');
 const dispatch = require('./package-cd-dispatcher.cjs');
 const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs');
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
@@ -31,6 +31,19 @@ const {readMobileCandidate}=require('./package-cd-mobile-candidate.cjs');
 const {storeObservations}=require('./package-cd-store-observations.cjs');
 const exec = promisify(execFile);
 let workerMode = false;
+let credentialRecoveryAttempted = false;
+function controllerDeployToken() {
+  const lookup=()=>resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+  try{return lookup();}catch(error){
+    if(process.platform!=='darwin'||credentialRecoveryAttempted||error.code!=='DEPLOYER_KEYCHAIN_FAILED'||error.loginKeychainLocked!==true||error.nativeStatus!==-25293)throw error;
+    // One recovery for a positively locked original keychain, never a fallback
+    // credential or periodic permission prompt. Fresh normal lookup is required.
+    credentialRecoveryAttempted=true;
+    try{require('../../../scripts/deploy/macos-signing-keychain.cjs').unlockManagedMacLoginKeychain();}
+    catch{const message='Controller login keychain remains locked; check the login password in the original private release credential file from the original GUI deployer session. No access permissions were changed.';console.error(message);throw Error(message);}
+    try{return lookup();}catch(error){console.error('Controller credential lookup still unavailable after one native unlock; use the original GUI deployer session. No further unlock attempts will run in this controller process.');throw error;}
+  }
+}
 
 
 function object(value, keys, label) {
@@ -53,7 +66,7 @@ function configAt(file) {
   if (config.targets.length > 32) throw Error('At most 32 package targets');
   const ids = new Set(), directories = new Set();
   for (const target of config.targets) {
-    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch'], 'CD target');
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs', 'buildScript', 'rootScriptScope', 'nativeBuildInput', 'pipelineBranch', 'macNotaryProfile'], 'CD target');
     if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
     if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
     if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
@@ -64,6 +77,7 @@ function configAt(file) {
     if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
     if (!Array.isArray(target.stages) || !target.stages.length || target.stages.length > 16 || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => stage === 'build' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy; build is reserved');
     if(target.nativeBuildInput!==undefined&&(typeof target.nativeBuildInput!=='string'||!path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput)))throw Error('nativeBuildInput must be an absolute package input descriptor path');
+    if(target.macNotaryProfile!==undefined&&(target.package!=='packages/desktop-app'||target.platform!=='darwin'||typeof target.macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(target.macNotaryProfile)))throw Error('macNotaryProfile must name an existing Keychain profile for a Mac Desktop target');
     if(config.report?.runner&&(target.platform!==packageCdRunner.platform||!Object.hasOwn(packageCdRunner.targets,target.id)||target.package!=='packages/'+packageCdRunner.targets[target.id].split('/')[1]||target.stages.some(stage=>!packageCdRunner.stages.includes(stage))))throw Error('Target is outside the fixed queue credential scope');
     ids.add(target.id); directories.add(path.resolve(target.directory));
   }
@@ -88,7 +102,7 @@ function write(file, value) {
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
 }
-async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission) {
+async function run(directory, args, sourceCommit, stateDirectory, onCommand, nativeBuildInput, recorder, stepId, employeeId, sourceAdmission, macNotaryProfile) {
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
@@ -97,6 +111,12 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;
   if(employeeId!==undefined){if(typeof employeeId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(employeeId)||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/host-app'||args[2]!=='run'||!['deploy:verify-canary','deploy:verify-production'].includes(args[3]))throw Error('Closed selected employee Host qualification required');env.AGLIT_PACKAGE_CD_EMPLOYEE_ID=employeeId;env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL=args[3]==='deploy:verify-canary'?'canary':'stable';}
   if(nativeBuildInput!==undefined)env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT=nativeBuildInput;
+  // A target's public profile name overrides a stale launcher only for this
+  // child. Credentials and sibling package environments remain in native custody.
+  if(macNotaryProfile!==undefined){
+    if(process.platform!=='darwin'||args.length!==4||args[0]!=='--dir'||args[1]!=='packages/desktop-app'||args[2]!=='run'||typeof macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(macNotaryProfile))throw Error('Mac Desktop notarization profile scope changed');
+    env.APPLE_NOTARY_PROFILE=macNotaryProfile;
+  }
   const execute=(begin,onOutput)=>storage.run(command.executable,[...command.args,...args],{cwd:directory,stdio:'inherit',shell:false,env},storage.configuration(directory,stateDirectory),()=>{onCommand?.();begin?.();sourceAdmission?.(env);},onOutput);
   return recorder?recorder.run(stepId,env,execute):execute();
 }
@@ -115,6 +135,28 @@ function applyPackagePipeline(target,directory,sourceCommit,config){
   const plan=targetPipeline(directory,target,sourceCommit,config.targets.map(value=>value.directory));if(!plan)return;
   target.pipelinePlan=plan;target.buildScript=plan.steps[0].script;target.stages=plan.steps.slice(1).map(step=>step.id);
 }
+function admittedReportTarget(config,target,state){
+  if(!/^[a-f0-9]{40}$/.test(state.sha||'')||typeof state.signature!=='string')return target;
+  if(git(target.directory,['rev-parse',state.sha+'^{commit}'])!==state.sha)throw Error('Original report source changed');
+  const selected={...target};let signature;
+  try{signature=JSON.parse(state.signature);}catch{throw Error('Original report pipeline admission differs');}
+  const profiles=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'macNotaryProfile')):[];
+  if(selected.package==='packages/desktop-app'&&selected.platform==='darwin')delete selected.macNotaryProfile;
+  if(profiles.length){
+    const profile=profiles[0];
+    if(profiles.length!==1||Object.keys(profile).length!==1||selected.package!=='packages/desktop-app'||selected.platform!=='darwin'||typeof profile.macNotaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile.macNotaryProfile))throw Error('Original report notarization profile invalid');
+    selected.macNotaryProfile=profile.macNotaryProfile;
+  }
+  applyPackagePipeline(selected,target.directory,state.sha,config);
+  if(releaseSignature(config,selected)!==state.signature)throw Error('Original report pipeline admission differs');
+  return selected;
+}
+function stageDependencies(target,stage){
+  const ids=['build',...target.stages],index=ids.indexOf(stage),dependencies=target.pipelinePlan?.dependencies?.[stage]??[ids[index-1]];
+  if(index<1||!Array.isArray(dependencies)||!dependencies.length||new Set(dependencies).size!==dependencies.length||dependencies.some(id=>!ids.slice(0,index).includes(id)))throw Error('Original completed stage dependencies are unavailable');
+  return dependencies;
+}
+const optionalStage=(target,stage)=>Boolean(target.pipelinePlan?.stages.some(value=>value.id===stage&&value.needs));
 function targetForRecovery(config,target,state){
   const selected={...target};
   if(['attention','build-failed'].includes(state.phase)||state.recovery?.status==='deferred'){
@@ -230,7 +272,7 @@ const executionTokens=new WeakMap();
 async function publishExecutionValue(config,key,value,metadata) {
   if(!config.report)return;
   let token=executionTokens.get(config.report);
-  if(!token){token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});executionTokens.set(config.report,token);}
+  if(!token){token=controllerDeployToken();executionTokens.set(config.report,token);}
   const {accountId,namespaceId}=config.report;
   let body=JSON.stringify(value),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   if(metadata){const form=new FormData();form.set('value',body);form.set('metadata',JSON.stringify(metadata));body=form;headers={Authorization:'Bearer '+token};}
@@ -305,7 +347,10 @@ async function writeReport(config) {
           current=latest;file=current.stateFile;bytes=latestBytes;state=JSON.parse(bytes);candidate=undefined;
         }
       }
-      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: target.stages, gateObservations: gateReports.get(target.id) || state.gateObservations || [], completedStages: state.completedStages || [] };
+      const projection=admittedReportTarget(config,current.target,state),cachedGates=gateReports.get(target.id);
+      const observations=cachedGates?.directory===projection.directory&&cachedGates.source===state.sha&&cachedGates.signature===state.signature?cachedGates.observations:state.gateObservations||[];
+      const gates=await Promise.all(['build',...projection.stages].map(stage=>observations.find(value=>value.stage===stage)||readGate(config,projection,stage)));
+      const value = { id: target.id, packageName: reportPackageName(target, state), phase: state.phase || 'not-run', stages: projection.stages, gateObservations:gates, completedStages: state.completedStages || [] };
       const ownership=dispatchJournal?.snapshot(dispatch.canonicalPackageOwner(target)).active;
       if(ownership && ['held','interrupted'].includes(ownership.status)) {
         value.phase='attention';
@@ -338,7 +383,7 @@ async function writeReport(config) {
       if(!response.ok)throw Error('Report rejected');
       return;
     }
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const { accountId, namespaceId, key } = config.report;
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/values/' + encodeURIComponent(key), {method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body,signal:AbortSignal.timeout(3000)});
     await response.body?.cancel();
@@ -348,7 +393,8 @@ async function writeReport(config) {
 }
 async function readGate(config, target, stage) {
   const observation = { stage, observedAt: new Date().toISOString() };
-  if (!config.report) return { ...observation, revision: 0, enabled: true };
+  const initial=target.pipelinePlan?.stages.find(value=>value.id===stage)?.enabledByDefault!==false;
+  if (!config.report) return { ...observation, revision: 0, enabled: initial };
   try {
     if(config.report.runner){
       if(!Object.hasOwn(packageCdRunner.targets,target.id)||!packageCdRunner.stages.includes(stage))throw Error('Invalid gate scope');
@@ -359,12 +405,13 @@ async function readGate(config, target, stage) {
       return {...observation,revision:gate.revision,enabled:gate.enabled};
     }
     const { accountId, namespaceId, key } = config.report, gateKey = packageCdGateKey(key, target.id, stage);
-    const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+    const token = controllerDeployToken();
     const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', {method:'POST',headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'},body:JSON.stringify({keys:[gateKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     if (!response.ok) throw Error('Gate unavailable');
     const result = await response.json();
     if (result.success !== true || !Object.hasOwn(result.result?.values || {}, gateKey)) throw Error('Gate unavailable');
     const gate = parsePackageCdGate(result.result.values[gateKey]);
+    if(gate.revision===0)gate.enabled=initial;
     return { ...observation, revision: gate.revision, enabled: gate.enabled };
   } catch { return observation; }
 }
@@ -393,7 +440,7 @@ async function readRecovery(config, target) {
     } else {
       const { accountId, namespaceId, key } = config.report;
       const recoveryKey = packageCdRecoveryKey(key, target.id);
-      const token = resolveCloudflareDeployToken({ execute: (command, args, options) => execFileSync(command, args, { ...options, timeout: 2000 }) });
+      const token = controllerDeployToken();
       const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + accountId + '/storage/kv/namespaces/' + namespaceId + '/bulk/get', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: [recoveryKey], type: 'text' }), signal: AbortSignal.timeout(3000) });
       const result = JSON.parse(await boundedResponse(response, 16384));
       if (result.success !== true || !Object.hasOwn(result.result?.values || {}, recoveryKey)) throw Error('Recovery unavailable');
@@ -410,7 +457,7 @@ async function readBuildCurrent(config, target) {
   if (!freshBuild.supported(config,target)) {currentBuildSources.delete(target.id);return undefined;}
   try {
     const {accountId,namespaceId,key}=config.report, recordKey=packageCdBuildKey(key,target.id);
-    const token=resolveCloudflareDeployToken({execute:(command,args,options)=>execFileSync(command,args,{...options,timeout:2000})});
+    const token=controllerDeployToken();
     const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/storage/kv/namespaces/'+namespaceId+'/bulk/get',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({keys:[recordKey],type:'text'}),signal:AbortSignal.timeout(3000)});
     const result=JSON.parse(await boundedResponse(response,16384));
     if(result.success!==true||!Object.hasOwn(result.result?.values||{},recordKey))throw Error('Build intent unavailable');
@@ -427,7 +474,7 @@ async function readBuildCurrent(config, target) {
 }
 function releaseSignature(config, target) {
   const buildScript = target.buildScript ?? 'build', rootScriptScope = target.rootScriptScope ?? 'all';
-  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[])]);
+  return JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || [], ...(buildScript === 'build' ? [] : [buildScript]), ...(rootScriptScope === 'all' ? [] : [{ rootScriptScope }]),...(target.nativeBuildInput===undefined?[]:[{nativeBuildInput:target.nativeBuildInput}]),...(target.macNotaryProfile===undefined?[]:[{macNotaryProfile:target.macNotaryProfile}]),...(sourcePolicy.selected(target)?[process.platform==='win32'?{windowsPublicationSourcePolicy:sourcePolicy.MODE}:{macPublicationSourcePolicy:sourcePolicy.MODE}]:[]),...(target.pipelinePlan&&(target.pipelinePlan.steps.some(step=>step.employeeId)||target.pipelinePlan.steps.slice(1).some(step=>step.script!==stageScript(step.id)))?[{pipelineCommands:target.pipelinePlan.steps}]:[]),...(target.pipelinePlan?.dependencies?[{pipelineDependencies:target.pipelinePlan.dependencies}]:[])]);
 }
 async function release(config, target, retry, stopped, recovery = {}) {
   target={...target}; // Freeze this invocation; later config reads cannot alter it.
@@ -455,6 +502,7 @@ async function release(config, target, retry, stopped, recovery = {}) {
     // A new native child cannot inherit the previous command's closure proof,
     // including when optional execution telemetry is unavailable after a crash.
     state.failureCommandClosed = false;
+    delete state.capacityWait;
     persist();
   };
   const recordedDefinition=Boolean(state.execution&&!state.execution.config&&state.sha===git(directory,['rev-parse','HEAD'])&&['ready','paused','waiting','deploying','attention','build-failed'].includes(state.phase));
@@ -567,13 +615,16 @@ async function release(config, target, retry, stopped, recovery = {}) {
         if(current!==sha||admittedHead!==sha)return;
         state.sourceAdmission=sourcePolicy.admit({state,target,stateFile:statusFile});persist();
         env[sourcePolicy.ENV]=JSON.stringify(state.sourceAdmission);
-      });
+      },target.macNotaryProfile);
       if (recovery.stage === 'build') recoveredStage = true;
       state.phase = 'ready'; delete state.stage; await save();
     }
     if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
+    if(!Array.isArray(state.completedStages)||new Set(state.completedStages).size!==state.completedStages.length||state.completedStages.some(stage=>!target.stages.includes(stage)||!stageDependencies(target,stage).every(id=>id==='build'||state.completedStages.includes(id))))throw Error('Original completed stage receipts are invalid');
+    let blockedStage;
     for (const stage of target.stages) {
       if (state.completedStages.includes(stage)) continue;
+      if(!stageDependencies(target,stage).every(id=>id==='build'||state.completedStages.includes(id))){blockedStage??={stage,phase:'waiting'};continue;}
       if (stopped()) return result();
       // Only a completed native command is a release-source boundary. Keep its
       // checkout and receipts frozen while importing the newest source objects.
@@ -609,7 +660,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
         publishedYield=(await readGate(config,target,stage)).enabled===false&&!stopped()&&
           sourcePolicy.pausedCanary(state,target,assertCompletedRecovery)?.id===pausedCanary.id&&releaseSignature(config,target)===state.signature;
       }
-      if (relevant && (publishedYield || !qualified &&
+      const optionalYield=relevant&&optionalStage(target,stage)&&target.stages.filter(id=>!optionalStage(target,id)).every(id=>state.completedStages.includes(id))&&(await readGate(config,target,stage)).enabled===false;
+      if (relevant && (optionalYield || publishedYield || !qualified &&
           (!target.pipelinePlan || (await readGate(config, target, stage)).enabled === false))) {
         if(publishedYield){assertPausedState();if(completedRecovery){assertCompletedRecovery(state);if(Date.parse(publishedClosure.finished_at)<Date.parse(completedRecovery.status.completedAt)){preserveState=true;throw Error('Publication worker closed before recovery settled');}}}
         const supersededAt = new Date().toISOString(), history = path.join(config.stateDirectory, 'superseded');
@@ -638,18 +690,22 @@ async function release(config, target, retry, stopped, recovery = {}) {
       state.gateObservations = [...(state.gateObservations || []).filter(value => value.stage !== stage), gate];
       if (gate.enabled !== true) {
         if(pausedCanary)assertPausedState();
-        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage; await save(); return result();
+        state.phase = gate.enabled === false ? 'paused' : 'waiting'; state.stage = stage;blockedStage??={stage,phase:state.phase};await save();continue;
       }
       if (stopped()) return result();
       state.phase = 'deploying'; state.stage = stage; persist();
       console.log(`${target.id}: deploy ${stage} ${sha}`);
       // Start directly after the fresh gate read; status publication cannot delay admission.
-      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId), publishReport(config)]);
+      const [command] = await Promise.allSettled([run(directory, ['--dir', target.package, 'run', stageScript(stage,target)], sha, config.stateDirectory, onCommand,target.nativeBuildInput,recorder,stage,target.pipelinePlan?.steps.find(step=>step.id===stage)?.employeeId,undefined,target.macNotaryProfile), publishReport(config)]);
       if (command.status === 'rejected') throw command.reason;
       state.completedStages.push(stage); state.phase = 'ready'; await save();
       if (recovery.stage === stage) recoveredStage = true;
     }
-    Object.assign(state,{phase:'idle',deployedSha:sha,observedSha:sha,completedAt:new Date().toISOString()});
+    const deliveryComplete=target.stages.filter(stage=>!optionalStage(target,stage)).every(stage=>state.completedStages.includes(stage));
+    if(deliveryComplete){if(state.deployedSha!==sha||!state.completedAt)state.completedAt=new Date().toISOString();state.deployedSha=sha;state.observedSha=sha;}
+    if(blockedStage){state.phase=blockedStage.phase;state.stage=blockedStage.stage;await save();return result();}
+    if(!deliveryComplete)throw Error('Required delivery stages have no confirmed completion');
+    Object.assign(state,{phase:'idle'});
     delete state.error; delete state.stage; await save();
     return result();
   } catch (error) {
@@ -659,6 +715,8 @@ async function release(config, target, retry, stopped, recovery = {}) {
     state.phase = commandFailurePhase(error,state.stage,state.phase);
     state.error = error.message; state.failedAt = new Date().toISOString();
     state.failureCommandClosed = error.nativeClosureUnconfirmed !== true && error.packageCommandClosed === true;
+    const capacityWait=capacityWaitRecord(state,error);
+    if(capacityWait)state.capacityWait=capacityWait;else delete state.capacityWait;
     await save();
     if (recoveredStage) error.recoveryCompleted = true;
     throw error;
@@ -690,12 +748,13 @@ async function observeTargets(config, targets, stopped, writable) {
       if (current.record && freshBuild.continuesQueue(current.record) && !fs.existsSync(file)) throw Error('Owned new-build state unavailable; inspect the retained attempt');
       const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {};
       if (!state || typeof state !== 'object' || Array.isArray(state) || state.package !== undefined && state.package !== target.package) throw Error('Existing state does not belong to this package');
+      const projection=admittedReportTarget(config,current.target,state);
       const [gates,recovery,build] = await Promise.all([
-        Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),
+        Promise.all(['build',...projection.stages].map(stage=>readGate(config,projection,stage))),
         readRecovery(config,target),
         buildJournal && canObserveBuildSelection(current) ? readBuildCurrent(config,target) : undefined,
       ]);
-      gateReports.set(target.id,gates); recoveries.set(target.id,recovery); builds.set(target.id,build);
+      gateReports.set(target.id,{directory:projection.directory,source:state.sha,signature:state.signature,observations:gates}); recoveries.set(target.id,recovery); builds.set(target.id,build);
       // The coordinator reads live worker state; it never overwrites it with an
       // earlier snapshot. Retained failures are immutable once a build is active.
       if (writable && (!current.record || freshBuild.continuesQueue(current.record) || canRequeueBuild(current))) write(file,{...state,gateObservations:gates});
@@ -890,9 +949,10 @@ async function publishReadOnlyStatus(config,targets) {
     // journal reconciliation, target writes or package command is admitted.
     await Promise.all(targets.map(async target=>{
       const current=targetContext(config,target);
-      const [gates]=await Promise.all([Promise.all(['build',...target.stages].map(stage=>readGate(config,target,stage))),readRecovery(config,target),
+      const state=fs.existsSync(current.stateFile)?JSON.parse(fs.readFileSync(current.stateFile,'utf8')):{},projection=admittedReportTarget(config,current.target,state);
+      const [gates]=await Promise.all([Promise.all(['build',...projection.stages].map(stage=>readGate(config,projection,stage))),readRecovery(config,target),
         freshBuild.supported(config,target)&&canObserveBuildSelection(current)?readBuildCurrent(config,target):undefined]);
-      gateReports.set(target.id,gates);
+      gateReports.set(target.id,{directory:projection.directory,source:state.sha,signature:state.signature,observations:gates});
     }));
     await publishReport(config);
   }finally{buildJournal?.close();buildJournal=undefined;dispatchJournal=undefined;}
@@ -1077,4 +1137,4 @@ async function runMain(setInvocation) {
   }
 }
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, targetForRecovery };
+module.exports = { controllerDeployToken, commandFailurePhase, configAt, affected, latestRemoteHead, publishReport, writeReport, readGate, readRecovery, protectWorkspace, releaseSignature, applyPackagePipeline, admittedReportTarget, stageDependencies, release, observeTargets, targetForRecovery };

@@ -12,9 +12,14 @@ inputs:
   - ../../scripts/sync
   - ../../scripts/vm/mac/customer-desktop-signing.schema.json
   - ../../scripts/vm/mac/customer-factory-qualification
+  - ../../scripts/vm/windows/complete-new-windows-guest-boot.ps1
+  - ../../scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1
+  - ../../scripts/vm/windows/provision-windows-virtual-disk.ps1
   - ../desktop-app/scripts/utils/build-info-fingerprint.js
   - ../host-setup-shared
   - ../model-proxy-service/src/oauth-proxy-library.ts
+  - ../model-proxy-service/src/codex-account-models.ts
+  - ../model-proxy-service/src/grok-browser-oauth.ts
   - ../types
 stages:
   - parallel:
@@ -50,6 +55,30 @@ stages:
               runner:
                 platform: darwin
                 employeeId: employee-6274c588cc041450
+        - id: mac-app-store
+          name: Mac App Store Upload
+          command: deploy:mac-app-store
+          enabledByDefault: false
+          needs: [verify-canary]
+          runner:
+            platform: darwin
+          metadata:
+            - label: App Store Connect (manual review and release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
+      mac-store:
+        - id: build
+          name: Build Mac App Store package
+          command: build:mac-app-store
+          enabledByDefault: false
+          runner:
+            platform: darwin
+        - id: upload
+          name: Mac App Store Upload
+          command: deploy:mac-app-store
+          enabledByDefault: false
+          metadata:
+            - label: App Store Connect (manual review and release)
+              url: https://appstoreconnect.apple.com/apps/6826745396/distribution
       windows:
         - id: build
           name: Build

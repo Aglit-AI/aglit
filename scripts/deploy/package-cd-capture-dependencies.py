@@ -124,7 +124,8 @@ class Capture:
         if self.lease_binding is None:self.lease_binding,self.lease_occurrence=lease_binding,lease_occurrence
         need(self.lease_binding==lease_binding and self.lease_occurrence==lease_occurrence,'capture-original-global-owner-changed')
         parent_argv, parent = native.original_argv(os.getppid())
-        need(parent == a['collector'] and parent_argv[1:] == [str(Path(__file__).with_suffix('.cjs')), '--inside', a['configurationPath']],
+        expected_argv = [str(Path(__file__).with_suffix('.cjs')), '--inside', a['configurationPath']]
+        need(parent == a['collector'] and parent_argv[1:] in (expected_argv, expected_argv + ['--target', a['targetId'], '--request', a['requestId']]),
              'capture-original-collector-required')
         current = parent;maintenance=False
         for _ in range(12):

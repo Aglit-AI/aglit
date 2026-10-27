@@ -1,3 +1,5 @@
+import { nativeBrowserDiscoveryReadinessSource } from '../native-startup-readiness-source';
+import { customerCodexMacSkyServiceSource } from '../desktop/codex-sky-diagnostics';
 import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount } from '../../provider/customer-development-codex-account';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -213,23 +215,23 @@ function verifyInlineLifecycleHooks(manifest: Record<string, any>): void {
 /** Build a session-owned plugin from preinstalled metadata, preserving native
  * lifecycle hooks and all MCP settings except the browser implementation path.
  * Options are backend-owned; no tool input may choose paths, hashes or origins. */
-export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string } {
+export function prepareCodexBrowserAuthRelay(options: RelayOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   return prepareNativeBrowser(options, false);
 }
 
 /** Reuse the installed native driver without account-backed telemetry or proxy
  * identity. Native origin approvals, denied URLs and input policy stay intact. */
-export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+export function prepareCodexBrowserLocalRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   return prepareNativeBrowser(options, true);
 }
 
-export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string } {
+export function prepareCustomerDevelopmentBrowserRuntime(options: LocalOptions): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (!usesCustomerDevelopmentCodexAccount()) throw Error('Original customer development account required');
   prepareCustomerDevelopmentCodexAccount(path.join(options.home, 'auth.json'));
   return prepareNativeBrowser(options, true, true);
 }
 
-function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean, account = false): { config: string; marketplacePath: string } {
+function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boolean, account = false): { config: string; marketplacePath: string; customerCaptureConsent?: true } {
   if (Object.keys(options).some(key => !(local ? ['source', 'home', 'affinityId'] : ['source', 'home', 'affinityId', 'proxyBaseUrl', 'customerHeaders']).includes(key)) ||
     !path.isAbsolute(options.source) || !path.isAbsolute(options.home) ||
     !/^nb1_[0-9]{13}_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(options.affinityId)) throw new Error('Invalid native browser relay configuration.');
@@ -318,6 +320,14 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
     adapted = replaceOnce(adapted, supported.site,
       'async fetchBlocked(e,r){let n=await aglitNativeAuraFetch(r.endpoint,{method:"GET"});');
   }
+  if (hash === '3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4') {
+    // Exact reviewed macOS browser entry. Keep discovery inside the vendor's
+    // original session/turn authorization; only its read-only lookups may wait.
+    adapted = replaceOnce(adapted, 'export{ylt as classifyError,blt as handleRpc};',
+      nativeBrowserDiscoveryReadinessSource +
+      'async function aglitBrowserReadyRpc(input){return aglitBrowserDiscoveryReady(blt,input)}' +
+      'export{ylt as classifyError,aglitBrowserReadyRpc as handleRpc};');
+  }
   // This reviewed Windows driver reports instance identity for page actions,
   // but omits it from read-only results. Retain the actual admitted native
   // context in those receipts; never infer identity or synthesize page input
@@ -341,7 +351,11 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   const generatedService = path.join(directory, 'browser-service.mjs');
   writeOwnedFile(generatedService, (local ? '' : relaySource(origin!, options.affinityId, relay?.customerHeaders)) + adapted);
   env.CODEX_HOME = options.home;
-  env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService });
+  const skySource = customerCodexMacSkyServiceSource(moduleRoots[0]);
+  const skyService = path.join(directory, 'sky-service.mjs');
+  if (skySource) writeOwnedFile(skyService, skySource);
+  env.NODE_REPL_TRUSTED_SERVICES = JSON.stringify({ ...services, browser: generatedService,
+    ...(skySource ? { sky: skyService } : {}) });
   env.NODE_REPL_TRUSTED_CODE_PATHS = [env.NODE_REPL_TRUSTED_CODE_PATHS, directory].filter(Boolean).join(path.delimiter);
   const marketplace = path.join(directory, 'marketplace');
   const plugin = path.join(marketplace, 'plugins/unified-computer-use');
@@ -356,5 +370,6 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   const config = `[marketplaces.aglit-native]\nsource_type="local"\nsource=${JSON.stringify(marketplace)}\n` +
     '[plugins."unified-computer-use@openai-bundled"]\nenabled=false\n' +
     '[plugins."unified-computer-use@aglit-native"]\nenabled=true\n';
-  return { config, marketplacePath: path.join(marketplace, '.agents/plugins/marketplace.json') };
+  return { config, marketplacePath: path.join(marketplace, '.agents/plugins/marketplace.json'),
+    ...(skySource ? { customerCaptureConsent: true as const } : {}) };
 }

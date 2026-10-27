@@ -69,13 +69,17 @@ async function nativeSelection({authorityFile,apply,beforeCommit,remainingMs=180
 }
 async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,requestId,maximum=4}){
  need(process.platform==='darwin'&&typeof assertMaintenance==='function'&&Number.isInteger(maximum)&&maximum>=1&&maximum<=4,'Original bounded Mac maintenance required');
+ const scoped=requestId!==undefined;
+ need(targetId===undefined||typeof targetId==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId),'Exact capture target required');
+ need(!scoped||targetId!==undefined&&typeof requestId==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId),'Exact capture request and target required');
  const passDeadline=Date.now()+180000;
  const home=fs.realpathSync(os.userInfo().homedir),configurationPath=path.join(home,'.aglit-ai/package-cd/config.json'),selector=read(configurationPath),config=JSON.parse(selector.value);
  need(config.stateDirectory===path.join(home,'.aglit-ai/package-cd/state')&&config.branch==='master'&&config.report?.key==='package-cd:agle'&&Array.isArray(config.targets),'Canonical captured source selector required');
  let selected=config.targets.filter(t=>fresh.supported(config,t)&&(!targetId||t.id===targetId));
- const ledger=path.join(config.stateDirectory,'capture-dependency-retention');if(!fs.existsSync(ledger))fs.mkdirSync(ledger,{mode:0o700});ownedDirectory(ledger);const cursorFile=path.join(ledger,'cursor.json'),cursor=cursorRead(cursorFile,selector.sha256);
+ need(targetId===undefined||selected.length===1,'Original selected capture target required');
+ const ledger=path.join(config.stateDirectory,'capture-dependency-retention');if(!fs.existsSync(ledger))fs.mkdirSync(ledger,{mode:0o700});ownedDirectory(ledger);const cursorFile=path.join(ledger,'cursor.json'),cursor=scoped?{before:{},nextTarget:null}:cursorRead(cursorFile,selector.sha256);
  if(cursor.nextTarget){const index=selected.findIndex(t=>t.id===cursor.nextTarget);if(index>=0)selected=[...selected.slice(index),...selected.slice(0,index)];}
- const cursorFiles=require('./package-receipt-files.cjs');let cursorOriginal=cursorFiles.read(cursorFile);const persistCursor=()=>{cursorFiles.replace(cursorFile,JSON.stringify(cursor)+'\n',cursorOriginal);cursorOriginal=cursorFiles.read(cursorFile);};
+ const cursorFiles=require('./package-receipt-files.cjs');let cursorOriginal=scoped?null:cursorFiles.read(cursorFile);const persistCursor=()=>{cursorFiles.replace(cursorFile,JSON.stringify(cursor)+'\n',cursorOriginal);cursorOriginal=cursorFiles.read(cursorFile);};
  const store=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(pipelineConfig),'shared/package-store'),policy=require('./pipeline-package-store.cjs');
  assertMaintenance();const closeStore=await policy.acquireStore({store,jobId:'idle-package-cd-capture-dependency-retention',wait:false});const results=[];let attempted=0;
  try{for(const target of selected){
@@ -83,12 +87,12 @@ async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,req
   const owner=dispatch.canonicalPackageOwner(target);let lane,fence,laneIdentity;
   try{
    assertMaintenance();lane=dispatch.acquirePackageLane(config.stateDirectory,owner);if(lane.busy){results.push({target:target.id,state:'preserved',reason:'package-owner-busy'});continue;}
-   laneIdentity=heldPackageLane(config.stateDirectory,owner);fence=dispatchContract();const originalBefore=cursor.before[target.id]??undefined;
-   const inspect=()=>{assertMaintenance();laneIdentity.check();fence.check();need(read(configurationPath).sha256===selector.sha256&&capacity.readCapacityOwnership(config.stateDirectory,[owner]).size===0,'Capture current package ownership changed');return current(config,target,{beforeSequence:originalBefore});};
-   const original=inspect();if(!original)continue;cursor.nextTarget=selected[(selected.indexOf(target)+1)%selected.length]?.id??null;
+   laneIdentity=heldPackageLane(config.stateDirectory,owner);fence=dispatchContract();const originalBefore=scoped?undefined:cursor.before[target.id]??undefined;
+   const inspect=()=>{assertMaintenance();laneIdentity.check();fence.check();need(read(configurationPath).sha256===selector.sha256&&capacity.readCapacityOwnership(config.stateDirectory,[owner]).size===0,'Capture current package ownership changed');return current(config,target,scoped?{requestId}:{beforeSequence:originalBefore});};
+   const original=inspect();if(!original)continue;if(!scoped)cursor.nextTarget=selected[(selected.indexOf(target)+1)%selected.length]?.id??null;
    for(const candidate of original.chain){
     if(attempted>=maximum||Date.now()+5000>=passDeadline)break;
-    cursor.before[target.id]=candidate.sequence;
+    if(!scoped)cursor.before[target.id]=candidate.sequence;
     if(candidate.unstarted||candidate.requestId===original.currentRequestId||candidate.requestId===original.donorRequestId||requestId&&candidate.requestId!==requestId)continue;
     const source=candidate.directory;if(!fs.existsSync(path.join(source,'node_modules')))continue;
     attempted++;
@@ -119,9 +123,9 @@ async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,req
     }});}catch(error){row={state:'preserved',reason:String(error.message).slice(0,240)};}
     results.push({target:target.id,requestId:candidate.requestId,...row});
    }
-   if(original.chain.length&&cursor.before[target.id]===original.chain.at(-1).sequence&&!original.hasMore)cursor.before[target.id]=null;
+   if(!scoped&&original.chain.length&&cursor.before[target.id]===original.chain.at(-1).sequence&&!original.hasMore)cursor.before[target.id]=null;
   }catch(error){results.push({target:target.id,state:'preserved',reason:String(error.message).slice(0,240)});}
-  finally{fence?.close();laneIdentity?.close();if(lane&&!lane.busy)lane.close();persistCursor();}
+  finally{fence?.close();laneIdentity?.close();if(lane&&!lane.busy)lane.close();if(!scoped)persistCursor();}
  }}finally{closeStore();}
  return {kind:'aglit-package-cd-capture-dependency-retention-v1',version:1,rows:results,sourceRemovalAuthorized:false,gitLocksPreserved:true};
 }
@@ -140,11 +144,17 @@ print(json.dumps(rows))`;
   const r=spawnSync('/usr/bin/python3',['-c',source,path.join(__dirname,'package-output-native-custody.py'),String(owner)],{encoding:'utf8',timeout:7000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original capture maintenance ancestry unavailable');const rows=JSON.parse(r.stdout),occurrence=rows.at(-1)?.owner;need(occurrence?.pid===owner&&occurrence.uid===process.getuid()&&rows.some(row=>{const a=row.argv,split=a.indexOf('--');return a[1]===path.join(__dirname,'with-heavy-deploy-lease.js')&&split>1&&a.slice(2,split).some((v,i,opts)=>v==='--disk-mode'&&opts[i+1]==='maintenance');}),'Original native maintenance wrapper required');const binding={immutable,occurrence};if(!original)original=binding;need(equal(binding,original),'Original capture maintenance occurrence changed');
  };
 }
+function parseInvocation(args,configurationPath){
+ const prefix=['--inside',configurationPath];
+ if(equal(args,prefix))return {};
+ need(args.length===6&&equal(args.slice(0,2),prefix)&&args[2]==='--target'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(args[3])&&args[4]==='--request'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(args[5]),'Canonical exact capture-dependency invocation required');
+ return {targetId:args[3],requestId:args[5]};
+}
 async function main(){
- const home=fs.realpathSync(os.userInfo().homedir),configurationPath=path.join(home,'.aglit-ai/package-cd/config.json');need(process.platform==='darwin'&&equal(process.argv.slice(2),['--inside',configurationPath]),'Canonical capture-dependency janitor invocation required');
+ const home=fs.realpathSync(os.userInfo().homedir),configurationPath=path.join(home,'.aglit-ai/package-cd/config.json');need(process.platform==='darwin','Canonical capture-dependency janitor invocation required');const selection=parseInvocation(process.argv.slice(2),configurationPath);
  const pipelinePath=path.join(home,'.aglit-ai/pipeline/config.json'),before=read(pipelinePath),pipelineConfig=JSON.parse(before.value),guard=maintenanceGuard(),assertMaintenance=()=>{guard();need(read(pipelinePath).sha256===before.sha256,'Original capture Pipeline configuration changed');};
- try{const result=await collect({pipelineConfig,assertMaintenance});console.log(JSON.stringify(result));}catch(error){console.log(JSON.stringify({kind:'aglit-package-cd-capture-dependency-retention-v1',version:1,rows:[{state:'preserved',reason:String(error.message).slice(0,240)}],sourceRemovalAuthorized:false,gitLocksPreserved:true}));}
+ try{const result=await collect({pipelineConfig,assertMaintenance,...selection});console.log(JSON.stringify(result));}catch(error){console.log(JSON.stringify({kind:'aglit-package-cd-capture-dependency-retention-v1',version:1,rows:[{state:'preserved',reason:String(error.message).slice(0,240)}],sourceRemovalAuthorized:false,gitLocksPreserved:true}));}
 }
 if(require.main===module)main().catch(error=>{console.log(JSON.stringify({kind:'aglit-package-cd-capture-dependency-retention-v1',version:1,rows:[{state:'preserved',reason:String(error.message).slice(0,240)}],sourceRemovalAuthorized:false,gitLocksPreserved:true}));});
 
-module.exports={collect,nativeSelection,dispatchContract,heldPackageLane,cursorRead,maintenanceGuard};
+module.exports={parseInvocation,collect,nativeSelection,dispatchContract,heldPackageLane,cursorRead,maintenanceGuard};

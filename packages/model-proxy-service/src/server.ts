@@ -92,6 +92,8 @@ type ServiceConfig = GlmFallbackConfig & {
   localSignerPublicKey?: string;
   resolveLocalSessionGrant?: (grantId: string) => LocalModelSessionGrant | null;
   localAccountScoped?: boolean;
+  /** Native guest capability only; never decoded from environment or HTTP. */
+  localCodexRefresh?: { home: string; refresh(): Promise<boolean> };
   localCodexModels?: string[];
   /** Native-only capability, bound to one protected owner/account. Never loaded
    * from environment, JSON configuration, request headers or a public catalog. */
@@ -2984,7 +2986,7 @@ const decodeJwtPayload = (token: string): Record<string, unknown> | null => {
   }
 };
 
-const codexAccessTokenExpiresSoon = (accessToken: string | null): boolean => {
+export const codexAccessTokenExpiresSoon = (accessToken: string | null): boolean => {
   if (!accessToken) {
     return true;
   }
@@ -3055,7 +3057,8 @@ const runCodexRefreshProbe = (config: ServiceConfig, codexHome?: string): Promis
 
 const refreshCodexAuthTokenDirect = async (
   config: ServiceConfig,
-  codexHome?: string
+  codexHome?: string,
+  persist?: (credential: Buffer) => Promise<void>
 ): Promise<boolean> => {
   const authJson = readCodexAuthJson(config, codexHome);
   const refreshToken =
@@ -3082,7 +3085,7 @@ const refreshCodexAuthTokenDirect = async (
       signal: controller.signal,
     });
   } catch (error) {
-    console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
+    if (!persist) console.warn('[ModelProxy] Direct Codex auth token refresh failed', {
       message: error instanceof Error ? error.message : String(error),
     });
     return false;
@@ -3090,10 +3093,11 @@ const refreshCodexAuthTokenDirect = async (
     clearTimeout(timeout);
   }
 
+  if (persist && !response.ok) { await response.body?.cancel(); return false; }
   const text = await response.text().catch(() => '');
   if (!response.ok) {
     const errorSummary = summarizeErrorBody(text);
-    console.warn('[ModelProxy] Direct Codex auth token refresh was rejected', {
+    if (!persist) console.warn('[ModelProxy] Direct Codex auth token refresh was rejected', {
       status: response.status,
       ...errorSummary,
     });
@@ -3104,7 +3108,7 @@ const refreshCodexAuthTokenDirect = async (
   try {
     payload = text ? JSON.parse(text) : {};
   } catch {
-    console.warn('[ModelProxy] Direct Codex auth token refresh returned invalid JSON.');
+    if (!persist) console.warn('[ModelProxy] Direct Codex auth token refresh returned invalid JSON.');
     return false;
   }
   const accessToken =
@@ -3112,7 +3116,7 @@ const refreshCodexAuthTokenDirect = async (
       ? payload.access_token.trim()
       : null;
   if (!accessToken) {
-    console.warn('[ModelProxy] Direct Codex auth token refresh response was missing access_token.');
+    if (!persist) console.warn('[ModelProxy] Direct Codex auth token refresh response was missing access_token.');
     return false;
   }
 
@@ -3129,24 +3133,36 @@ const refreshCodexAuthTokenDirect = async (
     last_refresh: new Date().toISOString(),
   };
   try {
-    writeFileSync(
-      resolveCodexAuthPath(config, codexHome),
-      JSON.stringify(nextAuthJson, null, 2),
-      'utf8'
-    );
+    const bytes = Buffer.from(JSON.stringify(nextAuthJson, null, 2));
+    try {
+      if (persist) await persist(bytes);
+      else writeFileSync(resolveCodexAuthPath(config, codexHome), bytes);
+    } finally { bytes.fill(0); }
     return true;
   } catch (error) {
-    console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
+    if (!persist) console.warn('[ModelProxy] Failed to persist refreshed Codex auth token', {
       message: error instanceof Error ? error.message : String(error),
     });
     return false;
   }
 };
 
+
+/** Existing official refresh exchange, with the guest's native receipt writer
+ * replacing direct file writes. No configurable URL, CLI fallback or logging. */
+export function refreshCustomerCodexSession(home: string, persist: (credential: Buffer) => Promise<void>): Promise<boolean> {
+  return refreshCodexAuthTokenDirect({ host: '127.0.0.1', port: 0, upstreamBaseUrl: null,
+    upstreamAuthorization: null, codexHome: home, codexRefreshProbeEnabled: false }, home, persist);
+}
+
 const refreshCodexAuthToken = async (
   config: ServiceConfig,
   codexHome?: string
 ): Promise<boolean> => {
+  if (config.localCodexRefresh) {
+    if (!config.localAccountScoped || codexHome !== config.localCodexRefresh.home) return false;
+    return config.localCodexRefresh.refresh();
+  }
   const refreshKey = codexHome || config.codexHome || `${process.env.HOME}/.codex`;
   const existing = codexTokenRefreshPromises.get(refreshKey);
   if (existing) {

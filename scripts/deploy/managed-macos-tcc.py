@@ -687,6 +687,20 @@ def dismiss_stale_permission_dialogs(ignore_pids=None, settle_seconds=2.0, term_
     }
 
 
+def customer_automation_prompt(texts, button_labels):
+    """Recognize only this app's observed, fixed Automation targets."""
+    usage = 'Aglit needs to control other apps for desktop automation workflows.'
+    if (button_labels not in ({'Allow', "Don't Allow"}, {'Allow', 'Don’t Allow'}) or usage not in texts):
+        return None
+    for target, prompt in (('System Events', 'automation-system-events'),
+                           ('Google Chrome', 'automation-google-chrome')):
+        title = f'“Aglit AI” wants access to control “{target}”.'
+        body = f'Allowing control will provide access to documents and data in “{target}”, and to perform actions within that app.'
+        if ((title in texts and body in texts) or title + ' ' + body in texts or title + '\n' + body in texts):
+            return prompt
+    return None
+
+
 def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=False):
     """Use existing AX consent to resolve only enrolled native startup prompts."""
     import ctypes
@@ -702,7 +716,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         checked_owner, checked_bytes, app, capture_requirement = customer_guest_capture_scope()
         if checked_owner != owner_file or checked_bytes != owner_bytes:
             raise RuntimeError('Customer prompt enrollment changed')
-        verify_permissions(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db',
+        verify_permissions(customer_capture_tcc_database(),
                            [('kTCCServiceScreenCapture', HELPER_BUNDLE_ID, capture_requirement)])
         if app.is_dir():
             run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
@@ -716,7 +730,7 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             node, _ = customer_development_launcher()
         customer_bootstrap_launcher_ancestor(node)
         if 'Codex Computer Use' in names:
-            verify_native_capture_consent_identity(Path.home() / 'Library/Application Support/com.apple.TCC/TCC.db')
+            verify_native_capture_consent_identity(customer_capture_tcc_database())
     legacy_receipt = owner_file.parent / 'first-login-assistant.json'
     owner_sha256 = hashlib.sha256(owner_bytes).hexdigest()
     legacy_expected = {'kind': 'customer-first-login-assistant-v1', 'ownerSha256': owner_sha256, 'state': 'settled'}
@@ -749,6 +763,17 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         with os.fdopen(descriptor, 'w') as output:
             json.dump(first_login_expected, output, sort_keys=True)
         return 1
+    if settle_first_login:
+        # An already completed first login has no UI to inspect or authorize.
+        # Keep the exact AX admission below for any still-running assistant.
+        observed = subprocess.run(['/usr/bin/pgrep', '-u', '501', '-x', 'Setup Assistant'],
+                                  capture_output=True, text=True, timeout=10)
+        if observed.returncode == 1 and not observed.stdout.strip():
+            if os.getppid() != original_parent or owner_file.read_bytes() != owner_bytes:
+                raise RuntimeError('Original customer bootstrap lifecycle changed')
+            return {'settledFirstLoginAssistants': closed_first_login()}
+        if observed.returncode or len(observed.stdout.split()) != 1:
+            raise RuntimeError('Original customer notification process required')
     core = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
     ax = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
     ax.AXIsProcessTrusted.restype = ctypes.c_bool
@@ -793,11 +818,16 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
         finally:
             core.CFRelease(value)
     capture_prompts = {f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.' for name in names}
-    network_prompt = 'Allow “node” to find devices on local networks?'
+    network_prompts = {f'Allow “{name}” to find devices on local networks?' for name in ('node', 'Aglit AI')}
     center = Path('/System/Library/CoreServices/Setup Assistant.app' if settle_first_login else '/System/Library/CoreServices/UserNotificationCenter.app')
     process_name = 'Setup Assistant' if settle_first_login else 'UserNotificationCenter'
     bundle_id = 'com.apple.SetupAssistant' if settle_first_login else 'com.apple.UserNotificationCenter'
     allowed = 0
+    pressed_window = None
+    pressed_prompt = None
+    consent_settled = False
+    focused_role = ''
+    focused_exists = False
     try:
         for _ in (iter(int, 1) if settle_first_login else range(16)):
             if os.getppid() != original_parent or owner_file.read_bytes() != owner_bytes:
@@ -806,6 +836,12 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
             if observed.returncode == 1:
                 if settle_first_login:
                     return {'settledFirstLoginAssistants': closed_first_login()}
+                if pressed_window is not None:
+                    allowed += 1
+                    core.CFRelease(pressed_window)
+                    pressed_window = None
+                    pressed_prompt = None
+                consent_settled = True
                 break
             if observed.returncode or len(observed.stdout.split()) != 1:
                 raise RuntimeError('Original customer notification process required')
@@ -844,20 +880,23 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 raise RuntimeError('Native customer notification unavailable')
             ax.AXUIElementSetMessagingTimeout(application, 1.0)
             windows = copy(application, 'AXWindows')
-            focused = copy(application, 'AXFocusedWindow') if settle_first_login else None
+            focused = copy(application, 'AXFocusedWindow')
+            focused_exists = bool(focused)
+            focused_role = text(focused, 'AXRole') if focused else ''
             matches = []
             held = []
             # A focused confirmation sheet is not necessarily an AXWindows entry.
             # Keep the exact original application's focus, including its sheet,
             # rather than waiting forever for equality with a background window.
-            if settle_first_login:
-                candidates = [focused] if focused and text(focused, 'AXRole') in ('AXWindow', 'AXSheet') else []
-                inspection_complete = bool(candidates)
-            else:
-                candidates = ([core.CFArrayGetValueAtIndex(windows, index)
-                               for index in range(min(8, core.CFArrayGetCount(windows)))]
-                              if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() else [])
-                inspection_complete = bool(windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8)
+            candidates = [focused] if focused_role in ('AXWindow', 'AXSheet') else []
+            inspection_complete = bool(candidates)
+            if not settle_first_login and windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID() and core.CFArrayGetCount(windows) <= 8:
+                # Observe known background dialogs so an unavailable focus is
+                # never confused with closure. Only the focused one may act.
+                candidates += [core.CFArrayGetValueAtIndex(windows, index)
+                               for index in range(core.CFArrayGetCount(windows))
+                               if not focused or not core.CFEqual(core.CFArrayGetValueAtIndex(windows, index), focused)]
+            known_nonfocused_prompt = False
             observed_texts = set()
             visited = 0
             secure = input_present = menu_open = False
@@ -879,31 +918,31 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                     menu_open = True
                                 fields = ('AXTitle', 'AXDescription', 'AXValue') if not settle_first_login or role in ('AXStaticText', 'AXHeading') else ('AXTitle', 'AXDescription')
                                 values = {text(element, field) for field in fields}
-                                if settle_first_login and role in ('AXButton', 'AXMenuItem'):
+                                if role == 'AXButton' or settle_first_login and role == 'AXMenuItem':
                                     for label in {value.strip() for value in values if value.strip()}:
                                         by_label.setdefault(label, []).append(element)
                                         if role == 'AXMenuItem':
                                             menu_labels.setdefault(label, []).append(element)
-                                if role == 'AXStaticText' or (settle_first_login and role in ('AXHeading', 'AXWindow')):
+                                if role in ('AXStaticText', 'AXHeading') or settle_first_login and role == 'AXWindow':
                                     texts |= values
                                 if role == 'AXButton' and ('Only Download Automatically' if settle_first_login else 'Allow') in values:
                                     buttons.append(element)
                                 if role == 'AXButton' and 'Continue' in values:
                                     continues.append(element)
-                                if settle_first_login and depth >= 12:
+                                if depth >= 12:
                                     inspection_complete = False
                                 children = copy(element, 'AXChildren') if depth < 12 else None
                                 if children:
                                     try:
                                         if core.CFGetTypeID(children) == core.CFArrayGetTypeID():
-                                            if settle_first_login and core.CFArrayGetCount(children) > 40:
+                                            if core.CFArrayGetCount(children) > 40:
                                                 inspection_complete = False
                                             pending += [(core.CFRetain(core.CFArrayGetValueAtIndex(children, child)), depth + 1)
                                                         for child in range(min(40, core.CFArrayGetCount(children)))]
                                     finally:
                                         core.CFRelease(children)
                             observed_texts |= texts
-                            if settle_first_login and pending:
+                            if pending:
                                 inspection_complete = False
                             if settle_first_login and not secure:
                                 if (not menu_open and not input_present and set(by_label) == {'U.S.', 'Get Started'} and
@@ -931,13 +970,45 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                                       'Sign in to use iCloud, the App Store, and other Apple services.' in texts and
                                       len(by_label.get('Other Sign-In Options', [])) == 1 and len(continues) == 1):
                                     matches.append(('apple-account-options', by_label['Other Sign-In Options'][0]))
-                            elif not settle_first_login and (texts & capture_prompts or network_prompt in texts) and len(buttons) == 1:
-                                matches.append(buttons[0])
+                            elif not settle_first_login and not secure and not input_present and len(buttons) == 1:
+                                automation = customer_automation_prompt(texts, set(by_label))
+                                known = sorted(texts & (capture_prompts | network_prompts))
+                                if automation:
+                                    prompt = automation
+                                elif len(known) == 1:
+                                    prompt = known[0]
+                                else:
+                                    prompt = None
+                                if prompt and focused and core.CFEqual(window, focused):
+                                    matches.append((prompt, buttons[0], window))
+                                elif prompt:
+                                    known_nonfocused_prompt = True
                         finally:
                             for element, _ in pending:
                                 core.CFRelease(element)
                 if settle_first_login and (matches or first_login_actions) and not inspection_complete:
                     raise RuntimeError('Complete native initial assistant observation required')
+                if (not settle_first_login and not inspection_complete and
+                        (matches or pressed_window is not None and focused and core.CFEqual(pressed_window, focused))):
+                    raise RuntimeError('Complete native consent observation required')
+                if not settle_first_login and pressed_window is not None:
+                    visible = ([core.CFArrayGetValueAtIndex(windows, index)
+                                for index in range(core.CFArrayGetCount(windows))]
+                               if windows and core.CFGetTypeID(windows) == core.CFArrayGetTypeID()
+                               and core.CFArrayGetCount(windows) <= 8 else None)
+                    if visible is None:
+                        raise RuntimeError('Complete native consent closure observation required')
+                    still_focused = bool(focused and core.CFEqual(pressed_window, focused))
+                    present = still_focused or any(core.CFEqual(pressed_window, candidate) for candidate in visible)
+                    next_prompt = bool(matches and matches[0][0] != pressed_prompt)
+                    if not present or still_focused and next_prompt:
+                        allowed += 1
+                        core.CFRelease(pressed_window)
+                        pressed_window = None
+                        pressed_prompt = None
+                    else:
+                        time.sleep(0.2)
+                        continue
                 if not matches:
                     if settle_first_login:
                         if uncertain_first_login_action:
@@ -980,9 +1051,18 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                             }, sort_keys=True), file=sys.stderr, flush=True)
                             raise RuntimeError('Optional initial assistant step unavailable')
                         return {'settledFirstLoginAssistants': 0}
+                    if known_nonfocused_prompt:
+                        if probe_only:
+                            return {'pendingCaptureDialogs': 1}
+                        print(json.dumps({'kind': 'aglit-customer-consent-observation-v1',
+                                          'phase': 'focus', 'focusedExists': focused_exists,
+                                          'focusedRole': focused_role if focused_role in ('AXWindow', 'AXSheet') else 'other' if focused_exists else 'none',
+                                          'knownNonfocusedPrompt': True}), file=sys.stderr, flush=True)
+                        raise RuntimeError('Native customer consent prompt is not focused')
+                    consent_settled = True
                     break
-                if settle_first_login and len(matches) != 1:
-                    raise RuntimeError('Unambiguous initial assistant required')
+                if len(matches) != 1:
+                    raise RuntimeError('Unambiguous initial assistant required' if settle_first_login else 'Unambiguous native consent required')
                 if settle_first_login and uncertain_first_login_action:
                     if uncertain_first_login_action != 'apple-account-options' or matches[0][0] != 'apple-account-later':
                         raise RuntimeError('Native initial assistant outcome uncertain')
@@ -999,7 +1079,11 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                     continue
                 if owner_file.read_bytes() != owner_bytes:
                     raise RuntimeError('Customer prompt enrollment changed')
-                action_name, button = matches[0] if settle_first_login else ('capture', matches[0])
+                action_name, button = matches[0] if settle_first_login else matches[0][:2]
+                if action_name == 'automation-google-chrome':
+                    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
+                         '=identifier "com.google.Chrome" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"',
+                         '/Applications/Google Chrome.app'])
                 if settle_first_login and action_name in first_login_actions:
                     time.sleep(0.2)
                     continue
@@ -1012,6 +1096,14 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                         raise RuntimeError('Observed native consent action required')
                 finally:
                     core.CFRelease(actions)
+                if not settle_first_login:
+                    current_focus = copy(application, 'AXFocusedWindow')
+                    try:
+                        if not current_focus or not core.CFEqual(current_focus, matches[0][2]):
+                            continue
+                    finally:
+                        if current_focus:
+                            core.CFRelease(current_focus)
                 action = core.CFStringCreateWithCString(None, b'AXPress', 0x08000100)
                 try:
                     outcome = ax.AXUIElementPerformAction(button, action)
@@ -1025,7 +1117,8 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 if settle_first_login:
                     first_login_actions.add(action_name)
                 else:
-                    allowed += 1
+                    pressed_window = core.CFRetain(matches[0][2])
+                    pressed_prompt = action_name
             finally:
                 for element in held:
                     core.CFRelease(element)
@@ -1036,12 +1129,20 @@ def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=
                 core.CFRelease(application)
             time.sleep(0.2)
     finally:
+        if pressed_window is not None:
+            core.CFRelease(pressed_window)
         for value in attributes.values():
             core.CFRelease(value)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError('Customer prompt enrollment changed')
     if settle_first_login:
         raise RuntimeError('Initial assistant closure not observed')
+    if not consent_settled:
+        print(json.dumps({'kind': 'aglit-customer-consent-observation-v1',
+                          'phase': 'closure', 'focusedExists': focused_exists,
+                          'focusedRole': focused_role if focused_role in ('AXWindow', 'AXSheet') else 'other' if focused_exists else 'none',
+                          'knownNonfocusedPrompt': bool(known_nonfocused_prompt)}), file=sys.stderr, flush=True)
+        raise RuntimeError('Native customer consent closure not observed')
     return {'pendingCaptureDialogs' if probe_only else 'allowedCaptureDialogs': 0 if probe_only else allowed}
 
 
@@ -1056,7 +1157,7 @@ def resolve_managed_capture_prompts(include_native_codex=False, native_only=Fals
     if customer_owner.exists() or customer_owner.is_symlink():
         # A native Codex request can also start its responsible customer Node's
         # first capture. Resolve those exact prompts in the same owned watch.
-        names = list(dict.fromkeys([*names, 'Aglit Screen Capture Helper', 'node']))
+        names = list(dict.fromkeys([*names, 'Aglit AI', 'Aglit Screen Capture Helper', 'node']))
         return resolve_customer_native_prompts(names, probe_only)
     prompts = [f'“{name}” is requesting to bypass the system private window picker and directly access your screen and audio.'
                for name in names]
@@ -1166,6 +1267,10 @@ print(str(target))
 
 
 def verify_native_capture_consent_identity(tcc_db):
+    owner = Path.home() / "Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json"
+    if owner.exists() or owner.is_symlink():
+        customer_guest_capture_scope()
+        tcc_db = customer_capture_tcc_database()
     # The prompt belongs to this helper, not its much larger parent app. The
     # complete parent signature and both clients remain a bootstrap requirement.
     relative = "Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app"
@@ -1276,6 +1381,19 @@ def ensure_guest_keepawake():
     return {"success": True, "mode": "guest-keepawake-only", "installed": installed}
 
 
+def customer_capture_tcc_database():
+    """OS 27 customer capture keeps its existing system grants; never open the
+    relocated protected per-user database. Effective capture/input is verified
+    separately by the signed native clients, not by database placement.
+    """
+    version = run(["/usr/bin/sw_vers", "-productVersion"]).stdout.strip()
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", version):
+        raise RuntimeError("Customer capture macOS version unavailable")
+    if int(version.split(".")[0]) >= 27:
+        return Path("/Library/Application Support/com.apple.TCC/TCC.db")
+    return Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+
+
 def customer_guest_capture_scope(home=None, uid=None):
     """The native enrollment, fixed paths and publisher signatures own this scope."""
     if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
@@ -1309,6 +1427,135 @@ def customer_guest_capture_scope(home=None, uid=None):
     return owner_file, owner_bytes, app, requirement
 
 
+def customer_capture_consent_launcher_grant(app):
+    """Initial setup only: the protected prompt resolver runs beneath this Node."""
+    owner_file, owner_bytes, original_app, _ = customer_guest_capture_scope()
+    if app != original_app or not app.is_dir() or app.resolve() != app:
+        raise RuntimeError('Original installed customer consent launcher required')
+    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R',
+         '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(app)], timeout=None)
+    node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
+    before = node.lstat()
+    stamp = lambda item: (item.st_dev, item.st_ino, item.st_uid, item.st_gid, item.st_mode,
+                          item.st_nlink, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+    if (not stat.S_ISREG(before.st_mode) or before.st_uid != 501 or before.st_mode & 0o022
+            or node.resolve() != node):
+        raise RuntimeError('Original installed customer consent launcher required')
+    run(['/usr/bin/codesign', '--verify', '--strict', '-R',
+         '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"', str(node)])
+    customer_bootstrap_launcher_ancestor(node)
+    details = run(['/usr/bin/codesign', '-dr', '-', str(node)])
+    designated = next(line.split('designated => ', 1)[1]
+                      for line in (details.stdout + details.stderr).splitlines() if 'designated => ' in line)
+    with tempfile.NamedTemporaryFile() as blob:
+        run(['/usr/bin/csreq', '-r=' + designated, '-b', blob.name])
+        requirement = Path(blob.name).read_bytes()
+    if not requirement or stamp(node.lstat()) != stamp(before) or owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer consent launcher changed during admission')
+    return ('kTCCServiceAccessibility', str(node), requirement)
+
+
+def customer_capture_permission_source():
+    return globals().get("_customer_admitted_source", None) or Path(__file__).read_bytes()
+
+
+def customer_capture_permission_receipt(owner_file, owner_bytes, app):
+    """Private completion binds exact source and canonical Node; never a new grant."""
+    owner = json.loads(owner_bytes)
+    if (not isinstance(owner, dict) or set(owner) != {'kind', 'installationId', 'hostBinding', 'vmId', 'guestUid', 'enrollmentRevision'}
+            or owner['kind'] != 'customer-local-guest-owner-v1' or owner['guestUid'] != os.getuid()
+            or not re.fullmatch(r'customer-mac:[a-f0-9]{64}', owner['hostBinding'])
+            or not re.fullmatch(r'aglit-[a-f0-9-]{36}', owner['vmId'])
+            or any(not re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', owner[key])
+                   for key in ('installationId', 'enrollmentRevision'))):
+        raise RuntimeError('Original customer capture receipt owner required')
+    node = app / 'Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'
+    info = node.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner['guestUid'] or info.st_nlink != 1
+            or info.st_mode & 0o022 or node.resolve() != node):
+        raise RuntimeError('Canonical customer capture receipt Node required')
+    identity = {key: str(getattr(info, 'st_' + key)) for key in
+                ('dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns')}
+    return {'kind': 'customer-native-capture-permissions-v1', 'owner': owner,
+            'resolverSha256': hashlib.sha256(customer_capture_permission_source()).hexdigest(), 'node': identity}
+
+
+def read_customer_capture_permission_receipt(owner_file, owner_bytes):
+    target = owner_file.parent / 'native-capture-permissions-v1.json'
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 8192 or target.resolve() != target):
+            raise RuntimeError('Private customer capture permission receipt required')
+        data = os.read(fd, 8193)
+        after = os.fstat(fd)
+        fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+        if any(getattr(info, key) != getattr(after, key) or getattr(info, key) != getattr(target.lstat(), key) for key in fields):
+            raise RuntimeError('Customer capture permission receipt changed')
+        value = json.loads(data)
+        if (not isinstance(value, dict) or set(value) != {'kind', 'owner', 'resolverSha256', 'node'}
+                or value['kind'] != 'customer-native-capture-permissions-v1' or value['owner'] != json.loads(owner_bytes)
+                or not isinstance(value['resolverSha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', value['resolverSha256'])
+                or not isinstance(value['node'], dict) or set(value['node']) != {'dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtime_ns', 'ctime_ns'}
+                or any(not isinstance(item, str) or not re.fullmatch(r'[0-9]{1,24}', item) for item in value['node'].values())):
+            raise RuntimeError('Original customer capture permission receipt required')
+        return value
+    finally:
+        os.close(fd)
+
+
+def write_customer_capture_permission_receipt(owner_file, owner_bytes, app):
+    previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    if previous == expected:
+        return
+    target = owner_file.parent / 'native-capture-permissions-v1.json'
+    fd, temporary = tempfile.mkstemp(prefix='.capture-permissions-', dir=str(owner_file.parent))
+    try:
+        with os.fdopen(fd, 'wb') as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(json.dumps(expected, sort_keys=True).encode())
+            handle.flush(); os.fsync(handle.fileno())
+        if (owner_file.read_bytes() != owner_bytes or read_customer_capture_permission_receipt(owner_file, owner_bytes) != previous
+                or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+            raise RuntimeError('Customer capture permission custody changed before commit')
+        os.replace(temporary, target)
+        directory = os.open(owner_file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def upgrade_customer_capture_permissions():
+    # Called once by the admitted selected worker, never a runtime tool or reopen
+    # bootstrap. Only the exact canonical Node AX row and protected resolver change.
+    owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    previous = read_customer_capture_permission_receipt(owner_file, owner_bytes)
+    expected = customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    source = customer_capture_permission_source()
+    grant = customer_capture_consent_launcher_grant(app)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer capture enrollment changed before upgrade')
+    result = grant_system_permissions(Path('/Library/Application Support/com.apple.TCC/TCC.db'), [grant])
+    if result['changed']:
+        subprocess.run(['sudo', '-n', '/usr/bin/pkill', '-TERM', '-x', 'tccd'], capture_output=True, check=False, timeout=10)
+        reload_user_tccd()
+    install_native_capture_consent_helper(base64.b64encode(source).decode('ascii'))
+    if (owner_file.read_bytes() != owner_bytes
+            or customer_capture_permission_receipt(owner_file, owner_bytes, app) != expected):
+        raise RuntimeError('Customer capture enrollment changed during upgrade')
+    write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
+    print(json.dumps({'success': True, 'mode': 'customer-capture-upgrade', 'changed': True}))
+
+
 def bootstrap_customer_guest_permissions():
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
@@ -1323,6 +1570,10 @@ def bootstrap_customer_guest_permissions():
         _, renderer_requirement = signing_details(find_renderer_helper(app), RENDERER_HELPER_BUNDLE_ID, "8DVJD3J343")
         grants += [(service, client, req) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)
                    for client, req in ((APP_BUNDLE_ID, main_requirement), (RENDERER_HELPER_BUNDLE_ID, renderer_requirement))]
+        # The installer temporarily restores this row after its vendor-policy UI.
+        # First setup must retain the exact signed Node's AX permission for the
+        # protected, owner-checked consent resolver used by both runtime paths.
+        grants.append(customer_capture_consent_launcher_grant(app))
     else:
         # Source launchd runs the real watcher under this pinned official Node.
         # TCC attributes children to that launcher, not the requested helper.
@@ -1331,21 +1582,29 @@ def bootstrap_customer_guest_permissions():
     grants += native_codex_grants(required=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed before permission bootstrap")
-    user_db = Path.home() / "Library/Application Support/com.apple.TCC/TCC.db"
+    capture_db = customer_capture_tcc_database()
+    system_db = Path("/Library/Application Support/com.apple.TCC/TCC.db")
     capture = [g for g in grants if g[0] in CAPTURE_SERVICES]
-    user_changed = grant_permissions(user_db, capture)
-    system = grant_system_permissions(Path("/Library/Application Support/com.apple.TCC/TCC.db"), grants)
+    # OS 27 moved per-user privacy storage behind a protected native container.
+    # Retain the exact existing system grant writer; never synthesize a user DB.
+    user_changed = grant_permissions(capture_db, capture) if capture_db != system_db else False
+    system = grant_system_permissions(system_db, grants)
     if user_changed or system["changed"]:
         subprocess.run(["sudo", "-n", "/usr/bin/pkill", "-TERM", "-x", "tccd"],
                        capture_output=True, check=False, timeout=10)
         reload_user_tccd()
-    verify_permissions(user_db, capture)
-    native_grant_epoch = max(latest_native_grant_epoch(user_db, capture), system.get("nativeGrantEpoch", 0))
+    verify_permissions(capture_db, capture)
+    native_grant_epoch = max(latest_native_grant_epoch(capture_db, capture), system.get("nativeGrantEpoch", 0))
     helper_refresh = refresh_native_codex_helpers(native_grant_epoch)
-    source = base64.b64encode(Path(__file__).read_bytes()).decode("ascii")
+    source = base64.b64encode(customer_capture_permission_source()).decode("ascii")
     installed = install_native_capture_consent_helper(source)
+    # Match the managed/Tart first-setup cleanup after installing its resolver.
+    # Existing native grants and exact original VM admission remain mandatory.
+    resolve_managed_capture_prompts(include_native_codex=True)
     if owner_file.read_bytes() != owner_bytes:
         raise RuntimeError("Customer enrollment changed during permission bootstrap")
+    if app.is_dir():
+        write_customer_capture_permission_receipt(owner_file, owner_bytes, app)
     print(json.dumps({"success": True, "mode": "customer-guest-bootstrap",
                       "captureHelper": True, "nativeCodex": True, "nativeConsentHelper": installed,
                       "nativeHelperRefresh": helper_refresh}))
@@ -1570,6 +1829,7 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--customer-capture-upgrade", action="store_true")
     parser.add_argument("--guest-keepawake-only", action="store_true")
     parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
     parser.add_argument("--settle-customer-first-login-only", action="store_true")
@@ -1607,6 +1867,11 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.customer_capture_upgrade:
+        if len(sys.argv) != 2:
+            parser.error("customer capture upgrade requires its own fixed mode")
+        upgrade_customer_capture_permissions()
+        return
     if args.guest_keepawake_only:
         if len(sys.argv) != 2:
             parser.error("guest keep-awake setup requires its own mode")
@@ -1622,9 +1887,9 @@ def main():
         if len(sys.argv) != 2:
             parser.error("customer capture consent requires its own mode")
         owner_file, owner_bytes, _, requirement = customer_guest_capture_scope()
-        verify_permissions(Path.home() / "Library/Application Support/com.apple.TCC/TCC.db",
+        verify_permissions(customer_capture_tcc_database(),
                            [("kTCCServiceScreenCapture", HELPER_BUNDLE_ID, requirement)])
-        result = resolve_managed_capture_prompts(customer_capture=True)
+        result = resolve_managed_capture_prompts(include_native_codex=True, customer_capture=True)
         if owner_file.read_bytes() != owner_bytes:
             raise RuntimeError("Customer capture enrollment changed")
         print(json.dumps({"success": True, **result}))

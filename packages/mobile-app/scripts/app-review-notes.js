@@ -2,6 +2,7 @@ const subscriptionCopy = require('../../host-setup-shared/src/ui/subscription-co
 const PREVIOUS_APP_PURPOSE_REVIEW_NOTE =
   'Aglit is not monetizing access. The app lets people turn their own computers into devices they can remotely control.';
 const RETIRED_PURPOSE_NOTES = [
+  `${subscriptionCopy.description} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription includes one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. ${subscriptionCopy.accountTrial} The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.`,
   'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
   'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: two weeks free for eligible new subscribers, then US$4.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
   'Aglit lets people access their own computers and agents remotely. Anywhere Access uses an App Store auto-renewable subscription: one month free for eligible new subscribers, then US$7.99 per month with localized store pricing. Accepted team members can use Anywhere Access without a subscription. The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.',
@@ -10,12 +11,13 @@ const RETIRED_PURPOSE_NOTES = [
   'Aglit is not monetizing access at this time. People install Aglit on their own computers so they can remotely control those computers with AI. We plan to open this up to anyone for free, with monetization added at a later time.',
   'Aglit is currently free and does not monetize access. We plan to soon open it up to anyone so they can turn their own computer into a remote employee for free. Monetization will be added at a later time.',
 ];
+// Keep room for Apple's existing reviewer instructions; UI marketing copy can grow.
 const APP_PURPOSE_REVIEW_NOTE =
-  `${subscriptionCopy.description} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription includes one month free for eligible new subscribers, then US$4.99 per month with localized store pricing. ${subscriptionCopy.teamAccess} The app supports restoring purchases and opening the store subscription settings to manage or cancel billing.`;
+  'Aglit creates remotely controlled AI mini computers on Apple Silicon Macs, Windows 11, Android, iPhone and iPad. AI credits are not included. Accounts get 30 days free from creation, with no team bypass. Then an auto-renewable App Store subscription is required: US$4.99/month (localized), with one month free for eligible new subscribers. Restore Purchases is supported.';
 
 function mergeAppReviewNotes(existingNotes, additionalNotes = '') {
   const existing = typeof existingNotes === 'string' ? existingNotes.trim() : '';
-  let notes = existing.replace(APP_PURPOSE_REVIEW_NOTE, '');
+  let notes = existing.split(APP_PURPOSE_REVIEW_NOTE).join('');
   for (const retired of RETIRED_PURPOSE_NOTES) notes = notes.split(retired).join('');
   notes = notes.trim();
   const addition = typeof additionalNotes === 'string' ? additionalNotes.trim() : '';

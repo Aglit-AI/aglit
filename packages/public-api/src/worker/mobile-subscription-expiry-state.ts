@@ -3,6 +3,7 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from './mobile-subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
 import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
+import { accountSubscriptionTrial } from './account-subscription-trial';
 
 type Env = MobileBillingEnv & {
   USER_TUNNELS: KVNamespace;
@@ -40,7 +41,7 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     const { user } = loaded;
     const status = await mobileSubscriptionStatus(this.env, user, false);
     if (status.entitled) {
-      await this.ctx.storage.setAlarm(status.teamExempt ? Date.now() + 60 * 60 * 1000 : Math.min(status.expiresAt!, Date.now() + 60 * 60 * 1000));
+      await this.ctx.storage.setAlarm(Math.min(status.expiresAt!, Date.now() + 60 * 60 * 1000));
       return;
     }
     const record = await this.env.USER_TUNNELS.get<{ userId: string; enabled?: boolean; devices?: Array<{ deviceId: string; enabled?: boolean }> }>(userId, 'json');
@@ -48,6 +49,11 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     const managed = new Set(TEAM_ACCESS_CATALOG.flatMap(team => team.deviceIds));
     const devices = (record?.devices ?? []).filter(device => !managed.has(device.deviceId));
     const { user: latest } = await users.getUser(userId);
+    const latestTrial = await accountSubscriptionTrial(this.env.USER_REGISTRY, latest);
+    if (latestTrial.trialActive) {
+      await this.ctx.storage.setAlarm(Math.min(latestTrial.trialExpiresAt!, Date.now() + 60 * 60 * 1000));
+      return;
+    }
     if (Object.values(latest.mobileSubscriptions ?? {}).some(item => item?.active && item.expiresAt > Date.now())) return;
     // Persist revocation before provider cleanup, so old sessions cannot continue while cleanup retries.
     if (record) await this.env.USER_TUNNELS.put(userId, JSON.stringify({ ...record, enabled: false,

@@ -56,7 +56,8 @@
         "package-publication-windows-recovery.schema.json",
         "package-publication-windows-retirement.schema.json",
         "package-publication-windows-recovery-custody.ps1",
-        "package-publication-windows-recovery-custody.schema.json"
+        "package-publication-windows-recovery-custody.schema.json",
+        "package-source-admission.schema.json"
       ],
       "properties": {
         "package-publication-owner.cjs": {
@@ -144,6 +145,10 @@
           "pattern": "^[a-f0-9]{64}$"
         },
         "package-publication-windows-recovery-custody.schema.json": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "package-source-admission.schema.json": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         }

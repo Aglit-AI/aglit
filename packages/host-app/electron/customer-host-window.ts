@@ -2,7 +2,7 @@ import type {BrowserWindowConstructorOptions} from 'electron';
 
 /** Keep local development and installed Hosts on the same compact native shell. */
 export function customerHostWindowOptions(platform:NodeJS.Platform):BrowserWindowConstructorOptions {
-  return {width:780,height:620,titleBarStyle:'hidden',autoHideMenuBar:true,backgroundColor:'#ffffff',
+  return {width:platform==='darwin'?1000:780,height:platform==='darwin'?800:620,titleBarStyle:'hidden',autoHideMenuBar:true,backgroundColor:'#ffffff',
     ...(platform==='darwin'?{trafficLightPosition:{x:16,y:8}}:{titleBarOverlay:{color:'#ffffff',symbolColor:'#171717',height:32}})};
 }
 
@@ -65,11 +65,11 @@ html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remo
 }
 `;
 
-// The Mac catalog retains its exercised native geometry and header spacing.
+// Keep content below native controls so the logo and selector stay left aligned.
 export const CUSTOMER_HOST_WINDOW_CSS = process.platform==='win32'?windowsHostWindowCss:`
 html.aglit-native-host-window .aglit-new-chat-main-shell:has(> .aglit-remote-workspace-header),
 html.aglit-native-host-window .aglit-tasks-surface > div:has(> .aglit-remote-workspace-header) {
-  padding-top: 8px;
+  padding-top: 32px;
   -webkit-app-region: drag;
 }
 
@@ -95,7 +95,7 @@ html.aglit-native-host-window .aglit-remote-workspace-header {
 }
 
 html.aglit-native-host-darwin .aglit-remote-workspace-header {
-  padding-left: 72px;
+  padding-left: 0;
 }
 
 html.aglit-native-host-win32 .aglit-remote-workspace-header {

@@ -25,6 +25,12 @@ export function customerCodexCopyState(storage: Pick<FileStorageManager, 'get' |
   };
   return {
     async state(owner: CustomerLocalOsPrincipal, vmId?: string): Promise<'not-copied' | CopyRecord['state']> { return vmId ? (await read(owner, vmId))?.state ?? 'not-copied' : 'not-copied'; },
+    /** Correlation for an exact, non-refreshing retry through the original
+     * guest seeding receipt. This never authorizes replacing guest bytes. */
+    async copyingAccountId(owner: CustomerLocalOsPrincipal, vmId: string): Promise<string | null> {
+      const previous = await read(owner, vmId);
+      return previous?.state === 'copying' ? previous.accountId : null;
+    },
     /** Correlation only; the native guest still verifies its own copy receipt and login. */
     async readyAccountId(owner: CustomerLocalOsPrincipal, vmId: string): Promise<string | null> {
       const previous = await read(owner, vmId);
