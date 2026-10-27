@@ -9,6 +9,7 @@
 //
 
 import UserNotifications
+import Intents
 import CryptoKit
 import Security
 import ImageIO
@@ -168,12 +169,74 @@ class NotificationService: UNNotificationServiceExtension {
                 } else {
                     NSLog("[NotificationService] Failed to create attachment")
                 }
-                self.deliver(bestAttemptContent)
+                self.deliverWithImageAvatar(bestAttemptContent)
             }
         } else {
             NSLog("[NotificationService] No imageUrl found in payload")
             // No image URL, deliver notification as-is
             deliver(bestAttemptContent)
+        }
+    }
+
+    private func deliverWithImageAvatar(_ content: UNMutableNotificationContent) {
+        guard #available(iOS 15.0, *), let attachment = content.attachments.first else {
+            deliver(content)
+            return
+        }
+        // Reuse the verified, decrypted attachment; never fetch a second image.
+        let accessing = attachment.url.startAccessingSecurityScopedResource()
+        defer { if accessing { attachment.url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: attachment.url) else {
+            deliver(content)
+            return
+        }
+        let scope = ["_aglitVerifiedAccountHash", "deviceId", "sessionId", "taskId", "todoId"].compactMap { key in
+            nonEmptyString(content.userInfo[key]).map { "\(key):\($0)" }
+        }.joined(separator: "|")
+        let conversation = scope.isEmpty ? requestIdentifier : scope
+        let sender = INPerson(
+            personHandle: INPersonHandle(value: conversation, type: .unknown),
+            nameComponents: nil,
+            displayName: content.title.isEmpty ? "Aglit" : content.title,
+            image: INImage(imageData: data),
+            contactIdentifier: nil,
+            customIdentifier: conversation
+        )
+        let intent = INSendMessageIntent(
+            recipients: nil,
+            outgoingMessageType: .outgoingMessageText,
+            content: content.body,
+            speakableGroupName: nil,
+            conversationIdentifier: conversation,
+            serviceName: nil,
+            sender: sender,
+            attachments: nil
+        )
+        guard let verified = verifiedPresentation,
+              let auth = verified.encrypted["authentication"] as? [String: Any],
+              let expires = auth["expiresAt"] as? NSNumber,
+              expires.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
+              notificationAccountIsCurrent(verified.account, generation: verified.generation) else {
+            deliver(content)
+            return
+        }
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        interaction.donate { error in
+            guard error == nil,
+                  let updated = try? content.updating(from: intent).mutableCopy() as? UNMutableNotificationContent else {
+                self.recordStage("avatar_fallback")
+                self.deliver(content)
+                return
+            }
+            // Keep actions, provenance, original text and the expanded attachment.
+            updated.title = content.title
+            updated.subtitle = content.subtitle
+            updated.body = content.body
+            updated.userInfo = content.userInfo
+            updated.categoryIdentifier = content.categoryIdentifier
+            updated.attachments = content.attachments
+            self.deliver(updated)
         }
     }
 

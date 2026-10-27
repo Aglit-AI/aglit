@@ -26,6 +26,14 @@ object AglitNotificationCrypto {
   private const val GCM_TAG_BITS = 128
 
   fun verifyAndDecrypt(context: android.content.Context, encrypted: JSONObject, recordReplay: Boolean = false): JSONObject? = try {
+    verifyAndDecryptBytes(context, encrypted, recordReplay)?.let { plaintext ->
+      JSONObject(String(plaintext, StandardCharsets.UTF_8))
+        .put("encryptedPayload", encrypted)
+        .put("_aglitVerifiedAccountHash", encrypted.getJSONObject("authentication").getString("recipientAccountHash"))
+    }
+  } catch (_: Exception) { null }
+
+  fun verifyAndDecryptBytes(context: android.content.Context, encrypted: JSONObject, recordReplay: Boolean = false): ByteArray? = try {
     if (!EncryptionKeyStore.notificationTrustAllowed(context)) null else {
       val auth = encrypted.getJSONObject("authentication")
       val trust = EncryptionKeyStore.getNotificationTrust(context)
@@ -52,19 +60,19 @@ object AglitNotificationCrypto {
         if (!verifier.verify(Base64.decode(auth.getString("signature"), Base64.DEFAULT))) null
         else {
           val privateKey = EncryptionKeyStore.getPrivateKey(context)
-          val decrypted = privateKey?.let { decryptPayload(it, sender, envelope) }
+          val decrypted = privateKey?.let { decryptEnvelope(it, sender, envelope) }
           if (decrypted == null || (recordReplay && !EncryptionKeyStore.recordNotificationProof(context, "$account\n$source\n$messageId", expires))) null
-          else decrypted.put("encryptedPayload", encrypted).put("_aglitVerifiedAccountHash", account)
+          else decrypted
         }
       }
     }
   } catch (_: Exception) { null }
 
-  fun decryptPayload(
+  private fun decryptEnvelope(
     privateKeyBase64: String,
     senderPublicKeyBase64: String,
     envelope: JSONObject
-  ): JSONObject? {
+  ): ByteArray? {
     return try {
       if (!envelope.optBoolean("_aglitEncrypted") || envelope.optString("algorithm") != ENCRYPTED_PAYLOAD_ALGORITHM) {
         return null
@@ -85,10 +93,7 @@ object AglitNotificationCrypto {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       val spec = GCMParameterSpec(GCM_TAG_BITS, nonce)
       cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), spec)
-      val plaintext = cipher.doFinal(ciphertext)
-
-      val decoded = String(plaintext, StandardCharsets.UTF_8)
-      JSONObject(decoded)
+      cipher.doFinal(ciphertext)
     } catch (error: Exception) {
       Log.w(TAG, "Failed to decrypt payload", error)
       null
