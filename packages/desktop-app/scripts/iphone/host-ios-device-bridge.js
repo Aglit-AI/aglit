@@ -967,7 +967,7 @@ function refreshScreenshotCache(udid) {
   if (existing) {
     return existing;
   }
-  const refresh = screenshot({ udid })
+  const refresh = screenshot({ udid }, 640)
     .catch(() => null)
     .finally(() => {
       if (screenshotRefreshByUdid.get(udid) === refresh) {
@@ -3277,7 +3277,7 @@ async function mountDeveloperImage(udid, timeoutMs = 20000) {
   };
 }
 
-async function screenshot(payload) {
+async function screenshot(payload, maxWidth) {
   const udid = payload.udid;
   if (!udid) {
     throw new Error('Missing udid');
@@ -3294,6 +3294,7 @@ async function screenshot(payload) {
       const result = await appiumIphoneBackend.execute(udid, {
         action: 'screenshot',
         bundleId: payload.bundleId,
+        ...(maxWidth ? { maxWidth } : {}),
       });
       if (!result?.ok || !result.pngBase64) {
         return {
@@ -3488,11 +3489,11 @@ async function screenPng(res, url) {
     return;
   }
   const cached = loadScreenshotCache(udid);
-  const hasFreshCache = isFreshScreenshotCache(cached);
+  const hasFreshCache = url.searchParams.get('fresh') !== '1' && isFreshScreenshotCache(cached);
   const frame = hasFreshCache
     ? { ok: true, pngBase64: cached.pngBase64, backend: `${cached.backend}-cached` }
     : await withTimeout(
-        screenshot({ udid }),
+        refreshScreenshotCache(udid),
         STREAM_FIRST_FRAME_TIMEOUT_MS,
         'iPhone control frame'
       );
@@ -3542,7 +3543,7 @@ async function controlPage(res, url) {
   <style>
     :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: #111; color: #f5f5f5; display: grid; grid-template-rows: auto 1fr auto; }
+    body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #111; color: #f5f5f5; display: grid; grid-template-rows: auto 1fr auto; }
     header, footer { display: flex; gap: 8px; align-items: center; padding: 8px; background: #1b1b1b; border-color: #303030; }
     header { border-bottom: 1px solid #303030; }
     footer { border-top: 1px solid #303030; flex-wrap: wrap; }
@@ -3551,7 +3552,7 @@ async function controlPage(res, url) {
     button:hover { background: #383838; }
     input { min-width: 150px; }
     main { min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
-    #screen { max-width: 100%; max-height: 100%; width: auto; height: auto; background: #000; border: 1px solid #333; user-select: none; touch-action: none; }
+    #screen { max-width: 100%; max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); width: auto; height: auto; background: #000; border: 1px solid #333; user-select: none; touch-action: none; }
     #status { margin-left: auto; color: #bbb; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
@@ -3562,6 +3563,7 @@ async function controlPage(res, url) {
     <button data-action="press" data-button="home">Home</button>
     <input id="passcode" value="000000" inputmode="numeric" autocomplete="off" aria-label="Passcode">
     <button id="unlock">Unlock</button>
+    <button id="refreshScreen">Refresh screen</button>
     <span id="status">${udid ? 'Connected' : 'No iPhone found'}</span>
   </header>
   <main>
@@ -3579,6 +3581,7 @@ async function controlPage(res, url) {
     const udid = ${escapedUdid};
     const streamUrl = ${escapedStreamUrl};
     const screen = document.getElementById('screen');
+    let requestFreshFrame = () => {};
     // Refreshing an img temporarily resets naturalWidth/naturalHeight to zero.
     // Keep the last loaded frame dimensions for input coordinates during that gap.
     let loadedScreenWidth = 0;
@@ -3594,6 +3597,7 @@ async function controlPage(res, url) {
         body: JSON.stringify({ udid, ...payload }),
       });
       const body = await response.json().catch(() => ({ ok: false, error: response.statusText }));
+      requestFreshFrame();
       if (!response.ok || body.ok === false) throw new Error(body.error || 'Action failed');
       setStatus(payload.action + ' ok');
       return body;
@@ -3682,12 +3686,33 @@ async function controlPage(res, url) {
       let frameSequence = 0;
       // A slow capture must finish before a new URL replaces it.
       let frameLoading = !screen.complete || screen.naturalWidth === 0;
-      const refreshScreen = () => {
-        if (frameLoading) return;
+      let freshFramePending = false;
+      let displayedFrameUrl = null;
+      const refreshScreen = async (fresh = false) => {
+        if (frameLoading) { freshFramePending ||= fresh; return; }
         frameLoading = true;
         frameSequence += 1;
-        screen.src = streamUrl + '&frame=' + frameSequence;
+        let nextUrl;
+        try {
+          const response = await fetch(streamUrl + '&frame=' + frameSequence + (fresh ? '&fresh=1' : ''), { cache: 'no-store' });
+          if (!response.ok) throw new Error('Screen capture failed');
+          nextUrl = URL.createObjectURL(await response.blob());
+          const nextFrame = new Image();
+          nextFrame.src = nextUrl;
+          await nextFrame.decode();
+          const previousUrl = displayedFrameUrl;
+          displayedFrameUrl = nextUrl;
+          screen.src = nextUrl;
+          if (previousUrl) URL.revokeObjectURL(previousUrl);
+        } catch {
+          if (nextUrl) URL.revokeObjectURL(nextUrl);
+          frameLoading = false;
+          setStatus('Screen unavailable; retrying...');
+          if (freshFramePending) { freshFramePending = false; requestFreshFrame(); }
+        }
       };
+      requestFreshFrame = () => refreshScreen(true);
+      document.getElementById('refreshScreen').addEventListener('click', requestFreshFrame);
       screen.addEventListener('load', () => {
         frameLoading = false;
         if (screen.naturalWidth > 0 && screen.naturalHeight > 0) {
@@ -3697,12 +3722,16 @@ async function controlPage(res, url) {
           screen.width = loadedScreenWidth;
           screen.height = loadedScreenHeight;
         }
-        setStatus('Streaming');
+        if (['Connecting screen...', 'Streaming', 'Screen unavailable; retrying...'].includes(statusEl.textContent)) setStatus('Streaming');
+        if (freshFramePending) { freshFramePending = false; requestFreshFrame(); }
       });
       screen.addEventListener('error', () => {
         frameLoading = false;
         setStatus('Screen unavailable; retrying...');
+        if (freshFramePending) { freshFramePending = false; requestFreshFrame(); }
       });
+      // Background tabs may throttle timers; explicit refresh/input still
+      // captures a new device frame instead of presenting the previous one.
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
       screen.addEventListener('click', async event => {
         try {
@@ -3711,6 +3740,21 @@ async function controlPage(res, url) {
           setStatus(error.message || String(error));
         }
       });
+      let scrolling = false;
+      screen.addEventListener('wheel', async event => {
+        event.preventDefault();
+        if (scrolling || !event.deltaY) return;
+        scrolling = true;
+        const width = loadedScreenWidth, height = loadedScreenHeight;
+        try {
+          if (!(width > 0 && height > 0)) throw new Error('Wait for a phone frame before scrolling.');
+          const down = event.deltaY > 0;
+          await mobileAction({ action: 'swipe', startX: width / 2, endX: width / 2,
+            startY: height * (down ? 0.75 : 0.3), endY: height * (down ? 0.3 : 0.75),
+            coordinateSpaceWidth: width, coordinateSpaceHeight: height, duration: 0.35 });
+        } catch (error) { setStatus(error.message || String(error)); }
+        finally { scrolling = false; }
+      }, { passive: false });
     }
     window.addEventListener('keydown', async event => {
       if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;
