@@ -103,7 +103,9 @@ export async function withMobileComputerExecution<T>(
   finally {
     closed = true;
     signal?.removeEventListener('abort', forwardAbort);
-    stateListener.remove(); nativeListener?.remove();
-    await end();
+    stateListener.remove();
+    // Keep the last native observer alive until the owned grant receives its
+    // success result; iOS tears down the controller when observation ends.
+    try { await end(); } finally { nativeListener?.remove(); }
   }
 }
