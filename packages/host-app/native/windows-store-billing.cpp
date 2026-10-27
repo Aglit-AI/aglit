@@ -101,7 +101,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   try {
     init_apartment(apartment_type::single_threaded);
     int count = 0; auto args = CommandLineToArgvW(GetCommandLineW(), &count);
-    if (!args || count != 4) throw_hresult(E_INVALIDARG);
+    if (!args) throw_hresult(E_INVALIDARG);
+    if (count == 1) {
+      LocalFree(args);
+      if (Elevated()) throw_hresult(E_ACCESSDENIED);
+      // The listed subscription entry opens the original product. Billing pipe
+      // requests still require their exact nonce-bound activation below.
+      auto activation = create_instance<IApplicationActivationManager>(CLSID_ApplicationActivationManager);
+      auto appId = PackageFamily() + L"!Aglit";
+      DWORD pid = 0; check_hresult(activation->ActivateApplication(appId.c_str(), L"", AO_NOERRORUI | AO_NOSPLASHSCREEN, &pid)); return 0;
+    }
+    if (count != 4) { LocalFree(args); throw_hresult(E_INVALIDARG); }
     std::wstring mode = args[1], id = args[2]; nonce = args[3]; LocalFree(args);
     if (!std::regex_match(id, std::wregex(L"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) || !std::regex_match(nonce, std::wregex(L"[a-f0-9]{64}"))) throw_hresult(E_INVALIDARG);
     if (mode == L"--activate") {

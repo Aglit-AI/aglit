@@ -468,3 +468,15 @@ producer exited, temporary source diagnostics were reverted, and the original
 Host/engine occurrences stayed running. Require two visible renderer edits and a
 revert without re-navigation or VM restart, then a fresh visible reply, before
 claiming the development loop works. Backend generation reload remains separate.
+
+
+### Store package acceptance: listed subscription entry
+
+Microsoft rejected the production 5.0.99 upload before certification because its
+subscription Application used `AppListEntry="none"` without a HeadlessAppBypass
+waiver. The manifest now lists that entry normally; an ordinary parameterless
+launch opens the same package's original Aglit application. Billing pipe actions
+still require the exact activation selector and nonce, and both native executables
+retain normal-user manifests. Package inspection requires the listed entry rather
+than accepting a hidden/headless registration. Store acceptance and installed
+subscription activation remain separate checks.

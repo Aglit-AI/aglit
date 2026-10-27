@@ -63,7 +63,7 @@ def main():
         billing = applications[1]
         need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "{"+ns["uap10"]+"}RuntimeBehavior": "packagedClassicApp", "{"+ns["uap10"]+"}TrustLevel": "mediumIL"}, "Exact normal-user Store billing application required")
         visual = billing.find("uap:VisualElements", ns)
-        need(visual is not None and visual.get("AppListEntry") == "none" and visual.get("BackgroundColor") == "transparent", "Hidden native billing application required")
+        need(visual is not None and visual.get("AppListEntry") is None and visual.get("BackgroundColor") == "transparent", "Listed native billing application required")
         need("resources/store-billing/AglitStoreBilling.exe" in original, "Actual native Store billing executable required")
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
