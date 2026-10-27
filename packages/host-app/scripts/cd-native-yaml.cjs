@@ -67,8 +67,9 @@ async function provision({source,revision,tools,store=path.join(tools,'store'),e
  if(manifest.devDependencies?.yaml!==version||bootstrap.name!=='aglit-package-cd-host-yaml'||bootstrap.private!==true||bootstrap.packageManager!==manifest.packageManager||
   Object.keys(bootstrap).sort().join(',')!=='dependencies,name,packageManager,private,version'||JSON.stringify(bootstrap.dependencies)!==JSON.stringify({yaml:version}))fail();
  const projectLock=frozenSeedLock(sourceLock,lockBytes,manifest.packageManager);
- const inputs={version:2,kind:'package-cd-host-yaml-v2',source,revision,bootstrapRevision,sourcePackageSha256:digest(sourcePackage),sourceLockSha256:digest(sourceLock),
-  packageSha256:digest(packageBytes),lockSha256:digest(lockBytes),projectLockSha256:digest(projectLock)};
+ // Frozen source checks above establish each caller. Cache only the parser's
+ // actual dependency inputs, so a new source path/commit cannot create a copy.
+ const inputs={version:3,kind:'package-cd-host-yaml-v3',packageSha256:digest(packageBytes),lockSha256:digest(lockBytes),projectLockSha256:digest(projectLock)};
  const owner=Buffer.from(JSON.stringify(inputs)+'\n'),project=path.join(tools,'yaml-'+digest(owner));
  const files=new Map([['.inputs.json',owner],['package.json',packageBytes],['pnpm-lock.yaml',projectLock],
   ['.npmrc',Buffer.from('registry=https://registry.npmjs.org/\nnode-linker=isolated\nenable-pre-post-scripts=false\nignore-scripts=true\nignore-pnpmfile=true\nmanage-package-manager-versions=false\n')]]);
