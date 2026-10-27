@@ -2442,6 +2442,8 @@ export class RuntimeGenerationSupervisor {
             const held = holdDevelopmentCustomerWorker(generation.developmentEntryPath);
             try { return Object.freeze({ generationId: generation.id, source: held.source }); } finally { held.close(); }
           }
+          // Observation/cache hint only. Cold public metadata does not admit code;
+          // acquireRuntimeWorker must independently return its held verified lease.
           const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit :
             generation.publicUpdateBuild?.sourceCommit ?? getDesktopBuildInfo()?.gitCommit;
           return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
@@ -2574,6 +2576,26 @@ export class RuntimeGenerationSupervisor {
       generation.initialSetup.fingerprint === baseline.fingerprint;
   }
 
+  private async ensureSelectedPublicWindowsWorker(generation:RuntimeGeneration):Promise<PublicDesktopBuild>{
+    if(process.platform!=='win32'||!this.options.customerGuestServiceFactory||this.isClosing||this.isStandby||
+      this.getActiveGeneration()!==generation||generation.status!=='ready'||!this.isGenerationRoutable(generation)||
+      generation.appPath===this.appPath||!generation.publicUpdateBuild||generation.runtimeReleasePath||generation.developmentEntryPath)throw Error('Selected original public Windows worker required');
+    const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
+    if(owner?.kind!=='customer-windows-local-guest-owner-v1')throw Error('Original Windows customer worker owner required');
+    const admitted=publicWindowsWorkerBuilds.get(generation);if(admitted)return admitted;
+    let pending=publicWindowsWorkerReadmissions.get(generation);
+    if(!pending){
+      const expected={appPath:generation.appPath,...generation.publicUpdateBuild},expectedClaims=JSON.stringify(generation.publicUpdateBuild),expectedPid=generation.pid;
+      pending=readmitPublicDesktopWindowsWorker(PathManager.getUserDataPath(),expected).then(build=>{
+        if(this.isClosing||this.isStandby||this.getActiveGeneration()!==generation||generation.pid!==expectedPid||generation.status!=='ready'||!this.isGenerationRoutable(generation)||generation.appPath!==expected.appPath||JSON.stringify(generation.publicUpdateBuild)!==expectedClaims||
+          JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Selected Windows worker changed during public re-admission');
+        publicWindowsWorkerBuilds.set(generation,build);return build;
+      }).finally(()=>publicWindowsWorkerReadmissions.delete(generation));
+      publicWindowsWorkerReadmissions.set(generation,pending);
+    }
+    return pending;
+  }
+
   private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
     if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
     const generation = this.getActiveGeneration();
@@ -2608,21 +2630,7 @@ export class RuntimeGenerationSupervisor {
     } else if (process.platform === 'win32' && generation.appPath !== this.appPath && generation.publicUpdateBuild) {
       const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
       if(!owner||owner.kind!=='customer-windows-local-guest-owner-v1')throw Error('Original Windows customer worker owner required');
-      if(!publicWindowsWorkerBuilds.has(generation)){
-        let pending=publicWindowsWorkerReadmissions.get(generation);
-        if(!pending){
-          const expected={appPath:generation.appPath,...generation.publicUpdateBuild};
-          const expectedClaims=JSON.stringify(generation.publicUpdateBuild);
-          pending=readmitPublicDesktopWindowsWorker(PathManager.getUserDataPath(),expected).then(build=>{
-            if(this.isClosing||this.isStandby||this.getActiveGeneration()!==generation||generation.appPath!==expected.appPath||JSON.stringify(generation.publicUpdateBuild)!==expectedClaims||
-              JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Selected Windows worker changed during public re-admission');
-            publicWindowsWorkerBuilds.set(generation,build);return build;
-          }).finally(()=>publicWindowsWorkerReadmissions.delete(generation));
-          publicWindowsWorkerReadmissions.set(generation,pending);
-        }
-        await pending;
-      }
-      const build=publicWindowsWorkerBuilds.get(generation)!;
+      const build=await this.ensureSelectedPublicWindowsWorker(generation);
       const native=await holdPublicDesktopWindowsWorker(build,generation.appPath);
       try{if(JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Original Windows customer worker owner changed');}
       catch(error){await native.close();throw error;}
@@ -3075,6 +3083,7 @@ export class RuntimeGenerationSupervisor {
     // either API is responsive. Startup and periodic probes use the same sustained
     // failure threshold so recovery is prompt without amplifying transient load.
     const activeOnStart = this.getActiveGeneration();
+    const activeOnStartPid=activeOnStart?.pid;
     // A cold controller upgrade retains the previous API generation, but its
     // independently owned publisher must execute the new controller's artifacts.
     const initialPublisherRelease = resolvePersistentPublisherRelease(
@@ -3095,11 +3104,25 @@ export class RuntimeGenerationSupervisor {
           timeoutMs: 8000,
           recoveryMode: 'threshold',
         })
-          .then(health => {
+          .then(async health => {
             if (health && !health.remoteOk) {
               console.warn(
                 `[DeploySupervisor] Loaded active gen ${activeOnStart.id} has remoteOk=false right after supervisor start (mainOk=${health.mainOk}, pubOk=${health.publicAliasOk}, err=${health.error || ''}); applying the sustained health recovery policy`
               );
+            }
+            // One cold selected-generation admission, after actual API health and
+            // original private SDK custody. It neither creates a model worker nor
+            // marks model/tool readiness; the broker retains its 45-second guard.
+            if(process.platform==='win32'&&this.options.customerGuestServiceFactory&&activeOnStart.publicUpdateBuild&&
+              !publicWindowsWorkerBuilds.has(activeOnStart)&&activeOnStart.pid===activeOnStartPid&&
+              activeOnStart.appPath!==this.appPath&&this.getActiveGeneration()===activeOnStart&&activeOnStart.status==='ready'&&
+              isGenerationProcessAlive(activeOnStart)&&health?.mainOk&&health.remoteOk&&health.localGuestSafe===true&&
+              health.mainGenerationId===activeOnStart.id&&health.remoteGenerationId===activeOnStart.id&&isRuntimeExecutionReady(health)){
+              const service=this.getCustomerGuestService();
+              if(!service)throw Error('Original selected Windows service unavailable');
+              await service.resolveCanaryAgent();
+              if(this.isClosing||this.getActiveGeneration()!==activeOnStart||activeOnStart.pid!==activeOnStartPid||!isGenerationProcessAlive(activeOnStart))return;
+              await this.ensureSelectedPublicWindowsWorker(activeOnStart);
             }
           })
           .catch(() => {});
