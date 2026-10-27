@@ -55,7 +55,7 @@ function frozenSeedLock(sourceLock,seedLock,packageManager){
  if(!manager.toString('utf8').startsWith(prefix))fail();
  return Buffer.concat([manager,Buffer.from('---\n'),seedLock]);
 }
-async function provision({source,revision,tools,environment,queued,packageManager}){
+async function provision({source,revision,tools,store=path.join(tools,'store'),environment,queued,packageManager}){
  if(process.platform!=='darwin'||process.arch!=='arm64'||!path.isAbsolute(source)||fs.realpathSync(source)!==source||!/^[a-f0-9]{40}$/.test(revision)||typeof queued!=='function')fail();
  directory(tools);
  if(git(source,['rev-parse','HEAD']).toString().trim()!==revision)fail();
@@ -103,7 +103,7 @@ async function provision({source,revision,tools,environment,queued,packageManage
  };
  verify();
  await queued(project,[packageManager.executable,...packageManager.args,'install','--ignore-workspace','--frozen-lockfile','--ignore-scripts','--ignore-pnpmfile','--prod=true','--node-linker=isolated',
-  '--package-import-method=clone','--store-dir',path.join(tools,'store'),'--reporter','append-only'],parserEnvironment(environment));
+  '--package-import-method=clone','--store-dir',store,'--reporter','append-only'],parserEnvironment(environment));
  verify();
  const own=createRequire(path.join(project,'package.json')),packageFile=fs.realpathSync(own.resolve('yaml/package.json')),entry=fs.realpathSync(own.resolve('yaml'));
  if(!packageFile.startsWith(project+path.sep)||!entry.startsWith(project+path.sep)||JSON.parse(bytes(packageFile,65536)).version!==version||JSON.parse(bytes(packageFile,65536)).name!=='yaml')fail();
