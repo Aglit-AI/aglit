@@ -33,7 +33,7 @@ function measuredBytes(value) {
 function inventoryError(scope, original, observed) {
   const code = typeof original?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(original.code) ? original.code : 'UNAVAILABLE';
   const error = Error('Pipeline ' + scope + ' capacity inventory unavailable [' + code + ']' +
-    (observed ? '; ' + measuredBytes(observed) : '') + '; outputs preserved');
+    (observed ? '; ' + measuredBytes(observed) : ''));
   if (original?.capacityReason !== undefined) error.capacityReason = original.capacityReason;
   if (code !== 'UNAVAILABLE') error.code = code;
   return error;
@@ -48,7 +48,7 @@ function inspect(config, options) {
 }
 function assertBuildCapacity(config, options) {
   const value = inspect(config, options);
-  if (!value.admitted) throw Object.assign(Error('Insufficient Pipeline disk headroom before starting work: ' + measuredBytes(value) + '; outputs preserved'),{capacityReason:'low-space'});
+  if (!value.admitted) throw Object.assign(Error('Insufficient Pipeline disk headroom before starting work: ' + measuredBytes(value)),{capacityReason:'low-space'});
   return value;
 }
 function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, schedule = setInterval, cancel = clearInterval } = {}) {
@@ -65,7 +65,7 @@ function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, 
       trip(Object.assign(unavailable,{capacityReason:'guest-reserve'})); return;
     }
     if (value.admitted) return;
-    trip(Object.assign(Error('Pipeline guest disk reserve reached: ' + measuredBytes(value) + '; stopping owned build work; outputs preserved'),{capacityReason:'guest-reserve'}));
+    trip(Object.assign(Error('Pipeline guest disk reserve reached: ' + measuredBytes(value) + '; stopping owned build work'),{capacityReason:'guest-reserve'}));
   };
   const timer = schedule(check, intervalMs);
   timer.unref?.();
