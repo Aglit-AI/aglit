@@ -5,6 +5,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const identity=require('../windows-store-identity.json');
+const localTestIdentity=require('./windows-store-options.cjs').options(identity,'local-test');
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
 const local=v=>typeof v==='string'&&v.length>=4&&v.length<=1024&&/^[A-Za-z]:\\/.test(v)&&
  !/[\x00-\x1f\x7f<>"|?*/]/.test(v)&&!v.slice(2).includes(':')&&v.slice(3).split('\\').every(p=>p&&p!=='.'&&p!=='..'&&!/[. ]$/.test(p)&&!/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p));
@@ -106,7 +107,7 @@ async function main(){
   child.stdout.on('data',b=>{bytes+=b.length;if(bytes>4096){failed=true;child.kill();}else output+=b.toString();});child.stderr.resume();
   child.once('error',()=>{clearTimeout(timer);reject(Error('Native original source request unavailable'));});
   child.once('close',code=>{clearTimeout(timer);if(code||failed)reject(Error('Native original source request rejected'));else try{resolve(JSON.parse(output));}catch{reject(Error('Closed native source request response required'));}});
-  child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify({identityName:identity.identityName,publisher:identity.publisher,request}));
+  child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify({identityName:identity.identityName,publisher:localTestIdentity.publisher,request}));
  });
  if(!selected||Object.keys(selected).sort().join(',')!=='requestId,response'||selected.requestId!==requestId||!local(selected.response)||path.win32.basename(selected.response)!=='response.json'||path.win32.basename(path.win32.dirname(selected.response))!==requestId)
   throw Error('Fixed private source response path required');
