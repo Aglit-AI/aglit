@@ -5,7 +5,7 @@ import { acquireCustomerWindowsIso,rememberCustomerWindowsIso } from './customer
 import type {CustomerWindowsIsoDownload} from './customer-windows-iso';
 import { customerWindowsHostPlatform, customerWindowsEngineReady, type CustomerHostPlatform } from './customer-host-platform';
 import {createCustomerWindowsCustody} from './customer-windows-custody';
-import { readCustomerWindowsNativeFacts, openCustomerWindowsFeatures } from './customer-windows-native';
+import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, openCustomerWindowsFeatures } from './customer-windows-native';
 import {CustomerWindowsGuestRuntime,type CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import type {CustomerWindowsStorage} from './customer-windows-record-storage';
 import {createCustomerWindowsAccounts} from './customer-windows-accounts';
@@ -118,8 +118,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   const vmControls: CustomerNativeVmControls = {
     async owner() {
-      await live();
+      // A read-only custody witness needs a fresh native principal and machine
+      // binding, not the full WHP/edition/processor capability probe. VM effects
+      // still use live() and retain their complete platform admission.
+      deps.assertRuntime();
+      const current = await readCustomerWindowsNativeOwner();
+      deps.assertRuntime();
+      if (owner && (owner.sid !== current.sid || owner.hostBinding !== current.hostBinding)) throw Error('Original Windows user and physical computer required');
       const enrollment = await runtime.readHostControlOwner();
+      if (enrollment.hostBinding !== current.hostBinding) throw Error('Original native guest host binding required');
+      owner ??= current;
       return { installationId: enrollment.installationId, hostBinding: enrollment.hostBinding,
         vmId: enrollment.vmId, enrollmentRevision: enrollment.enrollmentRevision };
     },
