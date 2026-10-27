@@ -141,6 +141,13 @@ without elevation. Inspect the actual package capabilities, embedded PE manifest
 and running process tokens. A Home guest on a Pro host does not qualify a Home
 host; retain that limitation when no Home host is available.
 
+Static vendor pins must not rely on a mutable latest-download URL. A fresh
+Windows Store setup rejected a newer official Codex download while development
+still worked from its reviewed cache. Carry the exact reviewed public installer
+as a sealed package resource, preserving size, SHA-256, native publisher and MSIX
+identity checks; use the same guest probe/copy/seal path. Qualify this production
+path independently of development-only vendor cache inputs.
+
 For the Windows DVD boot prompt, authenticate and connect the original paused
 blank VM's console before resuming it. Native PowerShell checks can block the
 Electron main thread long enough to miss the key window. Keep bounded first-boot
