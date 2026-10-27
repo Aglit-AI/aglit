@@ -618,8 +618,8 @@ function nativeInvocationUnchanged(row,owner){
 }
 function nonPayloadRole(row,home,component,controls,references,owners=[],context){
  const role=row.invocationRole;let profile=role&&NONPAYLOAD_ROLES[role.kind];if(!profile)return false;
- // Select a reviewed metadata-only closure by exact entrypoint bytes.
- if(role.kind==='package-cd-bootstrap'){try{const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2});profile=[profile,...readerPolicy.bootstrap].find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256);if(!profile)return false;}catch{return false;}}
+ // Select a reviewed metadata-only closure by its complete exact source bytes.
+ if(role.kind==='package-cd-bootstrap'){try{const entry=readControl(row.source,controls,{json:false,maximum:2*1024**2});profile=[profile,...readerPolicy.bootstrap].find(p=>p.files['packages/pipeline-app/scripts/package-cd.cjs']===entry.control.sha256&&Object.entries(p.files).every(([relative,sha])=>readControl(path.join(sourceRoot(row.source),relative),controls,{json:false,maximum:2*1024**2}).control.sha256===sha));if(!profile)return false;}catch{return false;}}
  try{
   const root=sourceRoot(row.source),configPath=role.configPath||row.configPath;let owner;if(row.pid!==undefined){owner=owners.find(o=>o.pid===row.pid);need(owner&&owner.ppid===row.ppid,'Original selected role occurrence required');nativeInvocationUnchanged(row,owner);}exactPath(configPath);const c=readControl(configPath,controls);const v=c.value;let scopes;
   if(role.kind==='package-cd-bootstrap'){
