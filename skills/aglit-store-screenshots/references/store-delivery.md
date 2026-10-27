@@ -1,0 +1,23 @@
+# Store delivery
+
+Prepare the concrete, audited image/copy pack first. Use [aglit-deploy-device-identity](../../aglit-deploy-device-identity/SKILL.md) for managed credentials and original Pipeline custody. Normal production builds follow registered Pipelines after an authorized merge; image creation does not itself authorize manual builds, a new submission, cancellation of a queued review, gate changes or publication. Preserve the current review while preparing assets. Honor an existing explicit upload/publication request within its actual scope.
+
+## Apple
+
+Read the actual version, locale, review state, existing media and editable fields. Do not claim a merge, successful upload or screenshot dimensions confer native support or an App Store badge.
+
+Apple's App Store Connect API 4.5.1 introduces App Asset Library images, videos and placements and deprecates the older screenshot/preview resources. Discover accepted placements and dimensions from the live library reference data. Duo uses `IPHONE_DUO` with its placement groups; do not invent a legacy screenshot enum. See [release notes](https://developer.apple.com/documentation/appstoreconnectapi/app-store-connect-api-4-5-1-release-notes) and the linked migration guidance. Use the currently supported flow for the selected listing rather than assuming the legacy route still handles new device classes.
+
+For an existing legacy screenshot set, the verified flow is: reserve an `appScreenshot` in the exact set; upload bytes with returned operation method, offsets, lengths and headers; PATCH `uploaded=true` with its MD5 checksum; poll processing to COMPLETE; verify file, dimensions, checksum and set; then set the intended order. Remove obsolete assets only after replacements finish. Apply the equivalent identity, completion and ordering checks with App Asset Library placements. Keep only non-secret receipts, identifiers and hashes; never store tokens or signed upload URLs in the deliverable.
+
+For Duo recognition, follow [Duo readiness and recognition](duo.md). An uploaded asset is not proof that the product page has gained the badge. Read the live/preview product-page state and report the actual stage. A featuring nomination is a separate external action; do not create one merely to speed review.
+
+## Google Play and Microsoft
+
+Inspect Google Play phone/tablet groups separately, the actual locale and listing, saved order and pending publishing state. Replace login-only material with useful app-in-use scenes. Do not treat saved metadata as published.
+
+For Microsoft, select the original product and matching package/listing type before changing assets. Follow its screenshot constraints and separate caption fields; native desktop screenshots need real Windows product proof. Preserve existing submission/release gates and distinguish saved assets, certification submission, approval and publication. Do not reuse a Mac window as evidence of Windows support.
+
+## Handoff
+
+Report prepared, uploaded, processed, submitted and live states independently, including the exact version/locale/placement when changed. Link the safe export pack, descriptions, manifest and an audited preview. Record native validation gaps and blocked requested scenes without presenting substitutes as equivalent proof.

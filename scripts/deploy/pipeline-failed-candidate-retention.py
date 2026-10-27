@@ -278,11 +278,14 @@ def scoped_manual_references(source):
     require(found.returncode in (0, 1) and not found.stderr.strip(), "manual-scoped-pgrep-unavailable")
     allowed = {os.getpid(), os.getppid(), int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))}
     require(all(int(pid) in allowed for pid in found.stdout.split()), "manual-live-command-reference")
-    # This walks the original dependency/build tree. A verified native pass on
-    # Agle took 63 seconds; 45 seconds made valid large installs uncollectable.
-    opened = guards.run(["/usr/sbin/lsof", "-nP", "-Fpn", "+D", str(source)], timeout=90, check=False)
-    require(opened.returncode == 1 and not opened.stdout.strip() and not opened.stderr.strip(),
-            "manual-live-open-cwd-map-reference-or-incomplete-inventory")
+    # Reuse the complete all-user native census instead of recursively walking
+    # every dependency entry. Only the already-admitted command owners may name
+    # the selected source; open/cwd/mapped references receive no PID exception.
+    native_spec = importlib.util.spec_from_file_location(
+        "capture_reference_custody", Path(__file__).with_name("package-output-native-custody.py"))
+    native = importlib.util.module_from_spec(native_spec)
+    native_spec.loader.exec_module(native)
+    native.native_closed(source, command_pids={pid for pid in allowed if pid > 0})
 
 
 def manual_pipeline_clone_identity(repo, source, sha, common, config):
@@ -727,12 +730,72 @@ def capture_desktop_rebuild_cache(entry, source, sha, closed_at):
     return {'cache':control,'producer':producer_control}
 
 
-def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None):
+def capture_desktop_copy_producer(source, sha, closed_at):
+    # Only this original before-pack implementation materializes these inputs.
+    # Never execute the packaging hook or infer custody from a package spelling.
+    scripts = []
+    for name, digest in (
+            ('before-pack.js', '87d69018eadba0cd077d5ee73832acb884d9d8a8715f57e71b7243d46fa1f558'),
+            ('utils/provider-runtime-deps.js', '769e6ca4d69651c9917ab308e35f525d3c2c5539e6f69dcbdcb36bf5d62ff2e5')):
+        file = source/'packages/desktop-app/scripts'/name
+        raw, control = capture_pnpm_control(file, closed_at)
+        require(control['sha256'] == digest and raw == guards.git(source, 'show', sha+':'+str(file.relative_to(source)), timeout=10).stdout.encode(),
+                'capture-original-desktop-copy-producer-required')
+        scripts.append(control)
+        if name == 'before-pack.js': hook = raw.decode()
+    node = guards.run(['/bin/ps', '-p', str(os.getppid()), '-o', 'comm='], timeout=5).stdout.strip()
+    program = "const f=require('fs'),p=require('path'),root=p.resolve(process.argv[2],'..')+p.sep,exists=f.existsSync,read=f.readFileSync,real=f.realpathSync.native;f.existsSync=x=>p.resolve(x).startsWith(root)&&exists(x);f.realpathSync.native=x=>{const v=real(x);if(!v.startsWith(root))throw Error();return v};f.readFileSync=(x,...a)=>{if(!real(x).startsWith(root))throw Error();return read(x,...a)};const v=require(process.argv[1]).collectProviderRuntimeDependencyClosure({nodeModulesRoot:process.argv[2],targetPlatform:'darwin',targetArch:'arm64'});if(v.missing.length||v.resolved.length>512)throw Error();process.stdout.write(JSON.stringify(v.resolved));"
+    try:
+        output = guards.run([node, '-e', program, scripts[1]['path'], str(source/'node_modules')], timeout=15).stdout
+    except RuntimeError:
+        raise ValueError('capture-original-desktop-copy-closure-unavailable') from None
+    require(len(output.encode()) <= 1024**2, 'capture-desktop-copy-closure-bound')
+    require(all(capture_pnpm_control(Path(control['path']),closed_at)[1] == control for control in scripts),
+            'capture-desktop-copy-producer-changed-during-read')
+    closure = json.loads(output)
+    require(isinstance(closure,list) and len(closure) <= 512, 'capture-desktop-copy-closure-required')
+    allowed = {}
+    for row in closure:
+        require(isinstance(row,dict) and set(row) == {'name','actualName','version','packageDir'}
+                and isinstance(row['name'],str) and re.fullmatch(r'(?:@[a-z0-9._-]+/)?[a-z0-9._-]+',row['name'])
+                and isinstance(row['packageDir'],str), 'capture-desktop-copy-closure-entry-required')
+        allowed[row['name']] = Path(row['packageDir'])
+    workspace = re.search(r"const aglitAiPackages = \[([^\]]+)\];", hook).group(1)
+    required = hook.split('const requiredRuntimePackages = [',1)[1].split('];',1)[0]
+    names = re.findall(r"name: '([^']+)'", required) + ['@ffmpeg-installer/darwin-arm64','cloudflared']
+    for name in names:
+        route = source/'node_modules'/name
+        if os.path.lexists(route): allowed[name] = route.resolve(strict=True)
+    image = source/'node_modules/@img'
+    if os.path.lexists(image):
+        directory(image); entries = list(image.iterdir())
+        require(len(entries) <= 128, 'capture-desktop-copy-image-bound')
+        for entry in entries: allowed['@img/'+entry.name] = entry.resolve(strict=True)
+    for name in re.findall(r"'([^']+)'", workspace): allowed['@aglit-ai/'+name] = source/'packages'/name
+    controls = {}
+    for route in allowed.values():
+        require(source in route.parents and route.resolve(strict=True) == route,
+                'capture-desktop-copy-producer-outside-source')
+        _, control = capture_pnpm_control(route/'package.json', closed_at)
+        controls[control['path']] = control
+    return allowed, {'scripts':scripts,'manifests':sorted(controls.values(),key=lambda row:row['path']),'entries':[]}
+
+
+def capture_locked_pnpm_snapshots(source, sha, closed_at):
+    lock, _ = capture_pnpm_control(source/'pnpm-lock.yaml', closed_at, 32*1024**2)
+    frozen = guards.git(source, 'show', sha+':pnpm-lock.yaml', timeout=10).stdout.encode()
+    require(lock == frozen, 'capture-original-registry-lock-required')
+    snapshots = lock.decode().split('\nsnapshots:\n')
+    require(2 <= len(snapshots) <= 3, 'capture-original-registry-snapshots-required')
+    return snapshots[1:]
+
+
+def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None, materialized=False, producer_path=None):
     # Admit a renamed package only against an original producer input, never
     # by the .ignored_ spelling alone. Workspace copies match committed bytes;
     # registry copies match the exact package/version in hoistedLocations.
-    if not entry.name.startswith('.ignored_'): return None
-    name = entry.name[len('.ignored_'):]
+    if not materialized and not entry.name.startswith('.ignored_'): return None
+    name = entry.name if materialized else entry.name[len('.ignored_'):]
     require(re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,127}', name), 'capture-unknown-ignored-package-name')
     expected = entry.parent.name+'/'+name if entry.parent.name.startswith('@') else name
     directory(entry); before = entry.lstat()
@@ -741,8 +804,21 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
             'capture-ignored-package-directory-protected')
     raw, manifest = capture_pnpm_control(entry/'package.json', closed_at)
     package = json.loads(raw)
-    require(package.get('name') == expected and isinstance(package.get('version'),str),
-            'capture-ignored-package-manifest-identity-required')
+    require(isinstance(package.get('version'),str), 'capture-ignored-package-manifest-identity-required')
+    registry_name = package.get('name')
+    if registry_name != expected:
+        # Codex publishes its platform payload under an npm alias. Admit only
+        # that exact alias in the original committed pnpm snapshot, then still
+        # require byte-identical manifest custody at its declared hoisted input.
+        require(expected == '@openai/codex-darwin-arm64' and registry_name == '@openai/codex'
+                and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-darwin-arm64', package['version']),
+                'capture-ignored-package-manifest-identity-required')
+        snapshots = capture_locked_pnpm_snapshots(source, sha, closed_at)
+        owner = '@openai/codex@'+package['version'].removesuffix('-darwin-arm64')
+        blocks = [match for section in snapshots for match in re.finditer(r"(?m)^  '"+re.escape(owner)+r"':\n    optionalDependencies:\n((?:      '[^'\n]+': '[^'\n]+'\n)+)", section)]
+        declaration = "      '"+expected+"': '"+registry_name+'@'+package['version']+"'\n"
+        require(len(blocks) == 1 and declaration in blocks[0].group(1).splitlines(keepends=True),
+                'capture-ignored-alias-not-in-original-lock')
     matches = [p for p, value in projects.items() if value == expected and p != source]
     if matches:
         require(len(matches) == 1 and matches[0].parent == source/'packages',
@@ -754,15 +830,28 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
                    'resolvedDirectory':str(project), 'native':sharing_stamp(project.lstat()),
                    'link':None, 'manifest':producer}
     else:
-        key = expected+'@'+package['version']; candidates = (locations or {}).get(key)
-        require(isinstance(candidates,list) and 0 < len(candidates) <= 128,
+        key = registry_name+'@'+package['version']; registry = locations or {}; keys = [key]
+        if key not in registry:
+            # pnpm records peer-qualified package IDs rather than bare versions.
+            # Recognize only complete IDs also present in the original frozen
+            # snapshot; the original producer route and bytes remain mandatory.
+            snapshots = capture_locked_pnpm_snapshots(source, sha, closed_at)
+            locked = {line[2:-1].removeprefix("'").removesuffix("'")
+                      for section in snapshots for line in section.splitlines()
+                      if line.startswith('  ') and not line.startswith('   ') and line.endswith(':')}
+            keys = [name for name in registry if name.startswith(key+'(') and name.endswith(')') and name in locked]
+        require(0 < len(keys) <= 128 and all(isinstance(registry.get(name),list)
+                and 0 < len(registry[name]) <= 128 for name in keys),
                 'capture-ignored-package-not-in-original-pnpm-locations')
+        candidates = [(name,relative) for name in keys for relative in registry[name]]
+        require(len(candidates) <= 128, 'capture-ignored-producer-location-bound')
         binding = None
-        for relative in candidates:
+        for key, relative in candidates:
             require(isinstance(relative,str) and not Path(relative).is_absolute()
                     and '..' not in Path(relative).parts, 'capture-ignored-producer-location-escape')
             logical = source/relative
-            require(logical != entry and 'node_modules' in logical.relative_to(source).parts,
+            if logical == entry: continue
+            require('node_modules' in logical.relative_to(source).parts,
                     'capture-ignored-producer-location-required')
             try: original = logical.lstat()
             except FileNotFoundError: continue
@@ -771,6 +860,7 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
             link = os.readlink(logical) if logical.is_symlink() else None
             resolved = logical.resolve(strict=True)
             require(source in resolved.parents, 'capture-ignored-producer-alias-outside-source')
+            if producer_path is not None and resolved != producer_path: continue
             current, producer = capture_pnpm_control(resolved/'package.json', closed_at)
             require(sharing_stamp(logical.lstat()) == sharing_stamp(original)
                     and (os.readlink(logical) if logical.is_symlink() else None) == link,
@@ -790,7 +880,7 @@ def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), re
     original = selection.get('closedCapturePnpm')
     if original is None: return
     fields = {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
-    require(isinstance(original,dict) and fields <= set(original) <= fields | {'desktopRebuildCache'}
+    require(isinstance(original,dict) and fields <= set(original) <= fields | {'desktopRebuildCache','desktopPackageCopies'}
             and original['sourceRoot'] == str(source), 'capture-original-pnpm-selection-required')
     root = Path(target['path']); planned = [Path(t['path']) for t in selection['targets']]
     cached = original.get('desktopRebuildCache')
@@ -801,7 +891,15 @@ def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), re
     # held-original-inode emptiness. A replacement or unexplained absence fails.
     require(all(Path(p) in planned and not os.path.lexists(p) for p in retired_roots),
             'capture-original-retired-producer-root-replaced')
-    for item in original['ignoredWorkspacePackages']:
+    copies = original.get('desktopPackageCopies')
+    if copies is not None:
+        require(isinstance(copies,dict) and set(copies) == {'scripts','manifests','entries'},
+                'capture-original-desktop-copy-selection-required')
+        for control in [*copies['scripts'],*copies['manifests']]:
+            if not any(Path(p) in Path(control['path']).parents for p in retired_roots):
+                require(capture_pnpm_control(Path(control['path']), original['closedAt'])[1] == control,
+                        'capture-desktop-copy-input-changed-before-claim')
+    for item in [*original['ignoredWorkspacePackages'],*(copies['entries'] if copies else [])]:
         entry = Path(item['path'])
         if root not in entry.parents: continue
         directory(entry)
@@ -871,6 +969,7 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
     sparse_workspace_links = []
     ignored_workspace_packages = []
     desktop_rebuild_cache = None
+    desktop_copy_names = desktop_package_copies = None
 
     def original_workspace_link(entry):
         if not entry.is_symlink():
@@ -933,6 +1032,20 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
             return False
         desktop_rebuild_cache = capture_desktop_rebuild_cache(entry, source, sha, closed_at)
         return True
+    def original_capture_desktop_copy(entry):
+        nonlocal desktop_copy_names, desktop_package_copies
+        if (not capture or closed_capture['targetId'] != 'desktop-mac' or entry.is_symlink() or not entry.is_dir()
+                or entry.parent.parent != source/'packages/desktop-app/node_modules' and entry.parent != source/'packages/desktop-app/node_modules'):
+            return False
+        if desktop_copy_names is None:
+            desktop_copy_names, desktop_package_copies = capture_desktop_copy_producer(source, sha, closed_at)
+        name = entry.parent.name+'/'+entry.name if entry.parent.name.startswith('@') else entry.name
+        if name not in desktop_copy_names: return False
+        row = capture_ignored_workspace(entry, source, sha, workspace_projects, closed_at, locations, materialized=True, producer_path=desktop_copy_names[name])
+        require(row['producer']['resolvedDirectory'] == str(desktop_copy_names[name])
+                and len(desktop_package_copies['entries']) < 512, 'capture-desktop-copy-original-input-required')
+        desktop_package_copies['entries'].append(row)
+        return True
     # Only top-level entries named by the original pnpm producer are disposable.
     # Unknown additions defer the entire exact plan; scoped packages are checked too.
     for target in snapshot["targets"]:
@@ -956,17 +1069,18 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
         for child in root.iterdir():
             if child.name.startswith("@") and child.is_dir() and not child.is_symlink():
                 members = list(child.iterdir())
-                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member) or original_capture_backup(member)
+                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member) or original_capture_backup(member) or original_capture_desktop_copy(member)
                                         for member in members),
                         "manual-unknown-scoped-dependency-entry")
             else:
-                require(child.name in fixed or child.name in known or original_workspace_link(child) or original_capture_backup(child) or original_capture_rebuild_cache(child),
+                require(child.name in fixed or child.name in known or original_workspace_link(child) or original_capture_backup(child) or original_capture_rebuild_cache(child) or original_capture_desktop_copy(child),
                         "manual-unknown-dependency-entry")
     return {"path": str(source), "head": sha, "branch": branch, **snapshot,
             "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"]),
             **({"nativeSharingState": native_state} if native_state else {}),
             **({"closedCapturePnpm":{**capture,"ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row["path"]),
-                                    **({'desktopRebuildCache':desktop_rebuild_cache} if desktop_rebuild_cache else {})}} if capture else {})}
+                                    **({'desktopRebuildCache':desktop_rebuild_cache} if desktop_rebuild_cache else {}),
+                                    **({'desktopPackageCopies':desktop_package_copies} if desktop_package_copies else {})}} if capture else {})}
 
 
 def private_manual_record(path):

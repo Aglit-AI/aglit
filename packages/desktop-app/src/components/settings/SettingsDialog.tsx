@@ -764,7 +764,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [t]);
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
-  const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [builderAccessDeviceId, setBuilderAccessDeviceId] = useState('');
   const [builderAccessDeviceName, setBuilderAccessDeviceName] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -906,12 +905,6 @@ export const SettingsDialog = memo(function SettingsDialog({
 
           if (typeof response.settings.enableAnywhereAccess === 'boolean') {
             setBuilderAccessEnabled(response.settings.enableAnywhereAccess);
-          }
-
-          if (typeof response.settings.requireTwoFactor === 'boolean') {
-            setBuilderAccessTwoFactorEnabled(response.settings.requireTwoFactor);
-          } else {
-            setBuilderAccessTwoFactorEnabled(true);
           }
 
           if (typeof response.settings.remoteAccessDeviceName === 'string') {
@@ -2403,7 +2396,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 Anywhere Access: {builderAccessEnabled ? 'Enabled' : 'Disabled'}
               </div>
               <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
-                Two factor: {builderAccessTwoFactorEnabled ? 'Required' : 'Not required'}
+                Authentication: signed-in account and device signing
               </div>
               <div className="rounded-lg border border-slate-700/50 bg-slate-950/40 px-3 py-2">
                 Desktop stream: Available when the device host is online

@@ -1,3 +1,5 @@
+import { remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
+import { GENERATED_PUBLIC_API_ROUTE_SPECS } from '@aglit-ai/public-api-client/generated-routes';
 import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
@@ -264,7 +266,7 @@ const USER_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS = readPositiveIntegerEnv(
   'AGLIT_REMOTE_ACCESS_PENDING_VERIFICATION_RETRY_MS',
   10_000
 );
-const USER_REMOTE_ACCESS_REGISTRATION_REFRESH_MS = 60_000;
+const USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS = 60_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_BASE_MS = 15_000;
 const USER_REMOTE_ACCESS_REGISTRATION_RETRY_MAX_MS = 60 * 60 * 1000;
 const USER_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS_ENABLED =
@@ -540,6 +542,7 @@ export class RemoteAccessService extends EventEmitter {
   private userRemoteAccessUserId: string | null = null;
   private userRemoteAccessHeartbeat: NodeJS.Timeout | null = null;
   private userRemoteAccessRegistrationAt: number | null = null;
+  private userRemoteAccessRegistrationSignature: string | null = null;
   private userRemoteAccessRegistrationRetryAt: number | null = null;
   private userRemoteAccessRegistrationFailureCount = 0;
   // Successful registration receipts only: access decisions remain on each request.
@@ -7485,22 +7488,22 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
 
-      const shouldRegister =
+      const shouldRefreshPresence =
         !tunnelHealthCheckFailed &&
         (!this.userRemoteAccessRegistrationRetryAt ||
           Date.now() >= this.userRemoteAccessRegistrationRetryAt) &&
         (!this.userRemoteAccessRegistrationAt ||
           Date.now() - this.userRemoteAccessRegistrationAt >
-            USER_REMOTE_ACCESS_REGISTRATION_REFRESH_MS);
+            USER_REMOTE_ACCESS_PRESENCE_REFRESH_MS);
 
-      if (shouldRegister) {
-        this.logUserTunnelDiagnostics('monitor-registering-device', {
+      if (shouldRefreshPresence) {
+        this.logUserTunnelDiagnostics('monitor-refreshing-device-presence', {
           needsNewTunnel,
           registrationAgeMs: this.userRemoteAccessRegistrationAt
             ? Date.now() - this.userRemoteAccessRegistrationAt
             : null,
         });
-        await this.registerUserRemoteAccessWithAPI(userId);
+        await this.refreshUserRemoteAccessDevice(userId);
       }
       if (!tunnelHealthCheckFailed) {
         await this.reconcileSharedTunnelMappings(tunnelUrl);
@@ -7857,12 +7860,8 @@ export class RemoteAccessService extends EventEmitter {
       throw new TunnelError(`Failed to enable user remote access: ${errorMessage}`, userId);
     }
     const tunnelUrl = tunnelInfo.url;
-    const needsRegistration = true;
-
-    // Register/update with public API if needed
-    if (needsRegistration) {
-      await this.registerUserRemoteAccessWithAPI(userId);
-    }
+    // Register once per identity/metadata; subsequent ensures only refresh presence.
+    await this.refreshUserRemoteAccessDevice(userId);
 
     this.startUserRemoteAccessHeartbeat();
     this.agentTunnelProvisioningAllowed = true;
@@ -7891,6 +7890,7 @@ export class RemoteAccessService extends EventEmitter {
     this.stopUserRemoteAccessHeartbeat();
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
+    this.userRemoteAccessRegistrationSignature = null;
     this.userRemoteAccessMonitorRunning = false;
     this.agentTunnelProvisioningAllowed = false;
   }
@@ -7979,19 +7979,17 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   /**
-   * Register this remote access device with the public API. The public API derives
-   * the managed device API URL from deviceId instead of accepting a tunnel URL.
+   * Keep registration metadata separate from presence. Stable registrations are
+   * published only on enablement or metadata changes; monitors send telemetry.
    */
-  private async registerUserRemoteAccessWithAPI(
-    _userId: string,
+  private async refreshUserRemoteAccessDevice(
+    userId: string,
     registeredDevice?: RegisteredRemoteAccessDeviceInfo
   ): Promise<void> {
     const { deviceId, deviceName, platform, specs } =
       registeredDevice ?? (await this.getRegisteredDeviceInfo());
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
-
-    this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
 
     const registrationPayload = {
       deviceId,
@@ -8002,10 +8000,17 @@ export class RemoteAccessService extends EventEmitter {
       enabled: true,
     };
 
+    const managedRuntime = this.isManagedRemoteAccessRuntime();
+    const signature = JSON.stringify([userId, remoteDeviceRegistrationSignature(registrationPayload)]);
+    const needsRegistration = !managedRuntime && this.userRemoteAccessRegistrationSignature !== signature;
+    if (needsRegistration) {
+      this.log(`📡 Registering device with API: deviceId=${deviceId}, deviceName=${deviceName}`);
+    }
+
     try {
       // A managed runtime must continue reporting while no human is logged in.
       // Authenticate its existing device key through the consolidated boundary.
-      const response = this.isManagedRemoteAccessRuntime()
+      const response = managedRuntime
         ? await (async () => {
             const appKey = await this.getOrGenerateAppRSAKeypair();
             const target = new URL(
@@ -8023,18 +8028,24 @@ export class RemoteAccessService extends EventEmitter {
               timeoutMs: 10_000,
             }) as Promise<{ success: boolean; totalDevices?: number }>;
           })()
-        : await this.callManagementService<{
-            success: boolean;
-            totalDevices?: number;
-          }>('users/me/devices', registrationPayload);
+        : needsRegistration
+          ? await this.callManagementService<{ success: boolean; totalDevices?: number }>(
+              'users/me/devices', registrationPayload
+            )
+          : await this.callManagementService<{ success: boolean }>(
+              GENERATED_PUBLIC_API_ROUTE_SPECS['/users/me/devices/:deviceId/heartbeat']
+                .pathTemplate.replace(':deviceId', encodeURIComponent(deviceId)).replace(/^\//, ''),
+              { platform, specs }
+            );
 
       if (!response.success) {
         throw new RegistrationError('Device telemetry was not accepted', true);
       }
       if (response.success) {
-        this.log(
-          `✅ Successfully registered device with public API (total devices: ${response.totalDevices ?? 'unknown'})`
-        );
+        if (needsRegistration) {
+          this.userRemoteAccessRegistrationSignature = signature;
+          this.log('✅ Successfully registered device with public API');
+        }
         this.userRemoteAccessRegistrationAt = Date.now();
         this.userRemoteAccessRegistrationRetryAt = null;
         this.userRemoteAccessRegistrationFailureCount = 0;
@@ -8081,6 +8092,7 @@ export class RemoteAccessService extends EventEmitter {
 
       this.log(`✅ Successfully deregistered device from public API`);
       this.userRemoteAccessRegistrationAt = null;
+      this.userRemoteAccessRegistrationSignature = null;
       return;
     } catch (error) {
       if (
@@ -8106,6 +8118,7 @@ export class RemoteAccessService extends EventEmitter {
 
       this.log(`✅ Successfully deregistered user remote access from public API (legacy)`);
       this.userRemoteAccessRegistrationAt = null;
+      this.userRemoteAccessRegistrationSignature = null;
     } catch (error) {
       this.log(
         `⚠️ Failed to deregister from public API (non-critical): ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -8177,6 +8190,7 @@ export class RemoteAccessService extends EventEmitter {
     this.stopUserRemoteAccessHeartbeat();
     this.userRemoteAccessUserId = null;
     this.userRemoteAccessRegistrationAt = null;
+    this.userRemoteAccessRegistrationSignature = null;
     this.userRemoteAccessMonitorRunning = false;
     this.shutdownRemoteChatServer();
 

@@ -49,6 +49,13 @@ raw App. Native directory custody is still required for any tree retirement.
 Warm dependency, CAS and Nx caches, source, Git history, user data, logs and audit
 records are outside this payload retirement scope.
 
+For an explicitly selected older expanded App, the existing maintenance command
+accepts `--inside <trigger-capsule> <allocation-sha256> --operation <older-operation-id>
+--component expanded-app`. This admits only the original `artifacts/mac-arm64`
+directory, requires a newer complete usable package, and preserves every other
+component and the broad collection cursor. Newest-package, reference, native
+custody and one-use commit checks still apply; unknown selections are rejected.
+
 Before each component commit the collector repeats typed reference projection
 and verifies its unchanged controls while holding that output's admission lock.
 Each projection admits at most 4,096 controls within 16 MiB and 30 seconds. The

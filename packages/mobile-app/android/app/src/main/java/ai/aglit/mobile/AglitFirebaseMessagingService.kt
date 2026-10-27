@@ -2,7 +2,6 @@ package ai.aglit.mobile
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.Parcel
 import android.os.Parcelable
 import android.util.Log
@@ -14,7 +13,6 @@ import expo.modules.notifications.notifications.model.Notification
 import expo.modules.notifications.notifications.model.NotificationData
 import expo.modules.notifications.notifications.model.NotificationRequest
 import expo.modules.notifications.notifications.model.RemoteNotificationContent
-import expo.modules.notifications.notifications.presentation.builders.downloadImage
 import expo.modules.notifications.notifications.model.triggers.FirebaseNotificationTrigger
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import expo.modules.notifications.service.NotificationsService
@@ -154,11 +152,17 @@ private object AglitNotificationDecryptor {
 class DecryptedRemoteNotificationContent(
   private val data: Map<String, String>
 ) : INotificationContent {
+  internal val avatarData: Map<String, String> get() = data
+  private var imageLoaded = false
+  private var image: Bitmap? = null
   private val notificationData = NotificationData(data)
 
   override suspend fun getImage(context: Context): Bitmap? {
-    val imageUrl = data["imageUrl"] ?: return null
-    return downloadImage(Uri.parse(imageUrl))
+    if (!imageLoaded) {
+      image = AglitNotificationAvatar.load(context, data["imageUrl"])
+      imageLoaded = true
+    }
+    return image
   }
 
   override fun containsImage(): Boolean = !data["imageUrl"].isNullOrEmpty()

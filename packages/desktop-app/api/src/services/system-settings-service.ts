@@ -352,34 +352,9 @@ export class SystemSettingsService {
    * Determine whether anywhere access requires two-factor verification
    */
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
-    // Per-device managed config: the device launcher / supervisor sets
-    // AGLIT_MANAGED_REQUIRE_TWO_FACTOR (sourced from that specific device's
-    // config in the managed device registry / per-device settings) into the
-    // env for the process tree of *that* device. This lets different managed
-    // devices have independent 2FA requirements for their remote/E2E access.
-    const perDevice = process.env.AGLIT_MANAGED_REQUIRE_TWO_FACTOR;
-    if (perDevice != null) {
-      const v = perDevice.trim().toLowerCase();
-      if (v === '1' || v === 'true' || v === 'yes') return true;
-      if (v === '0' || v === 'false' || v === 'no') return false;
-    }
-
-    const setting = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
-    if (setting !== undefined && setting !== null) {
-      // Explicit user configuration (global setting, or per managed device
-      // via its device config which can drive the env above or the persisted
-      // setting) always wins.
-      return setting !== false;
-    }
-
-    if (process.env.AGLIT_MANAGED_DEVICE === '1' || !!process.env.AGLIT_MANAGED_DEVICE_ID) {
-      // Default for managed devices when nothing is explicitly configured for
-      // this device: no 2FA (seamless remote desktop for managed fleets).
-      return false;
-    }
-
-    // Non-managed default: require 2FA unless explicitly set to false.
-    return true;
+    // OAuth admission, destination identity proof and signed encrypted requests
+    // replace the destination-local code. Legacy flags cannot re-enable codes.
+    return false;
   }
 
   /**

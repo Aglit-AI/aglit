@@ -16,14 +16,6 @@ type AnywhereAccessToolInput = {
   action: AnywhereAccessAction;
 };
 
-type AnywhereAccessSettingsResponse = {
-  success?: boolean;
-  settings?: {
-    enableAnywhereAccess?: boolean;
-    requireTwoFactor?: boolean;
-  };
-};
-
 type RemoteUserAccessResponse = {
   success?: boolean;
   status?: {
@@ -48,7 +40,7 @@ export class AnywhereAccessTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Inspect and update Anywhere Access settings and local device metadata.';
+    return 'Inspect Anywhere Access status and local device metadata. Access changes require desktop agent settings.';
   }
 
   get categories(): string[] {
@@ -73,17 +65,10 @@ export class AnywhereAccessTool extends BaseTool {
       let result: Record<string, unknown>;
       switch (action) {
         case 'enable_anywhere_access':
-          result = await this.setAnywhereAccessEnabled(true);
-          break;
         case 'disable_anywhere_access':
-          result = await this.setAnywhereAccessEnabled(false);
-          break;
         case 'enable_anywhere_access_two_factor':
-          result = await this.setAnywhereAccessTwoFactor(true);
-          break;
         case 'disable_anywhere_access_two_factor':
-          result = await this.setAnywhereAccessTwoFactor(false);
-          break;
+          return this.createErrorResult('Change Anywhere Access in desktop agent settings. Remote access uses your signed-in account and device signing.', { windowId: 'system' });
         case 'get_device_metadata':
           result = await this.getDeviceMetadata();
           break;
@@ -108,42 +93,6 @@ export class AnywhereAccessTool extends BaseTool {
         windowId: 'system',
       });
     }
-  }
-
-  private async setAnywhereAccessEnabled(enableAnywhereAccess: boolean): Promise<Record<string, unknown>> {
-    const response = (await this.requestJson('PUT', '/system/settings/anywhere-access', {
-      enableAnywhereAccess,
-    })) as Record<string, unknown>;
-
-    return {
-      enabled: enableAnywhereAccess,
-      requireTwoFactor:
-        typeof response.requireTwoFactor === 'boolean' ? response.requireTwoFactor : undefined,
-      publicUrl: typeof response.publicUrl === 'string' ? response.publicUrl : undefined,
-      response,
-    };
-  }
-
-  private async setAnywhereAccessTwoFactor(
-    requireTwoFactor: boolean
-  ): Promise<Record<string, unknown>> {
-    const settings = (await this.requestJson(
-      'GET',
-      '/system/settings'
-    )) as AnywhereAccessSettingsResponse;
-    const enableAnywhereAccess = settings.settings?.enableAnywhereAccess === true;
-
-    const response = (await this.requestJson('PUT', '/system/settings/anywhere-access', {
-      enableAnywhereAccess,
-      requireTwoFactor,
-    })) as Record<string, unknown>;
-
-    return {
-      enabled: enableAnywhereAccess,
-      requireTwoFactor,
-      publicUrl: typeof response.publicUrl === 'string' ? response.publicUrl : undefined,
-      response,
-    };
   }
 
   private async getDeviceMetadata(): Promise<Record<string, unknown>> {

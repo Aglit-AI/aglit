@@ -825,6 +825,7 @@ paths:
   /system/settings:
     get:
       operationId: getSystemSettings
+      x-aglit-local-sdk-alternative: true
       summary: Get system settings
       tags: [System]
       responses:
@@ -975,7 +976,12 @@ paths:
   /system/settings/anywhere-access:
     put:
       operationId: updateAnywhereAccess
-      summary: Update anywhere access settings
+      summary: Update Anywhere Access from desktop agent settings
+      description: Requires the owned local desktop main frame and its active signed-in account. Remote and tool callers cannot change this setting.
+      x-aglit-desktop-settings-only: true
+      x-aglit-local-sdk-alternative: true
+      security:
+        - localSdkAuthorization: []
       tags: [System]
       requestBody:
         required: true
@@ -986,8 +992,8 @@ paths:
               properties:
                 enableAnywhereAccess:
                   type: boolean
-                requireTwoFactor:
-                  type: boolean
+              required: [enableAnywhereAccess]
+              additionalProperties: false
       responses:
         '200':
           description: Updated settings
@@ -7355,6 +7361,7 @@ components:
         - no_signing_key
         - no_encryption_key
         - encryption_key_missing
+        - signing_key_invalid
         - internal_error
 
     # Remote conversation summary (sanitized for remote access)
