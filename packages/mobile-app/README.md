@@ -54,6 +54,31 @@ edit, then requests review through the existing release adapter. Do not precede
 it with `deploy:internal`; the production stage already includes internal delivery.
 Store review and publication still follow the existing Play gates.
 
+### Resizable iOS windows and Duo acceptance
+
+The shared `MobileAdaptiveViewport` keeps the existing React subtree mounted
+while the usable region changes. Native employee setup uses `MobileAppModal`,
+which applies that same viewport and the app's supported orientations. Orientation
+requests carry the originating native view tag; capture dimensions come from
+rendered frames rather than the phone's physical display.
+
+These pieces do not establish complete iPhone Duo support. The current Expo54
+app still creates its window in `AppDelegate` and has no scene manifest. A scene
+migration must preserve the SDK54 dev launcher's launch order: root preparation
+and a window precede its `didFinishLaunching` subscriber. Delaying every launch
+subscriber until a scene connects would break background-only notification
+launches. Do not add a scene manifest in isolation or reference newer Expo scene
+classes that SDK54 does not provide. See the [official Expo scene migration
+guide](https://github.com/expo/fyi/blob/main/ios-scene-lifecycle.md).
+
+Before advertising Duo compatibility, validate a native build with complete
+scene startup, cold and warm OAuth/universal links, dev-client launch,
+background notification actions, and fold/resize transitions during chat,
+employee switching, the keyboard, file editing and an expanded desktop stream.
+Drafts, browser tabs, the local runtime, video/input coordinates and the selected
+employee must survive those transitions. Screenshot layouts alone do not prove
+these native behaviors.
+
 ### Environment Configuration
 
 The app uses production-shaped API endpoints by default, including local
