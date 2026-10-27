@@ -61,7 +61,7 @@ import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationRece
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
-import {preparePublicDesktopActivation,consumePublicDesktopActivation,holdPublicDesktopWindowsWorker,discardPublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
+import {preparePublicDesktopActivation,consumePublicDesktopActivation,holdPublicDesktopWindowsWorker,readmitPublicDesktopWindowsWorker,discardPublicDesktopActivation,closePublicDesktopActivation,bindPublicDesktopActivationManifest,qualifyInitialWindowsDesktopBaseline,hasPublicDesktopPreparation,type PublicDesktopBuild} from '../core/public-desktop-activation';
 import {
   DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
   GENERATION_PROXY_MAX_SOCKETS,
@@ -2354,6 +2354,7 @@ type CloudflareTunnelSupervisorState = {
 const controllerAdoptions = new WeakSet<object>();
 // Persisted publicUpdateBuild metadata cannot populate this admission map.
 const publicWindowsWorkerBuilds = new WeakMap<RuntimeGeneration,PublicDesktopBuild>();
+const publicWindowsWorkerReadmissions = new WeakMap<RuntimeGeneration,Promise<PublicDesktopBuild>>();
 
 // Keep startup coordination outside the instance layout used by live controller adoption.
 const initialStartupSupervisors = new WeakSet<object>();
@@ -2442,7 +2443,7 @@ export class RuntimeGenerationSupervisor {
             try { return Object.freeze({ generationId: generation.id, source: held.source }); } finally { held.close(); }
           }
           const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit :
-            (process.platform === 'darwin' ? generation.publicUpdateBuild?.sourceCommit : publicWindowsWorkerBuilds.get(generation)?.sourceCommit) ?? getDesktopBuildInfo()?.gitCommit;
+            generation.publicUpdateBuild?.sourceCommit ?? getDesktopBuildInfo()?.gitCommit;
           return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
         },
         acquireRuntimeWorker: () => this.acquireCustomerRuntimeWorker(),
@@ -2604,9 +2605,23 @@ export class RuntimeGenerationSupervisor {
       record = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${relative}`);
       rootCustody = await holdRuntimeCustody(root, PathManager.getUserDataPath());
       assertRootCurrent = () => rootCustody!.assertCurrent();
-    } else if (process.platform === 'win32' && generation.appPath !== this.appPath && publicWindowsWorkerBuilds.has(generation)) {
+    } else if (process.platform === 'win32' && generation.appPath !== this.appPath && generation.publicUpdateBuild) {
       const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
       if(!owner||owner.kind!=='customer-windows-local-guest-owner-v1')throw Error('Original Windows customer worker owner required');
+      if(!publicWindowsWorkerBuilds.has(generation)){
+        let pending=publicWindowsWorkerReadmissions.get(generation);
+        if(!pending){
+          const expected={appPath:generation.appPath,...generation.publicUpdateBuild};
+          const expectedClaims=JSON.stringify(generation.publicUpdateBuild);
+          pending=readmitPublicDesktopWindowsWorker(PathManager.getUserDataPath(),expected).then(build=>{
+            if(this.isClosing||this.isStandby||this.getActiveGeneration()!==generation||generation.appPath!==expected.appPath||JSON.stringify(generation.publicUpdateBuild)!==expectedClaims||
+              JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Selected Windows worker changed during public re-admission');
+            publicWindowsWorkerBuilds.set(generation,build);return build;
+          }).finally(()=>publicWindowsWorkerReadmissions.delete(generation));
+          publicWindowsWorkerReadmissions.set(generation,pending);
+        }
+        await pending;
+      }
       const build=publicWindowsWorkerBuilds.get(generation)!;
       const native=await holdPublicDesktopWindowsWorker(build,generation.appPath);
       try{if(JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Original Windows customer worker owner changed');}

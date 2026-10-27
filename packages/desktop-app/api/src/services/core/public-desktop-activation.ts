@@ -175,6 +175,27 @@ export async function holdPublicDesktopWindowsWorker(build:PublicDesktopBuild,ap
   }catch(error){await native.close();throw error;}
 }
 
+/** Cold reattachment never upgrades persisted claims into authority. The fixed
+ * native worker fetches the real public release and compares the whole installed tree. */
+export async function readmitPublicDesktopWindowsWorker(profileRoot:string,expected:PublicDesktopBuild):Promise<PublicDesktopBuild>{
+  if(process.platform!=='win32'||typeof profileRoot!=='string'||!path.win32.isAbsolute(profileRoot)||!expected||Object.keys(expected).sort().join(',')!=='appPath,archiveSha256,fingerprint,sourceCommit,version'||
+    typeof expected.appPath!=='string'||!(/^[A-Za-z]:\\/).test(expected.appPath)||typeof expected.version!=='string'||!/^\d+\.\d+\.\d+$/.test(expected.version)||
+    !/^[a-f0-9]{40}$/.test(expected.sourceCommit)||![expected.fingerprint,expected.archiveSha256].every(hash=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)))throw Error('Closed selected public Windows identity required');
+  if(selectionRoot&&selectionRoot!==profileRoot)throw Error('Original public update profile changed');
+  selectionRoot??=profileRoot;
+  return runPreparation({mode:'readmit-windows-worker',profileRoot,repository:selectedRepository(),expected},message=>{
+    if(!message||typeof message!=='object'||Array.isArray(message))throw Error('Fresh public Windows proof required');
+    const value=message as Record<string,unknown>,worker=value.worker as {path:string;bytes:number;sha256:string}|undefined;
+    if(Object.keys(value).sort().join(',')!=='appPath,archiveSha256,fingerprint,manifestSha256,rootIdentity,sourceCommit,version,worker'||
+      Object.entries(expected).some(([key,claim])=>value[key]!==claim)||typeof value.rootIdentity!=='string'||!/^\d+(?::\d+){5}$/.test(value.rootIdentity)||
+      typeof value.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.manifestSha256)||!worker||Object.keys(worker).sort().join(',')!=='bytes,path,sha256'||
+      worker.path!=='electron/customer-windows-guest-worker.js'||!Number.isSafeInteger(worker.bytes)||worker.bytes<1||worker.bytes>64*1024*1024||typeof worker.sha256!=='string'||!/^[a-f0-9]{64}$/.test(worker.sha256))throw Error('Native public Windows proof differs');
+    const build=Object.freeze({...expected});
+    windowsWorkers.set(build,Object.freeze({appPath:build.appPath,rootIdentity:value.rootIdentity,manifestSha256:value.manifestSha256,worker:Object.freeze({...worker})}));
+    return build;
+  });
+}
+
 /** Request-local finally only, after consumer I/O closes. The fixed worker
  * handles its own fresh unlaunched stage; it never selects a generation/App. */
 export async function discardPublicDesktopActivation(build:PublicDesktopBuild):Promise<void>{
