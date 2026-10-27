@@ -813,7 +813,8 @@ function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,
 const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f']);
 // The successor adds build:mac-app-store in setting(); admit/add/verify/close
 // are byte-identical. This is input custody compatibility, not build approval.
-const REVIEWED_HOST_NATIVE_INPUT_SOURCES=Object.freeze(['733afcd883b07fea2e119ea30abf2a814d760d8cb314e012e6cf51f93ae76d52','5601d43c164c454ce539fcdbc90ebf26819da216d9bd0c94954971d0e4cf355c']);
+// Stable tools-cache preparation leaves admit/add/verify/close input custody unchanged.
+const REVIEWED_HOST_NATIVE_INPUT_SOURCES=Object.freeze(['733afcd883b07fea2e119ea30abf2a814d760d8cb314e012e6cf51f93ae76d52','5601d43c164c454ce539fcdbc90ebf26819da216d9bd0c94954971d0e4cf355c','e5d5c4e3a44329515796403f674b7b7bea67f8fc55ec98ecbe37fa575ed3ffc5']);
 function reviewedHostNativeInputCompatible(expected,actualSha256,helperSha256,ownHelperSha256){return expected?.adopted===true&&['host-native-input-contract','host-cd-native-input'].includes(expected.consumer)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
 function compatibleSourceReader(root,expected,control,controls,platform,owners=[]){
  if(platform==='mac'&&expected?.consumer==='host-native-input-contract'&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(expected.sourceSha256)&&REVIEWED_HOST_NATIVE_INPUT_SOURCES.includes(control.sha256)){

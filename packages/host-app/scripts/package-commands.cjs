@@ -28,9 +28,16 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  require('./cd-native-source.cjs').materializeNativeSource(root,source,requireMacAppStore);
  const native=require('./cd-native-inputs.cjs');
  const admission=await native.admit({package:'packages/host-app',platform:'darwin',buildScript:'build',nativeBuildInput:selector});
+ let preparedTools;
+ async function close(){
+  let failure;
+  try{await admission.close();}catch(error){failure=error;}
+  try{preparedTools?.close();}catch(error){failure??=error;}
+  if(failure)throw failure;
+ }
  try{
  if(requireMacAppStore&&!admission.macAppStore)throw Error('Pinned Mac App Store native inputs required');
- const preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
+ preparedTools=await native.dependencies({source:root,revision:source,stateDirectory,environment:native.buildEnvironment(process.env,admission),run:async(command,args,options)=>{
   await admission.verify();
   await new Promise((resolve,reject)=>{
    const child=spawn(command,args,options);child.once('error',reject);
@@ -42,8 +49,8 @@ async function prepareNativeBuild(source,requireMacAppStore=false){
  // only the configured descriptor path, never individual input overrides.
  for(const key of Object.keys(process.env))if(!(key in preparedTools.environment))delete process.env[key];
  Object.assign(process.env,preparedTools.environment);
- return{identity:admission.identity,environment:admission.environment,macAppStore:admission.macAppStore,async verify(){await admission.verify();preparedTools.verify();},close(){return admission.close();}};
- }catch(error){await admission.close();throw error;}
+ return{identity:admission.identity,environment:admission.environment,macAppStore:admission.macAppStore,async verify(){await admission.verify();preparedTools.verify();},close};
+ }catch(error){try{await close();}catch{console.warn('Host native input cleanup remains incomplete; preserve its original receipts.');}throw error;}
 }
 function nativeReceiptFile(built){
  const payload=path.dirname(built.directory);

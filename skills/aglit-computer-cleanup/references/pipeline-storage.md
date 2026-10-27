@@ -110,3 +110,13 @@ heavy-lease entry point described in [Pipeline storage lifecycle](../../../scrip
 current v2 caches, signed artifacts and unknown/owned entries; namespace age
 alone never grants deletion. Native eligibility and merged code are separate
 from actual cleanup and installed next-pass adoption.
+
+QA commands must keep small receipts separate from large disposable payloads.
+Reuse the owning target/ABI tool cache and an explicitly owned, bounded artifact
+staging folder; do not install a new dependency/store tree under each release-qa
+experiment. After the original command and native children close, retire only
+its unselected temporary copies through that owner's existing custody path and
+retain the small result/hash records. A failed check does not justify permanent
+installer, candidate and expanded-app copies outside Pipeline retention. Existing
+QA payloads stay with their original recovery owner until pins and closure are
+verified; do not blindly adopt or delete them.

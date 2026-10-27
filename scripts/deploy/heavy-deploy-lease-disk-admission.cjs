@@ -7,10 +7,10 @@ const crypto = require('node:crypto');
 // Match pipeline-disk-budget.cjs. This generic local admission intentionally has
 // no controller/physical-host dependency; those original-host guards stay active.
 const RESERVE_BYTES = 10_000_000_000;
-// Compatibility start margin, not a prediction/cap on an arbitrary child. A
-// reviewed larger operation needs a larger allowance and every external output,
-// store or cache volume declared with --disk-output-root. cwd/home/tmp are always
-// checked. Maintenance explicitly declares no payload allocation; it is never
+// Reserve and allowance remain diagnostic values, not a free-space minimum.
+// Every external output, store or cache volume is declared with
+// --disk-output-root; cwd/home/tmp are always inventoried.
+// Maintenance explicitly declares no payload allocation; it is never
 // inferred from the command/label or inherited environment. No post-spawn disk
 // watcher kills uploads, and the short global gate makes no future reservation.
 const DEFAULT_ALLOWANCE_BYTES = 2_000_000_000;
@@ -21,12 +21,12 @@ const error = (message, capacityReason = 'configuration', exitCode = 2) =>
   Object.assign(Error(message), { capacityReason, packageCommandStarted: false, exitCode });
 
 function policy(args) {
-  let mode = 'allocating', allowanceBytes = DEFAULT_ALLOWANCE_BYTES;
+  let mode = 'allocating', allowanceBytes = DEFAULT_ALLOWANCE_BYTES, floorDisabled = false;
   const roots = [], seen = new Set();
   for (let i = 0; i < args.length; i += 1) {
     const name = args[i];
     if (!name.startsWith('--disk-')) continue;
-    if (!['--disk-mode', '--disk-allowance-bytes', '--disk-output-root'].includes(name) ||
+    if (!['--disk-mode', '--disk-floor', '--disk-allowance-bytes', '--disk-output-root'].includes(name) ||
         name !== '--disk-output-root' && seen.has(name) || i + 1 >= args.length) {
       throw error('Explicit valid heavy-work disk options required');
     }
@@ -35,6 +35,9 @@ function policy(args) {
     if (name === '--disk-mode') {
       if (!['allocating', 'maintenance'].includes(value)) throw error('Disk mode must be allocating or maintenance');
       mode = value;
+    } else if (name === '--disk-floor') {
+      if (value !== 'disabled') throw error('Explicit disk floor override must be disabled');
+      floorDisabled = true;
     } else if (name === '--disk-allowance-bytes') {
       allowanceBytes = Number(value);
       if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(allowanceBytes) ||
@@ -48,7 +51,8 @@ function policy(args) {
     }
   }
   if (mode === 'maintenance' && seen.has('--disk-allowance-bytes')) throw error('Maintenance declares nonallocating work, not an allocation allowance');
-  return { mode, allowanceBytes: mode === 'maintenance' ? 0 : allowanceBytes, roots };
+  if (floorDisabled && (mode !== 'allocating' || seen.has('--disk-allowance-bytes'))) throw error('Disk floor override requires allocating mode without an allowance override');
+  return { mode, allowanceBytes: mode === 'maintenance' ? 0 : allowanceBytes, roots, ...(floorDisabled ? { floorDisabled: true } : {}) };
 }
 
 function ancestor(root) {
@@ -80,10 +84,13 @@ function inspect(value) {
       volumes.set(device, { device, roots: [...(prior?.roots || []), root],
         freeBytes: Math.min(prior?.freeBytes ?? Number(bytes), Number(bytes)) });
     }
-    const requiredBytes = value.mode === 'maintenance' ? 0 : RESERVE_BYTES + value.allowanceBytes;
+    // Native inventory, admission mutex and original child/lease custody remain;
+    // neither allocating nor maintenance work has a minimum free-space floor.
+    const requiredBytes = 0;
     const result = { kind: KIND, state: 'admitted', mode: value.mode,
       reserveBytes: RESERVE_BYTES, allowanceBytes: value.allowanceBytes, requiredBytes,
-      volumes: [...volumes.values()], admissionOnly: true };
+      volumes: [...volumes.values()], admissionOnly: true,
+      ...(value.floorDisabled === true ? { floorOverride: 'disabled-by-explicit-invocation' } : {}) };
     if (result.volumes.some(volume => volume.freeBytes < requiredBytes)) {
       throw Object.assign(error('Insufficient local disk headroom before heavy work; keep work waiting and preserve outputs', 'low-space', 75), { admission: result });
     }

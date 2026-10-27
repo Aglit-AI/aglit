@@ -44,8 +44,14 @@ function resourceEnvironment(environment){
  const names=new Set(['PATH','HOME','TMPDIR','TEMP','TMP','LANG','LC_ALL','USER','LOGNAME','CI','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME','NPM_CONFIG_USERCONFIG','NPM_CONFIG_GLOBALCONFIG','NPM_CONFIG_CACHE','npm_config_manage_package_manager_versions','AGLIT_PACKAGE_CD_SOURCE_COMMIT','AGLIT_PACKAGE_CD_SOURCE_ADMISSION','AGLIT_PIPELINE_RESOURCE_JOB_ID','AGLIT_PIPELINE_RUNNER_CONFIG','AGLIT_BUILD_MAX_PROCS','AGLIT_WORKTREE_MAINTENANCE_DEADLINE_MS','AGLIT_DEPLOY_COMMITTED_SOURCE','AGLIT_DEPLOY_STARTUP_CLEANUP_DONE']);
  return Object.fromEntries(Object.entries(environment).filter(([key])=>names.has(key)||/^(?:AGLIT_HEAVY_DEPLOY_|AGLIT_LOW_RESOURCE_|AGLIT_DEPLOY_SOURCE_)/.test(key)));
 }
+// One Host target/ABI namespace, independent of source path or revision. Frozen
+// legacy callers retain their original path and are never moved or adopted.
+function toolsDirectory(stateDirectory){
+ if(typeof stateDirectory!=='string'||!path.isAbsolute(stateDirectory)||path.resolve(stateDirectory)!==stateDirectory)fail();
+ return path.join(stateDirectory,'host-mac-tools',hash('host-mac-tools-v2:host-mac:'+process.platform+'-'+process.arch+'-node'+process.versions.modules));
+}
 async function prepare(source,revision,tools){
- if(process.platform!=='darwin'||process.arch!=='arm64'||!path.isAbsolute(source)||path.resolve(source)!==source||fs.realpathSync(source)!==source||!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(tools)||path.resolve(tools)!==tools||path.basename(path.dirname(tools))!=='host-mac-tools'||path.basename(tools)!==hash(source))fail();
+ if(process.platform!=='darwin'||process.arch!=='arm64'||!path.isAbsolute(source)||path.resolve(source)!==source||fs.realpathSync(source)!==source||!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(tools)||path.resolve(tools)!==tools||path.basename(path.dirname(tools))!=='host-mac-tools'||(path.basename(tools)!==hash(source)&&tools!==toolsDirectory(path.dirname(path.dirname(tools)))))fail();
  const git=args=>execFileSync('git',['--no-optional-locks','-C',source,...args],{encoding:'utf8',timeout:30000,maxBuffer:1048576,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}});
  const frozen=(relative,maximum)=>{const value=read(path.join(source,relative),maximum);if(!value.equals(Buffer.from(git(['show',revision+':'+relative]))))fail();return value;};
  const checkSource=()=>{if(git(['rev-parse','HEAD']).trim()!==revision||JSON.parse(frozen('package.json',1048576)).packageManager!=='pnpm@'+version||!frozen('scripts/deploy/bootstrap-host-mac-pnpm.cjs',1048576).equals(read(__filename,1048576)))fail();};
@@ -81,4 +87,4 @@ async function prepare(source,revision,tools){
  checkSource();checkTools();checkRoot();select(tools);
 }
 if(require.main===module){const a=process.argv.slice(2);if(a.length!==6||a[0]!=='--source'||a[2]!=='--revision'||a[4]!=='--tools')process.exitCode=1;else prepare(a[1],a[3],a[5]).catch(()=>{console.error('Frozen Mac Host native package manager preparation stopped; preserve its private resources.');process.exitCode=1;});}
-module.exports={select,resourceEnvironment};
+module.exports={select,resourceEnvironment,toolsDirectory};
