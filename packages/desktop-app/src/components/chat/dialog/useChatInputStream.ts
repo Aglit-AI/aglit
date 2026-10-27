@@ -4,7 +4,7 @@ import { useCallback } from 'react';
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
-import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
+import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
@@ -404,7 +404,7 @@ export const useChatInputStream = (
           const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
           let init: any;
           const initStart = performance.now();
-          if (isMobileNativeRuntimeView()) {
+          if (isPrivateNativeRuntimeView()) {
             init = await runtimeAPI.initSession({
               agentId,
               provider: invocationProvider,
@@ -867,7 +867,7 @@ export const useChatInputStream = (
                 : {}),
               sessionId: resolvedSessionId ?? undefined,
               ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
-              ...(!mobileNativeRuntimeBridge() ? {
+              ...(!(mobileNativeRuntimeBridge() || isPrivateNativeRuntimeView()) ? {
                 suppressUserMessageLog,
                 enableBrowserStream: effectiveStreamPreferences.browser,
                 enableDesktopStream: shouldEnableDesktopStream,
