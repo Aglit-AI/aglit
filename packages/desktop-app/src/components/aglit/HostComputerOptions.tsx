@@ -20,8 +20,8 @@ export function HostComputerOptions({ onClose }: { onClose(): void }) {
     finally { setBusy(false); }
   }
   if (!computers.length) return null;
-  return <section aria-label="On this computer" className="space-y-1">
-    <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">On this computer</h3>
+  return <section aria-label="This Computer" className="space-y-1">
+    <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-neutral-500">This Computer</h3>
     {computers.map(computer => <div key={computer.id} className="flex items-center gap-2 rounded-xl px-3 py-2 hover:bg-neutral-50">
       <button type="button" disabled={busy} onClick={() => void act(computer, false)} className="min-w-0 flex-1 text-left text-[13px] font-semibold text-neutral-950">{computer.name}</button>
       {computer.controls.canStop && <button type="button" disabled={busy} onClick={() => void act(computer, true)}

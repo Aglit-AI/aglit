@@ -49,6 +49,13 @@ raw App. Native directory custody is still required for any tree retirement.
 Warm dependency, CAS and Nx caches, source, Git history, user data, logs and audit
 records are outside this payload retirement scope.
 
+For an explicitly selected older expanded App, the existing maintenance command
+accepts `--inside <trigger-capsule> <allocation-sha256> --operation <older-operation-id>
+--component expanded-app`. This admits only the original `artifacts/mac-arm64`
+directory, requires a newer complete usable package, and preserves every other
+component and the broad collection cursor. Newest-package, reference, native
+custody and one-use commit checks still apply; unknown selections are rejected.
+
 Before each component commit the collector repeats typed reference projection
 and verifies its unchanged controls while holding that output's admission lock.
 Each projection admits at most 4,096 controls within 16 MiB and 30 seconds. The
@@ -106,3 +113,12 @@ execution evidence. This frame is distinct from a before-start waiting outcome.
 The observation closes before native completion recording, receipt publication,
 first sealing and retention. Windows and older immutable reservations retain their
 existing admission behavior. Original physical-host guards remain separate.
+
+Original Host archive DMGs can gain the native `com.apple.diskimages.recentcksum`
+cache attribute after sealing. The native collector admits only that single added
+attribute and ctime change while the original full SHA-512, volume, inode, birth,
+size, modes, ownership, links, flags and ACL remain unchanged. A versioned private
+`dmg-checksum-cache.json` receipt binds the original witness/row and the exact new
+metadata snapshot; it never rewrites the original seal or strips metadata. Normal
+strict held-file checks and the fresh one-use caller commit remain mandatory.
+Other metadata changes and unknown interrupted claims remain protected.

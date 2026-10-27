@@ -5,7 +5,7 @@ function Closed($v,$keys){Need ($null-ne$v-and(@($v.PSObject.Properties.Name|Sor
 Need ([Environment]::Is64BitProcess-and[Environment]::OSVersion.Platform-eq[PlatformID]::Win32NT)
 $raw=[Console]::In.ReadLine();Need ($raw-and$raw.Length-le65536);$r=$raw|ConvertFrom-Json
 Closed $r @('authority','settle','node','toolingRoot','sourceHashes');Need ($r.settle-is[bool])
-$leaves=@('package-publication-owner.cjs','package-publication-owner.schema.json','package-receipt-files.cjs','pipeline-windows-private.cjs','customer-controller-windows-custody.cjs','customer-controller-windows-custody.schema.json','github-package-release.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-release-version.cjs','package-release-inputs.cjs','package-native-publication.schema.json','package-publication.cjs','package-publication.schema.json','package-publication-windows-recovery.cjs','package-publication-windows-recovery.schema.json','package-publication-windows-recovery.ps1','package-publication-windows-retirement.schema.json','package-publication-windows-recovery-custody.ps1','package-publication-windows-recovery-custody.schema.json')
+$leaves=@('package-publication-owner.cjs','package-publication-owner.schema.json','package-receipt-files.cjs','pipeline-windows-private.cjs','customer-controller-windows-custody.cjs','customer-controller-windows-custody.schema.json','github-package-release.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-release-version.cjs','package-release-inputs.cjs','package-native-publication.schema.json','package-publication.cjs','package-publication.schema.json','package-publication-windows-recovery.cjs','package-publication-windows-recovery.schema.json','package-publication-windows-recovery.ps1','package-publication-windows-retirement.schema.json','package-publication-windows-recovery-custody.ps1','package-publication-windows-recovery-custody.schema.json','package-source-admission.schema.json')
 Closed $r.sourceHashes $leaves;foreach($name in $leaves){Need ($r.sourceHashes.$name-is[string]-and$r.sourceHashes.$name-cmatch'^[a-f0-9]{64}$')}
 foreach($p in @($r.authority,$r.node,$r.toolingRoot)){Need ($p-is[string]-and$p.Length-le4096-and$p-cmatch'^[A-Za-z]:\\'-and$p-notmatch'[\x00-\x1f\x7f"]'-and[IO.Path]::GetFullPath($p)-ieq$p)}
 Need ([IO.Path]::GetFileName($r.authority)-ceq'publication-authority.json')
@@ -50,7 +50,13 @@ try {
  $workspace=[IO.Path]::GetDirectoryName($r.authority)
  Need ($owner.input-ieq[IO.Path]::Combine($workspace,'publication-input.json'))
  $publicationInput=Read-Record $owner.input
- Need ($publicationInput.platform-ceq'win'-and$publicationInput.package-ceq'desktop-app'-and$publicationInput.channel-ceq'canary'-and!($publicationInput.PSObject.Properties.Name-ccontains'sourceAdmission'))
+ Need ($publicationInput.platform-ceq'win'-and$publicationInput.package-ceq'desktop-app'-and$publicationInput.channel-ceq'canary')
+ if($publicationInput.PSObject.Properties.Name-ccontains'sourceAdmission'){
+  # Preserve frozen input metadata; abandonment grants no publishing eligibility.
+  $ref=$publicationInput.sourceAdmission;Closed $ref @('file','sha256')
+  Need ($ref.file-ieq[IO.Path]::Combine($publicationInput.sourceRoot,'.deploy-state\desktop-app-source-admission.json')-and$ref.sha256-cmatch'^[a-f0-9]{64}$')
+  $null=Hold-File $ref.file;Need ($hashes[$ref.file]-ceq$ref.sha256)
+ }
  Need ($workspace-ieq[IO.Path]::Combine($publicationInput.sourceRoot,'release','github-stage-'+$publicationInput.operationId))
  $stagePath=[IO.Path]::Combine($env:USERPROFILE,'.aglit-ai\release-artifacts\.package-publication-staging',$publicationInput.operationId,'operation.json')
  Need ($publicationInput.stageEvidence-ieq$stagePath)

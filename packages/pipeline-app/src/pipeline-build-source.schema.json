@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pipeline reusable source ownership",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "directory", "repository", "commonDirectory", "sourceCommit", "inputsSha256", "owner", "completedAt"],
+  "properties": {
+    "kind": {"const": "aglit-pipeline-reusable-source-v1"},
+    "version": {"const": 1},
+    "directory": {"type": "string", "minLength": 1},
+    "repository": {"type": "string", "minLength": 1},
+    "commonDirectory": {"type": "string", "minLength": 1},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "inputsSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "owner": {"type": "string", "minLength": 1, "maxLength": 256},
+    "completedAt": {"type": "string", "format": "date-time"}
+  }
+}

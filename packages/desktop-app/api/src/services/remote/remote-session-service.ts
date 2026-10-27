@@ -290,8 +290,12 @@ export class RemoteSessionService {
         validatedSigningKey = context.signingPublicKey;
         validatedKeyAlgorithm = algorithm;
       } else {
-        console.warn('⚠️ [RemoteSessionService] Invalid signing public key provided, ignoring');
+        console.warn('⚠️ [RemoteSessionService] Invalid signing public key provided, rejecting');
       }
+    }
+
+    if (!validatedSigningKey) {
+      return { success: false, reason: 'signing_key_invalid', message: 'A valid device signing key is required.' };
     }
 
     for (const session of this.sessions.values()) {

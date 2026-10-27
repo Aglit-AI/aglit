@@ -1,3 +1,4 @@
+import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
 import { createComputerDocumentBridge } from './computerDocumentBridge';
 import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
@@ -65,7 +66,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
-      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?300000:method==='setupSave'?180000:60000);
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?${MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS + 240000}:method==='setupSave'?180000:60000);
       pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
     });}
     function invalidate(){if(!alive)return;alive=false;

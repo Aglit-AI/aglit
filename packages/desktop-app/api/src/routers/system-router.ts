@@ -1,3 +1,4 @@
+import { UserOAuthRouter } from './user-oauth-router';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
 import type { RuntimeApi } from '@aglit-ai/types';
 import {
@@ -205,6 +206,7 @@ export function createSystemRouter(
   }> => {
     const storageManager =
       deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+    const accessToken = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
     const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
       OAuthStorageHelper.STORAGE_KEY,
       'sessions'
@@ -218,8 +220,13 @@ export function createSystemRouter(
       throw new Error('AUTHENTICATION_REQUIRED');
     }
 
-    const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-    if (!mostRecentSession || !mostRecentSession.user?.id) {
+    const mostRecentSession = OAuthStorageHelper.getExplicitCurrentSession(unifiedStorage);
+    if (!accessToken || !mostRecentSession?.user?.id || !mostRecentSession.user.email ||
+        mostRecentSession.tokens?.accessToken !== accessToken ||
+        !Number.isFinite(Date.parse(mostRecentSession.tokens.expiresAt)) ||
+        Date.parse(mostRecentSession.tokens.expiresAt) <= Date.now() ||
+        !Number.isFinite(Date.parse(mostRecentSession.session.expiresAt)) ||
+        Date.parse(mostRecentSession.session.expiresAt) <= Date.now()) {
       throw new Error('AUTHENTICATION_REQUIRED');
     }
 
@@ -283,18 +290,24 @@ export function createSystemRouter(
 
   const applyAnywhereAccessSetting = async (
     userId: string,
-    enableAnywhereAccess: boolean,
-    requireTwoFactor: boolean | undefined
+    enableAnywhereAccess: boolean
   ): Promise<{ publicUrl?: string; requireTwoFactor: boolean }> => {
     const systemSettingsService = container.resolve(SystemSettingsService);
+    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+    // Enroll/reuse the install's persistent signing identity before publishing access.
+    if (enableAnywhereAccess) {
+      const identityStorage = deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+      // A damaged existing identity must fail closed rather than silently rotate.
+      if (!fs.existsSync(path.join(identityStorage.userDataPath, 'app-rsa-key.pem')))
+        await remoteAccessService.getAppPublicKey();
+      await readRemoteDeviceIdentity(identityStorage.userDataPath);
+    }
     await systemSettingsService.updateSettings({
       enableAnywhereAccess,
-      ...(requireTwoFactor !== undefined
-        ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
-        : {}),
+      requireAnywhereAccessTwoFactor: false,
     });
 
-    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+    if (!enableAnywhereAccess) await container.resolve(RemoteSessionService).revokeAllSessions();
     const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
       userId,
       enableAnywhereAccess
@@ -1504,9 +1517,12 @@ export function createSystemRouter(
   const updateUserSettingsHandler = createTypedHandler<'/system/user-settings', 'put'>(
     async (req, res) => {
       try {
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, 'enableAnywhereAccess') ||
+            Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireTwoFactor') ||
+            Object.prototype.hasOwnProperty.call(req.body ?? {}, 'requireAnywhereAccessTwoFactor'))
+          return res.status(403).json({ success: false, error: 'desktop_agent_settings_required' });
         const {
           preferredUIMode,
-          enableAnywhereAccess,
           remoteAccessDeviceId,
           remoteAccessDeviceName,
           developerModeEnabled,
@@ -1528,12 +1544,6 @@ export function createSystemRouter(
 
         if (preferredUIMode !== undefined && preferredUIMode !== 'text' && preferredUIMode !== 'voice') {
           return res.status(400).json({ success: false, error: 'preferredUIMode must be text or voice' });
-        }
-        if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
-          return res.status(400).json({
-            success: false,
-            error: 'enableAnywhereAccess must be a boolean value',
-          });
         }
         if (
           remoteAccessDeviceId !== undefined &&
@@ -1628,9 +1638,6 @@ export function createSystemRouter(
         if (normalizedProviderSettings) {
           settingsUpdate.providerSettings = normalizedProviderSettings;
         }
-        if (typeof enableAnywhereAccess === 'boolean') {
-          settingsUpdate.enableAnywhereAccess = enableAnywhereAccess;
-        }
         if (typeof developerModeEnabled === 'boolean') {
           settingsUpdate.developerModeEnabled = developerModeEnabled;
         }
@@ -1689,21 +1696,6 @@ export function createSystemRouter(
           await systemSettingsService.updateSettings(settingsUpdate);
         }
 
-        // Update enableAnywhereAccess via RemoteAccessService if provided
-        let publicUrl: string | undefined;
-        if (enableAnywhereAccess !== undefined) {
-          const result = await remoteAccessService.updateUserRemoteAccessSetting(
-            userId,
-            enableAnywhereAccess
-          );
-          user = result.user;
-          publicUrl = result.publicUrl;
-          console.log(`✅ [System] Updated anywhere access for ${userId}: ${enableAnywhereAccess}`);
-          if (publicUrl) {
-            console.log(`✅ [System] Public URL for remote access: ${publicUrl}`);
-          }
-        }
-
         const finalRemoteAccessSetting =
           await remoteAccessService.getUserRemoteAccessSetting(userId);
         const systemSettings = await systemSettingsService.getSettings();
@@ -1736,7 +1728,6 @@ export function createSystemRouter(
             remoteAccessDeviceId: systemSettings.remoteAccessDeviceId,
             remoteAccessDeviceName: systemSettings.remoteAccessDeviceName,
             updatedAt: user.updatedAt,
-            publicUrl,
           },
         } as any);
       } catch (error) {
@@ -1950,22 +1941,15 @@ export function createSystemRouter(
   const updateAnywhereAccessHandler = createTypedHandler<'/system/settings/anywhere-access', 'put'>(
     async (req, res) => {
       try {
-        const { enableAnywhereAccess, requireTwoFactor } = req.body as {
-          enableAnywhereAccess: boolean;
-          requireTwoFactor?: boolean;
-        };
+        if (!req.body || Array.isArray(req.body) ||
+            Object.keys(req.body).some(key => key !== 'enableAnywhereAccess'))
+          return res.status(400).json({ success: false, error: 'Unknown Anywhere Access setting' });
+        const { enableAnywhereAccess } = req.body as { enableAnywhereAccess: boolean };
 
         if (typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
             success: false,
             error: 'Invalid enableAnywhereAccess. Must be a boolean',
-          });
-        }
-
-        if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
-          return res.status(400).json({
-            success: false,
-            error: 'Invalid requireTwoFactor. Must be a boolean when provided',
           });
         }
 
@@ -1986,8 +1970,7 @@ export function createSystemRouter(
 
         const applyResult = await applyAnywhereAccessSetting(
           userId,
-          enableAnywhereAccess,
-          requireTwoFactor
+          enableAnywhereAccess
         );
 
         console.log(
@@ -2043,13 +2026,14 @@ export function createSystemRouter(
 
   const claimAnywhereAccessShareUnlockHandler = async (req: Request, res: Response) => {
     try {
-      const { platform, enableAnywhereAccess, requireTwoFactor } = req.body as {
-        platform?: string;
-        enableAnywhereAccess?: boolean;
-        requireTwoFactor?: boolean;
-        shareIntentOpenedAt?: number;
-        shareIntentWaitMs?: number;
-      };
+      if (['enableAnywhereAccess', 'requireTwoFactor'].some(key =>
+          Object.prototype.hasOwnProperty.call(req.body ?? {}, key)))
+        return res.status(403).json({ success: false, error: 'desktop_agent_settings_required' });
+      const { platform } = req.body as { platform?: string };
+      const shareIntentOpenedAtRaw =
+        typeof req.body?.shareIntentOpenedAt === 'number' ? req.body.shareIntentOpenedAt : null;
+      const shareIntentWaitMsRaw =
+        typeof req.body?.shareIntentWaitMs === 'number' ? req.body.shareIntentWaitMs : null;
 
       if (!isAnywhereAccessSharePlatform(platform)) {
         return res.status(400).json({
@@ -2058,25 +2042,6 @@ export function createSystemRouter(
             'Invalid platform. Must be one of facebook, messages, tiktok, instagram, share_link.',
         });
       }
-
-      if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid enableAnywhereAccess. Must be a boolean when provided',
-        });
-      }
-
-      if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
-        return res.status(400).json({
-          success: false,
-          error: 'Invalid requireTwoFactor. Must be a boolean when provided',
-        });
-      }
-
-      const shareIntentOpenedAtRaw =
-        typeof req.body?.shareIntentOpenedAt === 'number' ? req.body.shareIntentOpenedAt : null;
-      const shareIntentWaitMsRaw =
-        typeof req.body?.shareIntentWaitMs === 'number' ? req.body.shareIntentWaitMs : null;
 
       let session;
       try {
@@ -2160,18 +2125,13 @@ export function createSystemRouter(
         } as any);
       }
 
-      let toggleResult: { publicUrl?: string; requireTwoFactor: boolean } | null = null;
-      if (enableAnywhereAccess === true) {
-        toggleResult = await applyAnywhereAccessSetting(session.userId, true, requireTwoFactor);
-      }
-
       res.json({
         success: true,
         claimed,
         entitlement,
-        enableAnywhereAccess: enableAnywhereAccess === true,
-        publicUrl: toggleResult?.publicUrl ?? null,
-        requireTwoFactor: toggleResult?.requireTwoFactor,
+        enableAnywhereAccess: false,
+        publicUrl: null,
+        requireTwoFactor: false,
       } as any);
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to claim anywhere access social unlock:', error);

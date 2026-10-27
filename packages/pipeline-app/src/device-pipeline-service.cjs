@@ -348,60 +348,27 @@ function createDevicePipelineService(options = {}) {
     }
     return null;
   }
-  function generatedDonor(previous,branch){
-    if(!previous)return null;
-    const root=branch?path.join(previous.cacheDirectory,'branches',branch,'builds',previous.sourceCommit+'-'+previous.configRevision.slice(0,16)):previous.buildDirectory;
-    try{ownedWorktree(root);return {root,sourceCommit:previous.sourceCommit,recordSha256:digest(JSON.stringify(getRunRecord(previous.pipelineId,previous.id))),pipelineId:previous.pipelineId,runId:previous.id};}catch{return null;}
-  }
-  function verifiedGeneratedReuse(result,directory,sourceCommit,donor){
-    if(!result||result.path!==directory||result.base!==sourceCommit||result.excludedFilesVerified!==true||result.dependenciesInstalled!==false)throw Error('Canonical source preparation receipt mismatch');
-    const value=result.generatedInputReuse,keys=['sharedFiles','sharedLogicalBytes','skippedFiles','previousCaptureSharedFiles','previousCaptureSharedLogicalBytes','previousCapture','nativeCloningAvailable'];
-    if(!value||Object.keys(value).sort().join(',')!==keys.sort().join(',')||typeof value.nativeCloningAvailable!=='boolean')throw Error('Canonical generated-input receipt required');
-    for(const key of ['sharedFiles','skippedFiles','previousCaptureSharedFiles'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21)throw Error('Invalid generated-input count');
-    for(const key of ['sharedLogicalBytes','previousCaptureSharedLogicalBytes'])if(!Number.isSafeInteger(value[key])||value[key]<0||value[key]>21*100*1024**2)throw Error('Invalid generated-input byte count');
-    if(value.sharedFiles+value.skippedFiles>21||value.previousCaptureSharedFiles>value.sharedFiles||value.previousCaptureSharedLogicalBytes>value.sharedLogicalBytes||
-      (value.sharedFiles===0)!==(value.sharedLogicalBytes===0)||(value.previousCaptureSharedFiles===0)!==(value.previousCaptureSharedLogicalBytes===0)||
-      !value.nativeCloningAvailable&&(value.sharedFiles||value.sharedLogicalBytes))throw Error('Generated-input allocation counters differ');
-    const capture=value.previousCapture;
-    if(donor?!capture||Object.keys(capture).sort().join(',')!=='admitted,recordSha256,root,sourceCommit'||capture.root!==donor.root||capture.sourceCommit!==donor.sourceCommit||capture.recordSha256!==donor.recordSha256||typeof capture.admitted!=='boolean':capture!==null)throw Error('Generated-input donor receipt differs');
-    if((!capture?.admitted||!value.nativeCloningAvailable)&&(value.previousCaptureSharedFiles||value.previousCaptureSharedLogicalBytes))throw Error('Unadmitted generated-input sharing');
-    if(donor&&digest(JSON.stringify(getRunRecord(donor.pipelineId,donor.runId)))!==donor.recordSha256)throw Error('Completed donor occurrence changed during preparation');
-    const receipt=clone(value);if(receipt.previousCapture)delete receipt.previousCapture.root;return receipt;
-  }
-  async function createBuildWorktree(record,directory,sourceCommit,sourcePaths,identity,donor){
-    privateMkdir(path.dirname(directory));
-    privateDirectory(path.dirname(directory));
-    const receiptFile=path.join(stateRoot,'source-captures',digest(directory)+'.json'),inputsSha256=digest(JSON.stringify([...sourcePaths].sort()));
-    try{fs.lstatSync(directory);ownedWorktree(directory);const receipt=read(receiptFile,null);
-      if(!receipt||receipt.directory!==directory||receipt.sourceCommit!==sourceCommit||receipt.inputsSha256!==inputsSha256)throw Object.assign(Error('Retained source preparation is unproven; preserve the checkout for inspection'),{nativeClosureUnconfirmed:true});
-      return {retainedWorktree:true,...(receipt.generatedInputReuse?{generatedInputReuse:receipt.generatedInputReuse}:{})};
-    }catch(error){if(error.code!=='ENOENT')throw error;}
-    const helper=[path.resolve(__dirname,'../../../scripts/dev/create-task-worktree.py'),
-      path.join(__dirname,'pipeline-resources','create-task-worktree.py')].find(candidate=>fs.existsSync(candidate));
-    if(record.aglitSourceProfile&&record.directory&&helper){
-      const result=await prepareCommand('python3',[helper,directory,'--repo',record.directory,'--branch','pipeline/'+identity+'-'+sourceCommit.slice(0,12),
-        '--base',sourceCommit,...sourcePaths.flatMap(item=>['--include',item]),
-        ...(donor?['--generated-input-donor-root',donor.root,'--generated-input-donor-source',donor.sourceCommit,'--generated-input-donor-record',donor.recordSha256]:[])],{cwd:record.directory,maxBuffer:1024*1024});
-      ownedWorktree(directory);
-      const generatedInputReuse=verifiedGeneratedReuse(JSON.parse(result.stdout),directory,sourceCommit,donor);
-      atomic(receiptFile,{directory,sourceCommit,inputsSha256,generatedInputReuse,completedAt:now()});
-      return {retainedWorktree:false,generatedInputReuse};
-    }
-    // Generic repositories receive the same order: register an empty worktree,
-    // apply source-only sparse patterns, then materialize the frozen commit.
-    await git(record,['worktree','add','--no-checkout','--detach',directory,sourceCommit]);
-    await prepareCommand('git',['-C',directory,'sparse-checkout','init','--no-cone'],{cwd:directory,maxBuffer:4096});
-    const gitPath=(await exec('git',['-C',directory,'rev-parse','--git-path','info/sparse-checkout'],{timeout:10000,maxBuffer:4096})).stdout.trim();
-    const includes=[];
-    for(const item of sourcePaths){if(item==='.')includes.push('/**');else{const kind=(await git(record,['cat-file','-t',sourceCommit+':'+item])).trim();includes.push('/'+item+(kind==='tree'?'/':''));}}
-    const patterns=['/*','!/*/',...includes,
-      '!/proof/','!/.agents/proofs/','!/release-proof/','!/test-coverage-reports/','!**/coverage/','!**/node_modules/','!**/dist/',
-      '!**/dist-*/','!**/.cache/','!**/.build/','!**/.env','!**/.env.*'];
-    fs.writeFileSync(path.isAbsolute(gitPath)?gitPath:path.resolve(directory,gitPath),patterns.join('\n')+'\n',{mode:0o600});
-    await prepareCommand('git',['-C',directory,'reset','--hard',sourceCommit],{cwd:directory,maxBuffer:1024*1024});
-    ownedWorktree(directory);
-    atomic(receiptFile,{directory,sourceCommit,inputsSha256,completedAt:now()});
-    return {retainedWorktree:false};
+  async function prepareBuildSource(record,directory,sourceCommit,sourcePaths,identity,assertTargetReusable=async()=>{}){
+    const reusable=require('./pipeline-build-source.cjs');
+    const result=await reusable.prepareBuildSource({repository:record.directory||repositoryPath(record),directory,sourceCommit,sourcePaths,owner:identity,
+      run:(command,args,settings)=>prepareCommand(command,args,{...settings,environment:pipelineGitEnvironment(process.env)}),mkdir:privateMkdir,
+      assertReusable:async()=>{
+        // The catalog keeps a target's frozen source while any native/agent
+        // admission is unsettled, including a paused continuation of that run.
+        await assertTargetReusable();
+        for(const value of Object.values(state.pipelines)){
+          if(!value.activeRunId)continue;
+          const run=getRunRecord(value.id,value.activeRunId);
+          const owns=run.buildDirectory===directory||run.nodes.some(node=>node.branch&&reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch))===directory);
+          if(!owns)continue;
+          if(run.sourceCommit!==sourceCommit||digest(JSON.stringify([...run.sourcePaths].sort()))!==digest(JSON.stringify([...sourcePaths].sort())))throw Error('Original active Pipeline run retains its source');
+          for(const command of run.commands){
+            const node=run.nodes.find(item=>item.key===command.key),selected=node?.branch?reusable.buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch)):run.buildDirectory;
+            if(selected===directory&&command.attempts.some(attempt=>['running','interrupted'].includes(attempt.status)&&attempt.closureConfirmed!==true))throw Error('Original Pipeline command retains its source');
+          }
+        }
+      }});
+    return {reusableSource:true,retainedWorktree:result.reused,layout:result.layout,sourceCommit:result.sourceCommit,inputsSha256:result.inputsSha256};
   }
   async function admit(value) {
     if(state.controllerDrain)return;
@@ -417,14 +384,14 @@ function createDevicePipelineService(options = {}) {
     }
     const record=repo(value.repositoryId), id=crypto.randomUUID();
     const cacheDirectory=cacheRoot(value);
-    const buildDirectory=path.join(cacheDirectory,'builds',value.sourceCommit+'-'+value.configRevision.slice(0,16));
+    const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
     privateMkdir(path.dirname(buildDirectory));
     const previous=await previousCompletedRun(value);
     let sourceReuse;
-    try{sourceReuse=await createBuildWorktree(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8),generatedDonor(previous,''));}
+    try{sourceReuse=await prepareBuildSource(record,buildDirectory,value.sourceCommit,value.sourcePaths,value.id+'-source-'+value.configRevision.slice(0,8));}
     catch(error){if(error.nativeClosureUnconfirmed){value.preparationHold='Original source preparation custody is unconfirmed; preserve and reconcile it before admitting another source';save();}throw error;}
     const actual=(await exec('git',['-C',buildDirectory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout.trim();
-    if(actual!==value.sourceCommit) throw Error('Retained pipeline worktree source mismatch');
+    if(actual!==value.sourceCommit) throw Error('Retained Pipeline source revision mismatch');
     const manifestFile=value.packagePath==='.'?'package.json':value.packagePath+'/package.json';
     const scriptDefinitions=JSON.parse(await source(record,manifestFile,value.sourceCommit)).scripts||{};
     const run={id,pipelineId:value.id,repositoryId:value.repositoryId,sourceCommit:value.sourceCommit,configRevision:value.configRevision,
@@ -499,21 +466,26 @@ function createDevicePipelineService(options = {}) {
     }
     if(remote && !options.executionAdapter){command.waitReason='Required native runner unavailable';return;}
     if(!remote && node.agent && !options.agentAdapter){command.waitReason='Agent task runtime unavailable';return;}
+    let buildDirectory=run.buildDirectory;
+    // Platform branches keep their native outputs and dependencies isolated.
+    // The common reusable source remains frozen for common/join stages.
+    if(node.branch && !remote){
+      if(run.cacheReuse?.source?.layout==='reusable-v1'){
+        buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(path.join(run.cacheDirectory,'branches',node.branch));
+        privateMkdir(path.dirname(buildDirectory));
+        const reuse=await prepareBuildSource(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
+          run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8));
+        if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=reuse;
+      }else{
+        // Existing admissions keep their original source. Never create another
+        // legacy worktree to continue an uncertain or partially completed run.
+        buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
+        try{ownedWorktree(buildDirectory);}catch{command.waitReason='Legacy branch source is absent; explicit closed-run migration required';saveRun(run);return;}
+      }
+    }
     const attempt={id:crypto.randomUUID(),status:'running',startedAt:now(),kind:remote?'remote':node.agent?'agent':'command'};
     const directory=attemptDirectory(run,attempt);privateMkdir(directory);
     command.attempts.push(attempt);command.status='running';delete command.waitReason;saveRun(run);
-    let buildDirectory=run.buildDirectory;
-    // Platform branches keep their native outputs and dependencies isolated.
-    // The shared source worktree remains available to common/join stages.
-    if(node.branch && !remote){
-      buildDirectory=path.join(run.cacheDirectory,'branches',node.branch,'builds',run.sourceCommit+'-'+run.configRevision.slice(0,16));
-      privateMkdir(path.dirname(buildDirectory));
-      const previous=run.previousRunId?getRunRecord(run.pipelineId,run.previousRunId):null;
-      const reuse=await createBuildWorktree(repo(run.repositoryId),buildDirectory,run.sourceCommit,run.sourcePaths,
-        run.pipelineId+'-'+node.branch.replace(/\//g,'-')+'-'+run.configRevision.slice(0,8),generatedDonor(previous,node.branch));
-      run.cacheReuse||={source:{retainedWorktree:true},branches:{}};
-      if(!run.cacheReuse.branches[node.branch])run.cacheReuse.branches[node.branch]=reuse;
-    }
     const nodeCache=node.branch?path.join(run.cacheDirectory,'branches',node.branch):run.cacheDirectory;
     const context={pipelineId:run.pipelineId,runId:run.id,commandId:node.key,sourceCommit:run.sourceCommit,configRevision:run.configRevision,
       node:clone(node),scriptSha256:node.command?digest(run.scriptDefinitions[node.command]):undefined,instructionSha256:node.agent?digest(node.agent):undefined,cwd:path.resolve(buildDirectory,run.packagePath),cacheDirectory:nodeCache,buildDirectory};
@@ -675,7 +647,7 @@ function createDevicePipelineService(options = {}) {
     ownedWorktree(directory);await git(record,['fetch','--no-tags','--no-recurse-submodules','origin','+refs/heads/'+grant.branch+':refs/heads/'+grant.branch]);return record;
   }
   function external(){
-    if(!externalService)externalService=createExternalNodeService({stateRoot,read,atomic,privateMkdir,getPipeline:pipeline,repositoryIdentity,validateRepositoryUrl:repositoryUrl,validateBranch:branchName,externalRepository,git,discover,source,cacheRoot,createBuildWorktree,supervisorPath,
+    if(!externalService)externalService=createExternalNodeService({stateRoot,read,atomic,privateMkdir,getPipeline:pipeline,repositoryIdentity,validateRepositoryUrl:repositoryUrl,validateBranch:branchName,externalRepository,git,discover,source,cacheRoot,prepareBuildSource,supervisorPath,
       isDraining:()=>Boolean(state.controllerDrain),readWorktreeHead:async directory=>(await exec('git',['-C',directory,'rev-parse','HEAD'],{timeout:10000,maxBuffer:1024})).stdout},options);
     return externalService;
   }

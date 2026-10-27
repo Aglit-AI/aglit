@@ -37,13 +37,6 @@ export interface UserSettingsRouterDependencies {
 }
 
 /**
- * Request body for updating anywhere access setting
- */
-export interface UpdateAnywhereAccessRequest {
-  enableAnywhereAccess: boolean;
-}
-
-/**
  * Create user settings router
  */
 export function createUserSettingsRouter(
@@ -258,58 +251,9 @@ export function createUserSettingsRouter(
    * PUT /user/settings/anywhere-access
    * Update anywhere access setting (for Web/Mobile app access to all agents)
    */
-  const updateAnywhereAccessHandler = async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      if (!req.userId) {
-        return res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Authentication required',
-        });
-      }
-
-      const { enableAnywhereAccess } = req.body as UpdateAnywhereAccessRequest;
-
-      if (typeof enableAnywhereAccess !== 'boolean') {
-        return res.status(400).json({
-          error: 'Bad Request',
-          message: 'enableAnywhereAccess must be a boolean value',
-        });
-      }
-
-      const { user } = await userService.getUser(req.userId);
-      const isEligibleForEnable =
-        userService.hasPaidPlan(user) || userService.hasActiveAnywhereAccessShareUnlock(user);
-
-      if (enableAnywhereAccess && !isEligibleForEnable) {
-        return res.status(403).json({
-          success: false,
-          error: 'ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED',
-          message:
-            'Anywhere Access requires a paid plan or an active social share unlock from desktop settings.',
-        });
-      }
-
-      const response = await userService.updateAnywhereAccessSetting(
-        req.userId,
-        enableAnywhereAccess
-      );
-
-      console.log(
-        `✅ [UserSettings] Updated anywhere access for user ${req.userEmail}: ${enableAnywhereAccess}`
-      );
-
-      res.json({
-        success: true,
-        message: 'Anywhere access setting updated successfully',
-        user: response.user,
-      });
-    } catch (error: any) {
-      console.error('❌ [UserSettings] Failed to update anywhere access:', error);
-      res.status(500).json({
-        success: false,
-        error: error.message || 'Failed to update anywhere access setting',
-      });
-    }
+  const updateAnywhereAccessHandler = async (_req: AuthenticatedRequest, res: Response) => {
+    res.status(403).json({ success: false, error: 'desktop_agent_settings_required',
+      message: 'Change Anywhere Access in desktop agent settings.' });
   };
 
   /**

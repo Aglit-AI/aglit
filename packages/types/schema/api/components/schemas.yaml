@@ -3483,6 +3483,7 @@ components:
         - no_signing_key
         - no_encryption_key
         - encryption_key_missing
+        - signing_key_invalid
         - internal_error
 
     # Remote conversation summary (sanitized for remote access)

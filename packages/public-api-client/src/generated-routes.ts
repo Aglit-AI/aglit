@@ -431,6 +431,14 @@ export interface GeneratedPublicApiRoutes {
   "remainingDevices": number;
 };
   };
+  '/users/me/devices/:deviceId/heartbeat': {
+    input: {
+  "deviceId": string;
+} & components['schemas']['PublicApiDeviceHeartbeatRequest'];
+    output: {
+  "success": boolean;
+};
+  };
   '/users/me/logout': {
     input: {};
     output: components['schemas']['GenericObject'];
@@ -1313,6 +1321,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,
+  },
+  '/users/me/devices/:deviceId/heartbeat': {
+    pathTemplate: '/users/me/devices/:deviceId/heartbeat',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["platform","specs"],
   },
   '/users/me/logout': {
     pathTemplate: '/users/me/logout',

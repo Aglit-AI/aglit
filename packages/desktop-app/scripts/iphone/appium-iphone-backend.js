@@ -318,6 +318,9 @@ class AppiumIphoneBackend {
       'appium:defaultActiveApplication': 'auto',
       'appium:noReset': true,
       'appium:newCommandTimeout': 3600,
+      // Live phone UIs keep animating; bound XCTest waits instead of waiting
+      // ten seconds for a spinner or stream to become idle after every action.
+      'appium:waitForIdleTimeout': 0.5,
     };
     const created = await this.client.callTool(
       'appium_session_management',
@@ -790,6 +793,7 @@ class AppiumIphoneBackend {
     } else if (payload.action === 'screenshot') {
       result = await callTool('appium_screenshot', {
         returnRawBase64: true,
+        ...(payload.maxWidth ? { maxWidth: payload.maxWidth } : {}),
         sessionId: session.sessionId,
       });
       const error = resultError(result);

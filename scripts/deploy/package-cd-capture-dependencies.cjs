@@ -99,7 +99,11 @@ async function collect({pipelineConfig,assertMaintenance,apply=true,targetId,req
     // Refusal before native intent creates no admission directory. A later
     // genuine cycle can reconsider it after reader adoption/input release.
     const preflight=refs.snapshotCaptureDependencies({configurationPath,targetId:target.id,requestId:candidate.requestId,dependencyRelativePath:'node_modules'});
-    if(!preflight.complete||preflight.matches.length){results.push({target:target.id,requestId:candidate.requestId,state:'preserved',reason:preflight.complete?'selected-input':'reference-coverage',unknownFamilies:[...new Set(preflight.unknownReaders.map(r=>r.family))].slice(0,8)});continue;}
+    if(!preflight.complete||preflight.matches.length){
+     const reason='Generic selected/native asset reader has no reviewed source-input envelope; normal output-use admission alone is insufficient';
+     const unknownControls=preflight.unknownReaders.filter(r=>r.family==='controller-source-reader-contract'&&r.reason===reason&&typeof r.controlPath==='string'&&path.isAbsolute(r.controlPath)&&r.controlPath.length<=4096&&!/[\x00-\x1f\x7f]/.test(r.controlPath)).slice(0,8).map(r=>({family:r.family,path:r.controlPath,reason}));
+     results.push({target:target.id,requestId:candidate.requestId,state:'preserved',reason:preflight.complete?'selected-input':'reference-coverage',unknownFamilies:[...new Set(preflight.unknownReaders.map(r=>r.family))].slice(0,8),...(unknownControls.length?{unknownControls}:{})});continue;
+    }
     // Existing custody is not replaced or silently adopted. Explicit recovered
     // native records must close it before another pass can touch this graph.
     const name=target.id+'-'+candidate.requestId,names=fs.readdirSync(ledger);need(names.length<=65536,'Bounded capture audit inventory required');let pending=false;

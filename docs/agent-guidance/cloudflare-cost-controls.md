@@ -139,3 +139,33 @@ null and legacy scalar values. The returned display projection contains at most
 five candidates per device; final job-ID deduplication and lease redaction remain
 unchanged. This is a read-path change: no indexes, projection tables, triggers,
 heartbeat writes, ownership gates or retention policies are added.
+
+User-owned Anywhere Access registration is separate from presence. The Desktop
+publishes registration on enablement or stable metadata changes; its minute
+refresh sends only platform/spec telemetry to the authenticated device heartbeat.
+Battery, free disk space and last-seen changes do not invalidate registration.
+The heartbeat rereads the current owner's enabled device record and never creates
+or re-enables a registration. Device lists merge telemetry only after selecting
+the caller's authorized personal, shared and managed devices.
+
+Older clients and process restarts may repeat the registration request. When its
+stable registration fields match, the API writes presence to the existing SQL
+telemetry store instead of rewriting USER_TUNNELS, the global device row and its
+two indexes. Unbound development environments retain registration compatibility;
+the new heartbeat fails closed when telemetry persistence is unavailable.
+Managed employee devices retain their signed telemetry route.
+
+```mermaid
+flowchart LR
+  Enable[Enable or change registration metadata] --> Register[Authenticated registration and indexes]
+  Monitor[Healthy tunnel monitor] --> Heartbeat[Owner-authorized telemetry heartbeat]
+  Heartbeat --> Presence[Existing SQL telemetry ledger]
+  Register --> Catalog[Authorized device catalog]
+  Catalog --> Merge[Merge live telemetry for visible devices]
+  Presence --> Merge
+```
+
+Validate registration/heartbeat counts separately from account totals. Namespace
+metrics alone cannot distinguish registrations, telemetry and other device writes.
+Do not claim dollar savings until the source-bound release and a comparable live
+billing window have been observed.

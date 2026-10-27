@@ -1,5 +1,4 @@
 import type {createControllerSupervisor,ControllerCandidate} from './pipeline-controller-supervisor.cjs';
-import type {createControllerSourcePreparer} from './pipeline-controller-source.cjs';
 export type InstalledControllerCandidate={id:string;version:string;sourceCommit:string};
 export type ControllerParentQualification='serving'|'retired'|'unknown';
 export type InstalledControllerUpdater={
@@ -10,8 +9,7 @@ export type InstalledControllerUpdater={
 };
 export function createAutomaticControllerAdoption(input:{
  supervisor:ReturnType<typeof createControllerSupervisor>;
- initialCandidate?:()=>Promise<ControllerCandidate>;
- sourcePreparer?:ReturnType<typeof createControllerSourcePreparer>;
+ initialCandidate:()=>Promise<ControllerCandidate>;
  installedRuntime?:InstalledControllerUpdater;
  onError?:(error:unknown)=>void;
  intervalMs?:number;

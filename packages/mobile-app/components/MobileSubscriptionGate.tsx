@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View, useColorScheme } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
-import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
+import { MobileSubscriptionPage } from './MobileSubscriptionPage';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
@@ -24,9 +24,6 @@ async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: A
 
 /** Account-scoped gate: the server verifies the account trial and store ownership. */
 export function MobileSubscriptionGate({ client, accountEmail, onSignOut, children }: Props) {
-  const dark = useColorScheme() === 'dark';
-  const colors = dark ? { background: '#0a0a0a', foreground: '#fafafa', secondary: '#a3a3a3' }
-    : { background: '#ffffff', foreground: '#171717', secondary: '#525252' };
   const mounted = useRef(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [checking, setChecking] = useState(true);
@@ -47,7 +44,7 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
         if (mounted.current) {
           const signIn = failure instanceof PublicApiClientError && failure.status === 401;
           setStatus(null); setRequiresSignIn(signIn);
-          setError(signIn ? 'Sign in again to check your subscription.' : 'Unable to check your subscription. Check your connection and try again.');
+          setError(signIn ? 'Your session expired. Use Switch Accounts to sign in again.' : 'Unable to check your subscription. Check your connection and try again.');
         }
         throw new Error('Unable to check account subscription');
       } finally { if (mounted.current) setChecking(false); }
@@ -168,33 +165,8 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
     finally { if (mounted.current) setBusy(false); }
   };
   if (status?.entitled) return <>{children}</>;
-  return <SafeAreaView style={[s.page, { backgroundColor: colors.background }]}><StatusBar style={dark ? 'light' : 'dark'} /><ScrollView contentContainerStyle={s.content}>
-    <Text accessibilityRole="header" style={[s.title, { color: colors.foreground }]}>{subscriptionCopy.title}</Text>
-    {accountEmail ? <Text style={[s.terms, { color: colors.secondary }]}>Signed in as {accountEmail}</Text> : null}
-    <Text style={[s.description, { color: colors.secondary }]}>{subscriptionCopy.description}</Text>
-    <Text style={[s.terms, { color: colors.foreground }]}>{subscriptionCopy.aiCredits}</Text>
-    {checking ? <ActivityIndicator color={colors.foreground} accessibilityLabel="Checking subscription" /> : <>
-      <Text style={[s.price, { color: colors.foreground }]}>{trial ? (Platform.OS === 'ios' ? '1 month free' : '30 days free') : (regularPrice ? `${regularPrice} / month` : 'Subscription unavailable')}</Text>
-      {trial && regularPrice ? <Text style={[s.terms, { color: colors.secondary }]}>Then {regularPrice} per month. Renews automatically unless cancelled.</Text> : null}
-      {regularPrice ? <Text style={[s.terms, { color: colors.secondary }]}>Payment is charged to your {Platform.OS === 'ios' ? 'Apple' : 'Google Play'} account. Cancel in your store subscription settings before renewal to avoid the next charge.</Text> : null}
-      <TouchableOpacity accessibilityRole="button" style={[s.primary, { backgroundColor: colors.foreground }, (busy || Boolean(status) && (!product || !iap.connected)) && s.disabled]} disabled={busy || Boolean(status) && (!product || !iap.connected)} onPress={() => void (requiresSignIn ? onSignOut() : status ? subscribe() : retry())}>
-        {busy ? <ActivityIndicator color={colors.background} /> : <Text style={[s.primaryText, { color: colors.background }]}>{requiresSignIn ? 'Sign in again' : !status ? 'Try again' : !iap.connected ? 'Connecting to store…' : !product ? 'Subscription unavailable' : trial ? 'Start free trial' : 'Subscribe monthly'}</Text>}
-      </TouchableOpacity>
-      {error ? <Text accessibilityRole="alert" style={[s.error, { color: colors.foreground }]}>{error}</Text> : null}
-      <View style={s.actions}>
-        <TouchableOpacity accessibilityRole="button" disabled={busy || !iap.connected} onPress={() => void restore()}><Text style={[s.link, { color: colors.foreground }]}>Restore purchases</Text></TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => void retry()}><Text style={[s.link, { color: colors.foreground }]}>Check access again</Text></TouchableOpacity>
-      </View>
-      <Text style={[s.terms, { color: colors.secondary }]}>{subscriptionCopy.accountTrial}</Text>
-      <View style={s.links}><Text onPress={() => void Linking.openURL('https://aglit.ai/terms/')} style={[s.link, { color: colors.foreground }]}>Terms</Text><Text onPress={() => void Linking.openURL('https://aglit.ai/privacy/')} style={[s.link, { color: colors.foreground }]}>Privacy</Text></View>
-      <TouchableOpacity accessibilityRole="button" onPress={onSignOut}><Text style={[s.link, { color: colors.foreground }]}>Use another account</Text></TouchableOpacity>
-    </>}
-  </ScrollView></SafeAreaView>;
+  return <><StatusBar style="dark" /><MobileSubscriptionPage accountEmail={accountEmail}
+    checking={checking} busy={busy} requiresSignIn={requiresSignIn} canRestore={iap.connected} error={error}
+    price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
+    onSubscribe={() => void (status && product ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /></>;
 }
-const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#ffffff' }, content: { flexGrow: 1, justifyContent: 'center', alignSelf: 'center', width: '100%', maxWidth: 480, padding: 28, gap: 18 },
-  title: { fontSize: 32, fontWeight: '700', color: '#111827' }, description: { fontSize: 17, lineHeight: 25, color: '#374151' },
-  price: { fontSize: 26, fontWeight: '600', color: '#111827', marginTop: 12 }, terms: { fontSize: 13, lineHeight: 20, color: '#4b5563' },
-  primary: { padding: 16, borderRadius: 10, alignItems: 'center' }, primaryText: { fontSize: 16, fontWeight: '600' },
-  disabled: { opacity: 0.45 }, link: { fontSize: 14, textDecorationLine: 'underline', paddingVertical: 6 }, actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, links: { flexDirection: 'row', gap: 24 }, error: { fontSize: 14, lineHeight: 20 },
-});
