@@ -25,7 +25,7 @@ import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsResumeNativeApps,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsSharedAppResume,customerWindowsDevelopmentAppResume,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
@@ -774,14 +774,6 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   }
   return receipt;
  }
- async resumeNativeApplications(signal:AbortSignal):Promise<void>{
-  const v=await this.load(),checkpoint=await this.activationCheckpoint();
-  if(!v?.enrollment||v.state!=='enrolled'||!checkpoint?.agentId||!['installed','ready'].includes(checkpoint.state))throw Error('Original configured guest required');
-  await this.assertEnrolledVm(v.vmId);
-  await this.stageCachedCodexPackage(signal);
-  if(await this.run(customerWindowsResumeNativeApps,{owner:v.enrollment},signal,4*60*1000)!=='resumed')throw Error('Existing native guest tools unavailable');
-  await this.assertEnrolledVm(v.vmId);
- }
  async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
   await this.assertEnrolledVm(v.vmId);
@@ -797,16 +789,11 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
    baseline=previous;
   }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-  await this.stageCachedCodexPackage(signal);
-  // Reuse the same native bootstrap admission and interactive task. A previous
-  // installation receipt cannot prove that its Desktop process is still alive.
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs)),baseline.sourceCommit,baseline.version);
-  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
+  // Reconnect admits the same immutable Desktop and Limited interactive task.
+  // Desktop owns guest OS/native-tool migrations and their versioned receipts.
+  const resumed=await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppResume():customerWindowsSharedAppResume,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,customerWindowsApplicationBootstrapTimeoutMs);
+  if(resumed!=='resumed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
   await this.assertEnrolledVm(v.vmId);
-  if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication&&process.env.NODE_ENV==='development'){
-   const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
-   await fs.promises.writeFile(temporary,JSON.stringify({kind:'customer-windows-development-bootstrap-v1',vmId:v.vmId,sourceCommit:baseline.sourceCommit,result:receipt}),{flag:'wx',mode:0o600});await fs.promises.rename(temporary,file);
-  }
  }
  /** Managed employee composition stages the ordinary native baseline only. It
   * never creates customer account copies, configuration grants or checkpoints. */

@@ -144,7 +144,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
           const power=await powerState();
           await custody.open(deps.backgroundVm?'headless':'separate',signal);
           await runtime.waitForEnrollment(signal);
-          if(power==='stopped')await runtime.resumeNativeApplications(signal);
+          if(power==='stopped')await runtime.resumeInstalledSharedApplication(signal);
           // Reconnect only; do not repeat account import, app install or configuration.
           const reconnectDeadline=Date.now()+60000;
           for (;;) {
@@ -379,7 +379,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
       const power=await powerState();
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
       await runtime.waitForEnrollment(signal);
-      if(await configured()){reportActivation('Connecting your mini computer…');if(power==='stopped')await runtime.resumeNativeApplications(signal);}
+      if(await configured()){reportActivation('Connecting your mini computer…');if(power==='stopped')await runtime.resumeInstalledSharedApplication(signal);}
     }),
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),

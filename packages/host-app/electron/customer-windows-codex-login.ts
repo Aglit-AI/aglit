@@ -39,11 +39,11 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  if(!path.win32.isAbsolute(command)||command.includes(String.fromCharCode(10))||command.includes(String.fromCharCode(13)))throw Error('Official Codex CLI required');return command;
 }
 
-/** Login uses only the current user's verified official Store CLI. No shell,
+/** Host login uses only its scoped verified official CLI dependency. No shell,
  * inherited Codex profile, token output or renderer-provided executable. */
 export async function loginCustomerWindowsCodex(options:{profile:string;assertOwner():Promise<unknown>;signal:AbortSignal}):Promise<Buffer>{
  await options.assertOwner();options.signal.throwIfAborted();
- const command=await resolveCustomerWindowsCodexCommand(options);
+ const command=await resolveCustomerWindowsCodexCommand(options,'dependency');
  await options.assertOwner();options.signal.throwIfAborted();
  const directory=await fs.promises.mkdtemp(path.join(options.profile,'codex-login-'));
  await ensureCustomerWindowsPrivateDirectory(directory);

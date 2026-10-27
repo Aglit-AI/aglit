@@ -27,8 +27,13 @@ foreach($p in @($parent,$profile,$application)){
  if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Private guest application required'}
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest application required'}}
 }
+function OwnsGuestInteractiveTask($task){
+ $account=[string]$task.Principal.UserId
+ try{$taskSid=if($account -match '^S-1-'){New-Object Security.Principal.SecurityIdentifier($account)}else{(New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier])}}catch{return $false}
+ return $taskSid.Value -ceq $sid.Value
+}
 `;
-/** The same signed native tools are prepared on initial setup and cold reconnect. */
+/** Legacy initial provisioning only. Desktop owns subsequent native-tool recovery. */
 function windowsNativeBrowserBootstrapProgram(development:boolean):string {return String.raw`
 ${customerWindowsCodexPackage}
 
@@ -53,11 +58,6 @@ $vendorTaskName='Aglit Browser App '+$r.owner.installationId
 $vendorTarget='shell:AppsFolder\'+$vendorPackage.PackageFamilyName+'!'+$vendorApps[0].Id
 # Task Scheduler may return the account name after registration by SID.
 # Resolve that native principal back to the actual current guest SID.
-function OwnsGuestInteractiveTask($task){
- $account=[string]$task.Principal.UserId
- try{$taskSid=if($account -match '^S-1-'){New-Object Security.Principal.SecurityIdentifier($account)}else{(New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier])}}catch{return $false}
- return $taskSid.Value -ceq $sid.Value
-}
 $vendorTask=Get-ScheduledTask -TaskName $vendorTaskName -ErrorAction SilentlyContinue
 if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Principal.LogonType -ne 'Interactive' -or $vendorTask.Principal.RunLevel -ne 'Limited' -or @($vendorTask.Actions).Count -ne 1 -or $vendorTask.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $vendorTask.Actions[0].Arguments -ne $vendorTarget){throw 'Existing native app task preserved'}}else{
  $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $vendorTarget
@@ -188,36 +188,8 @@ $current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json')
 foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
 `; }
 
-/** Restore existing native browser/runtime state without copying accounts or Desktop. */
-export const customerWindowsResumeNativeApps=customerWindowsPrivateFilePrelude+windowsGuestApplicationOwnerPrelude+String.raw`
-$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
-$sig=Get-AuthenticodeSignature -LiteralPath $chrome
-if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
-if(@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop).Count -ne 1){throw 'Existing guest Codex installation required'}
-${windowsNativeBrowserBootstrapProgram(false)}
-[Console]::Write('resumed')
-`;
-
-/** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
-function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
-${windowsGuestApplicationOwnerPrelude}
-${development?"$aglitBootstrapTimer=[Diagnostics.Stopwatch]::StartNew()":''}
-$exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
-# The guest is the separate immutable Electron baseline, never the thin host.
-$build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
-if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
-$expected=@($r.files)
-if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
-$applicationHash=[Security.Cryptography.SHA256]::Create()
-try{foreach($item in $expected){
- if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
- $file=Join-Path $application $item.name
- $attributes=[IO.File]::GetAttributes($file)
- if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
- $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
- try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
-}}finally{$applicationHash.Dispose()}
-${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
+/** Initial software preparation. Reconnect never runs guest OS/tool repair. */
+function windowsGuestNativeSoftwareProgram(development:boolean):string { return String.raw`
 $chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
 $chromeInstalled=$false
 if(!(Test-Path -LiteralPath $chrome)){
@@ -236,6 +208,29 @@ $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
 ${windowsNativeBrowserBootstrapProgram(development)}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=native-tools:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
+`; }
+
+/** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
+function windowsSharedAppBootstrapProgram(development:boolean,resumeOnly=false):string { return customerWindowsPrivateFilePrelude+String.raw`
+${windowsGuestApplicationOwnerPrelude}
+${development?"$aglitBootstrapTimer=[Diagnostics.Stopwatch]::StartNew()":''}
+$exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
+# The guest is the separate immutable Electron baseline, never the thin host.
+$build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
+if($r.baseline.kind -cnotin @(${development?"'aglit-development-windows-guest-v1'":"'aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2'"}) -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or ($r.baseline.kind -ceq 'aglit-customer-windows-native-baseline-v1' -and ($build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl))){throw 'Actual separately admitted native baseline required'}
+$expected=@($r.files)
+if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
+$applicationHash=[Security.Cryptography.SHA256]::Create()
+try{foreach($item in $expected){
+ if($item.name -match '^([A-Za-z]:|\\|/)' -or $item.name -match '(^|[/\\])\.\.([/\\]|$)' -or $item.sha256 -notmatch '^[a-f0-9]{64}$'){throw 'Application manifest scope changed'}
+ $file=Join-Path $application $item.name
+ $attributes=[IO.File]::GetAttributes($file)
+ if($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)){throw 'Shared application payload changed'}
+ $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
+}}finally{$applicationHash.Dispose()}
+${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
+${resumeOnly?'':windowsGuestNativeSoftwareProgram(development)}
 
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
@@ -346,10 +341,12 @@ if($existing.Count -eq 0){
  Start-ScheduledTask -TaskName $taskName
 }
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=desktop-start:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
-[pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
+${resumeOnly?"[Console]::Write('resumed')":String.raw`[pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress`}
 `; }
 export const customerWindowsSharedAppBootstrap=windowsSharedAppBootstrapProgram(false);
 export const customerWindowsDevelopmentAppBootstrap=()=>windowsSharedAppBootstrapProgram(true);
+export const customerWindowsSharedAppResume=windowsSharedAppBootstrapProgram(false,true);
+export const customerWindowsDevelopmentAppResume=()=>windowsSharedAppBootstrapProgram(true,true);
 
 
 /** Read-only login observation. Never returns a token or adopts a foreign login. */

@@ -1,6 +1,6 @@
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 
-/** One reviewed current-user official app admission shared by host OAuth and guest bootstrap.
+/** Reviewed current-user official guest app admission; Host OAuth uses its separate CLI helper.
  * Caller supplies its own private staging directory as $parent. Existing apps are preserved.
  */
 export const customerWindowsCodexPackage = String.raw`
