@@ -11,8 +11,8 @@ const stamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeN
 function applicable(target){return target.package==='packages/host-app'&&(target.platform==='darwin'||target.platform===undefined&&process.platform==='darwin');}
 function setting(target){
  if(target.nativeBuildInput===undefined){if(applicable(target))throw Error('Mac Host requires its private nativeBuildInput selector');return;}
- if(!applicable(target)||target.platform!=='darwin'||(target.buildScript??'build')!=='build'||typeof target.nativeBuildInput!=='string'||
-  !path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput))throw Error('nativeBuildInput is only supported for the full Mac Host build');
+ if(!applicable(target)||target.platform!=='darwin'||!['build','build:mac-app-store'].includes(target.buildScript??'build')||typeof target.nativeBuildInput!=='string'||
+  !path.isAbsolute(target.nativeBuildInput)||path.resolve(target.nativeBuildInput)!==target.nativeBuildInput||/[\x00-\x1f\x7f]/.test(target.nativeBuildInput))throw Error('nativeBuildInput is only supported for the native Mac Host or Mac App Store build');
 }
 function bytes(file,maximum=262144,minimum=1,privateFile=false){
  if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\x00-\x1f\x7f]/.test(file))fail();

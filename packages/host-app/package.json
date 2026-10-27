@@ -44,6 +44,7 @@
     "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
     "deploy:verify-canary": "node scripts/package-commands.cjs verify-canary",
     "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
+    "build:mac-app-store": "node scripts/package-commands.cjs mac-app-store-build",
     "deploy:mac-app-store": "node scripts/package-commands.cjs mac-app-store",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",

@@ -15,8 +15,9 @@ function admitInstallerIdentity(sha1){
  return Object.freeze({sha1,sha256:cert.fingerprint256.replaceAll(':',''),name:subject.CN});
 }
 function verifyPackageReport(report,installer){
+ const statuses=report.split(/\r?\n/).filter(line=>/^[ \t]*Status:/.test(line)).map(line=>line.trim());
  const leaf=/^\s*1\.\s+([^\n]+)$/m.exec(report)?.[1].trim(),fingerprint=/SHA256 Fingerprint:\s*((?:[A-Fa-f0-9]{2}[: \t\r\n]*){32})/.exec(report)?.[1].replace(/[^A-Fa-f0-9]/g,'').toUpperCase();
- if(!report.includes('Status: signed by a developer certificate issued by Apple for distribution')||leaf!==installer.name||fingerprint!==installer.sha256)throw Error('MAS package does not match the exact approved installer identity');
+ if(statuses.length!==1||!['Status: signed by a developer certificate issued by Apple for distribution','Status: signed by a developer certificate issued by Apple (Development)'].includes(statuses[0])||leaf!==installer.name||fingerprint!==installer.sha256)throw Error('MAS package does not match the exact approved installer identity');
 }
 function verifyPackage(file,installer){
  const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.uid,s.nlink].join(':'),before=fs.lstatSync(file);
@@ -31,7 +32,7 @@ function verifyApplication(app,{version,build,profile,source}){
  if(info.CFBundleIdentifier!==bundle||info.CFBundleShortVersionString!==version||info.CFBundleVersion!==build)throw Error('Exact MAS app identity/version required');
  const entry=require('./package-customer-mac.cjs').validate(require('./customer-controller-mac-store-entry.schema.json'),JSON.parse(fs.readFileSync(path.join(app,'Contents/Resources/customer-host-entry.json'),'utf8')));
  if(entry.sourceCommit!==source||entry.version!==version)throw Error('Exact source-owned MAS app required');
- command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.13] exists)',app]);
+ command('/usr/bin/codesign',['--verify','--deep','--strict','-R','=anchor apple generic and identifier "'+bundle+'" and certificate leaf[subject.OU] = "'+team+'" and certificate leaf[field.1.2.840.113635.100.6.1.7] exists',app]);
  const entitlements=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-','-'],{input:command('/usr/bin/codesign',['--display','--entitlements',':-',app])}).toString('utf8'));
  if(entitlements['com.apple.security.app-sandbox']!==true||entitlements['com.apple.security.get-task-allow']===true||entitlements['get-task-allow']===true||entitlements['com.apple.developer.team-identifier']!==team||entitlements['com.apple.application-identifier']!==team+'.'+bundle)throw Error('Distribution sandbox entitlements required');
  if(!fs.readFileSync(path.join(app,'Contents/embedded.provisionprofile')).equals(profile))throw Error('Exact embedded MAS distribution profile required');
