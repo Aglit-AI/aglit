@@ -1,5 +1,6 @@
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
+import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
 import {customerHostVmResourceAssets} from './customer-host-vm-resources-page';
 import {captureCustomerHostStreamDiagnostics} from './customer-host-stream-diagnostics';
 import {customerHostWindowArguments} from '../../host-setup-shared/src/contracts/customer-host-window-actions';
@@ -377,6 +378,12 @@ async function startController() {
     macStore:isCustomerMacStoreRuntime(),consoleOrigin:CUSTOMER_HOST_CONSOLE_ORIGIN,
     currentUrl:()=>window.webContents.getURL(),selectedProduct,productOrigin,guestApiPort:managed?.options.guestApiPort,
   }));
+  const directMedia=process.platform==='win32'&&!adopted?customerWindowsConsommeMedia({contents:window.webContents,setupOrigin:new URL(entry).origin,
+    active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&(!standby||standby.active()),assertOwner:assertHostOwner,
+    connection:()=>selectedProduct()??null,transport:async()=>{
+      const current=computers?computers.current().setup:setup;
+      return current&&'readDirectMediaTransport' in current?current.readDirectMediaTransport():null;
+    }}):undefined;
   let presentationGeneration=0;
   const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
@@ -387,8 +394,8 @@ async function startController() {
     const fallback=developmentGuest&&currentProduct?new URL('/setup/local-employee',currentProduct.url).href:currentProduct?.url??entry;
     const target=releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?entry:developmentGuest?fallback:adopted?CUSTOMER_HOST_CONSOLE_ORIGIN+'/':CUSTOMER_HOST_CONSOLE_SETUP;
     let deadline:ReturnType<typeof setTimeout>|undefined;
-    try{await Promise.race([window.loadURL(target),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
-    catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}
+    try{await directMedia?.prepare(target);if(generation!==presentationGeneration||window.isDestroyed())return;await Promise.race([window.loadURL(target),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
+    catch{if(generation===presentationGeneration&&!window.isDestroyed()){await directMedia?.prepare(fallback);if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}}
     finally{if(deadline)clearTimeout(deadline);}
     if(!window.isDestroyed()&&(!standby||standby.active()))window.show();
   };

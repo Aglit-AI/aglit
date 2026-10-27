@@ -506,6 +506,17 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,
+    async readDirectMediaTransport() {
+      assertRuntime();
+      if (closed || closingRequests || setup.vmEngine !== 'openvmm') return null;
+      const owner = await setup.vmControls.owner();
+      if ((await setup.lifecycle.readState()).state !== 'running') return null;
+      const after = await setup.vmControls.owner();
+      if (JSON.stringify(owner) !== JSON.stringify(after)) throw Error('Original media transport owner changed');
+      assertRuntime();
+      if (closed || closingRequests) return null;
+      return Object.freeze({ kind: 'openvmm-consomme-v1' as const, owner });
+    },
     async invokeQualification(request:unknown){
       const qualification=await deps.qualification?.();
       if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');

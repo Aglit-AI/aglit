@@ -127,7 +127,9 @@ export async function captureCustomerHostStreamDiagnostics(deps: {
     } catch { if (state.status !== 'read-timeout') state.status = 'read-failed'; }
     finally { if (timer) clearTimeout(timer); }
     await assertOriginal();
-    return { startedAt, completedAt: Date.now(), status: state.status, observation };
+    const policy = contents.getWebRTCIPHandlingPolicy();
+    const webRtcIpHandlingPolicy = ['default','default_public_interface_only','default_public_and_private_interfaces','disable_non_proxied_udp'].includes(policy) ? policy : null;
+    return { startedAt, completedAt: Date.now(), status: state.status, webRtcIpHandlingPolicy, observation };
   };
   const first = await sample();
   await new Promise<void>(resolve => setTimeout(resolve, 16000));
