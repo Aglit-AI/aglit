@@ -66,6 +66,7 @@ const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const identity = (s: fs.Stats) => [s.dev,s.ino,s.size,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
 const sourcePath = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 512 &&
   /^[A-Za-z0-9_@+./-]+$/.test(v) && v.split('/').every(p => p && p !== '.' && p !== '..' && !/[. ]$/.test(p) &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p) &&
     !/^(?:\.git|node_modules|\.env(?:\..*)?|\.ssh|\.codex|\.cache|auth\.json|credentials(?:\..*)?|user-data)$/i.test(p)) &&
   /\.(?:tsx?|[cm]?js|json|css|html|svg|yaml|yml|png|jpe?g|gif|webp|ico|woff2?|ttf)$/.test(v);
 
@@ -107,6 +108,7 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
     if (process.env[name]) env[name] = process.env[name];
   if (!env.SystemRoot || !localDirectory(env.SystemRoot)) throw Error('Native Windows source environment required');
   env.PATH = path.join(env.SystemRoot,'System32');
+  env.ComSpec = path.join(env.SystemRoot,'System32','cmd.exe'); env.windir = env.SystemRoot;
   await deps.node.assertCurrent(); await deps.lease.assertLive(); await deps.assertSourceRoot();
   const child = spawn(deps.node.path,[entry],{cwd:privateLeaf,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
   child.stdout?.resume(); child.stderr?.resume();
