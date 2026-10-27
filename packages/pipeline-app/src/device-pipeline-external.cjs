@@ -101,9 +101,15 @@ function createExternalNodeService(deps,options){
     if(deps.isDraining())return publicReceipt(row);
     let admissionStarted=false,handle;
     try{
-      for(const id of index.active){if(id===row.id)continue;const active=readRow(id);if((active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl)){
+      const retainedTarget=()=>index.active.some(id=>{
+        if(id===row.id)return false;
+        const active=readRow(id);
+        return (active.custodyReleasePending||active.status!=='waiting'||index.active.indexOf(id)<index.active.indexOf(row.id))&&
+          active.packagePath===row.packagePath&&deps.repositoryIdentity(authorization(active.authorizationId,true).repositoryUrl)===deps.repositoryIdentity(grant.repositoryUrl);
+      });
+      if(retainedTarget()){
         row.status='waiting';row.reason='Original target package work retains custody';row.closureConfirmed=true;row.notBefore=Date.now()+30000;saveRow(row);return publicReceipt(row);
-      }}
+      }
       const repository=await deps.externalRepository(grant);
       const head=(await deps.git(repository,['rev-parse','refs/heads/'+grant.branch])).trim();
       await deps.git(repository,['merge-base','--is-ancestor',input.sourceCommit,head]);
@@ -128,7 +134,10 @@ function createExternalNodeService(deps,options){
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
       const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.status='preparing';saveRow(row);save();admissionStarted=true;
-      await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id);
+      await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id,async()=>{
+        verify(authorization(row.authorizationId),verified);
+        if(retainedTarget()||handle.revalidate&&await handle.revalidate()!==true)throw Error('Original external target source custody changed');
+      });
       const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
       if(actual!==input.sourceCommit||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;

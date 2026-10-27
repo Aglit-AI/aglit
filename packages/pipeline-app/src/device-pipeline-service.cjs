@@ -348,13 +348,14 @@ function createDevicePipelineService(options = {}) {
     }
     return null;
   }
-  async function prepareBuildSource(record,directory,sourceCommit,sourcePaths,identity){
+  async function prepareBuildSource(record,directory,sourceCommit,sourcePaths,identity,assertTargetReusable=async()=>{}){
     const reusable=require('./pipeline-build-source.cjs');
     const result=await reusable.prepareBuildSource({repository:record.directory||repositoryPath(record),directory,sourceCommit,sourcePaths,owner:identity,
       run:(command,args,settings)=>prepareCommand(command,args,{...settings,environment:pipelineGitEnvironment(process.env)}),mkdir:privateMkdir,
       assertReusable:async()=>{
         // The catalog keeps a target's frozen source while any native/agent
         // admission is unsettled, including a paused continuation of that run.
+        await assertTargetReusable();
         for(const value of Object.values(state.pipelines)){
           if(!value.activeRunId)continue;
           const run=getRunRecord(value.id,value.activeRunId);
