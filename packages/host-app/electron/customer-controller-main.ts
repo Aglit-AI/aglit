@@ -559,8 +559,9 @@ async function startController() {
     const allowed=()=>!window.isDestroyed()&&!window.webContents.isDestroyed()&&event.sender===window.webContents&&event.senderFrame===window.webContents.mainFrame&&isCustomerHostLocalVmSettingsEntry(event.senderFrame.url,entry)&&!updating&&!closing&&!quitting&&(!standby||standby.active());
     if(!allowed()||!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).join(',')!=='action'||input.action!=='show-product')throw Error('Original local resource window required');
     await assertHostOwner();if(!allowed())throw Error('Original Host window changed');
-    if(!selectedProduct()?.isLive?.())throw Error('Start the original mini computer first');
-    await showPrimary();return {shown:true};
+    // Navigation does not own or cancel the native start. Before its product
+    // lease is ready, show the existing local setup/progress view.
+    await showPrimary(selectedProduct()?.isLive?.()!==true);return {shown:true};
   });
   const applicationMenu=Menu.buildFromTemplate([
     { label: 'Aglit Mini Computer', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] },
