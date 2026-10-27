@@ -28,7 +28,7 @@ import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createCustomerDownloadObserver} from './customer-download-observer';
 import {createHash,randomUUID} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from './customer-host-sdk';
-import { readCustomerWindowsNativeFacts } from './customer-windows-native';
+import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { openCustomerManagedWindowsProductUi } from './customer-windows-managed-guest-ui';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
@@ -288,7 +288,20 @@ async function startController() {
   startupPhase = process.platform === 'win32' ? 'windows-native-host-identity' : 'local-os-owner';
   const localPrincipal=process.platform==='darwin'?createCustomerLocalOsOwner(app.getPath('userData'),assertRuntime):undefined;
   const originalPrincipal=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
+  let pendingWindowsHostOwner:Promise<void>|undefined;
   const assertHostOwner=async()=>{
+    if(process.platform==='win32'){
+      // Share only an in-flight live observation across concurrent IPC requests.
+      // Every settled observation expires, and the private runtime is checked
+      // again after the native read. VM effects retain full platform admission.
+      return pendingWindowsHostOwner??=(async()=>{
+        assertRuntime();
+        const current=await readCustomerWindowsNativeOwner();
+        assertRuntime();
+        if(!('sid' in originalPrincipal)||current.sid!==originalPrincipal.sid||current.hostBinding!==originalPrincipal.hostBinding)
+          throw new Error('Original host owner required');
+      })().finally(()=>{pendingWindowsHostOwner=undefined;});
+    }
     assertRuntime();if(!isPrivateCustomerProfile(app.getPath('userData')))throw new Error('Original private host profile required');
     const current=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
     if('sid' in current&&'sid' in originalPrincipal?current.sid!==originalPrincipal.sid||current.hostBinding!==originalPrincipal.hostBinding:JSON.stringify(current)!==JSON.stringify(originalPrincipal))throw new Error('Original host owner required');

@@ -141,6 +141,16 @@ without elevation. Inspect the actual package capabilities, embedded PE manifest
 and running process tokens. A Home guest on a Pro host does not qualify a Home
 host; retain that limitation when no Home host is available.
 
+For a Windows Host stream with no accepted offer, inspect both `hasOffer` and
+`hasAnswer` before diagnosing capture or ICE. A server-created session can outlive
+the viewer's connect deadline. Heartbeats and `ready` flags do not prove an offer,
+decoded frames or input. Include native ownership checks and concurrent startup
+requests in the client deadline budget: repeated full WHP queries can consume it
+before the viewer receives a successful connect response. Identity-only reads
+must still prove the current SID and physical host binding, recheck the private
+runtime after awaits, and retain full platform admission for VM effects. Share
+only an in-flight observation; never cache a settled ownership result.
+
 Static vendor pins must not rely on a mutable latest-download URL. A fresh
 Windows Store setup rejected a newer official Codex download while development
 still worked from its reviewed cache. Carry the exact reviewed public installer
