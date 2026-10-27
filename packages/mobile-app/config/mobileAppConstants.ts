@@ -46,6 +46,9 @@ interface OrientationLockModuleInterface {
   lockLandscape(): Promise<boolean>;
   lockPortrait?: () => Promise<boolean>;
   unlockAll(): Promise<boolean>;
+  lockLandscapeForView?: (viewTag: number) => Promise<boolean>;
+  lockPortraitForView?: (viewTag: number) => Promise<boolean>;
+  unlockAllForView?: (viewTag: number) => Promise<boolean>;
 }
 
 interface MobileVoiceSessionModuleInterface {
