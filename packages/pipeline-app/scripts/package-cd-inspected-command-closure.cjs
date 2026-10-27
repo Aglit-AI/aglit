@@ -38,6 +38,15 @@ function readInspectedCommandClosure(config,target,state,original){
   const repo=path.resolve(__dirname,'../../..'),git=args=>execFileSync('/usr/bin/git',['--no-optional-locks','-C',repo,...args],{stdio:['ignore','pipe','pipe'],timeout:5000,maxBuffer:65536,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'}});
   need(git(['rev-parse',r.toolingSourceCommit+'^{commit}']).toString().trim()===r.toolingSourceCommit);git(['merge-base','--is-ancestor',r.toolingSourceCommit,'HEAD']);git(['cat-file','-e',r.toolingSourceCommit+':scripts/deploy/reconcile-package-cd-native-command.py']);
   const controls=[[receiptFile,held],[stateFile,old],[configFile,archivedConfig],[bindingFile,binding],[nativeFile,native]];
+  need(b.capsule===path.join(path.dirname(path.dirname(config.stateDirectory)),'release-artifacts/.package-operations-desktop-app',path.basename(b.capsule))&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path.basename(b.capsule))&&b.controls&&typeof b.controls==='object'&&!Array.isArray(b.controls));
+  const nativeControls=new Map();
+  for(const [relative,digest]of Object.entries(b.controls)){
+   need(['original-operation.json','operation.json','allocation.json','native-execution/root.json'].includes(relative)||/^native-execution\/groups\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(?:admission|group|terminal)\.json$/.test(relative));
+   const file=path.join(b.capsule,relative),heldControl=files.read(file);need(heldControl&&heldControl.sha256===digest);nativeControls.set(relative,heldControl);controls.push([file,heldControl]);
+  }
+  for(const name of ['original-operation.json','operation.json','allocation.json','native-execution/root.json'])need(nativeControls.has(name));
+  const operation=JSON.parse(nativeControls.get('original-operation.json').bytes),execution=JSON.parse(nativeControls.get('native-execution/root.json').bytes);
+  need(operation.id===path.basename(b.capsule)&&operation.packageName==='desktop-app'&&operation.platform==='mac'&&operation.sourceRoot===b.sourceRoot&&operation.source===state.sha&&operation.allocationSha256===nativeControls.get('allocation.json').sha256&&execution.reservationSha256===nativeControls.get('original-operation.json').sha256&&execution.source===state.sha&&execution.operationId===operation.id&&execution.state==='closed'&&execution.nativeRecordedProcessGroupsClosedVerified===true&&execution.nativeDescendantClosureVerified===false);
   admitted=previous=>{
    for(const [file,snapshot]of controls)files.unchanged(file,snapshot);
    need(previous.successor_source!==state.sha&&/^[a-f0-9]{40}$/.test(previous.successor_source||'')&&previous.native_command_closure_sha256===held.sha256);

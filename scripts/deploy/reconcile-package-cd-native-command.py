@@ -83,6 +83,7 @@ def current(config_file,target_id,capsule,database):
     paths=[source_root,allocation['payloadRoot']]
     need(all(isinstance(p,str)and p.startswith(str(Path(STATE).parents[2])+'/')and os.path.normpath(p)==p for p in paths),'Original native inspection paths required')
     binding={'kind':'aglit-package-cd-inspected-command-binding-v1','targetId':target_id,'stateFile':str(state_file),'sourceRoot':source_root,'capsule':str(capsule),'sourceCommit':state['sha'],'stateSha256':sha(state_bytes),'configSha256':sha(config_bytes),'attempt':attempt,'owner':owner,'events':events,'capture':selected,'controls':controls,'pids':sorted(pids),'pgids':sorted(pgids),'paths':paths}
+    need(len(encode(binding))<=65536,'Bounded original inspection binding required')
     return binding,state_bytes,config_bytes
 
 def inspect_native(binding):
