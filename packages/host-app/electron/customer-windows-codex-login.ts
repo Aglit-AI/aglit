@@ -10,9 +10,9 @@ import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-
 import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 
 type WindowsCodexLoginOptions={profile:string;assertOwner():Promise<unknown>;signal:AbortSignal};
-/** Reuse the official installed CLI, or fetch the pinned signed dependency into
+/** Resolve the pinned signed dependency into
  * this private app profile. Does not register an app or open a browser. */
-export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='automatic'):Promise<string>{
+export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='dependency'):Promise<string>{
  await options.assertOwner();options.signal.throwIfAborted();
  if(!['automatic','dependency'].includes(mode))throw Error('Closed native Codex dependency operation required');
  const root=path.win32.join(options.profile,'codex-sign-in-'+customerWindowsCodexRelease.version);

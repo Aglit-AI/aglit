@@ -411,3 +411,28 @@ but still needs a running-engine check; its diagnostic receipt grants no access.
 OpenVMM is still a development backend. The shipping Windows Store package retains
 `requireAdministrator` and `allowElevation`; neither Store unelevated operation
 nor a physical Windows Home host has been qualified.
+
+## Windows ownership split (2026-10-27)
+
+Host sign-in selects its pinned, signature-verified private CLI dependency;
+it does not register or launch the physical host's Codex desktop app. Desktop
+inside the original VM owns native tools, compatibility and recovery. Host
+reconnect verifies the original enrollment and complete admitted Desktop payload,
+then reuses its Limited interactive launcher without checking Codex/plugin
+versions or rerunning native-tool bootstrap. Initial legacy provisioning remains
+separate from this reconnect path.
+
+The changed reconnect program returned `resumed` on the original enrolled guest
+with full file-hash admission and a clean SSH exit. Host/engine process births,
+enrollment and settings were unchanged. This was a source-bound changed-action
+check; installed 5.0.97 still contains the old coupled bootstrap and is not a
+reconnect acceptance pass. Its actual current guest Codex registration was
+rejected by the earlier package version gate before the native worker.
+
+Tool readiness remains a separate explicit Desktop session-authority challenge;
+neither `resumed` nor a migration's `prepared` receipt proves a successful tool.
+The new Desktop-owned migration stays behind registry authorization and emits
+versioned receipts with `toolVerification: not-performed`. Its payload delivery,
+actual wrapper/browser/computer use, fresh-peer video/input and final Store
+submission remain unverified. The existing signed-sandbox renderer/API source
+adapter also still needs actual cold-load and owned reload acceptance.
