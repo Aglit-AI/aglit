@@ -35,6 +35,7 @@ final class MobileComputerExecutionController {
     var fallback = UIBackgroundTaskIdentifier.invalid
     var continuedTask: BGTask?
     var admissionDeadline: DispatchWorkItem?
+    var submission: DispatchWorkItem?
     var acceptingContinued = true
     var submitted = false
     var mode: String?
@@ -50,6 +51,7 @@ final class MobileComputerExecutionController {
 
     deinit {
       admissionDeadline?.cancel()
+      submission?.cancel()
       let backgroundIdentifier = fallback
       let task = continuedTask
       let identifier = taskIdentifier
@@ -116,10 +118,21 @@ final class MobileComputerExecutionController {
       }
     }
 
+    // Provider work can start now. Admission of a stronger OS grant must never
+    // add scheduler latency to the first message or claim a grant prematurely.
+    execution.mode = execution.fallback == .invalid ? "foreground" : "limited"
+    resolve(execution, result: .success(execution.mode!))
     if #available(iOS 26.0, *) {
-      requestContinued(execution)
+      DispatchQueue.main.async { [weak self, weak execution] in
+        guard let self, let execution, self.executions[id] === execution,
+              execution.acceptingContinued else { return }
+        guard UIApplication.shared.applicationState == .active else {
+          self.useFallback(execution); return
+        }
+        self.requestContinued(execution)
+      }
     } else {
-      useFallback(execution)
+      execution.acceptingContinued = false
     }
   }
 
@@ -179,7 +192,8 @@ final class MobileComputerExecutionController {
     let deadline = DispatchWorkItem { [weak self, weak execution] in
       MainActor.assumeIsolated {
         guard let self, let execution, self.executions[execution.id] === execution,
-              execution.mode == nil else { return }
+              execution.acceptingContinued,
+              !execution.submitted || execution.continuedTask == nil else { return }
         self.useFallback(execution)
       }
     }
@@ -187,9 +201,9 @@ final class MobileComputerExecutionController {
     DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: deadline)
 
     // SDK27's completion captures delayed admission errors and may take arbitrary
-    // time. Keep it off the main queue and bound our own wait; never queue work.
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let submitted: (Error?) -> Void = { error in
+    // time. Bound native admission without holding provider work; never queue it.
+    let submission = DispatchWorkItem { [weak self] in
+      let submitted: @Sendable (Error?) -> Void = { error in
         DispatchQueue.main.async {
           guard let self, let execution = self.executions[id], execution.taskIdentifier == identifier,
                 execution.acceptingContinued else {
@@ -197,6 +211,7 @@ final class MobileComputerExecutionController {
             return
           }
           if error != nil { self.useFallback(execution); return }
+          execution.submission = nil
           execution.submitted = true
           self.admitContinued(execution)
         }
@@ -208,19 +223,23 @@ final class MobileComputerExecutionController {
         catch { submitted(error) }
       }
     }
+    execution.submission = submission
+    DispatchQueue.global(qos: .userInitiated).async(execute: submission)
   }
 
   private func admitContinued(_ execution: Execution) {
-    guard execution.submitted, execution.continuedTask != nil else { return }
+    guard executions[execution.id] === execution, execution.acceptingContinued,
+          execution.submitted, execution.continuedTask != nil else { return }
     execution.admissionDeadline?.cancel()
     execution.admissionDeadline = nil
     execution.mode = "continued"
     endFallback(execution)
-    resolve(execution, result: .success("continued"))
   }
 
   private func useFallback(_ execution: Execution) {
     execution.acceptingContinued = false
+    execution.submission?.cancel()
+    execution.submission = nil
     execution.admissionDeadline?.cancel()
     execution.admissionDeadline = nil
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: execution.taskIdentifier)
@@ -235,7 +254,7 @@ final class MobileComputerExecutionController {
   }
 
   private func enteredBackground() {
-    for execution in Array(executions.values) where execution.fallback == .invalid && execution.continuedTask == nil {
+    for execution in Array(executions.values) where execution.fallback == .invalid && execution.mode != "continued" {
       expire(execution, reason: "foreground_only")
     }
   }
@@ -265,6 +284,8 @@ final class MobileComputerExecutionController {
 
   private func cleanup(_ execution: Execution, success: Bool) {
     execution.acceptingContinued = false
+    execution.submission?.cancel()
+    execution.submission = nil
     execution.admissionDeadline?.cancel()
     execution.admissionDeadline = nil
     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: execution.taskIdentifier)
