@@ -124,11 +124,11 @@ function createExternalNodeService(deps,options){
       }
       if(handle.parentCustodyReference!==undefined){if(typeof handle.parentCustodyReference!=='string'||handle.parentCustodyReference.length>256)throw Error('Invalid retained parent custody reference');row.parentCustodyReference=handle.parentCustodyReference;saveRow(row);}
       held.set(row.id,handle);
-      const cache=deps.cacheRoot({id:'external-'+sha(grant.id).slice(0,32),config:definition.config});
+      const cache=deps.cacheRoot({id:'external-'+sha(deps.repositoryIdentity(grant.repositoryUrl)+'\0'+grant.configPath).slice(0,32),config:definition.config});
       const cacheDirectory=node.branch?path.join(cache,'branches',node.branch):cache;
-      const buildDirectory=path.join(cacheDirectory,'builds',input.sourceCommit+'-'+input.configRevision.slice(0,16));
+      const buildDirectory=require('./pipeline-build-source.cjs').buildSourceDirectory(cacheDirectory);
       row.status='preparing';saveRow(row);save();admissionStarted=true;
-      await deps.createBuildWorktree(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id);
+      await deps.prepareBuildSource(repository,buildDirectory,input.sourceCommit,definition.sourcePaths,'external-'+row.id);
       const cwd=path.resolve(buildDirectory,definition.packagePath),actual=(await deps.readWorktreeHead(buildDirectory)).trim();
       if(actual!==input.sourceCommit||input.kind==='command'&&sha(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[node.command]||'')!==input.scriptSha256)throw Error('Prepared native source/script changed');
       row.token=crypto.randomUUID();row.admissions=(row.admissions||0)+1;

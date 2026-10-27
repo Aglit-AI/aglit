@@ -91,7 +91,7 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
   const base=configured.startsWith('~/')?path.join(os.homedir(),configured.slice(2)):path.isAbsolute(configured)?configured:path.join(os.homedir(),configured);
   const relative=path.relative(os.homedir(),path.resolve(base));
   if(!relative||relative.startsWith('..')||path.isAbsolute(relative))throw Error('Physical pipeline cache must remain in the original user profile');
-  return path.join(path.resolve(base),'physical',hash(command.authorization.id).slice(0,32),...(node.branch?['branches',...node.branch.split('/')]:[]));
+  return path.join(path.resolve(base),'physical',hash(repositoryIdentity(command.authorization.repositoryUrl)+'\0'+command.authorization.configPath).slice(0,32),...(node.branch?['branches',...node.branch.split('/')]:[]));
  }
  async function assertNoUnclosedPredecessor(command){
   const packagePath=value=>path.posix.dirname(path.posix.dirname(value.authorization.configPath));
@@ -121,25 +121,25 @@ async function createPhysicalPipelineExecutor({stateRoot,assertOwner,certificate
    const repository=fs.realpathSync(handle.sourceRepositoryDirectory),environment=nativeEnvironment(handle.environment,command.admission.sourceCommit);
    const executionContext=resolveCommandContext(handle.commandContext,environment);
    const capacity=storage.configuration(repository,environment.AGLIT_PACKAGE_CD_STATE_DIRECTORY||stateRoot);
-   // The durable preparation intent precedes every fetch/worktree side effect.
+   // The durable preparation intent precedes every fetch/source side effect.
    record.phase='preparing';record.preparationStartedAt=now();save(file,record);
    await storage.run('git',['-C',repository,'fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin',command.authorization.branch],{cwd:repository,env:{...executionContext.environment,...environment,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never'},stdio:'ignore',shell:false,windowsHide:true},capacity);
    await revalidate(handle);
    const definition=inspectSource(repository,command),cacheDirectory=cacheRoot(definition.config,command,definition.node);
    await windows.ensurePrivateDirectory(cacheDirectory,()=>revalidate(handle));
-   const builds=path.join(cacheDirectory,'builds');await windows.ensurePrivateDirectory(builds,()=>revalidate(handle));
-   const buildDirectory=path.join(builds,command.admission.sourceCommit+'-'+command.admission.configRevision.slice(0,16));
-   const captures=path.join(cacheDirectory,'captures');await windows.ensurePrivateDirectory(captures,()=>revalidate(handle));
-   const capture=path.join(captures,command.admission.sourceCommit+'-'+command.admission.configRevision+'.json');
-   if(fs.existsSync(buildDirectory)){
-    const saved=read(capture);
-    if(!saved||saved.buildDirectory!==buildDirectory||saved.sourceCommit!==command.admission.sourceCommit||saved.configRevision!==command.admission.configRevision)throw Error('Retained physical source preparation is unproven; preserve it');
-   }else{
-    const includes=sourcePaths(repository,command.admission.sourceCommit,definition.packagePath,definition.config.inputs);
-    await revalidate(handle);
-    await storage.run('python3',[resource('create-task-worktree.py'),buildDirectory,'--repo',repository,'--branch','pipeline-physical/'+command.receiptId,'--base',command.admission.sourceCommit,...includes.flatMap(value=>['--include',value])],{cwd:repository,env:{...executionContext.environment,...environment},stdio:'ignore',shell:false,windowsHide:true},capacity);
-    save(capture,{buildDirectory,sourceCommit:command.admission.sourceCommit,configRevision:command.admission.configRevision,inputsSha256:hash(JSON.stringify(includes)),completedAt:now()});
-   }
+   const reusable=require('./pipeline-build-source.cjs');
+   const buildDirectory=reusable.buildSourceDirectory(cacheDirectory);
+   const includes=sourcePaths(repository,command.admission.sourceCommit,definition.packagePath,definition.config.inputs);
+   await reusable.prepareBuildSource({repository,directory:buildDirectory,sourceCommit:command.admission.sourceCommit,sourcePaths:includes,owner:command.receiptId,
+    mkdir:directory=>windows.ensurePrivateDirectory(directory,()=>revalidate(handle)),
+    assertReusable:async()=>{await revalidate(handle);await assertNoUnclosedPredecessor(command);},
+    run:async(executable,args,settings)=>{
+     let stdout='',overflow=false;const maximum=settings.maxBuffer||8*1024*1024;
+     await storage.run(executable,args,{cwd:settings.cwd,env:{...executionContext.environment,...environment},stdio:'inherit',shell:false,windowsHide:true},capacity,()=>revalidate(handle),
+      (stream,data)=>{if(stream==='stdout'&&!overflow){stdout+=data.toString('utf8');if(Buffer.byteLength(stdout)>maximum){overflow=true;stdout='';}}},false);
+     if(overflow)throw Error('Bounded physical source output required');
+     return {stdout};
+    }});
    await revalidate(handle);
    const cwd=path.resolve(buildDirectory,definition.packagePath);
    if(git(buildDirectory,['rev-parse','HEAD'],4096)!==command.admission.sourceCommit||git(buildDirectory,['status','--porcelain','--untracked-files=no'],65536)||hash(JSON.parse(fs.readFileSync(path.join(cwd,'package.json'),'utf8')).scripts?.[command.admission.command]||'')!==command.admission.scriptSha256)throw Error('Prepared physical source or script changed');

@@ -340,6 +340,8 @@ function releaseInputs(packageName,platform,readManifest){
     'packages/pipeline-app/src/physical-pipeline-executor.cjs',
     'packages/pipeline-app/src/physical-pipeline-host-worker-entry.cjs',
     'packages/pipeline-app/src/physical-pipeline-host-worker.cjs',
+    'packages/pipeline-app/src/pipeline-build-source.cjs',
+    'packages/pipeline-app/src/pipeline-build-source.schema.json',
     'packages/pipeline-app/src/pipeline-config.cjs',
    ])paths.add(relative);
   }
