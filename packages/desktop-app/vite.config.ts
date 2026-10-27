@@ -25,6 +25,21 @@ const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
 const sourceHostUi = process.env.AGLIT_SOURCE_HOST_UI === '1';
 
+// The native source snapshot records disk files. React's refresh endpoint is a
+// virtual module with an absolute-looking file ID; resolve the same installed
+// vendor runtime to its real file instead of treating it as authored source.
+function customerHostReactRefreshRuntime(): Plugin {
+  const runtime = path.join(path.dirname(createRequire(path.join(__dirname, 'package.json')).resolve('@vitejs/plugin-react-swc')), 'refresh-runtime.js');
+  return {
+    name: 'aglit-host-react-refresh-file', enforce: 'pre',
+    resolveId(id) { if (id === '/@react-refresh') return runtime; },
+    load(id) {
+      if (id === runtime) return fs.readFileSync(runtime, 'utf8').replace(/__README_URL__/g, 'https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react-swc');
+    },
+  };
+}
+
+
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(
     String(value || '')
@@ -359,6 +374,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           return cleaned === code ? null : { code: cleaned, map: null };
         },
       },
+      ...(sourceHostUi ? [customerHostReactRefreshRuntime()] : []),
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
