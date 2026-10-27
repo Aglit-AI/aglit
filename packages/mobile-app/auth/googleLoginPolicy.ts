@@ -78,11 +78,9 @@ export const resolveGoogleLoginPolicy = (
       clients.loginAndroidClientId,
       toolsClientIds
     );
-    configure.webClientId = requireDedicatedLoginClient(
-      'web',
-      clients.loginWebClientId,
-      toolsClientIds
-    );
+    // Android requests an ID token for the server's Web OAuth client. The
+    // package/certificate Android client remains Google's platform binding.
+    configure.webClientId = loginClientId;
     return { loginClientId, configure };
   }
 

@@ -57,10 +57,22 @@ binding, including `signed` and `unsigned-build-only`; the latter still requires
 its existing publication acceptance. Saved receipts retain the actual policy,
 and the publisher inspects the selected bytes using that policy.
 
-Mac Host installers remain signed and notarized. The Desktop application runs
-inside the VM and requires its Aglit Developer ID signature, without a notary
-ticket. The public Desktop producer, independent publisher and native activation
-gate use that same policy. Receipt hashes and the exact serving build identity
+Public Mac Desktop and Host installers are signed and notarized. Desktop builds
+require an existing `APPLE_NOTARY_PROFILE`, notarize the app before archiving, then
+notarize and validate the signed DMG before sealing the build receipt.
+The Mac Desktop target may set `macNotaryProfile` to an existing Keychain profile
+name. This closed, Mac-only setting overrides `APPLE_NOTARY_PROFILE` for that
+target's package children and participates in the frozen command signature. It
+does not import credentials, change the code signer, alter sibling targets or
+restart the launcher. Install a controller supporting the setting before adding
+it to the private target configuration, and preserve existing failed-command
+receipts when moving a new source to the current account's profile. Changing the
+profile never resumes a retained command under a different signature.
+Internal Desktop installs on registry-resolved managed VMs use the signed-VM
+admission by default, without requiring a notary ticket or Gatekeeper assessment.
+That exception retains the Aglit Developer ID team, hardened runtime, exact
+archive/source and native helper checks; it never changes macOS security settings.
+The public shared-archive validator remains strict by default. Receipt hashes and the exact serving build identity
 remain required. A supervised Desktop update promotes a ready generation through
 the original running supervisor; it does not use the Host installer or restart
 the VM. A whole native baseline update and a compatible code delta are separate

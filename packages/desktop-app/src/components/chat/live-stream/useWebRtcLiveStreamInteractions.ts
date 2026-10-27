@@ -1,3 +1,5 @@
+import { mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
+import { recordNativeInputStage } from './nativeInputDiagnostics';
 /* eslint-disable max-lines */
 import type {
   KeyboardEvent as ReactKeyboardEvent,
@@ -440,8 +442,9 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcInputReady = true,
   webRtcVideoRef,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
-  const preferFallbackInputTransport = detectMobileEmbed() ||
-    (Boolean(registeredDeviceId) && isCustomerHostGuestView());
+  const nativeMobileInput = Boolean(mobileNativeRuntimeBridge());
+  const preferFallbackInputTransport = !nativeMobileInput && (detectMobileEmbed() ||
+    (Boolean(registeredDeviceId) && isCustomerHostGuestView()));
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
@@ -759,7 +762,7 @@ export const useWebRtcLiveStreamInteractions = ({
     // lane available while a mobile WebView repairs its input channel. The fallback
     // scheduler preserves reliable ordering and target identity, so Send must not
     // silently no-op while decoded video remains usable during a reconnect.
-    requireDirectInputTransport: false,
+    requireDirectInputTransport: nativeMobileInput,
     directInputFallback: async payload => {
       const resolvedAgentId = (agentId ?? '').trim();
       if (!sessionId || !resolvedAgentId) {
@@ -824,6 +827,7 @@ export const useWebRtcLiveStreamInteractions = ({
         }
         try {
           channel.send(JSON.stringify(payload));
+          if (['click', 'mouseDown', 'mouseUp'].includes(String(payload.type))) recordNativeInputStage('reliable-sent');
           logInputDebug('transport-dispatch', {
             transport: 'reliable',
             outcome: 'sent',
@@ -2568,6 +2572,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-down', { interactive: isInteractive, ready: interaction.isReady, bound: Boolean(sessionId), peer: Boolean(webrtcSessionId), reliable: webRtcInputReliableChannelRef.current?.readyState === 'open' });
       if (!isInteractive) {
         return;
       }
@@ -2782,6 +2787,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handlePointerUp = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
+      recordNativeInputStage('pointer-up', { interactive: isInteractive, ready: interaction.isReady, touch: event.pointerType === 'touch' });
       if (event.pointerType === 'touch') {
         const activeGesture = activeTouchGestureRef.current;
         const wasSuppressingRemoteTouch = suppressRemoteTouchPointerUntilReleaseRef.current;
@@ -2857,6 +2863,7 @@ export const useWebRtcLiveStreamInteractions = ({
           !clientMoved &&
           !pointerDragMovedRef.current &&
           (activeGesture == null || (activeGesture.kind === 'tap' && !activeGesture.moved));
+        recordNativeInputStage('touch-tap', { accepted: Boolean(shouldSendTouchClick), target: Boolean(target), moved: Boolean(clientMoved || pointerDragMovedRef.current) });
         if (shouldSendTouchClick && target) {
           const clickType = getTouchClickType();
           suppressNextSyntheticClick();
@@ -4253,6 +4260,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
+      recordNativeInputStage('touch-end', { interactive: isInteractive, ready: interaction.isReady });
       if (!isInteractive || !interaction.isReady) {
         if (event.touches.length === 0) {
           resetTrackedTouchSequence();
@@ -4505,6 +4513,57 @@ export const useWebRtcLiveStreamInteractions = ({
       shouldDeferSingleTouchToPointerPath,
     ]
   );
+
+  useEffect(() => {
+    const container = interactiveContainerRef.current;
+    if (!container || !isInteractive || isPreview || (!nativeMobileInput && !detectMobileEmbed())) {
+      return;
+    }
+    let width = container.clientWidth;
+    let height = container.clientHeight;
+    const updateGeometry = () => {
+      const nextWidth = container.clientWidth;
+      const nextHeight = container.clientHeight;
+      if (width === nextWidth && height === nextHeight) return;
+      width = nextWidth;
+      height = nextHeight;
+
+      // A fold, rotation or keyboard resize invalidates gesture start coordinates.
+      // Retire the old press at its last remote point, then wait for fingers to lift.
+      const touchPointers = new Set(activeTouchPointerIdsRef.current);
+      const hadTouch = touchPointers.size > 0 || activeTouchGestureRef.current !== null;
+      const hadPress = hadTouch || pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current;
+      handleTouchCancel();
+      activeTouchPointerIdsRef.current = touchPointers;
+      suppressRemoteTouchPointerUntilReleaseRef.current = hadTouch;
+      pendingClickDragRef.current = null;
+      pointerDragStartRef.current = null;
+      pointerDragStartClientRef.current = null;
+      pointerDragLastTargetRef.current = null;
+      mouseDragStartRef.current = null;
+      mouseDragActiveRef.current = false;
+      pointerDragMovedRef.current = false;
+      if (hadPress) suppressNextSyntheticClick();
+      if (trackpadRafRef.current !== null) {
+        window.cancelAnimationFrame(trackpadRafRef.current);
+        trackpadRafRef.current = null;
+      }
+      pendingTrackpadDeltaRef.current = { x: 0, y: 0 };
+      if (pendingMoveTimeoutRef.current !== null) {
+        window.clearTimeout(pendingMoveTimeoutRef.current);
+        pendingMoveTimeoutRef.current = null;
+      }
+      pendingMoveEventRef.current = null;
+      setClampedPanOffset(panOffsetRef.current);
+    };
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateGeometry);
+    observer?.observe(container);
+    window.addEventListener('resize', updateGeometry);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateGeometry);
+    };
+  }, [handleTouchCancel, isInteractive, isPreview, nativeMobileInput, setClampedPanOffset, suppressNextSyntheticClick]);
 
   useEffect(() => {
     if (!isInteractive) {

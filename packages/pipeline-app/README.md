@@ -67,6 +67,16 @@ selector reaches that collector as `AGLIT_PACKAGE_CD_EMPLOYEE_ID`; it grants no
 guest SDK or generic VM command. Agent workflows still require the registered
 device task runtime; existing frozen command runs remain unchanged.
 
+## Finite operator retries
+
+An explicitly authorized CLI fallback using `--target <id> --retry <id>`
+dispatches one admitted native attempt. After its durable `closed` outcome,
+the coordinator stops admitting workers and drains the existing reservation;
+it does not keep forcing builds of the same source on later polling cycles.
+Busy admission may still wait. Held or interrupted native custody still needs
+its original reconciliation and is never cleared to finish the command.
+Normal continuous deployment, progression gates and other owners are unchanged.
+
 ## Dashboard reads
 
 Package CD retains the manifest package name in each target's local release state.
@@ -145,6 +155,34 @@ The outer device-authority wrapper serves this read directly from its preserved
 cloud archive, even when execution authority was moved to the retired device.
 It never forwards the archive read or initializes that device engine. Later
 device-only records may be absent; the UI identifies this archive explicitly.
+
+### Source choices in shared reports
+
+Every package worker publishes the complete configured target set. For eligible
+new-build targets, a reporter without its own source observation reads the
+canonical committed branch through the existing read-only observer. A sibling
+worker must not erase a valid source choice merely because its process did not
+observe that target during admission. Failed observations remain unavailable;
+this does not admit work, change gates, or weaken retained-failure checks.
+
+A new-build selector may use the native runner’s separately recorded terminal
+retry history for the exact saved retry ID and request timestamp. Earlier
+occurrences are not attached to the current failure just to satisfy ingress.
+Any reported running, deferred or interrupted recovery remains a hold; absent
+or mismatched native history remains unknown. The native queue independently
+checks recovery ownership before source preparation.
+
+Active new-build admission re-derives the retained failure’s committed pipeline
+plan from the current native configuration before comparing its saved signature.
+The same canonical plan loader is used during admission. Raw target defaults
+can omit command metadata; they are not a substitute for that plan. Original
+state bytes, retained files, Git bindings and admitted source checks still hold.
+
+The Mac desktop new-source checkout includes the canonical native release inputs
+in addition to workspace dependency packages. The existing release-input reader
+uses manifests from the selected Git revision, including shared public-API worker
+sources imported by the desktop compiler. Input materialization does not alter
+bundler privacy substitutions, artifact admission, or release checks.
 
 ## Command progress and external approval waits
 

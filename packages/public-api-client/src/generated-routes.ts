@@ -327,6 +327,10 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
   };
+  '/subscriptions/access': {
+    input: {};
+    output: components['schemas']['SubscriptionAccessStatus'];
+  };
   '/subscriptions/cancel': {
     input: {};
     output: unknown;
@@ -334,6 +338,12 @@ export interface GeneratedPublicApiRoutes {
   '/subscriptions/checkout': {
     input: {};
     output: unknown;
+  };
+  '/subscriptions/mac/verify': {
+    input: {
+  "purchaseId": string;
+};
+    output: components['schemas']['SubscriptionAccessStatus'];
   };
   '/subscriptions/mobile': {
     input: {};
@@ -357,6 +367,20 @@ export interface GeneratedPublicApiRoutes {
   '/subscriptions/upgrade': {
     input: {};
     output: unknown;
+  };
+  '/subscriptions/windows/session': {
+    input: {};
+    output: {
+  "serviceTicket": string;
+  "publisherUserId": string;
+  "storeId": string;
+};
+  };
+  '/subscriptions/windows/verify': {
+    input: {
+  "storeKey": string;
+};
+    output: components['schemas']['SubscriptionAccessStatus'];
   };
   '/team/access': {
     input: {} | {
@@ -1138,6 +1162,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     responseKind: 'json',
     requestBodyKeys: ["publicKey","fingerprint","signature","timestamp","allowedAgents","deviceTunnel","mcpServerInfo"],
   },
+  '/subscriptions/access': {
+    pathTemplate: '/subscriptions/access',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
   '/subscriptions/cancel': {
     pathTemplate: '/subscriptions/cancel',
     method: 'POST',
@@ -1153,6 +1185,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'void',
     requestBodyKeys: null,
+  },
+  '/subscriptions/mac/verify': {
+    pathTemplate: '/subscriptions/mac/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["purchaseId"],
   },
   '/subscriptions/mobile': {
     pathTemplate: '/subscriptions/mobile',
@@ -1193,6 +1233,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'void',
     requestBodyKeys: null,
+  },
+  '/subscriptions/windows/session': {
+    pathTemplate: '/subscriptions/windows/session',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/subscriptions/windows/verify': {
+    pathTemplate: '/subscriptions/windows/verify',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["storeKey"],
   },
   '/team/access': {
     pathTemplate: '/team/access',

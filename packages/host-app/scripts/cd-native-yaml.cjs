@@ -4,8 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
 const root=path.resolve(__dirname,'../../..');
-const version='2.8.4';
-const integrity='sha512-ml/JPOj9fOQK8RNnWojA67GbZ0ApXAUlN2UQclwv2eVgTgn7O9gg9o7paZWKMp4g0H3nTLtS9LVzhkpOFIKzog==';
+const version='2.9.1';
+const integrity='sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==';
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const fail=()=>{throw Error('Frozen Mac Host YAML bootstrap is unavailable or changed');};
 const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');

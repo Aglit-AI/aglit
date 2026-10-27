@@ -33,6 +33,9 @@ const shouldBundleDistModels = (process.env.AGLIT_BUNDLE_DIST_MODELS || '').trim
 
 const config = {
   ...baseConfig,
+  // Electron resolves Mac helpers from raw CFBundleName, not executableName.
+  // Localized names and app.setName retain the visible Mini Computer title.
+  productName: process.platform === 'darwin' ? 'Aglit AI' : baseConfig.productName,
   win: {
     ...(baseConfig.win || {}),
     signtoolOptions: {
@@ -58,8 +61,8 @@ if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
   config.win.signtoolOptions = {};
 }
 
-// The dedicated desktop GitHub target signs both the app and installer. The
-// guest runtime does not require a notarization round-trip for distribution.
+// The public Desktop GitHub target signs and notarizes the app and installer.
+// Only the separate internal managed-VM archive path may omit notarization.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
   config.dmg = { ...(config.dmg || {}), sign: true };
   const source = require('node:child_process').execFileSync('git', ['rev-parse', 'HEAD'], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8' }).trim();
@@ -354,6 +357,7 @@ for (const pattern of [
   'node_modules/@aglit-ai/sdk/**',
   'node_modules/@aglit-ai/types/**',
   'node_modules/undici/**',
+  'node_modules/ws/**',
 ]) {
   if (!config.asarUnpack.includes(pattern)) config.asarUnpack.push(pattern);
 }

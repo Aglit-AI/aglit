@@ -6,6 +6,10 @@ const files=require('./package-receipt-files.cjs'),builds=require('./package-bui
 const contract=require('../../packages/host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 const {processIdentity,hashFile}=require('../../packages/host-setup-shared/src/native/customer-download-process.cjs');
 const schema=require('./original-package-qualification.schema.json');
+const releaseContract=require('./github-package-contract.cjs');
+// Resolve only this authored receipt reference through its existing closed parser.
+if(schema.properties.receipt.$ref!=='github-package-release.schema.json')throw Error('Closed original PackageCD qualification schema required');
+const requestSchema={...schema,properties:{...schema.properties,receipt:require('./github-package-release.schema.json')}};
 const root=path.resolve(__dirname,'../..'),uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const need=(v,message='Original PackageCD qualification provenance unavailable')=>{if(!v)throw Error(message);};
 const same=(a,b)=>contract.canonical(a)===contract.canonical(b);
@@ -39,7 +43,8 @@ function nativeInput(built,selected,buildOperation,selector=process.env.AGLIT_PA
  return{descriptor,seal};
 }
 function sourceEvidence(request,retained){
- need(contract.matches(schema,request)&&platform());
+ need(releaseContract.fields(request,requestSchema)&&platform(),'Closed original PackageCD qualification request required');
+ let receipt;try{receipt=releaseContract.parseReceipt(request.receipt);}catch{throw Error('Closed original PackageCD qualification receipt required');}
  const source=builds.sourceHead(root);need(retained?source===retained.sourceCommit:source===process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT&&request.employeeId===process.env.AGLIT_PACKAGE_CD_EMPLOYEE_ID);
  if(process.platform==='win32')require('../../packages/pipeline-app/src/original-windows-launch-context.cjs').assertOriginalWindowsLimitedHost();
  // A closed fixed qualifier supplies this channel; other inherited selectors grant nothing.
@@ -58,7 +63,7 @@ function sourceEvidence(request,retained){
  need(publication.file===path.join(pubRoot,pub.id,'operation.json')&&uuid.test(pub.id));files.directory(path.dirname(publication.file),true);
  const repo='Aglit-AI/host-app-release'+(request.channel==='canary'?'-canary':'');
  need(pub.kind==='aglit-package-publication-stage-v1'&&pub.version===1&&pub.packageName==='host-app'&&pub.platform===nativePlatform&&pub.sourceRoot===root&&pub.requestedSource===source&&pub.releaseVersion===built.version&&pub.originalDirectory===built.directory&&same(pub.originalAssets,built.assets)&&['published','cleanup-deferred','cleaned'].includes(pub.state)&&pub.publication?.published===true&&pub.publication.repository===repo&&pub.publication.sourceCommit===source&&pub.publication.version===built.version&&pub.publication.platform===nativePlatform&&/^[a-f0-9]{64}$/.test(pub.publication.publicSnapshotSha256),'Actual completed original publication required');
- const receipt=require('./github-package-contract.cjs').parseReceipt(request.receipt),receiptHash=files.hash(Buffer.from(JSON.stringify(receipt)+'\n'));
+ const receiptHash=files.hash(Buffer.from(JSON.stringify(receipt)+'\n'));
  need(receipt.package==='host-app'&&receipt.platform===nativePlatform&&receipt.sourceCommit===source&&receipt.version===built.version&&same(buildAssets(receipt),built.assets)&&pub.assets?.some(row=>row.name==='github-release-'+nativePlatform+'.json'&&row.sha256===receiptHash),'Public receipt differs from original sealed publication');
  const native=nativeInput(built,selected,operation,retained?.evidence[4].file);
  return{source,nativePlatform,employee,selected,built,operation,archived,publication,native,receipt,receiptHash};
@@ -94,13 +99,15 @@ $result=@{};foreach($row in @(@('Aglit AI.exe','executableSha256',268435456),@('
 async function begin(request){
  const admitted=sourceEvidence(request),{source,nativePlatform,employee,built,receipt}=admitted;
  const originals=[admitted.selected,admitted.operation,admitted.archived,admitted.publication,admitted.native.descriptor,admitted.native.seal];
+ // A first read-only DMG mount can add macOS's recent-checksum xattr. Complete
+ // native inspection before pinning file metadata; then independently hash and
+ // hold every original asset against the sealed receipt for the remaining work.
+ const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
+ need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');assertEvidence(originals);
  const held=await files.holdAssets(built.directory,built.assets.map(row=>row.name),32*1024**3);
  try{
   need(same(held.assets,built.assets));
-  // This function owns and closes the existing native publisher guardian. The
-  // observation records that actual mechanism, never an unobserved child PID.
-  const inspected=require('./github-package-release.cjs').inspect(built.directory,'host-app',nativePlatform,built.version,source,receipt.windowsSigningPolicy||'signed');
-  need(same(inspected,receipt),'Fresh canonical native byte inspection differs from public receipt');held.assertUnchanged();assertEvidence(originals);
+  held.assertUnchanged();assertEvidence(originals);
   const hostFiles=nativePlatform==='win'?windowsHostFiles(built):null;
   const coordinator=processIdentity(process.pid),id=crypto.randomUUID();
   const namespace=path.join(os.homedir(),'.aglit-ai/pipelines/host-app/public-qualification');await files.privateDirectory(namespace,true);
@@ -128,10 +135,16 @@ async function finish(reference){
  const ctx=read(reference);
  // Admission verifies actual installer lineage, setup/tools, both cold native
  // occurrences, and original-scope restoration. A caller cannot submit success.
- await require('./pipeline-customer-download-acceptance.cjs').admitPublicPhysical({family:'original-package-cd',reference},ctx.channel);
- const receipt=evidence(path.join(ctx.recordRoot,'receipt.json'));
- need(receipt.value.coreSha256===ctx.coreSha256&&receipt.value.producerSource===ctx.job.sha&&receipt.value.inputSha256===ctx.inputSha256&&receipt.value.installerSha256===ctx.candidate.installerSha256);
- const completion={kind:'aglit-original-package-cd-qualification-complete-v1',version:1,operationSha256:reference.operationSha256,receiptSha256:receipt.original.sha256,coreSha256:ctx.coreSha256,completedAt:Date.now()};
+ let receiptSha256;
+ if(ctx.platform==='mac'){
+  const physical=await require('./pipeline-customer-download-physical.cjs').admitOriginal({family:'original-package-cd',reference});
+  need(physical.coreSha256===ctx.coreSha256&&physical.producerSource===ctx.job.sha&&physical.inputSha256===ctx.inputSha256&&physical.installerSha256===ctx.candidate.installerSha256&&read(reference).coreSha256===ctx.coreSha256);receiptSha256=physical.receiptSha256;
+ }else{
+  await require('./pipeline-customer-download-acceptance.cjs').admitPublicPhysical({family:'original-package-cd',reference},ctx.channel);
+  const receipt=evidence(path.join(ctx.recordRoot,'receipt.json'));
+  need(receipt.value.coreSha256===ctx.coreSha256&&receipt.value.producerSource===ctx.job.sha&&receipt.value.inputSha256===ctx.inputSha256&&receipt.value.installerSha256===ctx.candidate.installerSha256);receiptSha256=receipt.original.sha256;
+ }
+ const completion={kind:'aglit-original-package-cd-qualification-complete-v1',version:1,operationSha256:reference.operationSha256,receiptSha256,coreSha256:ctx.coreSha256,completedAt:Date.now()};
  files.exclusive(path.join(path.dirname(reference.operationPath),'completion.json'),JSON.stringify(completion)+'\n');
  return completion;
 }
@@ -226,7 +239,8 @@ async function verifyPublished(channel,employeeId){
  if(platform()==='win'){const ctx=prepareWindowsMaintenance(reference);dispatchWindowsMaintenance(ctx,'checkpoint');await awaitWindowsMaintenance(ctx);}
  // The collector retains this actual process occurrence throughout genuine
  // public download/install, automatic setup, native tools and ordinary reopen.
- await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
+ if(platform()==='mac')await require('./pipeline-customer-download-physical.cjs').collectOriginal({family:'original-package-cd',reference});
+ else await require('./pipeline-customer-download-acceptance.cjs').collectPublicPhysical({family:'original-package-cd',reference},channel);
  return finish(reference);
 }
 module.exports.publishedRequest=publishedRequest;

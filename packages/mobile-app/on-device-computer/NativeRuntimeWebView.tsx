@@ -1,0 +1,304 @@
+import { createComputerDocumentBridge } from './computerDocumentBridge';
+import { MOBILE_WEB_SURFACE_CSS } from '../utils/mobileWebSurface';
+import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
+import { useEffect, useMemo, useRef } from 'react';
+import { Keyboard, Linking, NativeModules, Platform, StyleSheet } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { PrivateNativeRuntimeBridge, PrivateNativeRuntimeRequest, PrivateNativeRuntimeStreamEvent } from '../../host-setup-shared/src/contracts/private-native-runtime';
+import { parseMobileAgentSetupStateInput } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+
+const MAX_MESSAGE = 8 * 1024 * 1024;
+const MAX_CHUNK = 60 * 1024;
+const MAX_BACKLOG = 256 * 1024;
+const ID = /^[a-zA-Z0-9-]{1,80}$/;
+type Frame = { version: 1; token: string; document: string; id: string; method: string; payload?: unknown };
+type Stream = { close?: () => void; closed: boolean };
+type Packet = { id: string; seq: number; payload: PrivateNativeRuntimeStreamEvent; size: number };
+export type NativeRuntimeWebViewProps = {
+  nativeRuntime: PrivateNativeRuntimeBridge;
+  computers?: MobileComputersBridge;
+  active?: boolean;
+  /** Native composition input. Never accept this URL from a website or route parameter. */
+  sourceUrl: string;
+  onOpenComputer?: () => void;
+  onDocumentReset?: () => void;
+  onViewerDiagnostic?: (stage: string) => void;
+  onFullscreenChange?: (fullscreen: boolean) => void;
+};
+
+function bytes(text: string) {
+  let size = 0;
+  for (const character of text) { const code = character.codePointAt(0)!; size += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4; }
+  return size;
+}
+function pinnedOrigin(sourceUrl: string) {
+  const url = new URL(sourceUrl);
+  if (url.username || url.password || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('A trusted HTTPS UI URL or loopback development URL is required');
+  return url.origin;
+}
+function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+
+function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
+  return `(function(){
+    if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
+    function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
+    function mobilePresentation(){
+      document.documentElement.classList.add('aglit-mobile-webview-embed','aglit-native-mini-computer');
+      document.documentElement.setAttribute('data-aglit-native-platform',${JSON.stringify(Platform.OS)});
+      if(document.body)document.body.classList.add('aglit-mobile-webview-embed');
+      var surfaceStyle=document.getElementById('aglit-native-web-surface');
+      if(!surfaceStyle){surfaceStyle=document.createElement('style');surfaceStyle.id='aglit-native-web-surface';(document.head||document.documentElement).appendChild(surfaceStyle);}
+      surfaceStyle.textContent=${JSON.stringify(MOBILE_WEB_SURFACE_CSS + `
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active),
+        html.aglit-native-mini-computer:not(.aglit-stream-fullscreen-active) body,
+        html.aglit-native-mini-computer .aglit-new-chat-surface:not(.is-remote-launched-desktop) { background: #fff !important; }
+        html.aglit-native-mini-computer .aglit-new-chat-surface::before,
+        html.aglit-native-mini-computer .aglit-new-chat-grain { display: none !important; }
+      `)};
+    }
+    mobilePresentation();mobileViewport();addEventListener('DOMContentLoaded',mobilePresentation,{once:true});
+    addEventListener('resize',mobileViewport);window.visualViewport?.addEventListener('resize',mobileViewport);
+    var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
+    var pending=new Map(),streams=new Map(),invalidated=new Set();
+    function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
+    function closeStream(id){streams.delete(id);post(id,'close');}
+    function call(method,payload){return new Promise(function(resolve,reject){
+      if(!alive){reject(new Error('Native runtime disconnected'));return;}
+      var id='request-'+(++sequence),timer=setTimeout(function(){pending.delete(id);post(id,'cancel');reject(new Error('Native request timed out'));},method==='setupConnect'?300000:method==='setupSave'?180000:60000);
+      pending.set(id,{resolve:resolve,reject:reject,timer:timer});post(id,method,payload);
+    });}
+    function invalidate(){if(!alive)return;alive=false;
+      pending.forEach(function(item){clearTimeout(item.timer);item.reject(new Error('Native runtime disconnected'));});pending.clear();
+      streams.forEach(function(listener){try{listener({type:'error'});}catch(_){}});streams.clear();
+      invalidated.forEach(function(listener){try{listener();}catch(_){}});invalidated.clear();
+    }
+    Object.defineProperty(window,'__aglitNativeRuntimeReceive',{configurable:false,value:function(frame){
+      if(!alive||frame.token!==token||frame.document!==documentId)return;
+      if(frame.type==='invalidated'){invalidate();return;}
+      if(frame.type==='event'){
+        var listener=streams.get(frame.id);
+        try{if(listener)listener(frame.payload);}catch(_){closeStream(frame.id);}finally{post(frame.id,'ack',{seq:frame.seq});}
+        if(frame.payload.type==='end'||frame.payload.type==='error')streams.delete(frame.id);
+        return;
+      }
+      var item=pending.get(frame.id);if(!item)return;pending.delete(frame.id);clearTimeout(item.timer);
+      if(frame.type==='resolve')item.resolve(frame.payload);else item.reject(new Error(frame.message||'Native request failed'));
+    }});
+    var bridge={version:1,kind:'mobile',getConnectionState:function(){return call('state');},request:function(input){return call('request',input);},
+      openStream:function(input,listener){return new Promise(function(resolve,reject){
+        if(!alive){reject(new Error('Native runtime disconnected'));return;}
+        var id='stream-'+(++sequence),timer=setTimeout(function(){pending.delete(id);closeStream(id);reject(new Error('Native stream timed out'));},60000);
+        streams.set(id,listener);pending.set(id,{resolve:function(){resolve(function(){closeStream(id);});},reject:function(error){streams.delete(id);reject(error);},timer:timer});post(id,'openStream',input);
+      });},onInvalidated:function(listener){invalidated.add(listener);return function(){invalidated.delete(listener);};}
+      ${openComputer ? ",openComputer:function(){return call('openComputer');}" : ''}
+      ${connect ? ",connect:function(){return call('connect');}" : ''}
+      ${setup ? ",setup:{version:1,kind:'mobile',getState:function(input){return call('setupState',input);},connectProvider:function(input){return call('setupConnect',input);},saveConfiguration:function(input){return call('setupSave',input);},cancel:function(){return call('setupCancel');}}" : ''}
+    };
+    Object.defineProperty(window,'aglitNativeRuntime',{configurable:false,value:Object.freeze(bridge)});
+    post('bootstrap','hello');
+    dispatchEvent(new Event('aglitMobileBridgeReady'));
+    var lastFullscreen;
+    function presentation(){var fullscreen=document.documentElement.classList.contains('aglit-stream-fullscreen-active');
+      if(fullscreen!==lastFullscreen){lastFullscreen=fullscreen;post('presentation','presentation',{fullscreen:fullscreen});}}
+    var presentationObserver=new MutationObserver(presentation);
+    presentationObserver.observe(document.documentElement,{attributes:true,attributeFilter:['class']});presentation();
+    ${diagnostics ? `window.__AGLIT_NATIVE_INPUT_DIAGNOSTICS__=true;var lastDiagnostic='';var diagnosticTimer=setInterval(function(){
+      if(!alive){clearInterval(diagnosticTimer);return;}
+      var steps=window.__aglitRemoteDesktopWebRtcDebugState?.viewerSteps||[];
+      var step=steps.length?steps.slice(-4).map(function(item){return item.step;}).join(' ').slice(-384):'not-mounted';
+      var entry=document.querySelector('script[type=module][src]')?.getAttribute('src')||'none';
+      var stage=entry+' '+document.visibilityState+' rtc:'+typeof window.RTCPeerConnection+' '+step;
+      if(stage!==lastDiagnostic){lastDiagnostic=stage;post('viewer-diagnostic','diagnostic',{stage:stage});}
+    },1000);` : ''}
+
+    addEventListener('pagehide',function(){presentationObserver.disconnect();streams.forEach(function(_,id){post(id,'close');});pending.forEach(function(_,id){post(id,'cancel');});invalidate();},{once:true});
+  })();true;`;
+}
+
+/** The original product UI receives only the private runtime capability. The controlled browser is a different native surface. */
+export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, active = true, onOpenComputer, onDocumentReset, onViewerDiagnostic, onFullscreenChange }: NativeRuntimeWebViewProps) {
+  const origin = useMemo(() => pinnedOrigin(sourceUrl), [sourceUrl]);
+  const secret = useMemo(() => Crypto.randomUUID(), [nativeRuntime, sourceUrl]);
+  const ref = useRef<WebView>(null);
+  const activeRef = useRef(active); activeRef.current = active;
+  const host = useRef<{
+    document: string | null; generation: number; live: boolean; requests: Set<string>; streams: Map<string, Stream>;
+    queue: Packet[]; inFlight: Packet | null; backlog: number; sequence: number; timer: ReturnType<typeof setTimeout> | null;
+  }>({ document: null, generation: 0, live: true, requests: new Set(), streams: new Map(), queue: [], inFlight: null, backlog: 0, sequence: 0, timer: null });
+
+  const computerDocument = useMemo(() => computers ? createComputerDocumentBridge({ origin, token: secret, computers,
+    current: () => host.current.live,
+    send: script => ref.current?.injectJavaScript(script),
+  }) : null, [computers, origin, secret]);
+
+  function inject(value: Record<string, unknown>, document = host.current.document) {
+    if (!host.current.live || !document) return;
+    const serialized = JSON.stringify({ ...value, token: secret, document });
+    if (bytes(serialized) > MAX_MESSAGE) throw new Error('Native response exceeds the bridge limit');
+    ref.current?.injectJavaScript(`window.__aglitNativeRuntimeReceive&&window.__aglitNativeRuntimeReceive(${serialized.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')});true;`);
+  }
+  function pump() {
+    const state = host.current;
+    if (state.inFlight || !state.queue.length || !state.live) return;
+    const packet = state.queue.shift()!; state.inFlight = packet;
+    state.timer = setTimeout(() => { terminateStream(packet.id, true); }, 15000);
+    inject({ type: 'event', id: packet.id, seq: packet.seq, payload: packet.payload });
+  }
+  function terminateStream(id: string, error = false) {
+    const state = host.current, stream = state.streams.get(id);
+    if (stream) { stream.closed = true; stream.close?.(); state.streams.delete(id); }
+    for (const packet of state.queue.filter(packet => packet.id === id)) state.backlog -= packet.size;
+    state.queue = state.queue.filter(packet => packet.id !== id);
+    if (state.inFlight?.id === id) {
+      state.backlog -= state.inFlight.size; state.inFlight = null;
+      if (state.timer) clearTimeout(state.timer); state.timer = null;
+    }
+    if (error) inject({ type: 'event', id, seq: ++state.sequence, payload: { type: 'error' } });
+    pump();
+  }
+  function enqueue(id: string, event: PrivateNativeRuntimeStreamEvent) {
+    const state = host.current;
+    if (!state.live || !state.streams.has(id)) return;
+    const events: PrivateNativeRuntimeStreamEvent[] = [];
+    if (event.type === 'data') {
+      if (event.bytesBase64.length > MAX_MESSAGE || !/^[A-Za-z0-9+/]*={0,2}$/.test(event.bytesBase64) || event.bytesBase64.length % 4) { terminateStream(id, true); return; }
+      for (let offset = 0; offset < event.bytesBase64.length; offset += MAX_CHUNK) events.push({ type: 'data', bytesBase64: event.bytesBase64.slice(offset, offset + MAX_CHUNK) });
+    } else events.push(event);
+    for (const payload of events) {
+      const size = bytes(JSON.stringify(payload)) + 256;
+      if (size > 64 * 1024 || state.backlog + size > MAX_BACKLOG) { terminateStream(id, true); return; }
+      state.queue.push({ id, seq: ++state.sequence, payload, size }); state.backlog += size;
+    }
+    pump();
+  }
+  function reset() {
+    computerDocument?.reset();
+    onFullscreenChange?.(false);
+    const state = host.current;
+    state.generation++; state.requests.clear();
+    for (const stream of state.streams.values()) { stream.closed = true; stream.close?.(); }
+    state.streams.clear(); state.queue = []; state.inFlight = null; state.backlog = 0;
+    if (state.timer) clearTimeout(state.timer); state.timer = null; state.document = null;
+  }
+  useEffect(() => {
+    host.current.live = true;
+    const unsubscribe = nativeRuntime.onInvalidated(() => {
+      inject({ type: 'invalidated' }); reset(); host.current.live = false;
+    });
+    return () => { unsubscribe(); reset(); host.current.live = false; };
+  }, [nativeRuntime, secret]);
+
+  async function onMessage(event: WebViewMessageEvent) {
+    if (computerDocument && await computerDocument.handle(event)) return;
+    const state = host.current;
+    try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
+    catch { return; }
+    let value: unknown;
+    try { value = JSON.parse(event.nativeEvent.data); } catch { return; }
+    // Match the shared composer's presentation messages without admitting any
+    // runtime operation outside the document/token envelope below.
+    if (record(value) && Object.keys(value).length === 1 &&
+        (value.type === 'mobileNewChatKeyboardRequest' || value.type === 'mobileNewChatKeyboardDismiss')) {
+      if (!activeRef.current || !state.document) return;
+      if (value.type === 'mobileNewChatKeyboardDismiss') Keyboard.dismiss();
+      else {
+        ref.current?.requestFocus();
+        if (Platform.OS === 'android') (NativeModules.MobileKeyboard as { showForFocusedWebView?: () => void } | undefined)?.showForFocusedWebView?.();
+      }
+      return;
+    }
+    const frame = value as Frame;
+    if (!record(frame) || frame.version !== 1 || frame.token !== secret || typeof frame.document !== 'string' || !ID.test(frame.document) ||
+        typeof frame.id !== 'string' || !ID.test(frame.id) || typeof frame.method !== 'string' ||
+        Object.keys(frame).some(key => !['version', 'token', 'document', 'id', 'method', 'payload'].includes(key))) return;
+    if (frame.method === 'hello') {
+      if (frame.id !== 'bootstrap' || frame.payload !== undefined) return;
+      if (state.document !== frame.document) { reset(); state.document = frame.document; }
+      return;
+    }
+    if (frame.document !== state.document) return;
+    if (frame.method === 'presentation') {
+      if (frame.id === 'presentation' && record(frame.payload) && Object.keys(frame.payload).join(',') === 'fullscreen' && typeof frame.payload.fullscreen === 'boolean') onFullscreenChange?.(frame.payload.fullscreen);
+      return;
+    }
+    if (frame.method === 'diagnostic') {
+      if (onViewerDiagnostic && frame.id === 'viewer-diagnostic' && record(frame.payload) &&
+          Object.keys(frame.payload).join(',') === 'stage' && typeof frame.payload.stage === 'string' &&
+          /^[A-Za-z0-9_./ :~-]{1,512}$/.test(frame.payload.stage)) onViewerDiagnostic(frame.payload.stage);
+      return;
+    }
+    if (frame.method === 'ack') {
+      if (!record(frame.payload) || Object.keys(frame.payload).join(',') !== 'seq' || state.inFlight?.id !== frame.id || state.inFlight.seq !== frame.payload.seq) return;
+      const packet = state.inFlight;
+      state.backlog -= packet.size; state.inFlight = null;
+      if (state.timer) clearTimeout(state.timer); state.timer = null;
+      if (packet.payload.type === 'end' || packet.payload.type === 'error') terminateStream(frame.id);
+      pump(); return;
+    }
+    if (frame.method === 'close' || frame.method === 'cancel') {
+      if (frame.payload !== undefined) return;
+      state.requests.delete(frame.id); terminateStream(frame.id); return;
+    }
+    if (!['state', 'request', 'openStream', 'openComputer', 'connect', 'setupState', 'setupConnect', 'setupSave', 'setupCancel'].includes(frame.method) || state.requests.has(frame.id) || state.streams.has(frame.id) || state.requests.size + state.streams.size >= 32) return;
+    if (['state', 'openComputer', 'connect', 'setupCancel'].includes(frame.method) && frame.payload !== undefined) return;
+    if (frame.method === 'request' || frame.method === 'openStream') {
+      const input = frame.payload;
+      if (!record(input) || input.version !== 1 || typeof input.operationId !== 'string' || input.operationId.length > 128 ||
+          !record(input.pathParams) || !record(input.query) || Object.keys(input).some(key => !['version', 'operationId', 'pathParams', 'query', 'body'].includes(key)) ||
+          Object.values(input.pathParams).some(value => typeof value !== 'string' || value.length > 512) ||
+          Object.values(input.query).some(value => typeof value === 'string' ? value.length > 512 : !Array.isArray(value) || value.length > 32 || value.some(item => typeof item !== 'string' || item.length > 512))) {
+        inject({ type: 'reject', id: frame.id, message: 'Invalid native request envelope' }); return;
+      }
+    }
+    const generation = state.generation, document = frame.document;
+    state.requests.add(frame.id);
+    const current = () => state.live && state.generation === generation && state.document === document && state.requests.has(frame.id);
+    try {
+      let result: unknown;
+      if (frame.method === 'state') result = await nativeRuntime.getConnectionState();
+      else if (frame.method === 'request') result = await nativeRuntime.request(frame.payload as PrivateNativeRuntimeRequest);
+      else if (frame.method.startsWith('setup')) {
+        if (!nativeRuntime.setup) throw new Error('Native setup is unavailable');
+        if (frame.method === 'setupState') result = await nativeRuntime.setup.getState(parseMobileAgentSetupStateInput(frame.payload));
+        else if (frame.method === 'setupCancel') result = await nativeRuntime.setup.cancel();
+        else if (frame.method === 'setupConnect') result = await nativeRuntime.setup.connectProvider(frame.payload as never);
+        else result = await nativeRuntime.setup.saveConfiguration(frame.payload as never);
+      }
+      else if (frame.method === 'connect') { if (!nativeRuntime.connect) throw new Error('Native connection is unavailable'); await nativeRuntime.connect(); }
+      else if (frame.method === 'openComputer') { if (!onOpenComputer) throw new Error('Computer view is unavailable'); onOpenComputer(); }
+      else {
+        const stream: Stream = { closed: false }; state.streams.set(frame.id, stream);
+        const close = await nativeRuntime.openStream(frame.payload as PrivateNativeRuntimeRequest, event => {
+          if (state.live && state.generation === generation && !stream.closed) enqueue(frame.id, event);
+        });
+        stream.close = close;
+        if (stream.closed || !current()) close();
+      }
+      if (current()) inject({ type: 'resolve', id: frame.id, payload: result ?? null }, document);
+    } catch (error) {
+      terminateStream(frame.id);
+      if (current()) inject({ type: 'reject', id: frame.id, message: error instanceof Error ? error.message.slice(0, 512) : 'Native request failed' }, document);
+    } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
+  }
+
+  return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
+    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) + (computerDocument?.script ?? '')}
+    injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
+    onMessage={event => { event.persist(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
+    onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
+    onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}
+    onOpenWindow={event => { if (['https://aglit.ai/download', 'https://aglit.ai/'].includes(event.nativeEvent.targetUrl)) void Linking.openURL(event.nativeEvent.targetUrl); }}
+    // Shared chat panels own scrolling and keyboard layout, as in the
+    // authenticated mobile WebView. Keep native page panning out of that layout.
+    bounces={false} scrollEnabled={Platform.OS !== 'ios'} keyboardDisplayRequiresUserAction={false}
+    hideKeyboardAccessoryView scalesPageToFit={false}
+    contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
+    allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsAirPlayForMediaPlayback={false}
+    sharedCookiesEnabled={false} thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
+    allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false}
+    mixedContentMode="never" setSupportMultipleWindows={false} allowsBackForwardNavigationGestures={false}
+  />;
+}
+const styles = StyleSheet.create({ webview: { flex: 1, backgroundColor: '#fff' } });

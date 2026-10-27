@@ -1,152 +1,98 @@
 #!/usr/bin/env node
-
-/**
- * Generate app icons from logo.png for all platforms
- */
-
-const { execSync } = require('child_process');
-const fs = require('fs');
-const path = require('path');
-
-const sourceIcon = path.join(__dirname, 'icons/icon.png');
-const iconsDir = path.join(__dirname, 'icons');
-
-console.log('🎨 Generating app icons from logo...');
-
-// Check if source exists
-if (!fs.existsSync(sourceIcon)) {
-  console.error('❌ Source icon not found:', sourceIcon);
-  process.exit(1);
+// Run on macOS: node assets/generate-icons.js. icon.png is the approved original.
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const sharp = require('sharp');
+const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
+const root = path.resolve(__dirname, '..');
+const source = path.join(__dirname, 'icons/icon.png');
+const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
+async function png(file, size) {
+  await sharp(source).resize(size, size).removeAlpha().png().toFile(path.join(root, file));
 }
-
-// Icon sizes needed for different platforms
-const sizes = {
-  // macOS app icon sizes (for .icns)
-  mac: [16, 32, 128, 256, 512, 1024],
-  // Windows icon sizes (for .ico)
-  win: [16, 32, 48, 64, 128, 256],
-  // Linux icon sizes
-  linux: [16, 32, 48, 64, 128, 256, 512]
-};
-
-function generatePngSizes() {
-  console.log('📱 Generating PNG icons...');
-
-  // Generate all sizes
-  const allSizes = new Set([...sizes.mac, ...sizes.win, ...sizes.linux]);
-
-  for (const size of allSizes) {
-    const outputFile = path.join(iconsDir, `icon-${size}x${size}.png`);
-    try {
-      // Resize icon while preserving transparency
-      execSync(`sips -z ${size} ${size} "${sourceIcon}" --out "${outputFile}"`, { stdio: 'inherit' });
-      console.log(`✅ Generated ${size}x${size} icon with transparency`);
-    } catch (error) {
-      console.error(`❌ Failed to generate ${size}x${size} icon:`, error.message);
+// ICO directories contain real, individually sized PNG entries, including 256px.
+async function ico(file) {
+  const iconSizes = sizes.filter(size => size <= 256);
+  const images = await Promise.all(iconSizes.map(size => sharp(source).resize(size, size).removeAlpha().png().toBuffer()));
+  const directory = Buffer.alloc(6 + images.length * 16);
+  directory.writeUInt16LE(1, 2);
+  directory.writeUInt16LE(images.length, 4);
+  let offset = directory.length;
+  images.forEach((bytes, index) => {
+    const entry = 6 + index * 16, size = iconSizes[index];
+    directory[entry] = directory[entry + 1] = size === 256 ? 0 : size;
+    directory.writeUInt16LE(1, entry + 4);
+    directory.writeUInt16LE(32, entry + 6);
+    directory.writeUInt32LE(bytes.length, entry + 8);
+    directory.writeUInt32LE(offset, entry + 12);
+    offset += bytes.length;
+  });
+  await fs.writeFile(path.join(root, file), Buffer.concat([directory, ...images]));
+}
+async function icns() {
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-icon-'));
+  const iconset = path.join(temporary, 'icon.iconset');
+  try {
+    await fs.mkdir(iconset);
+    for (const size of [16, 32, 128, 256, 512]) for (const scale of [1, 2]) {
+      await sharp(source).resize(size * scale, size * scale).removeAlpha().png()
+        .toFile(path.join(iconset, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`));
     }
+    execFileSync('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', path.join(__dirname, 'icons/icon.icns')]);
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true });
   }
 }
-
-function generateIcns() {
-  console.log('🍎 Generating macOS .icns file...');
-
-  const iconsetDir = path.join(iconsDir, 'icon.iconset');
-
-  // Create iconset directory
-  if (fs.existsSync(iconsetDir)) {
-    execSync(`rm -rf "${iconsetDir}"`);
+async function main() {
+  if (process.platform !== 'darwin') throw new Error('macOS iconutil is required to regenerate the complete icon set');
+  for (const size of sizes) await png(`assets/icons/icon-${size}x${size}.png`, size);
+  await png('assets/icons/icon.ico.png', 256);
+  await png('assets/icons/linux-icon.png', 512);
+  await generateWindowsIcons(root, sharp);
+  await icns();
+  for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
+    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
+    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
   }
-  fs.mkdirSync(iconsetDir);
-
-  // Copy icons with proper naming for iconset
-  const macIconMap = {
-    16: 'icon_16x16.png',
-    32: ['icon_16x16@2x.png', 'icon_32x32.png'],
-    128: 'icon_128x128.png',
-    256: ['icon_128x128@2x.png', 'icon_256x256.png'],
-    512: ['icon_256x256@2x.png', 'icon_512x512.png'],
-    1024: 'icon_512x512@2x.png'
-  };
-
-  for (const [size, names] of Object.entries(macIconMap)) {
-    const sourceFile = path.join(iconsDir, `icon-${size}x${size}.png`);
-    const nameArray = Array.isArray(names) ? names : [names];
-
-    for (const name of nameArray) {
-      const targetFile = path.join(iconsetDir, name);
-      try {
-        execSync(`cp "${sourceFile}" "${targetFile}"`);
-      } catch (error) {
-        console.error(`❌ Failed to copy ${name}:`, error.message);
-      }
-    }
+  await ico('packages/web-app/public/favicon.ico');
+  await png('packages/pipeline-app/workspaces/aglit/assets/company-logo.png', 512);
+  await png('packages/pipeline-app/workspaces/defaults/assets/company-logo.png', 512);
+  for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
+  for (const name of ['icon.png', 'icon-ios.png', 'icon-trimmed.png']) await png(`packages/mobile-app/assets/${name}`, 1024);
+  await sharp(source).resize(684, 684).extend({
+    top: 170, bottom: 170, left: 170, right: 170, background: '#ffffff',
+  }).removeAlpha().png().toFile(path.join(root, 'packages/mobile-app/assets/adaptive-icon.png'));
+  await png('packages/mobile-app/ios/AglitAI/Images.xcassets/AppIcon.appiconset/App-Icon-1024x1024@1x.png', 1024);
+  for (const [density, scale] of [['mdpi', 1], ['hdpi', 1.5], ['xhdpi', 2], ['xxhdpi', 3], ['xxxhdpi', 4]]) {
+    const directory = path.join(root, `packages/mobile-app/android/app/src/main/res/mipmap-${density}`);
+    await sharp(source).resize(48 * scale, 48 * scale).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher.webp'));
+    // Adaptive masks keep the artwork within the central 72dp safe area.
+    await sharp(source).resize(72 * scale, 72 * scale).extend({
+      top: 18 * scale, bottom: 18 * scale, left: 18 * scale, right: 18 * scale, background: '#ffffff',
+    }).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher_foreground.webp'));
+    const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
+    const { width } = await sharp(path.join(root, splash)).metadata();
+    await png(splash, width);
   }
-
-  // Generate .icns file
-  try {
-    execSync(`iconutil -c icns "${iconsetDir}" -o "${path.join(iconsDir, 'icon.icns')}"`);
-    console.log('✅ Generated icon.icns');
-
-    // Clean up iconset directory
-    execSync(`rm -rf "${iconsetDir}"`);
-  } catch (error) {
-    console.error('❌ Failed to generate .icns file:', error.message);
+  // OS status icons require a monochrome silhouette of the same artwork.
+  const { data, info } = await sharp(source).resize(96, 96).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const mask = Buffer.alloc(info.width * info.height * 4);
+  for (let pixel = 0; pixel < info.width * info.height; pixel++) {
+    const at = pixel * info.channels;
+    mask[pixel * 4 + 3] = Math.max(0, Math.min(255, (245 - Math.min(data[at], data[at + 1], data[at + 2])) * 16));
   }
+  for (const [name, size, white] of [
+    ['packages/mobile-app/assets/notification-icon.png', 96, true],
+    ['packages/desktop-app/resources/assets/icons/aglit-trayTemplate.png', 22, false],
+    ['packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png', 44, false],
+  ]) {
+    const pixels = Buffer.from(mask);
+    if (white) for (let at = 0; at < pixels.length; at += 4) pixels.fill(255, at, at + 3);
+    await sharp(pixels, { raw: { width: info.width, height: info.height, channels: 4 } }).resize(size, size).png().toFile(path.join(root, name));
+  }
+  console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
-
-function generateWindowsIcon() {
-  console.log('🪟 Generating Windows .ico file...');
-
-  // For Windows .ico, we'll create a special PNG for now
-  // Note: Converting to actual .ico requires additional tools
-  const win256 = path.join(iconsDir, 'icon-256x256.png');
-  const winIcon = path.join(iconsDir, 'icon.ico.png');
-
-  try {
-    execSync(`cp "${win256}" "${winIcon}"`);
-    console.log('✅ Generated icon.ico.png (use as Windows icon)');
-  } catch (error) {
-    console.error('❌ Failed to generate Windows icon:', error.message);
-  }
-}
-
-function generateLinuxIcon() {
-  console.log('🐧 Generating Linux icon...');
-
-  const linux512 = path.join(iconsDir, 'icon-512x512.png');
-  const linuxIcon = path.join(iconsDir, 'linux-icon.png');
-
-  try {
-    execSync(`cp "${linux512}" "${linuxIcon}"`);
-    console.log('✅ Generated linux-icon.png');
-  } catch (error) {
-    console.error('❌ Failed to generate Linux icon:', error.message);
-  }
-}
-
-function main() {
-  try {
-    generatePngSizes();
-    generateIcns();
-    generateWindowsIcon();
-    generateLinuxIcon();
-
-    console.log('🎉 Icon generation complete!');
-    console.log('📁 Generated files:');
-
-    const files = fs.readdirSync(iconsDir).filter(f => f.startsWith('icon'));
-    files.forEach(file => {
-      console.log(`   📎 ${file}`);
-    });
-
-  } catch (error) {
-    console.error('❌ Icon generation failed:', error.message);
-    process.exit(1);
-  }
-}
-
-if (require.main === module) {
-  main();
-}
-
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };

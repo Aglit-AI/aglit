@@ -99,6 +99,59 @@ components:
         to widen the terminal profile.
 
   schemas:
+    OnDeviceComputerState:
+      type: object
+      additionalProperties: false
+      required: [device_id, name, assistant_name, model, configured, provider_connected, execution_target, platform]
+      properties:
+        device_id: { type: string }
+        name: { type: string }
+        assistant_name: { type: string }
+        provider: { type: string, enum: [codex, claude, grok, muse], default: codex }
+        system_prompt: { type: string, maxLength: 16000 }
+        model: { type: string }
+        configured: { type: boolean }
+        provider_connected: { type: boolean }
+        execution_target: { type: string, const: on-device-computer }
+        platform: { type: string, enum: [ios, android, web] }
+    OnDeviceComputerDesktopState:
+      type: object
+      additionalProperties: false
+      required: [active_app, windows, terminal_text, terminal_cwd, terminal_running]
+      properties:
+        active_app: { type: string, enum: [desktop, terminal, files, browser] }
+        windows:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [app, state, maximized]
+            properties:
+              app: { type: string, enum: [terminal, files, browser] }
+              state: { type: string, enum: [closed, open, minimized] }
+              maximized: { type: boolean }
+        terminal_text: { type: string, maxLength: 64000 }
+        terminal_cwd: { type: string, maxLength: 512 }
+        terminal_running: { type: boolean }
+    OnDeviceComputerToolResult:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string }
+        path: { type: string }
+        url: { type: string }
+        entries:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, path, kind]
+            properties:
+              name: { type: string }
+              path: { type: string }
+              kind: { type: string, enum: [file, directory] }
     AgentDeviceSettings:
       type: object
       additionalProperties: false
@@ -362,8 +415,8 @@ components:
             systemPrompt: { type: string, maxLength: 16000, description: "For an already bound Windows canonical root only, empty means preserve its code-owned prompt; no replacement prompt is accepted." }
             provider:
               type: string
-              enum: [codex, grok, gemini, claude, muse, antigravity]
-              description: Account provider. Grok, Gemini, Muse and Antigravity use the guest Codex harness; legacy Claude selections use Claude Code.
+              enum: [codex, grok, claude, muse, antigravity]
+              description: Account provider. Grok, Muse and Antigravity use the guest Codex harness; legacy Claude selections use Claude Code.
             model: { type: string, minLength: 1, maxLength: 128 }
     CustomerGuestConfigurationResult:
       oneOf:
@@ -749,7 +802,7 @@ components:
       properties:
         provider:
           type: string
-          enum: [codex, grok, gemini, claude]
+          enum: [codex, grok, claude]
         loginSessionId:
           type: string
           format: uuid
@@ -1461,6 +1514,12 @@ components:
         userInitiated:
           type: boolean
           description: True when the session was initiated directly by a user in the UI
+        remotelyInitiated:
+          type: boolean
+          description: Whether the existing UI initiated this session remotely; does not grant access.
+        autoApproveTools:
+          type: boolean
+          description: Requested tool approval preference; native hosts must enforce their own approval policy.
         focus:
           type: boolean
           description: If true, open/focus the created session in the desktop app via deep link
@@ -2687,6 +2746,8 @@ paths:
           description: Missing or invalid local SDK authorization or OAuth session
         '403':
           description: Login belongs to another owner or provider
+        '410':
+          description: Gemini CLI enrollment is retired
         '503':
           description: Protected login or account storage unavailable
   /chats/{sessionId}/viewed-update:
@@ -3017,6 +3078,15 @@ paths:
       x-aglit-local-sdk-alternative: true
       summary: Initialize a new chat session
       tags: [Session]
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -3228,6 +3298,14 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -3558,6 +3636,20 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: agentId
+          in: query
+          required: false
+          description: Agent scope selector used by the shared client; never grants access to the chat.
+          schema:
+            $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: SSE stream
@@ -3623,7 +3715,7 @@ paths:
                               properties:
                                 id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$' }
                                 name: { type: string, maxLength: 200 }
-                                provider: { enum: [codex, grok, muse, antigravity, gemini, claude] }
+                                provider: { enum: [codex, grok, muse, antigravity, claude] }
         '400': { description: Unknown input }
         '403': { description: Agent access denied }
         '404': { description: Agent unavailable }
@@ -3676,6 +3768,14 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: Chat configuration
@@ -4176,6 +4276,14 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: false
         content:
@@ -4243,6 +4351,14 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -4389,6 +4505,22 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/SessionId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: agentId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -4450,6 +4582,22 @@ paths:
           required: false
           schema:
             type: integer
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: agentId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: WebRTC signaling sessions for this chat
@@ -4645,6 +4793,22 @@ paths:
           required: true
           schema:
             type: string
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: agentId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -4685,6 +4849,22 @@ paths:
           required: true
           schema:
             type: string
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: agentId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -4725,6 +4905,22 @@ paths:
           required: true
           schema:
             type: string
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: agentId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -4790,6 +4986,14 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: Signaling events
@@ -4820,6 +5024,14 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: WebRTC signaling session
@@ -4851,6 +5063,14 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/AgentId'
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: WebRTC signaling session deleted
@@ -4877,6 +5097,12 @@ paths:
         SDK credential and the original enrolled guest's persisted chat scope.
         Identifiers grant no access.
       tags: [Session]
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -5512,6 +5738,15 @@ paths:
       summary: List locally authorized agent metadata
       description: Private local SDK operator access. Enrolled customer guests return only their persisted configured agent; request IDs cannot widen that scope.
       x-aglit-local-sdk-alternative: true
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: Locally authorized agent metadata
@@ -5533,6 +5768,14 @@ paths:
           in: path
           required: true
           schema: { $ref: '#/components/schemas/AgentId' }
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: Locally authorized agent metadata
@@ -5559,6 +5802,15 @@ paths:
         Uses POST to include session context in the request body.
       tags:
         - Streaming
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       requestBody:
         required: true
         content:
@@ -5636,6 +5888,14 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: List of chats
@@ -5717,6 +5977,15 @@ paths:
       description: Private enrolled guest or key-bound managed local operator stream. Every delivered session must match the current persisted agent/device scope.
       tags:
         - Streaming
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          description: Installation scope selector; never grants runtime access.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
       responses:
         '200':
           description: SSE stream
@@ -5747,6 +6016,28 @@ paths:
           required: false
           schema:
             type: string
+        - name: deviceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: tail
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: includeSnapshots
+          in: query
+          required: false
+          schema:
+            type: boolean
       responses:
         '200':
           description: Session live stream data
@@ -5885,3 +6176,131 @@ paths:
                     type: array
                     items:
                       type: object
+
+  /on-device-computer:
+    get:
+      x-aglit-native-main-only: true
+      operationId: getOnDeviceComputer
+      summary: Read this installation's native-owned mini computer
+      description: In-process mobile transport only. No HTTP listener or remote authorization exception. Caller must hold the native runtime capability; IDs never authorize access.
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: agentId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Local state without secrets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerState' }
+    put:
+      x-aglit-native-main-only: true
+      operationId: configureOnDeviceComputer
+      summary: Save the native mini computer configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["name","assistant_name","model"],"properties":{"name":{"type":"string","minLength":1,"maxLength":100},"assistant_name":{"type":"string","minLength":1,"maxLength":100},"provider":{"type":"string","enum":["codex","claude","grok","muse"],"default":"codex"},"model":{"type":"string","minLength":1,"maxLength":128},"system_prompt":{"type":"string","maxLength":16000}}}
+      responses:
+        '200':
+          description: Saved local configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerState' }
+  /on-device-computer/desktop:
+    get:
+      x-aglit-native-main-only: true
+      operationId: getOnDeviceComputerDesktop
+      summary: Read the native mini desktop and shared terminal transcript
+      description: In-process capability only; never an HTTP authorization exception.
+      parameters:
+        - name: deviceId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+        - name: agentId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      responses:
+        '200':
+          description: Shared desktop state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+    put:
+      x-aglit-native-main-only: true
+      operationId: controlOnDeviceComputerWindow
+      summary: Open, minimize, close or resize a mini desktop app
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["app","operation"],"properties":{"app":{"type":"string","enum":["terminal","files","browser"]},"operation":{"type":"string","enum":["open","minimize","close","maximize","restore"]}}}
+      responses:
+        '200':
+          description: Updated desktop state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+  /on-device-computer/stop:
+    post:
+      x-aglit-native-main-only: true
+      operationId: stopOnDeviceComputerOperation
+      summary: Stop the current mini computer command and model turn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: {} }
+      responses:
+        '200':
+          description: Current desktop state after requesting cancellation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerDesktopState' }
+  /on-device-computer/tools:
+    post:
+      x-aglit-native-main-only: true
+      operationId: executeOnDeviceComputerTool
+      summary: Execute a bounded native mini computer tool
+      description: In-process capability only. Validate the complete schema before any side effect. Browser writes require native user approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"description":"Native-owned workspace tools. Paths are virtual, rooted at /home/mobile. Never grants access to host files, Aglit auth, or other applications.","oneOf":[{"type":"object","additionalProperties":false,"required":["action","path"],"properties":{"action":{"type":"string","enum":["files_list","files_read","files_mkdir","files_delete"]},"path":{"type":"string","maxLength":512}}},{"type":"object","additionalProperties":false,"required":["action","path","content"],"properties":{"action":{"type":"string","const":"files_write"},"path":{"type":"string","maxLength":512},"content":{"type":"string","maxLength":262144},"expected_content":{"type":"string","maxLength":262144}}},{"type":"object","additionalProperties":false,"required":["action","path","old_text","new_text"],"properties":{"action":{"type":"string","const":"files_edit"},"path":{"type":"string","maxLength":512},"old_text":{"type":"string","minLength":1,"maxLength":262144},"new_text":{"type":"string","maxLength":262144}}},{"type":"object","additionalProperties":false,"required":["action","command"],"properties":{"action":{"type":"string","const":"terminal_execute"},"command":{"type":"string","minLength":1,"maxLength":16000}}},{"type":"object","additionalProperties":false,"required":["action","url"],"properties":{"action":{"type":"string","const":"browser_navigate"},"url":{"type":"string","description":"HTTPS website, or aglit-workspace://preview/home/mobile/<project>/index.html for a static website and relative assets from one virtual workspace project directory. Navigate again after edits to refresh the snapshot.","maxLength":2048},"tab_id":{"type":"string","minLength":1,"maxLength":80,"description":"Owned tab ID from browser_tabs_list; omitted uses the active tab."}}},{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["browser_inspect","browser_back"]},"tab_id":{"type":"string","minLength":1,"maxLength":80,"description":"Owned tab ID from browser_tabs_list; omitted uses the active tab."}}},{"type":"object","additionalProperties":false,"required":["action","ref"],"properties":{"action":{"type":"string","const":"browser_click"},"ref":{"type":"string","minLength":1,"maxLength":256},"tab_id":{"type":"string","minLength":1,"maxLength":80,"description":"Owned tab ID from browser_tabs_list; omitted uses the active tab."}}},{"type":"object","additionalProperties":false,"required":["action","ref","text"],"properties":{"action":{"type":"string","const":"browser_type"},"text":{"type":"string","maxLength":16000},"ref":{"type":"string","minLength":1,"maxLength":256},"tab_id":{"type":"string","minLength":1,"maxLength":80,"description":"Owned tab ID from browser_tabs_list; omitted uses the active tab."}}},{"type":"object","additionalProperties":false,"required":["action","app","operation"],"properties":{"action":{"type":"string","const":"window_control"},"app":{"type":"string","enum":["terminal","files","browser"]},"operation":{"type":"string","enum":["open","minimize","close","maximize","restore"]}}},{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","const":"browser_tabs_list"}}},{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","const":"browser_tab_open"},"url":{"type":"string","maxLength":2048}}},{"type":"object","additionalProperties":false,"required":["action","tab_id"],"properties":{"action":{"type":"string","enum":["browser_tab_close","browser_tab_select"]},"tab_id":{"type":"string","minLength":1,"maxLength":80,"description":"Owned tab ID from browser_tabs_list; omitted uses the active tab."}}}]}
+      responses:
+        '200':
+          description: Tool output
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnDeviceComputerToolResult' }
+  /on-device-computer/turn:
+    post:
+      x-aglit-native-main-only: true
+      operationId: runOnDeviceComputerTurn
+      summary: Run a turn in the embedded mobile Codex harness
+      description: Native-owned OAuth session and foreground Codex app-server execution. Dynamic tools act on the mini computer; no arbitrary CLI binaries or Linux kernel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {"type":"object","additionalProperties":false,"required":["message"],"properties":{"message":{"type":"string","minLength":1,"maxLength":16000}}}
+      responses:
+        '200':
+          description: Completed assistant turn
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [text]
+                properties:
+                  text: { type: string }

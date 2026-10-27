@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/host-app",
-  "version": "5.0.84",
+  "version": "5.0.87",
   "private": true,
   "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
   "type": "commonjs",
@@ -44,9 +44,12 @@
     "deploy:canary": "node scripts/package-commands.cjs deploy --channel canary",
     "deploy:verify-canary": "node scripts/package-commands.cjs verify-canary",
     "deploy:verify-production": "node scripts/package-commands.cjs verify-production",
+    "build:mac-app-store": "node scripts/package-commands.cjs mac-app-store-build",
+    "deploy:mac-app-store": "node scripts/package-commands.cjs mac-app-store",
     "build:managed": "node scripts/managed-package.cjs build",
     "deploy:managed": "node scripts/managed-package.cjs deploy",
-    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local"
+    "deploy:managed-local": "node scripts/managed-package.cjs deploy-local",
+    "build:windows:store": "node scripts/package-windows-store.cjs"
   },
   "dependencies": {
     "ws": "8.21.0"
@@ -57,11 +60,12 @@
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.23.0",
-    "postcss": "8.5.18",
-    "protobufjs": "7.6.1",
+    "postcss": "8.5.31",
+    "protobufjs": "7.6.6",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwindcss": "^3.4.10",
-    "wrangler": "^4.123.0"
+    "wrangler": "^4.123.0",
+    "yaml": "2.9.1"
   }
 }

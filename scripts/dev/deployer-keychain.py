@@ -8,6 +8,7 @@ import re
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 SERVICE = 'ai.aglit.deployer-secrets.v1'
 LIMIT = 1024 * 1024
@@ -18,15 +19,35 @@ class Missing(Exception):
     pass
 
 
+class LoginKeychainLocked(Exception):
+    pass
+
+
 class MacStore:
-    def __init__(self):
+    def __init__(self, interactive=True):
         self.s = c.CDLL('/System/Library/Frameworks/Security.framework/Security')
         self.cf = c.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
         self.s.SecKeychainFindGenericPassword.argtypes = [c.c_void_p, c.c_uint32, c.c_char_p, c.c_uint32, c.c_char_p, c.POINTER(c.c_uint32), c.POINTER(c.c_void_p), c.POINTER(c.c_void_p)]
         self.s.SecKeychainAddGenericPassword.argtypes = [c.c_void_p, c.c_uint32, c.c_char_p, c.c_uint32, c.c_char_p, c.c_uint32, c.c_void_p, c.POINTER(c.c_void_p)]
         self.s.SecKeychainItemModifyAttributesAndData.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32, c.c_void_p]
         self.s.SecKeychainItemFreeContent.argtypes = [c.c_void_p, c.c_void_p]
+        self.s.SecKeychainOpen.argtypes = [c.c_char_p, c.POINTER(c.c_void_p)]
+        self.s.SecKeychainGetStatus.argtypes = [c.c_void_p, c.POINTER(c.c_uint32)]
+        self.s.SecKeychainSetUserInteractionAllowed.argtypes = [c.c_bool]
         self.cf.CFRelease.argtypes = [c.c_void_p]
+        if not interactive and self.s.SecKeychainSetUserInteractionAllowed(False):
+            raise RuntimeError('KEYCHAIN_UNAVAILABLE')
+
+    def login_locked(self):
+        keychain, status = c.c_void_p(), c.c_uint32()
+        # Read-only classification of the original user's login keychain. An
+        # authentication/session error alone never authorizes an unlock retry.
+        if self.s.SecKeychainOpen(str(Path.home() / 'Library/Keychains/login.keychain-db').encode(), c.byref(keychain)):
+            return False
+        try:
+            return self.s.SecKeychainGetStatus(keychain, c.byref(status)) == 0 and not status.value & 1
+        finally:
+            self.cf.CFRelease(keychain)
 
     def find(self, account):
         service, account = SERVICE.encode(), account.encode()
@@ -34,6 +55,8 @@ class MacStore:
         status = self.s.SecKeychainFindGenericPassword(None, len(service), service, len(account), account, c.byref(size), c.byref(data), c.byref(item))
         if status == -25300:
             raise Missing()
+        if status == -25293 and self.login_locked():
+            raise LoginKeychainLocked()
         if status:
             raise RuntimeError('KEYCHAIN_UNAVAILABLE')
         try:
@@ -117,7 +140,7 @@ def main():
         if len(value) > LIMIT or base64.b64encode(value).decode() != request['payloadBase64']:
             raise ValueError('Invalid payload')
     # Validate the entire input before opening or modifying the credential store.
-    store = MacStore() if sys.platform == 'darwin' else WindowsStore() if sys.platform == 'win32' else None
+    store = MacStore(interactive=operation == 'write') if sys.platform == 'darwin' else WindowsStore() if sys.platform == 'win32' else None
     if store is None:
         raise RuntimeError('UNSUPPORTED_PLATFORM')
     account = request['project'] + '/' + request['name']
@@ -146,6 +169,9 @@ try:
 except Missing:
     print(json.dumps({'ok': False, 'code': 'NOT_FOUND'}))
     sys.exit(2)
+except LoginKeychainLocked:
+    print(json.dumps({'ok': False, 'code': 'LOGIN_KEYCHAIN_LOCKED', 'nativeStatus': -25293}))
+    sys.exit(1)
 except Exception:
     # Never print exception objects, request bytes or native credential contents.
     print(json.dumps({'ok': False, 'code': 'KEYCHAIN_OPERATION_FAILED'}))

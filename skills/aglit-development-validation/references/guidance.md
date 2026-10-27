@@ -1,5 +1,13 @@
 Repository policy: automated test files, runners and formatting tooling are removed. Do not recreate them. Older test references in runbooks are historical; use focused syntax/compilation and authenticated product checks instead. Commit hooks do not run formatters, tests or automatic typechecks.
 
+For customer macOS image capacity, measure the guest's actual Data APFS container;
+an image's logical size does not prove usable storage. The Golden Gate base has
+the main APFS container before a trailing Recovery container. Native `diskutil
+image resize` targets the last resizable partition, so its nominal 128 GB result
+cannot qualify a larger macOS disk. Preserve Recovery and the authenticated vendor
+layout unless a supported relocation or fresh-install path has passed in the real
+signed sandbox. A standalone empty-image fixture does not qualify that boundary.
+
 For workspace configuration imported by both Workers and Node ESM exports, use
 explicit JSON import attributes (`with { type: 'json' }`). TypeScript and a
 CommonJS preview can pass while the compiled workspace fails in Node. Verify
@@ -16,6 +24,26 @@ Browser diagnostics report the authenticated native connection and failure cause
 When background actions report `no_safe_background_window`, preserve profiles, user tabs and focus. Inspect the scoped desktop target and recover through supported setup only with authorization for the required foreground action. Retry the original operation and inspect `get_state` plus a fresh screenshot. Attach that original result image or recording to the matching todo; label diagnostic captures as blocker evidence and leave visual acceptance unfinished. Do not claim every agent or device is repaired based on one successful attachment or local code tests.
 
 If opening Chrome returns a Problem Reporter or crash dialog instead of a browser window, inspect its latest screenshot and accessibility controls (using the desktop tools). Handle the observed reopen or dismiss control through the canonical desktop tool on that exact dialog when authorized; do not repeatedly open Chrome or infer recovery from an app-open receipt. Verify a real Chrome window and extension response afterward. Record any user intervention explicitly: in AGLI-2666, the user dismissed the error dialog before browser calls resumed, so the successful call was not an autonomous recovery.
+
+For Host setup operations that navigate the initiating renderer, do not await its
+`webContents.executeJavaScript()` IPC promise after navigation. That frame's promise
+can remain pending even when the new Desktop page and native connection are ready.
+Observe the actual new page and `getConnectionState()` with a bounded deadline,
+including after save/reopen. Persist the real session ID before starting inference
+so a bounded diagnostic can target that request. Keep application-update deadlines
+separate from ordinary reconnect deadlines.
+
+Force a viewer renewal while a real chat stream is active. A replacement relay can
+report the same verified identity and healthy endpoints while still terminating
+that stream. Reauthorize the held native relay in place through fresh guest custody;
+verify transport continuity, not only before/after health or identity equality.
+
+A guest-model admission failure after an audited reply can mean the native provider
+continued requesting inference after the task was completed. End the idle native
+turn on its original successful owned reply receipt; preserve concurrent tools and
+queued user input. Do not weaken live-job admission or suppress errors for unfinished
+requests. Distinguish an operator's elapsed check budget from a transport disconnect;
+completed tools and HTTP 200 alone do not prove a completed reply.
 
 ### Test Scope and Resource Safety
 
@@ -61,9 +89,25 @@ If opening Chrome returns a Problem Reporter or crash dialog instead of a browse
 
 ### Native Host VM development
 
+For physical-iPhone mini-computer QA, `run-ios-device.js` and store builds use
+the same `scripts/mobile/device-native-inputs.cjs` preparation for the pinned
+Codex, Vitre and OAuth libraries. A native app built without those flags cannot
+qualify browser tools or inference. Use the current mobile signing team and the
+existing opt-in App Store Connect Xcode authentication for provisioning. A
+Device Hub WebView shell showing a stopped server is not a running React Native
+app; record that failure before continuing through the physical-phone bridge.
+
+The October 26 physical-phone first login reproduced subscription failure before
+any request: React Native 0.81's `abort-controller` has no `AbortSignal.timeout`.
+Use an `AbortController` timer with cleanup, and qualify the authenticated access
+check on the native app before accepting browser or purchase workflows.
+
+- A signed guest ZIP, valid ASAR inventory and complete native file list do not prove JavaScript dependency closure. Before signing/archive acceptance, exercise the packaged SDK exports and WebSocket library with the distributed standalone Node, resolving every executed transitive import only inside the sealed app. Keep the probe home empty and private, omit inherited Node/SDK/provider environment, and never call an SDK operation. The October 25 native guest failed before opening service ports because its copied SDK required an omitted `undici`; require the canonical packaged-module closure guard in local producers as well as release packaging. Follow this with the actual signed Electron startup and product journey; a successful module probe alone does not establish native setup or tool behavior.
+
 - After a shared setup-payload change, exercise the initial Mac **Set up mini computer** action in the actual renderer. Resuming an enrolled VM does not cover the license-bearing `create-vm` request. Development and packaged Mac handlers must parse the same versioned setup contract before allocation; native qualification observes the ordinary license acceptance instead of manufacturing it. The October 23 fresh run reproduced immediate rejection of that payload while existing-VM tool and cold-reopen checks passed.
 - A long unchanged download label is not evidence of a stalled VM setup. Check the original download process and exact private disk growth before restarting; the disk's logical size is preallocated, and allocated bytes are not a download percentage. Forward only measured percentage lines from the pinned engine's CI logger. Validate this path with a bounded official-image pull in a separate private directory, close the exact owned child, and preserve the active setup.
 
+- Windows Store updates can remove a previously cached Codex `WindowsApps` path while inference and desktop video stay healthy. On an original configured guest reconnect, reuse the admitted native Codex/Chrome preparation and wait for its live native pipe; keep account import and Desktop installation out of that reconnect. The October 24 two-VM check required current Store publisher/version/hash observations and separate real browser, terminal and native Notepad actions.
 - Use the Host package's real `pnpm run dev` entry with an isolated original VM/profile. Windows VM lifecycle checks require a Hyper-V-authorized token; a successfully rendered unelevated Host is not proof of VM access. Keep shells hidden and retain the development supervisor.
 - Stop a background Host through its native window lifecycle or the existing supervisor IPC message `aglit-host-development-quit-v1`. Do not use CDP `Page.close` to stop it: destroying the renderer before VM cleanup was observed to strand the controller after a successful VM save. Recover only the exact owned process after proving the original VM's preservation; keep unrelated services running.
 - For Windows OAuth-backed dispatch, exercise SDK credential publication and reads under the actual limited guest task token. POSIX `0600` does not establish Windows ACLs; publishing an inherited-ACL replacement caused the worker to deny session authorization while independent SDK HTTP checks returned 200. Keep the native owner/SYSTEM protection at the atomic writer, then verify real chat and tool execution separately.
@@ -157,6 +201,47 @@ Admit the fixed SSH policy bytes before enrollment; run native effective-policy
 and syntax checks after generating the new guest host key. An absent-key rejection
 does not show that the policy itself is invalid.
 
+For MAS helpers with an inherited sandbox, Foundation can return the physical
+account home while Electron returns the app container. Derive the fixed parent
+app container from the native OS account after signed-parent admission; never
+trust `HOME` or a caller's directory as authority. Validate this in an actually
+signed parent/helper pair. A doubled sandbox home missed the October 25 capacity
+failure. Inspect the existing setup record first: an empty allocation with
+`bootstrapStarted:false` may continue in place; it does not authorize replaying
+an interrupted bootstrap or deleting a configured VM.
+
+For a native VZ engine consuming a public Tart-layout image, verify its guest-visible
+hardware contract against the pinned guest agent. Agent 0.15.0 exits before starting
+RPC when `/dev/cu.tart-version-*` is absent; October 25's imported guest booted and
+served SSH while that service never started. A larger timeout cannot repair missing
+virtual hardware. Diagnose the original guest, preserve its disk and identity, and
+finish a clean guest OS shutdown before changing hardware that would invalidate a
+saved VM state. Never delete saved state to force a cold boot or replay enrollment.
+
+Exercise the actual enrollment response and interruption recovery in the signed
+app. On October 25, the guest completed bootstrap but the Host rejected its
+lowercase UUID after uppercasing the independent native observation. Normalize
+to the authoritative receipt contract before comparing. If `bootstrapStarted`
+is already true, read only the original guest's completed receipt and validate
+every owner/VM/image/MAC/serial/key/UUID binding; never generate a replacement key
+or replay bootstrap. An absent receipt remains a preserved recovery hold.
+
+Customer guest installation uses the bootstrap SSH phase. Compare that exact
+phase across controller, native authority and installer; changing its timeout
+without updating the strict authority rejects the enrolled transport before any
+guest installation. The signed October 25 run reproduced control timeout 8
+versus bootstrap timeout 0, then installed successfully with the matching phase.
+Retain strict host-key, identity and forwarding checks.
+
+On macOS 27 the legacy per-user TCC database is absent because Apple moved it
+into protected storage. Do not synthesize it, reset broad permissions or hardcode
+protected container IDs. Customer capture bootstrap skips its obsolete duplicate
+user-database pass while retaining the original system grant writer and exact
+client/signature checks. Apply the same customer capture-store selection to
+consent verification and watches. A successful grant receipt alone is insufficient:
+exercise the actual signed capture helper, Accessibility trust, visible product
+control and any audio stream separately. Preserve older macOS behavior.
+
 For isolated package-manager bootstrap, resolve the executable declared by the
 actual owned package's `bin` field and verify its native `--version` in both the
 tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
@@ -182,7 +267,9 @@ native jobs, preserving other owners' live source and processes.
 
 ## Explicit build and deployment requests
 
-Do not run builds, packaging, signing or deployment operations unless Allen explicitly asks for them in the current conversation. Implementation or feature verification requests do not imply build/deploy permission. The resource queue, a previous release, or an available build machine does not authorize the next job.
+Normal production delivery after merging reviewed changes to master is owned by registered [package Pipelines](../../../docs/agent-guidance/package-pipelines.md#production-delivery-after-merge). Their existing automatic build and deployment stages continue under configured gates without an agent starting a separate release. For delivery questions, inspect the source-bound live pipeline run, command outcome and production/store state. Do not answer whether a build is running solely from whether this chat manually started one.
+
+Do not manually start builds, packaging, signing or deployment operations unless Allen explicitly asks for them in the current conversation. Implementation or feature verification requests do not imply permission to start a separate release. The resource queue, a previous release, or an available build machine does not authorize the next job. Preserve existing holds; do not change progression gates or retry an uncertain upload to make a merged change ship.
 
 As a location hint only, Allen generally performs requested builds and deployment orchestration on his MacBook Air (`/Users/allen/Projects/monorepo`). This is not a standing assignment to agents or permission to start a job. Confirm the requested target from the conversation, preserve original employee physical-host assignments, and retain their implementation and feature-verification responsibilities. Preserve existing live jobs and dirty work; do not migrate or terminate them based on this hint.
 
@@ -193,6 +280,12 @@ resolved binary. Agle selects Xcode's compiler, whose resolved executable is
 `swift-frontend`; invoking that resolved name directly changes driver behavior.
 Do not require Command Line Tools when an existing Apple-signed Xcode toolchain
 is selected. Keep new compiler module caches in the owned build namespace.
+
+Resolve authored Xcode source references and typecheck affected native sources
+against the actual release SDK before full Pipeline packaging. Swift `#available`
+is a runtime check; it does not hide newer API symbols absent from the build SDK.
+Use a real SDK compilation guard, preserving the newer behavior when the SDK
+declares it, and keep focused compiler caches in the owned task namespace.
 
 For strictly allowlisted native Mac worker environments, account for Darwin's
 injected `__CF_USER_TEXT_ENCODING`: validate its bounded hexadecimal format and

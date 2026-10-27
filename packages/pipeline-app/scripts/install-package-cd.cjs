@@ -11,9 +11,18 @@ const macHostInputPaths = new Set([
   'AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST', 'AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST',
   'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST',
 ]);
+// Preserve only these existing, non-secret build paths; never import caller values.
+const retainedMacBuildPaths = new Set([
+  'AGLIT_DEPLOY_CONFIG_ROOT', 'ANDROID_HOME',
+  'ANDROID_SDK_ROOT', 'DEVELOPER_DIR', 'GRADLE_USER_HOME', 'JAVA_HOME',
+]);
 function validateMacHostSetting(key, value) {
   if (typeof value !== 'string' || value.length > 32768 || /[\0\r\n]/.test(value)) throw Error('Invalid public Mac Host setting');
-  if (macHostInputPaths.has(key)) {
+  if (retainedMacBuildPaths.has(key)) {
+    if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value || /[\x00-\x1f\x7f]/.test(value)) throw Error('Invalid retained Mac build path');
+  } else if (key === 'AGLIT_IOS_PROJECT_ARCHIVE') {
+    if (!['0', '1'].includes(value)) throw Error('Invalid retained iOS project archive flag');
+  } else if (macHostInputPaths.has(key)) {
     if (value.length > 4096 || !path.isAbsolute(value) || path.resolve(value) !== value) throw Error('Invalid public Mac Host input path');
   } else if (key === 'APPLE_NOTARY_PROFILE') {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) throw Error('Invalid public Mac Host notary profile name');
@@ -135,89 +144,9 @@ function previousMacEnvironment(plist, label, file, config) {
     throw Error('Existing Package CD definition, config binding or public environment is unsupported; preserve it for inspection');
   }
 }
-// Only static PowerShell reaches EncodedCommand; paths and environment arrive as data.
-const windowsInstaller = String.raw`
-$ErrorActionPreference = 'Stop'
-$data = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = [Security.Principal.WindowsPrincipal]::new($identity)
-$consoleUser = (Get-CimInstance Win32_ComputerSystem).UserName
-if ($identity.IsSystem -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
-    -not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0 -or
-    -not $consoleUser -or $identity.Name -ne $consoleUser) {
-  throw 'Install Package CD from the original signed-in Windows user in a non-elevated interactive terminal.'
-}
-if ($data.interval -lt 60) { throw 'Windows Scheduled Tasks require intervalSeconds of at least 60.' }
-$taskName = 'Aglit-Package-CD'
-if (Get-ScheduledTask -TaskPath '\' | Where-Object TaskName -eq $taskName) {
-  throw 'Package CD is already installed; keep its source path or remove the stopped task before replacing its definition.'
-}
-# Reject junctions/symlinks and foreign-owned state before creating or changing it.
-$ancestor = [IO.DirectoryInfo]::new($data.state)
-while ($null -ne $ancestor) {
-  if ($ancestor.Exists -and ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'State paths must not contain reparse points.' }
-  $ancestor = $ancestor.Parent
-}
-if (Test-Path -LiteralPath $data.state) {
-  if (-not (Test-Path -LiteralPath $data.state -PathType Container) -or
-      (Get-Acl -LiteralPath $data.state).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value) {
-    throw 'Package CD state must be a directory owned by the current user.'
-  }
-}
-$log = Join-Path $data.state 'runner.log'
-if (Test-Path -LiteralPath $log) {
-  $item = Get-Item -LiteralPath $log -Force
-  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      (Get-Acl -LiteralPath $log).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value) {
-    throw 'Runner log must be a regular file owned by the current user.'
-  }
-}
-# Persist DACL changes only. Set-Acl can request SACL privileges for a protected
-# DACL; the original nonadmin owner must not need audit or owner privileges.
-function SetPrivateDacl($item, $access, $inheritance) {
-  $item.Refresh()
-  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value) {
-    throw 'Package CD paths must remain owned by the original user.'
-  }
-  $item.SetAccessControl($access)
-  $item.Refresh()
-  $actual = $item.GetAccessControl([Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access)
-  $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
-  if (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $identity.User.Value -or
-      -not $actual.AreAccessRulesProtected -or $rules.Count -ne 2 -or
-      @($rules | Where-Object { $_.IdentityReference.Value -eq $identity.User.Value }).Count -ne 1 -or
-      @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-5-18' }).Count -ne 1 -or
-      @($rules | Where-Object {
-        $_.IsInherited -or $_.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
-        $_.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
-        $_.InheritanceFlags -ne $inheritance -or
-        $_.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None
-      }).Count -ne 0) {
-    throw 'Package CD private DACL or owner changed.'
-  }
-}
-[IO.Directory]::CreateDirectory($data.state) | Out-Null
-$acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetAccessRuleProtection($true, $false)
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
-SetPrivateDacl ([IO.DirectoryInfo]::new($data.state)) $acl ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit)
-if (-not (Test-Path -LiteralPath $log)) { [IO.File]::WriteAllText($log, '') }
-$logAcl = New-Object Security.AccessControl.FileSecurity
-$logAcl.SetAccessRuleProtection($true, $false)
-$logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity.User, 'FullControl', 'Allow'))
-$logAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-5-18'), 'FullControl', 'Allow'))
-SetPrivateDacl ([IO.FileInfo]::new($log)) $logAcl ([Security.AccessControl.InheritanceFlags]::None)
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $data.cwd -Argument ('-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $data.encodedRunner)
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval ([TimeSpan]::FromSeconds($data.interval))
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-$taskPrincipal = New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $taskPrincipal | Out-Null
-Write-Output ('Installed ' + $taskName + ': poll every ' + $data.interval + 's while this user is signed in. Status: ' + $data.state)
-`;
+// Run the fixed authored native script; its public setup request is child-local.
+const windowsInstallerPath = path.join(__dirname, 'install-package-cd-windows.ps1');
+const windowsInstaller = fs.readFileSync(windowsInstallerPath, 'utf8');
 function main() {
 const { configAt } = require('./package-cd.cjs');
 const args = process.argv.slice(2).filter(arg => arg !== '--');
@@ -261,8 +190,14 @@ if (process.platform === 'darwin') {
   const data = { node: process.execPath, runner, config: file, cwd: path.resolve(__dirname, '../../..'), path: process.env.PATH || '', log: path.join(config.stateDirectory, 'runner.log') };
   const encodedRunner = Buffer.from(windowsRunner(data), 'utf16le').toString('base64');
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(windowsInstaller, 'utf16le').toString('base64')], {
-    input: JSON.stringify({ state: config.stateDirectory, interval: config.intervalSeconds, cwd: data.cwd, encodedRunner }), stdio: ['pipe', 'inherit', 'inherit'], timeout: 30000,
+  const request = JSON.stringify({ state: config.stateDirectory, interval: config.intervalSeconds, cwd: data.cwd, encodedRunner });
+  if (request.length > 32760) throw Error('Bounded Package CD installer request required.');
+  const system = process.env.SystemRoot || 'C:\\Windows';
+  const environment = { SystemRoot: system, WINDIR: system, PATH: path.join(system, 'System32'),
+    PSModulePath: path.join(path.dirname(powershell), 'Modules'), AGLIT_PACKAGE_CD_INSTALL_REQUEST: request };
+  for (const key of ['TEMP', 'TMP']) if (process.env[key]) environment[key] = process.env[key];
+  execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsInstallerPath], {
+    env: environment, stdio: ['ignore', 'inherit', 'inherit'], timeout: 30000, windowsHide: true,
   });
 } else {
   throw Error('This installer supports macOS LaunchAgents and Windows Scheduled Tasks');

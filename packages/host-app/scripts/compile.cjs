@@ -15,8 +15,9 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
- // The native OAuth account client is shared with the guest; other proxy-service source stays outside the Host.
- if(relative==='packages/model-proxy-service/src/oauth-proxy-library.ts')return true;
+ if(relative==='packages/host-app/windows-store-identity.json')return true;
+ // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
+ if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
  if(['scripts/deploy/windows-native-chrome-extension-settings.ps1','scripts/deploy/windows-native-pipe.cjs','scripts/deploy/windows-guest-power-settings.ps1','scripts/deploy/managed-macos-tcc.py','scripts/deploy/managed-macos-customer-vendor-policy.py','scripts/deploy/install-managed-chrome-file-url-policy.sh','scripts/deploy/initialize-windows-native-chrome-profile.ps1'].includes(relative))return true;
  // Pure ordered manifest digest shared with the Desktop producer; never its runtime.
@@ -36,7 +37,7 @@ const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer
 function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
- if(['CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
+ if(['CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','CustomerSetupFields.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
  if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
@@ -63,7 +64,7 @@ function compilationDiagnostic(error){
  const sourceName=value=>{
   if(typeof value!=='string'||value.length>2048)return null;
   const relative=(path.isAbsolute(value)?path.relative(repo,value):value).split(path.sep).join('/');
-  return relative.length<=512&&/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
+  return relative.length<=512&&(/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)||relative==='packages/model-proxy-service/src/codex-account-models.ts')&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
  };
  const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000?value:null;
  const bundle=Array.isArray(error?.errors)?error.errors.slice(0,8).map(item=>{
@@ -74,7 +75,7 @@ function compilationDiagnostic(error){
   const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
   const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
-  return {reason,source:sourceName(item?.location?.file),line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
+  return {reason,source:sourceName(item?.location?.file),guardSource:reason==='source-admission'?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
  const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
  const privacyReason=error?.code==='AGLIT_HOST_RELEASE_PRIVACY'?privacyReasons.find(reason=>error.message==='Host release privacy check rejected: '+reason)??null:null;
@@ -94,19 +95,21 @@ async function build(output){
  const consumerVendorSchema=JSON.parse(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-consumer.schema.json'],{stdio:['ignore','pipe','ignore']}));
  const publicVendorSchema={...nativeVendorSchema,$defs:{receipt:nativeVendorSchema.$defs.receipt,nativeManifest:nativeVendorSchema.$defs.nativeManifest}};
  if(JSON.stringify(consumerVendorSchema)!==JSON.stringify(publicVendorSchema))throw Error('Public vendor contract differs from native bootstrap');
+ const maintenanceContract=JSON.parse(execFileSync('git',['-C',repo,'show',source+':packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json'],{stdio:['ignore','pipe','ignore']}));
+ for(const [platform,name]of [['mac','mac.py'],['win','windows.ps1']])if(hash(execFileSync('git',['-C',repo,'show',source+':scripts/deploy/customer-qualification-maintenance-'+name],{stdio:['ignore','pipe','ignore']}))!==maintenanceContract['x-aglit-maintenance-helper-sources']?.[platform])throw Error('Reviewed maintenance helper source pin differs');
  compileStage='native-queues';
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  compileStage='viewer-policy';
  const policyInputs=managedViewerPolicyInputs(source);
  compileStage='dependencies';
- const esbuild=own('esbuild');
+ const esbuild=own('esbuild');own('yaml');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;
  const readSnapshot=async(file,allowed)=>{
   const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
-  if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Error('Thin controller source denied');
+  if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Object.assign(Error('Thin controller source denied'),{guardSource:relative});
   let snapshot=snapshots.get(real);if(!snapshot){let loading=snapshotLoads.get(real);if(!loading){loading=(async()=>{const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
    if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
    try { const bytes=fs.readFileSync(fd);totalInput+=bytes.length;if(totalInput>134217728)throw Error('Compiler input budget exceeded');
@@ -123,7 +126,7 @@ async function build(output){
  let physical;
  if(windows){
   compileStage='physical-source-bundle';
-  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
+  physical=await require('../../pipeline-app/src/physical-pipeline-artifacts.cjs').compilePhysicalPipelineArtifacts({repo,esbuild,nodePaths:[path.join(controller,'node_modules')],plugins:[snapshotPlugin(physicalSourceAllowed)],readResource:async relative=>{const file=path.join(repo,relative),real=fs.realpathSync(file);if((windows?real.toLowerCase():real)!==(windows?file.toLowerCase():file))throw Error('Exact canonical physical resource required');return(await readSnapshot(file,physicalSourceAllowed)).bytes;}});
   // Original-only native code remains a PRIVATE operator extension. Only its
   // exact source-bound digests enter the public signed Host artifact.
   assertPublicHostBytes(Buffer.from(JSON.stringify(physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256})))));
@@ -143,7 +146,11 @@ async function build(output){
   inputs.set('scripts/vm/mac/customer-vendor-bootstrap.schema.json',hash(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']})));
   for(const [index,result] of results.entries()){const allowed=index===0?sourceAllowed:browserSourceAllowed;
    for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&(index!==0||!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path)))throw compiledInputError('external-runtime',null,item.path);
-   for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
+   for(const [name,entry] of Object.entries(result.metafile.inputs)){
+    // esbuild records this compiler-owned metadata literal as a zero-byte virtual input.
+    // Its complete executable source and resource digests are verified below.
+    if(index===0&&physical&&name==='<define:__AGLIT_PHYSICAL_PIPELINE_RESOURCES__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
+    const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
   if(physical){
@@ -169,7 +176,7 @@ async function build(output){
   const tailwind=own('tailwindcss'),tailwindRequire=createRequire(require.resolve('tailwindcss/package.json',{paths:[controller]}));
   const content=Object.keys(results[1].metafile.inputs).map(name=>{const snapshot=snapshots.get(fs.realpathSync(path.resolve(name)));return snapshot&&!snapshot.relative.includes('node_modules/')?{raw:snapshot.bytes.toString('utf8'),extension:'tsx'}:null;}).filter(Boolean);
   const css=(await tailwindRequire('postcss')([tailwind({content,theme:{extend:{}},plugins:[]})]).process(snapshots.get(stylePath).bytes.toString('utf8'),{from:stylePath,map:false})).css;
-  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit AI</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
+  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Mini Computer</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
  compileStage='native-input-close';
   if(compilerCustody)await compilerCustody.close();
  compileStage='output';

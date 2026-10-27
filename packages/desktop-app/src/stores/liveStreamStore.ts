@@ -390,6 +390,10 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     // Identity from incoming (fallback to existing snapshot)
     streamId: incoming.streamId,
     registeredDeviceId: incoming.registeredDeviceId ?? existing.registeredDeviceId,
+    displayId: incoming.displayId ?? existing.displayId,
+    displayBounds: incoming.displayBounds ?? existing.displayBounds,
+    desktopPlatform: incoming.desktopPlatform ?? existing.desktopPlatform,
+    type: incoming.type ?? existing.type,
     ...(resolvedDisplayName ? { displayName: resolvedDisplayName } : {}),
     ...(resolvedAlias ? { alias: resolvedAlias } : {}),
     appId: resolvedAppId,
@@ -433,6 +437,9 @@ const hasStreamChanged = (
   }
   const primitiveKeys: Array<keyof LiveStream> = [
     'registeredDeviceId',
+    'displayId',
+    'desktopPlatform',
+    'type',
     'displayName',
     'alias',
     'appId',
@@ -453,6 +460,14 @@ const hasStreamChanged = (
     if ((existing as any)[key] !== (next as any)[key]) {
       return true;
     }
+  }
+
+  const boundsA = existing.displayBounds;
+  const boundsB = next.displayBounds;
+  if (Boolean(boundsA) !== Boolean(boundsB) ||
+      boundsA?.width !== boundsB?.width || boundsA?.height !== boundsB?.height ||
+      (boundsA?.x ?? 0) !== (boundsB?.x ?? 0) || (boundsA?.y ?? 0) !== (boundsB?.y ?? 0)) {
+    return true;
   }
 
   const framesA = existing.frames ?? [];

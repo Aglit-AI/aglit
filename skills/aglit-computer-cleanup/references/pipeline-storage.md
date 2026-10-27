@@ -36,6 +36,13 @@ owner/child markers and the collector lock support interrupted-run recovery; do 
 clear an unknown or live lock manually. Source and Git history are separate from
 reproducible payload and are never deleted by this collector.
 
+The October 26 native package pass found a false deferral when an operation's
+original `sourceAdmission` metadata and a branding-only publisher revision were
+not recognized. Validate that metadata against its unchanged original record and
+bound admission file; review exact publisher/helper digests for input-scope
+compatibility. Keep current selectors, registered readers and native use checks.
+The repaired original-host pass reclaimed measured space; an empty pass had not.
+
 Existing artifact roots need an explicit provenance ledger and migration/cleanup pass.
 The collector deliberately does not adopt legacy unknown directories or remove arbitrary
 home caches. Verify the installed runner revision, artifact configuration and fresh

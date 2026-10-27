@@ -48,11 +48,13 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/inspect-shared-release-zip.py',
  'scripts/deploy/install-shared-host-controller.ps1',
  'scripts/deploy/macos-signing-keychain.cjs',
+ 'scripts/deploy/release-credentials.cjs',
  'scripts/deploy/managed-chrome-extension-version.cjs',
  'scripts/deploy/managed-controller-entry.schema.json',
  'scripts/deploy/managed-deployer-disk-budget.mjs',
  'scripts/deploy/managed-host-installer-manifest.schema.json',
  'scripts/deploy/managed-host-windows-installer-manifest.schema.json',
+ 'scripts/deploy/windows-app-branding.cjs',
  'scripts/deploy/windows-native-chrome-extension-settings.ps1',
  'scripts/deploy/windows-native-pipe.cjs',
  'scripts/deploy/managed-macos-tcc.py',
@@ -213,6 +215,9 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1',
 ]);
 const WINDOWS_INSPECTION_INPUTS=Object.freeze([
+ 'assets/icons/icon.ico',
+ // Watch all shipped icon assets; source paths are also bundled into the controller.
+ 'packages/desktop-app/resources/assets/icons',
  'packages/pipeline-app/scripts/package-pipeline-config.cjs',
  'packages/desktop-app/api/src/services/tool/shared/tool-git.ts',
  'packages/desktop-app/api/src/remote-access-server.ts',
@@ -290,12 +295,15 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of ['packages/public-api/src/worker','packages/host-app/electron','packages/pipeline-app/data/managed-device-registry.json','packages/pipeline-app/workspaces','packages/model-proxy-service/src','packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs','packages/host-setup-shared/src/contracts/oauth-proxy-release.d.cts'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS,'scripts/build','scripts/dev','scripts/install','scripts/sync','scripts/tools','scripts/vm/mac/customer-vendor-consumer.schema.json','packages/chrome-extension',
    'packages/host-app/src/managed-viewer-route-policy.ts',
+   'packages/host-app/windows-store-identity.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
   ]:['scripts'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
+  paths.add('packages/model-proxy-service/src/grok-browser-oauth.ts');
+  paths.add('packages/model-proxy-service/src/codex-account-models.ts');
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){

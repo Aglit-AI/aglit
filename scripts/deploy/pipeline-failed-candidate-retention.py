@@ -698,6 +698,35 @@ def capture_pnpm_control(path, closed_at, maximum=1024**2):
     finally: os.close(fd)
 
 
+def capture_desktop_rebuild_cache(entry, source, sha, closed_at):
+    # This exact committed producer writes only version strings and a compiler
+    # policy digest. A dotfile name alone is never generated-file authority.
+    require(entry == source/'packages/desktop-app/node_modules/.rebuild-cache.json',
+            'capture-original-desktop-rebuild-cache-path-required')
+    producer = source/'packages/desktop-app/scripts/smart-rebuild.js'
+    script, producer_control = capture_pnpm_control(producer, closed_at, 16384)
+    frozen = guards.git(source, 'show', sha+':packages/desktop-app/scripts/smart-rebuild.js', timeout=10).stdout.encode()
+    require(script == frozen and producer_control['sha256']
+            == '12ae92603345490bd352be195443bffbb832d4d5e9697d24a49a612bf9de56f9',
+            'capture-original-desktop-rebuild-cache-producer-required')
+    raw, control = capture_pnpm_control(entry, closed_at, 2048)
+    value = json.loads(raw); versions = value.get('versions') if isinstance(value,dict) else None
+    modules = versions.get('modules') if isinstance(versions,dict) else None
+    require(isinstance(value,dict) and list(value) == ['hash','versions']
+            and isinstance(versions,dict) and list(versions) == ['electron','modules','publicMacCompiler']
+            and isinstance(modules,dict) and list(modules) == ['gl','better-sqlite3','sharp','@hurdlegroup/robotjs']
+            and all(isinstance(v,str) and len(v) <= 128
+                    and (v == 'unknown' or re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?',v))
+                    for v in [versions['electron'],*modules.values()])
+            and isinstance(versions['publicMacCompiler'],str)
+            and re.fullmatch(r'[a-f0-9]{64}',versions['publicMacCompiler'])
+            and isinstance(value['hash'],str) and re.fullmatch(r'[a-f0-9]{32}',value['hash'])
+            and value['hash'] == hashlib.md5(json.dumps(versions,separators=(',',':')).encode()).hexdigest()
+            and raw == json.dumps(value,indent=2).encode(),
+            'capture-original-desktop-rebuild-cache-schema-required')
+    return {'cache':control,'producer':producer_control}
+
+
 def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations=None):
     # Admit a renamed package only against an original producer input, never
     # by the .ignored_ spelling alone. Workspace copies match committed bytes;
@@ -760,9 +789,14 @@ def capture_ignored_workspace(entry, source, sha, projects, closed_at, locations
 def recheck_capture_pnpm_entries(selection, source, target, retired_roots=(), retired_parent_controls=()):
     original = selection.get('closedCapturePnpm')
     if original is None: return
-    require(isinstance(original,dict) and set(original) == {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
+    fields = {'sourceRoot','sourceCommit','closedAt','ignoredWorkspacePackages'}
+    require(isinstance(original,dict) and fields <= set(original) <= fields | {'desktopRebuildCache'}
             and original['sourceRoot'] == str(source), 'capture-original-pnpm-selection-required')
     root = Path(target['path']); planned = [Path(t['path']) for t in selection['targets']]
+    cached = original.get('desktopRebuildCache')
+    if cached is not None and root == source/'packages/desktop-app/node_modules':
+        require(capture_desktop_rebuild_cache(root/'.rebuild-cache.json', source, original['sourceCommit'], original['closedAt'])
+                == cached, 'capture-original-desktop-rebuild-cache-changed-before-claim')
     # Only this native run supplies roots AFTER durable remove-complete and
     # held-original-inode emptiness. A replacement or unexplained absence fails.
     require(all(Path(p) in planned and not os.path.lexists(p) for p in retired_roots),
@@ -836,6 +870,7 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
     workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
     sparse_workspace_links = []
     ignored_workspace_packages = []
+    desktop_rebuild_cache = None
 
     def original_workspace_link(entry):
         if not entry.is_symlink():
@@ -892,6 +927,12 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
         require(row is not None, 'capture-original-workspace-backup-required')
         require(len(ignored_workspace_packages) < 128, 'capture-ignored-package-inventory-bound')
         ignored_workspace_packages.append(row); return True
+    def original_capture_rebuild_cache(entry):
+        nonlocal desktop_rebuild_cache
+        if not capture or closed_capture['targetId'] != 'desktop-mac' or entry != source/'packages/desktop-app/node_modules/.rebuild-cache.json':
+            return False
+        desktop_rebuild_cache = capture_desktop_rebuild_cache(entry, source, sha, closed_at)
+        return True
     # Only top-level entries named by the original pnpm producer are disposable.
     # Unknown additions defer the entire exact plan; scoped packages are checked too.
     for target in snapshot["targets"]:
@@ -919,12 +960,13 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
                                         for member in members),
                         "manual-unknown-scoped-dependency-entry")
             else:
-                require(child.name in fixed or child.name in known or original_workspace_link(child) or original_capture_backup(child),
+                require(child.name in fixed or child.name in known or original_workspace_link(child) or original_capture_backup(child) or original_capture_rebuild_cache(child),
                         "manual-unknown-dependency-entry")
     return {"path": str(source), "head": sha, "branch": branch, **snapshot,
             "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"]),
             **({"nativeSharingState": native_state} if native_state else {}),
-            **({"closedCapturePnpm":{**capture,"ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row["path"])}} if capture else {})}
+            **({"closedCapturePnpm":{**capture,"ignoredWorkspacePackages":sorted(ignored_workspace_packages,key=lambda row:row["path"]),
+                                    **({'desktopRebuildCache':desktop_rebuild_cache} if desktop_rebuild_cache else {})}} if capture else {})}
 
 
 def private_manual_record(path):

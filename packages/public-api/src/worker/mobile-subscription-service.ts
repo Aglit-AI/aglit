@@ -1,12 +1,13 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { MobileStoreSubscription } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
-import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
-import { requestTeamPolicy } from './team-access-state';
+import { verifyMicrosoftSubscription } from './microsoft-subscription-service';
+import { accountSubscriptionTrial } from './account-subscription-trial';
 
 export const MOBILE_SUBSCRIPTION_PRODUCT = 'ai.aglit.anywhere.monthly';
+export const MAC_SUBSCRIPTION_PRODUCT = 'ai.aglit.desktop.monthly';
 const PACKAGE_ID = 'ai.aglit.mobile';
-export type MobileStore = 'apple' | 'google';
+export type MobileStore = 'apple' | 'google' | 'microsoft';
 export type StoreSubscription = MobileStoreSubscription;
 export type MobileBillingEnv = {
   TEAM_ACCESS_STATE?: DurableObjectNamespace;
@@ -17,7 +18,12 @@ export type MobileBillingEnv = {
   APP_STORE_SERVER_KEY_ID?: string;
   APP_STORE_SERVER_PRIVATE_KEY?: string;
   APP_STORE_SERVER_ENVIRONMENT?: string;
+  /** Numeric identity from the actual Mac App Store Connect app record. No default. */
+  APP_STORE_MAC_APP_ID?: string;
   GOOGLE_PLAY_SERVICE_ACCOUNT_JSON?: string;
+  MICROSOFT_STORE_TENANT_ID?: string;
+  MICROSOFT_STORE_CLIENT_ID?: string;
+  MICROSOFT_STORE_CLIENT_SECRET?: string;
 };
 export class StorePurchaseError extends Error {
   constructor(message: string, readonly storeCode?: number) { super(message); }
@@ -35,30 +41,22 @@ export async function billingAccountIds(userId: string) {
 export function billingState(env: MobileBillingEnv, userId: string) {
   const users = new UserInformationService(env.USER_REGISTRY, env.EMAIL_TO_USER_ID);
   return {
+    readAccount: async () => (await users.getUser(userId)).user,
     readStoreSubscriptions: async (): Promise<StoreSubscription[]> => {
       const { user } = await users.getUser(userId);
       return Object.values(user.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
     },
     writeStoreSubscription: async (record: StoreSubscription) => {
       const { user } = await users.getUser(userId);
-      const subscriptions = { ...user.mobileSubscriptions, [record.store]: record };
-      const current = user.mobileSubscriptions?.[record.store];
+      const slot = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT ? 'appleMac' : record.store;
+      const subscriptions = { ...user.mobileSubscriptions, [slot]: record };
+      const current = user.mobileSubscriptions?.[slot];
       if ((current?.verifiedAt ?? 0) >= record.verifiedAt ||
           current && current.purchaseId !== record.purchaseId && current.expiresAt >= record.expiresAt) return;
       await users.updateUser(userId, { mobileSubscriptions: subscriptions,
         hasSubscription: Object.values(subscriptions).some(value => value?.active && value.expiresAt > Date.now()) });
     },
   };
-}
-/** Same strongly consistent membership records as Teams. Pending/revoked invitations grant no exemption. */
-export async function hasMobileTeamExemption(env: MobileBillingEnv, email: string) {
-  if (TEAM_ACCESS_CATALOG.length > 100) throw new Error('Team catalog exceeds billing limit');
-  for (let start = 0; start < TEAM_ACCESS_CATALOG.length; start += 3) {
-    const memberships = await Promise.all(TEAM_ACCESS_CATALOG.slice(start, start + 3).map(team =>
-      requestTeamPolicy<{ status: string } | null>(env, team, { action: 'mine', email })));
-    if (memberships.some(member => member?.status === 'accepted')) return true;
-  }
-  return false;
 }
 async function signJwt(pem: string, algorithm: 'ES256' | 'RS256', header: object, payload: object) {
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
@@ -83,11 +81,14 @@ function appleServerPayload(jws: string) {
   if (parts.length !== 3) throw new Error('Invalid Apple server response');
   return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))));
 }
-async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string): Promise<StoreSubscription> {
+async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: string, mac = false): Promise<StoreSubscription> {
+  const bundleId = mac ? 'ai.aglit.desktop.store' : PACKAGE_ID;
+  const productId = mac ? MAC_SUBSCRIPTION_PRODUCT : MOBILE_SUBSCRIPTION_PRODUCT;
+  if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
   if (!env.APP_STORE_SERVER_ISSUER_ID || !env.APP_STORE_SERVER_KEY_ID || !env.APP_STORE_SERVER_PRIVATE_KEY) throw new Error('Apple server credentials unavailable');
   const now = Math.floor(Date.now() / 1000);
   const token = await signJwt(env.APP_STORE_SERVER_PRIVATE_KEY, 'ES256', { alg: 'ES256', kid: env.APP_STORE_SERVER_KEY_ID, typ: 'JWT' },
-    { iss: env.APP_STORE_SERVER_ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1', bid: PACKAGE_ID });
+    { iss: env.APP_STORE_SERVER_ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1', bid: bundleId });
   let environment = env.APP_STORE_SERVER_ENVIRONMENT === 'Sandbox' ? 'Sandbox' : 'Production';
   const request = () => storeJson(`${environment === 'Sandbox' ? 'https://api.storekit-sandbox.apple.com' : 'https://api.storekit.apple.com'}/inApps/v1/subscriptions/${encodeURIComponent(purchaseId)}`, token);
   let result;
@@ -99,14 +100,16 @@ async function verifyApple(env: MobileBillingEnv, userId: string, purchaseId: st
     result = await request();
   }
   const account = await billingAccountIds(userId);
+  if (mac && (String(result.appAppleId) !== env.APP_STORE_MAC_APP_ID || result.bundleId !== bundleId || result.environment !== environment))
+    throw new StorePurchaseError('Purchase does not belong to the configured Mac app');
   const candidates: StoreSubscription[] = [];
   for (const group of result.data ?? []) for (const entry of group.lastTransactions ?? []) {
     const transaction = appleServerPayload(entry.signedTransactionInfo);
-    if (transaction.bundleId !== PACKAGE_ID || transaction.productId !== MOBILE_SUBSCRIPTION_PRODUCT ||
+    if (transaction.bundleId !== bundleId || transaction.productId !== productId ||
         transaction.appAccountToken?.toLowerCase() !== account.appleAccountToken || transaction.environment !== environment) continue;
     const expiresAt = Number(transaction.expiresDate);
     if (!Number.isFinite(expiresAt)) throw new Error('Apple expiry unavailable');
-    candidates.push({ store: 'apple', purchaseId: transaction.originalTransactionId, productId: MOBILE_SUBSCRIPTION_PRODUCT,
+    candidates.push({ store: 'apple', purchaseId: transaction.originalTransactionId, productId,
       expiresAt, active: entry.status === 1 && !transaction.revocationDate && expiresAt > Date.now(), verifiedAt: Date.now() });
   }
   if (!candidates.length) throw new StorePurchaseError('Purchase does not belong to this account and product');
@@ -132,34 +135,53 @@ async function verifyGoogle(env: MobileBillingEnv, userId: string, purchaseId: s
   const active = ['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_CANCELED', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD'].includes(result.subscriptionState) && expiresAt > Date.now();
   return { store: 'google', purchaseId, productId: MOBILE_SUBSCRIPTION_PRODUCT, expiresAt, active, verifiedAt: Date.now() };
 }
-export async function verifyStoreSubscription(env: MobileBillingEnv, userId: string, store: MobileStore, purchaseId: string) {
-  return store === 'apple' ? verifyApple(env, userId, purchaseId) : verifyGoogle(env, userId, purchaseId);
+export async function verifyStoreSubscription(env: MobileBillingEnv, userId: string, store: MobileStore, purchaseId: string, microsoftStoreKey?: string) {
+  if (store === 'microsoft') {
+    if (!microsoftStoreKey) throw new StorePurchaseError('Restore the Microsoft Store subscription on Windows');
+    return verifyMicrosoftSubscription(env, userId, microsoftStoreKey, purchaseId);
+  }
+  if (store === 'apple') return verifyApple(env, userId, purchaseId);
+  if (store === 'google') return verifyGoogle(env, userId, purchaseId);
+  throw new StorePurchaseError('Unsupported subscription store');
+}
+export async function verifyMacStoreSubscription(env: MobileBillingEnv, userId: string, purchaseId: string) {
+  if (!/^[1-9][0-9]{0,19}$/.test(purchaseId)) throw new StorePurchaseError('Invalid Apple purchase identifier');
+  return verifyApple(env, userId, purchaseId, true);
 }
 export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id: string; email: string }, schedule = true) {
   const state = billingState(env, user.id);
-  const [teamExempt, stored, ids] = await Promise.all([hasMobileTeamExemption(env, user.email), state.readStoreSubscriptions(), billingAccountIds(user.id)]);
+  const [account, ids] = await Promise.all([state.readAccount(), billingAccountIds(user.id)]);
+  const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
+  let verificationUnavailable: unknown;
   for (const record of stored) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
-    try { current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId); }
+    try {
+      const mac = record.store === 'apple' && record.productId === MAC_SUBSCRIPTION_PRODUCT;
+      if (mac && !/^[1-9][0-9]{0,19}$/.test(env.APP_STORE_MAC_APP_ID ?? '')) throw new Error('Mac App Store identity unavailable');
+      current = record.verifiedAt + 60000 > Date.now() && record.expiresAt > Date.now() ? record : mac
+        ? await verifyMacStoreSubscription(env, user.id, record.purchaseId) : await verifyStoreSubscription(env, user.id, record.store, record.purchaseId, record.microsoftStoreKey);
+    }
     catch (error) {
       if (error instanceof StorePurchaseError) current = { ...record, active: false, verifiedAt: Date.now() };
-      else if (teamExempt) { verified.push(record); continue; }
-      else throw error;
+      else { verificationUnavailable = error; continue; }
     }
     await state.writeStoreSubscription(current);
     verified.push(current);
   }
-  const subscription = verified.find(record => record.active && record.expiresAt > Date.now()) ?? verified[0];
+  const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
+  const subscription = verified.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? verified[0];
   const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
+  if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
+  const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
   if (schedule) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
       schedule(userId: string, at: number): Promise<void>;
     };
-    await scheduler.schedule(user.id, teamExempt ? Date.now() + 60 * 60 * 1000 : hasSubscription ? Math.min(subscription!.expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
+    await scheduler.schedule(user.id, expiresAt ? Math.min(expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
-  return { userId: user.id, hasSubscription, teamExempt, entitled: hasSubscription || teamExempt, store: subscription?.store ?? null,
-    expiresAt: subscription?.expiresAt ?? null, productId: MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: hasSubscription || trial.trialActive, store: subscription?.store ?? null,
+    expiresAt, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }

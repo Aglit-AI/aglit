@@ -8,7 +8,7 @@ import type {CustomerTartUpdateTarget,CustomerTartWarmTarget} from './customer-t
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
 import { CustomerMacVendorConsumer, type VendorRecord } from './customer-mac-vendor-consumer';
-import { isCustomerVendorPackage, parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
+import { customerMacVendorImage, isCustomerVendorPackage, parseCustomerVendorProvenance, type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
 import { sealCustomerMacPublisherBundle } from './customer-mac-publisher-custody';
 import { canonicalDesktopJson } from './customer-mac-desktop-credential-store';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
@@ -170,7 +170,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Customer VM custody directory must be private and owned');
   }
   private async digest(file: string, privateFile = false) {
-    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const physicalFs = require('original-fs') as typeof fs;
+    const handle = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
     try {
       const before = await handle.stat();
       if (!before.isFile() || (privateFile && (before.uid !== process.getuid?.() || (before.mode & 0o077))))
@@ -894,13 +895,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; imageDigest?:string; tartVersion?:string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'|'vendor'; manuallyStopped?: boolean; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
-    if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: this.vendor?'vendor':'factory' };
+    if (!this.vendor && this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: 'factory' };
     if(this.vendor){
-      const record=await this.vendor.current();if(!record)return{state:'new',setupMethod:'vendor'};
+      const record=await this.vendor.current();if(!record)return{state:this.busy?'creating':'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest,tartVersion:customerVendorTartRelease.version};
       const manuallyStopped=record.state==='enrolled'&&await this.vendor.manuallyStopped(record);
-      return{state:record.state==='enrolled'?'enrolled':this.busy?'creating':'setup',vmId:record.vmId,setupMethod:'vendor',
+      return{state:record.state==='enrolled'?'enrolled':this.busy?'creating':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,tartVersion:await this.vendor.runtimeVersion(record),
         ...(manuallyStopped?{manuallyStopped:true}:{}),
         phase:record.state==='enrolled'?undefined:this.busy?this.progress?.phase:'Setup was interrupted. Your mini computer is preserved.',
         renewalRequired:!this.vendorIssued,...(this.vendorIssued?{configuration:this.configurationStates.get(this.vendorIssued.saved.revision)}:{})};

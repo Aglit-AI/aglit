@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 
+import { mobileNativeRuntimeBridge } from "../../../api/private-native-runtime";
 import { detectMobileEmbed } from "../../../utils/mobileEmbed";
 
 const owners = new Set<symbol>();
@@ -16,6 +17,8 @@ export function useMobileChatViewport(): void {
       owners.add(owner);
       if (releaseViewport) return;
       const root = document.documentElement;
+      const nativeMobile = Boolean(mobileNativeRuntimeBridge());
+      if (nativeMobile) root.dataset.aglitNativeRuntime = "mobile";
       const viewport = window.visualViewport;
       let frame = 0;
       let resettingScroll = false;
@@ -39,6 +42,11 @@ export function useMobileChatViewport(): void {
       };
       const update = () => {
         if (resettingScroll) return;
+        if (nativeMobile) {
+          root.dataset.aglitMobileStreamFullscreen = document.querySelector(
+            '.aglit-new-chat-desktop-frame.is-mobile-stream-expanded, .aglit-new-chat-desktop-frame.is-remote-launched-desktop, [data-testid="webrtc-live-stream-player"][data-aglit-stream-fullscreen="true"]',
+          ) ? "true" : "false";
+        }
         root.dataset.aglitMobileChatViewport = "true";
         // The shell is anchored at layout y=0. During native rotation the visual
         // viewport can stay panned, so its bottom includes that top offset.
@@ -57,6 +65,11 @@ export function useMobileChatViewport(): void {
         }
       };
       update();
+      const nativeStreamObserver = nativeMobile ? new MutationObserver(update) : null;
+      nativeStreamObserver?.observe(document.body, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ["class", "data-aglit-stream-fullscreen"],
+      });
       viewport.addEventListener("resize", update);
       viewport.addEventListener("scroll", update);
       window.addEventListener("resize", update);
@@ -65,6 +78,8 @@ export function useMobileChatViewport(): void {
       document.addEventListener("focusin", update);
       document.addEventListener("focusout", update);
       releaseViewport = () => {
+        nativeStreamObserver?.disconnect();
+        if (nativeMobile) { delete root.dataset.aglitNativeRuntime; delete root.dataset.aglitMobileStreamFullscreen; }
         viewport.removeEventListener("resize", update);
         viewport.removeEventListener("scroll", update);
         window.removeEventListener("resize", update);

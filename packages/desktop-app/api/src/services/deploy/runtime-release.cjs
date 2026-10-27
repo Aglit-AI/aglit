@@ -241,7 +241,8 @@ function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   }
   const app = JSON.parse(regularFile(path.join(root, 'package.json'), 16000).toString('utf8'));
   object(app, ['name', 'productName', 'version', 'main']);
-  if (app.name !== '@aglit-ai/desktop-app' || app.productName !== 'Aglit AI' || app.main !== ENTRY ||
+  // Retain signed legacy runtimes while newly built releases use the display name.
+  if (app.name !== '@aglit-ai/desktop-app' || !['Aglit Mini Computer', 'Aglit AI'].includes(app.productName) || app.main !== ENTRY ||
       typeof app.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(app.version)) throw Error('Invalid runtime application metadata');
   const actualInfo = JSON.parse(regularFile(path.join(root, 'dist-electron/desktop-app/build-info.json')).toString('utf8'));
   if (actualInfo.gitCommit !== envelope.manifest.source || actualInfo.fingerprint !== envelope.manifest.buildInfo.fingerprint ||

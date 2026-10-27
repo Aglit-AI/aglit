@@ -12,6 +12,7 @@ import http from 'node:http';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { customerHostOperation } from '../src/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { installedCustomerDevelopmentGuestBaseline } from './customer-development-guest-baseline';
 import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostProductConnection} from './customer-host-product-connection';
@@ -36,10 +37,30 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
   checkpoint('observer-start');
-  const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
+  type FrameEvent={sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null};
+  type FrameBinding={origin:string;connection?:CustomerHostProductConnection;url?:string;token?:string};
+  const frameBindings=new WeakMap<object,FrameBinding>();
+  const ownsFrame=(event:FrameEvent,standbyRead=false)=>{
     const window=deps.window();
-    if(closed||deps.active?.()===false||window.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
-    try{return new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN&&new URL(event.sender.getURL()).origin===CUSTOMER_HOST_CONSOLE_ORIGIN;}catch{return false;}
+    if(closed||updateReserved||deps.active?.()===false&&!standbyRead||window.isDestroyed()||event.sender.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
+    try{
+      const origin=new URL(event.senderFrame.url).origin;
+      if(new URL(event.sender.getURL()).origin!==origin)return false;
+      let binding:FrameBinding={origin};
+      if(origin!==CUSTOMER_HOST_CONSOLE_ORIGIN){
+        // Only an authenticated, exact-profile Apple Development MAS package
+        // may show its sealed guest UI through the original main-owned relay.
+        const connection=deps.currentConnection();
+        if(!connection||deps.state()!=='ready'||connection.isLive?.()!==true||!installedCustomerDevelopmentGuestBaseline())return false;
+        const endpoint=new URL(connection.url);
+        if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||endpoint.origin!==origin||!/^[a-f0-9]{64}$/.test(connection.token))return false;
+        binding={origin,connection,url:connection.url,token:connection.token};
+      }
+      const held=frameBindings.get(event);
+      if(held&&(held.origin!==binding.origin||held.connection!==binding.connection||held.url!==binding.url||held.token!==binding.token))return false;
+      if(!held)frameBindings.set(event,binding);
+      return true;
+    }catch{return false;}
   };
   let chatConnection:CustomerHostProductConnection|null=null;
   const chatOwner=createCustomerHostChatReadOwner({
@@ -86,19 +107,18 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
 
   const streams=new Map<string,{request:http.ClientRequest;frame:Electron.WebFrameMain;timer:ReturnType<typeof setInterval>}>();
   const assertSender=async(event:IpcMainInvokeEvent,standbyRead=false)=>{
-    const window=deps.window();
-    if(closed||updateReserved||deps.active?.()===false&&!standbyRead||window.isDestroyed()||event.sender!==window.webContents||event.senderFrame!==event.sender.mainFrame||!event.senderFrame)throw new Error('Native Console main frame required');
-    try{if(new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error();}catch{throw new Error('Native Console origin required');}
+    if(!ownsFrame(event,standbyRead))throw new Error('Native Console main frame required');
     await deps.assertOwner();
-    if(closed||updateReserved||deps.active?.()===false&&!standbyRead||event.senderFrame!==event.sender.mainFrame||new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error('Native Console changed');
+    if(!ownsFrame(event,standbyRead))throw new Error('Native Console changed');
   };
   let voiceOwner:IpcMainInvokeEvent|undefined;
   const voice=createCustomerHostVoiceSocket({connection:deps.connection,assertCurrent:async()=>{if(!voiceOwner)throw new Error('Original voice frame required');await assertSender(voiceOwner);},
-    send:(id,event)=>{const owner=voiceOwner;if(owner?.senderFrame===owner?.sender.mainFrame&&!owner?.sender.isDestroyed())owner?.sender.send('customer-host-sdk-voice-v1',{id,...event});}});
+    send:(id,event)=>{const owner=voiceOwner;if(owner&&ownsFrame(owner))owner.sender.send('customer-host-sdk-voice-v1',{id,...event});}});
   const stop=(id:string)=>{const live=streams.get(id);if(!live)return;streams.delete(id);clearInterval(live.timer);live.request.destroy();pending.delete(live.request);};
   const prepare=async(event:IpcMainInvokeEvent,input:unknown)=>{
     await assertSender(event);const value=parse(input),operation=customerHostOperation(value.operationId,value.pathParams),connection=await deps.connection();await assertSender(event);
     if(!connection)throw new Error('Mini computer connection unavailable');
+    if(frameBindings.get(event)?.connection&&frameBindings.get(event)!.connection!==connection)throw Error('Original development guest connection changed');
     const endpoint=new URL(connection.url);
     if(endpoint.protocol!=='http:'||endpoint.hostname!=='127.0.0.1'||!endpoint.port||endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||!/^[a-f0-9]{64}$/.test(connection.token))throw new Error('Private native connection required');
     const target=new URL(operation.path,endpoint);for(const [key,item]of Object.entries(value.query))for(const entry of Array.isArray(item)?item:[item])target.searchParams.append(key,entry);
@@ -178,7 +198,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     return await new Promise((resolve,reject)=>{
       const startedAt=performance.now();let headersReceived=false;
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
-      const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
+      const send=(value:CustomerHostStreamEvent)=>{if(ownsFrame(event))event.sender.send(events,{id,...value});else stop(id);};
       const fail=(reason:'request-error'|'response-error'|'request-timeout'|'response-limit'|'post-response-failed'='post-response-failed')=>{if(failed||streaming&&settled&&!streams.has(id))return;observation?.mark('failed',reason,{bodyBytes:total});console.warn(JSON.stringify({kind:'aglit-native-product-request-failed-v1',operationId:(action.request as CustomerHostRequest).operationId,reason,...(reason==='request-timeout'?{elapsedMs:Math.max(0,Math.round(performance.now()-startedAt)),headersReceived}:{})}));failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
       let socketEpoch:SocketEpoch|undefined;
       const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
@@ -217,7 +237,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       if(diagnosticTransport)request.once('socket',socket=>{
         let epoch=diagnosticTransport.epochs.get(socket);if(!epoch){epoch={id:randomUUID(),socket,connected:false,closed:false};diagnosticTransport.epochs.set(socket,epoch);const held=epoch;socket.once('close',()=>{held.closed=true;if(diagnosticTransport.epochs.size>64)for(const [key,item]of diagnosticTransport.epochs){if(item.closed&&key!==socket){diagnosticTransport.epochs.delete(key);break;}}});const connected=()=>{if(socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==Number(prepared.target.port)){fail();return;}held.connected=true;};if(socket.connecting)socket.once('connect',connected);else connected();}socketEpoch=epoch;
       });
-      pending.add(request);request.once('error',()=>fail('request-error'));request.setTimeout(streaming?60000:30000,()=>{request.destroy();fail('request-timeout');});
+      pending.add(request);request.once('error',(error:NodeJS.ErrnoException)=>{const code=['ECONNRESET','ECONNREFUSED','EPIPE','ETIMEDOUT','ENOBUFS'].includes(error.code??'')?error.code:'unclassified';console.warn(JSON.stringify({kind:'aglit-native-product-request-error-v1',operationId:(action.request as CustomerHostRequest).operationId,code,elapsedMs:Math.max(0,Math.round(performance.now()-startedAt)),headersReceived}));fail('request-error');});request.setTimeout(streaming?60000:30000,()=>{request.destroy();fail('request-timeout');});
       if(streaming){const timer=setInterval(()=>{void assertSender(event).then(()=>deps.connection()).then(connection=>{if(connection?.url!==prepared.connection.url||connection.token!==prepared.connection.token)throw new Error();}).catch(()=>{send({type:'error'});stop(id);});},5000);streams.set(id,{request,frame:event.senderFrame!,timer});}
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
     }).finally(()=>{observation?.finish();if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});

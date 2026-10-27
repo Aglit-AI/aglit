@@ -7,6 +7,6 @@
     "channel":{"enum":["canary","stable"]},
     "employeeId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
     "publicationEvidencePath":{"type":"string","minLength":1,"maxLength":4096},
-    "receipt":{"type":"object"}
+    "receipt":{"$ref":"github-package-release.schema.json"}
   }
 }

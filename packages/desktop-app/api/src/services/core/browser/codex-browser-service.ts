@@ -1,3 +1,4 @@
+import {focusNativeChromeTab} from './native-chrome-focus';
 import { CodexComputerService } from '../codex-computer-service';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -6,8 +7,10 @@ const runFile = promisify(execFile);
 
 /** Exact-tab focus is absent from Agle's installed native extension capability set.
  * This small platform adapter has no browser ownership/recovery or capture machinery. */
-export async function focusCodexChromeTab(tabId: number): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }> {
+export async function focusCodexChromeTab(tabId: number, assertCurrent?:()=>Promise<void>): Promise<{ success: boolean; error?: string; targetUnavailable?: boolean }> {
   if (!Number.isSafeInteger(tabId) || tabId <= 0) throw new Error('Invalid native Chrome tab ID.');
+  await assertCurrent?.();
+  if (process.platform === 'win32') return focusNativeChromeTab(tabId);
   if (process.platform !== 'darwin') return { success: false, error: 'Native tab focus is not implemented on this platform.' };
   let chromeRunning = false;
   try {
@@ -33,6 +36,7 @@ export async function focusCodexChromeTab(tabId: number): Promise<{ success: boo
       if (id of active tab of front window as text) is not "${tabId}" then error "Native tab focus verification failed"
       return id of active tab of front window
     end tell`;
+    await assertCurrent?.();
     const result = await runFile('/usr/bin/osascript', ['-e', script], { timeout: 5000, maxBuffer: 2048 });
     return result.stdout.trim() === String(tabId) ? { success: true } : { success: false, error: 'Native tab focus verification failed.' };
   } catch (error) {

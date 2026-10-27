@@ -109,6 +109,8 @@ export interface AdapterInvocationContext {
   ) => void;
   appendAssistantOutput: (chunk: string) => void;
   getAssistantOutput: () => string;
+  /** Count of canonical successful reply receipts for this request, never provider prose. */
+  getAuditedReplyRevision?: () => number;
   requestAbortDueToToolError: (toolName?: string) => void;
   /**
    * Optional direct stdin write hook for interactive provider recovery flows.

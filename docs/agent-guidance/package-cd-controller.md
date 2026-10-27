@@ -5,6 +5,12 @@ The canonical Mac LaunchAgent keeps its existing finite invocation of
 to `runController`; manual plan, status, watch, target and Retry invocations keep
 their explicit source. Windows retains its existing native controller path.
 
+Before a Mac Host release, check that the effective launcher config supplies
+that target's `nativeBuildInput`. A successful private-config run does not
+configure the default controller. Missing bindings defer only that Host target
+before worker admission or writable target observation; sibling lanes continue.
+Descriptor presence still requires ordinary native input validation.
+
 The launcher selects the exact integrated `origin/master` SHA in the original
 durable Public API repository. It creates a source-only sparse worktree with
 `scripts/dev/create-task-worktree.py` under the existing global heavy reservation

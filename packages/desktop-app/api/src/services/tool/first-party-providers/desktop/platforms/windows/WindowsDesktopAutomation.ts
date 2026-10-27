@@ -120,7 +120,7 @@ namespace NativeAutomation {
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
 
     [DllImport("user32.dll")]
-    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
@@ -1232,13 +1232,13 @@ if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
       return false;
     }
 
-    // Focus is infrequent; isolate its temporary input-thread attachment from the
-    // persistent click/key worker. Do not replay an uncertain activation.
+    // Keep bounded activation synchronization separate from the persistent
+    // click/key worker. Do not replay an uncertain activation.
     return this.runPowerShell(this.buildUser32Script(String.raw`
 $handle = [System.IntPtr]::new([Int64]${handle});
 $targetPid = 0
 if (-not [NativeAutomation.User32]::IsWindow($handle)) { exit 1 }
-$targetThread = [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$targetPid)
+[NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$targetPid) | Out-Null
 if ($targetPid -ne ${target.ownerProcessId}) { exit 1 }
 # ShowWindow ignores its first state argument when this helper was started with
 # windowsHide (STARTUPINFO SW_HIDE). Async honors the requested target state.
@@ -1250,29 +1250,16 @@ if ([NativeAutomation.User32]::IsIconic($handle)) {
 for ($visibleAttempt = 0; $visibleAttempt -lt 20 -and -not [NativeAutomation.User32]::IsWindowVisible($handle); $visibleAttempt++) {
   Start-Sleep -Milliseconds 25
 }
-$foreground = [NativeAutomation.User32]::GetForegroundWindow()
-$foregroundThread = [uint32]0
-$foregroundPid = 0
-if ($foreground -ne [System.IntPtr]::Zero) {
-  $foregroundThread = [NativeAutomation.User32]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
-}
-$attached = $false
-try {
-if ($foregroundThread -ne 0 -and $targetThread -ne 0 -and $foregroundThread -ne $targetThread) {
-  $attached = [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $true)
-}
 [NativeAutomation.User32]::BringWindowToTop($handle) | Out-Null
-$setForeground = [NativeAutomation.User32]::SetForegroundWindow($handle)
-[NativeAutomation.User32]::SetActiveWindow($handle) | Out-Null
-[NativeAutomation.User32]::SetFocus($handle) | Out-Null
-} finally {
-if ($attached) {
-  [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $false) | Out-Null
-}
-}
-Start-Sleep -Milliseconds 50
+[NativeAutomation.User32]::SetForegroundWindow($handle) | Out-Null
+# Cross-thread activation finishes when the original window processes its queue.
+# WM_NULL waits for that completion without joining another process's input queue.
+$activationResult = [System.IntPtr]::Zero
+if ([NativeAutomation.User32]::SendMessageTimeout($handle, 0, [System.IntPtr]::Zero, [System.IntPtr]::Zero, 2, 5000, [ref]$activationResult) -eq [System.IntPtr]::Zero) { exit 1 }
 $finalForeground = [NativeAutomation.User32]::GetForegroundWindow()
-if ($finalForeground -ne $handle -or -not [NativeAutomation.User32]::IsWindowVisible($handle)) {
+$finalPid = 0
+[NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$finalPid) | Out-Null
+if ($finalPid -ne ${target.ownerProcessId} -or $finalForeground -ne $handle -or -not [NativeAutomation.User32]::IsWindowVisible($handle)) {
   exit 1
 }
 `));

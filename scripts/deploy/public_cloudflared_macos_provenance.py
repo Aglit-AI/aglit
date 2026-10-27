@@ -29,18 +29,18 @@ def packet():
     require(type(value) is dict and set(value) == {'kind', 'platform', 'source', 'file'} and
             value['kind'] == 'aglit-public-cloudflared-macos-v1' and value['platform'] == 'mac')
     require(value['source'] == {
-        'vendor': 'cloudflare', 'version': '2025.8.1',
-        'url': 'https://github.com/cloudflare/cloudflared/releases/download/2025.8.1/cloudflared-darwin-arm64.tgz',
-        'bytes': 19377433,
-        'sha256': '2802da687e731e35bbf0edc86645ae6618135f0334c488dd7e0366c7f59ab1ed'})
+        'vendor': 'cloudflare', 'version': '2026.10.4',
+        'url': 'https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-darwin-arm64.tgz',
+        'bytes': 19834425,
+        'sha256': '68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f'})
     require(value['file'] == {
         'format': 'macho', 'sourcePath': 'cloudflared',
         'paths': ['Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared'],
         'cpu': 0x100000c, 'subtype': 0, 'machoKind': 2,
-        'originalBytes': 39528688,
-        'originalSha256': '8d8a7a2c0114ae357919aeaf6f937244059202590d4f5e5f2c98bc10750c9344',
-        'codePrefixSha256': '7679205e6e0ba688ce04b21e3971a757d7cd80fb11c8d3e681fcacb9f0b5b069',
-        'codePrefixBytes': 39203984})
+        'originalBytes': 39485008,
+        'originalSha256': '49e7963072b2ca83fb44c09f4d4a7cda52d390c0c9c6f55bac83454a5bc43910',
+        'codePrefixSha256': '9dc02f5dd4dce2ac0ade990c301b0fb15a4c98ec9ecb0fbdddb0d14d41498fc0',
+        'codePrefixBytes': 39160656})
     require(type(value['file']['subtype']) is int)
     return value
 

@@ -11,7 +11,7 @@ import type { CustomerHostVmLifecycleState } from '../../host-setup-shared/src/c
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import { customerMacVendorImage, customerMacVendorReference, customerVendorBootstrapGuestPath, customerVendorMarkerPath,
+import { customerMacVendorImage, customerMacVendorImageForDigest, customerMacVendorReferenceForImage, customerVendorBootstrapGuestPath, customerVendorMarkerPath,
   customerVendorPublisher, vendorDigest, admitCustomerVendorManifest, parseCustomerVendorProvenance,
   type CustomerMacVendorProvenance } from './customer-mac-vendor-contract';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
@@ -47,6 +47,7 @@ export class CustomerMacVendorConsumer {
   private active?: VendorRecord;
   private readonly digests = new Map<string, {stamp: string; digest: string}>();
   private readonly admittedEngines = new Set<string>();
+  private readonly runtimeVersions = new Map<string,string>();
   private readonly launches = new Map<string,{pid:number;birth:string}>();
   private readonly pendingLaunches = new Set<string>();
   private readonly launchCommands = new Map<string,Promise<unknown>>();
@@ -126,7 +127,7 @@ export class CustomerMacVendorConsumer {
   private async command(executable: string, args: readonly string[], record?: VendorRecord,
     options: {input?: Buffer; timeout?: number | null; maximum?: number; allowFailure?: boolean; cleanup?: boolean; socketRecovery?: true; downloadProgress?: true} = {}): Promise<{status: number; stdout: Buffer}> {
     if (this.signal.aborted && !options.cleanup) throw Error('Mini computer setup cancelled');
-    if(options.downloadProgress&&(!record||executable!==record.tart||!isDeepStrictEqual(args,['pull',customerMacVendorReference])))
+    if(options.downloadProgress&&(!record||executable!==record.tart||!isDeepStrictEqual(args,['pull',customerMacVendorReferenceForImage(customerMacVendorImageForDigest(record.imageDigest))])))
       throw Error('Original vendor download required for progress');
     return new Promise((resolve, reject) => {
       // Tart 2.32.1 percent-encodes spaces in its chdir attempt. Start exec in
@@ -155,7 +156,7 @@ export class CustomerMacVendorConsumer {
               if(!/^(100|[1-9]?[0-9])%\r?$/.test(line))continue;
               const percent=parseInt(line,10);
               if(percent<=lastDownloadPercent)continue;lastDownloadPercent=percent;
-              this.deps.progress({vmId:record.vmId,phase:`Downloading macOS disk image… ${percent}%`});
+              this.deps.progress({vmId:record.vmId,phase:`Downloading macOS disk image… (${percent}%)`});
             }
           }
         }
@@ -187,7 +188,7 @@ export class CustomerMacVendorConsumer {
     const v = await this.deps.storage.get<VendorRecord>(namespace, 'current');
     if (!v) return undefined;
     const keys = ['kind','owner','restoreId','vmId','imageDigest','state','tart','tartSha256','configurationSha256','bootstrapReceipt','identitySha256','knownHostsSha256','plistSha256','bootstrapStarted'];
-    if (Object.keys(v).some(k => !keys.includes(k)) || v.kind !== 'customer-mac-vendor-guest-v1' || v.imageDigest !== customerMacVendorImage.digest ||
+    if (Object.keys(v).some(k => !keys.includes(k)) || v.kind !== 'customer-mac-vendor-guest-v1' ||
         !['downloading','bootstrapping','enrolled','interrupted'].includes(v.state) ||
         (v.bootstrapStarted!==undefined&&v.bootstrapStarted!==true) ||
         typeof v.tart !== 'string' || !path.isAbsolute(v.tart) || !/^[a-f0-9]{64}$/.test(v.tartSha256) ||
@@ -195,11 +196,18 @@ export class CustomerMacVendorConsumer {
         !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v.restoreId) ||
         v.vmId !== 'aglit-' + v.restoreId || !sameLocalOsIdentity(parseCustomerLocalOsPrincipal(v.owner), await this.deps.owner()))
       throw Error('The original mini computer is preserved for its Mac owner');
+    customerMacVendorImageForDigest(v.imageDigest);
     if(v.state==='enrolled'){
       validateCustomerMacFactorySourceValue(v.bootstrapReceipt,bootstrapSchema.$defs.receipt); this.provenance(v);
       if(!v.identitySha256||!v.knownHostsSha256||!v.plistSha256)throw Error('Original mini computer enrollment incomplete');
     }
     return await this.recoverLauncherScheduling(await this.recoverSuspendMode(await this.recoverCpuChange(v)));
+  }
+  async runtimeVersion(record:VendorRecord):Promise<string>{
+    const key=record.tart+':'+record.tartSha256,cached=this.runtimeVersions.get(key);if(cached)return cached;await this.scope(record);
+    const text=(await this.command(record.tart,['--version'],record)).stdout.toString('utf8');
+    const version=/(?:^|\s)(2\.32\.1|2\.41\.1)(?:\s|$)/.exec(text)?.[1];if(!version)throw Error('Reviewed original VM runtime version required');
+    this.runtimeVersions.set(key,version);return version;
   }
   /** Resume only an original, stopped VM's native CPU edit. The intent bridges
    * config and controller-record writes without replacing enrollment proofs. */
@@ -279,15 +287,37 @@ export class CustomerMacVendorConsumer {
     await this.command('/usr/bin/codesign', ['--verify','--strict','-R',customerVendorPublisher,helper]);
     return {helper, bytes};
   }
-  private async capacity(directory: string, preparedBytes = 0) {
-    const helper = path.join(this.deps.resources, 'customer-restore-image');
+  private async capacity(directory: string, imageDigest:string, preparedBytes = 0) {
+    const image=customerMacVendorImageForDigest(imageDigest),helper = path.join(this.deps.resources, 'customer-restore-image');
     await this.command('/usr/bin/codesign', ['--verify','--strict','-R',customerVendorPublisher,helper]);
     const {stdout} = await this.command(helper, ['--important-capacity',directory]);
     if (!/^(?:0|[1-9][0-9]{0,15})\n$/.test(stdout.toString('ascii'))) throw Error('Mac storage capacity unavailable');
     const raw = await fs.promises.statfs(directory, {bigint: true});
     if (raw.bavail * raw.bsize < 10000000000n || Number(stdout.toString('ascii')) <
-        Math.max(0, customerMacVendorImage.compressedBytes - preparedBytes) + customerMacVendorImage.diskBytes + 10000000000)
+        Math.max(0, image.compressedBytes - preparedBytes) + image.diskBytes + 10000000000)
       throw Error('More Mac storage is needed to download and prepare this mini computer');
+  }
+  private async imageHost(imageDigest:string){
+    const image=customerMacVendorImageForDigest(imageDigest);if(image.minHostMajor<26)return;
+    const text=(await this.command('/usr/bin/sw_vers',['-productVersion'])).stdout.toString('ascii');
+    const version=/^([0-9]{1,3})(?:\.[0-9]{1,3}){1,2}\n$/.exec(text);
+    if(!version)throw Error('Mini computer macOS compatibility check failed');
+    if(Number(version[1])<image.minHostMajor)throw Error('This macOS image requires macOS 26 or later on your Mac');
+  }
+  private async allocatedDisk(record:VendorRecord,expectedBytes:number){
+    const file=path.join(this.vmDirectory(record),'disk.img'),before=await fs.promises.lstat(file),image=customerMacVendorImageForDigest(record.imageDigest);
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==uid()||(before.mode&0o077)||await fs.promises.realpath(file)!==file)throw Error('Original allocated Mac disk required');
+    let size=before.size;
+    if(image.diskFormat==='asif'){
+      // Match the pinned Tart 2.41.1 public logical-capacity query. ASIF's
+      // backing file size changes with stored data and is not virtual capacity.
+      const plist=(await this.command('/usr/sbin/diskutil',['image','info','--plist',file],record)).stdout;
+      const value=JSON.parse((await this.command('/usr/bin/plutil',['-convert','json','-o','-','-'],undefined,{input:plist})).stdout.toString('utf8'));
+      const total=value?.['Size Info']?.['Total Bytes'],plain=value?.Size;
+      size=total??plain;
+      if(total!==undefined&&plain!==undefined&&total!==plain)throw Error('Native Mac disk capacity did not match');
+    }
+    if(!Number.isSafeInteger(size)||size!==expectedBytes||stamp(before)!==stamp(await fs.promises.lstat(file)))throw Error('Native Mac disk capacity did not match');
   }
   private async launcher(record:VendorRecord) {
     const bytes=await this.bytes(this.plist(record),16384);
@@ -567,13 +597,14 @@ export class CustomerMacVendorConsumer {
   private async preparedDownloadBytes(record: VendorRecord): Promise<number> {
     // Tart 2.32.1 resumes this exact reference in its deterministic private temp directory.
     // Allocated bytes reduce only the download allowance; the VM and reserve budgets stay intact.
-    const key=createHash('md5').update(customerMacVendorReference).digest('hex');
-    for(const directory of [path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest),path.join(this.home(record),'tmp',key)]){
+    const image=customerMacVendorImageForDigest(record.imageDigest),reference=customerMacVendorReferenceForImage(image);
+    const key=createHash('md5').update(reference).digest('hex');
+    for(const directory of [path.join(this.home(record),'cache','OCIs',...image.repository.split('/'),'sha256:'+image.digest),path.join(this.home(record),'tmp',key)]){
       const file=path.join(directory,'disk.img');let stat:fs.Stats;
       try{stat=await fs.promises.lstat(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error;}
-      if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.uid!==uid()||(stat.mode&0o022)||stat.size!==customerMacVendorImage.diskBytes||await fs.promises.realpath(file)!==file)
+      if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.uid!==uid()||(stat.mode&0o022)||stat.size!==image.diskFileBytes||await fs.promises.realpath(file)!==file)
         throw Error('Original partial vendor download required');
-      return Math.min(customerMacVendorImage.compressedBytes,stat.blocks*512);
+      return Math.min(image.compressedBytes,stat.blocks*512);
     }
     return 0;
   }
@@ -583,15 +614,15 @@ export class CustomerMacVendorConsumer {
       if(checking)return;checking=true;
       void this.rawCapacity(this.directory(record)).catch(error=>{capacityFailure=error;for(const child of this.children)if(child.spawnfile===record.tart&&child.spawnargs[1]==='pull')child.kill('SIGTERM');}).finally(()=>{checking=false;});
     },2000);
-    try{await this.command(record.tart,['pull',customerMacVendorReference],record,{timeout:null,maximum:4*1024**2,downloadProgress:true});if(capacityFailure)throw capacityFailure;}
+    try{await this.command(record.tart,['pull',customerMacVendorReferenceForImage(customerMacVendorImageForDigest(record.imageDigest))],record,{timeout:null,maximum:4*1024**2,downloadProgress:true});if(capacityFailure)throw capacityFailure;}
     catch(error){if(capacityFailure)throw capacityFailure;if(this.signal.aborted)throw error;throw Error('The macOS download was interrupted. Retry setup to resume.');}
     finally{clearInterval(watch);}
   }
   private async configuration(record: VendorRecord) {
     const b = await this.bytes(path.join(this.vmDirectory(record), 'config.json'), 65536);
     if (record.configurationSha256 && vendorDigest(b) !== record.configurationSha256) throw Error('Original mini computer configuration changed');
-    const v = JSON.parse(b.toString('utf8'));
-    if (v.os !== 'darwin' || v.arch !== 'arm64' || (v.diskFormat ?? 'raw') !== 'raw' ||
+    const v = JSON.parse(b.toString('utf8')),image=customerMacVendorImageForDigest(record.imageDigest);
+    if (v.os !== 'darwin' || v.arch !== 'arm64' || (v.diskFormat ?? 'raw') !== image.diskFormat ||
         !/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(v.macAddress) || (parseInt(v.macAddress.slice(0,2),16) & 3) !== 2 ||
         typeof v.ecid !== 'string' || !Number.isSafeInteger(v.cpuCountMin) || v.cpuCountMin<1 ||
         !Number.isSafeInteger(v.memorySizeMin) || v.memorySizeMin<1048576 ||
@@ -727,7 +758,8 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
         }
         return await this.bootstrap(record,owner);
       }
-      await this.privateDirectory(this.root); await this.capacity(this.root,record?await this.preparedDownloadBytes(record):0);
+      await this.imageHost(record?.imageDigest??customerMacVendorImage.digest);
+      await this.privateDirectory(this.root); await this.capacity(this.root,record?.imageDigest??customerMacVendorImage.digest,record?await this.preparedDownloadBytes(record):0);
       const restoreId=record?.restoreId??randomUUID(), vmId='aglit-'+restoreId;
       const live=async()=>{const now=await this.deps.owner();if(!sameLocalOsSession(now,owner)||this.signal.aborted)throw Error('Original setup owner required');await this.deps.assertPublisher();};
       const tart=record?.tart??await this.deps.tart(vmId,live,this.signal);
@@ -737,20 +769,22 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       await this.privateDirectory(this.directory(record)); await this.privateDirectory(this.home(record));
       await this.save(record); this.deps.progress({vmId,phase:'Downloading macOS disk image…'});
       await this.download(record);
-      const cache=path.join(this.home(record),'cache','OCIs','ghcr.io','cirruslabs','macos-tahoe-base','sha256:'+customerMacVendorImage.digest);
-      admitCustomerVendorManifest(await this.bytes(path.join(cache,'manifest.json'),65536,false));
-      await this.scope(record); await this.capacity(this.root,customerMacVendorImage.compressedBytes);
-      await this.command(tart,['clone',customerMacVendorReference,vmId],record,{timeout:null,maximum:1048576});
+      const image=customerMacVendorImageForDigest(record.imageDigest),reference=customerMacVendorReferenceForImage(image);
+      const cache=path.join(this.home(record),'cache','OCIs',...image.repository.split('/'),'sha256:'+image.digest);
+      admitCustomerVendorManifest(await this.bytes(path.join(cache,'manifest.json'),65536,false),image.digest);
+      await this.scope(record); await this.capacity(this.root,image.digest,image.compressedBytes);
+      await this.command(tart,['clone',reference,vmId],record,{timeout:null,maximum:1048576});
       for(const leaf of ['config.json','disk.img','nvram.bin'])await fs.promises.chmod(path.join(this.vmDirectory(record),leaf),0o600);
       const initial=await this.configuration(record), minimumCpu=Number(initial.value.cpuCountMin), minimumMemory=Number(initial.value.memorySizeMin);
       const allocation=resources===undefined?undefined:await admitComputerSetupResources(this.deps.profile,resources);
-      if(allocation&&(allocation.cpuCount<minimumCpu||allocation.memoryMiB*1048576<minimumMemory||allocation.diskGB*1000000000<customerMacVendorImage.diskBytes))throw Error('The macOS image needs more resources');
+      if(allocation&&(allocation.cpuCount<minimumCpu||allocation.memoryMiB*1048576<minimumMemory||allocation.diskGB*1000000000<image.diskBytes))throw Error('The macOS image needs more resources');
       await this.command(tart,['set',vmId,'--random-mac','--random-serial','--cpu',String(allocation?.cpuCount??Math.max(4,minimumCpu)),
         '--memory',String(allocation?.memoryMiB??Math.max(4096,Math.ceil(minimumMemory/1048576))),...(allocation?['--disk-size',String(allocation.diskGB)]:[])],record);
       await fs.promises.chmod(path.join(this.vmDirectory(record),'config.json'),0o600);
       const configured=await this.configuration(record);
-      if(allocation){const allocatedDisk=await fs.promises.lstat(path.join(this.vmDirectory(record),'disk.img'));
-       if(configured.value.cpuCount!==allocation.cpuCount||configured.value.memorySize!==allocation.memoryMiB*1048576||!allocatedDisk.isFile()||allocatedDisk.isSymbolicLink()||allocatedDisk.nlink!==1||allocatedDisk.size!==allocation.diskGB*1000000000)throw Error('Native Mac resource allocation did not match');}
+      if(allocation){
+       if(configured.value.cpuCount!==allocation.cpuCount||configured.value.memorySize!==allocation.memoryMiB*1048576)throw Error('Native Mac resource allocation did not match');
+       await this.allocatedDisk(record,allocation.diskGB*1000000000);}
       if(initial.value.ecid===configured.value.ecid||initial.value.macAddress===configured.value.macAddress)throw Error('Fresh mini computer identity required');
       record.configurationSha256=vendorDigest(configured.bytes); record.state='bootstrapping';
       const publicDirectory=path.join(this.directory(record),'bootstrap');await this.privateDirectory(publicDirectory);
@@ -848,7 +882,7 @@ socket.once('error',error=>{if(error.code!=='ECONNREFUSED'){done(2);return}try{i
       const serial=await this.waitForVendorSession(record);
       this.deps.progress({vmId,phase:'Securing your mini computer…'});
       const request={kind:'aglit-customer-vendor-bootstrap-input-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,
-        vmId,imageDigest:customerMacVendorImage.digest,expectedMac:configured.value.macAddress,expectedSerial:serial,hostPublicKey,
+        vmId,imageDigest:record.imageDigest,expectedMac:configured.value.macAddress,expectedSerial:serial,hostPublicKey,
         password:randomBytes(32).toString('base64url')};
       validateCustomerMacFactorySourceValue(request,bootstrapSchema);
       const stagedSha256=vendorDigest(await this.bytes(path.join(this.directory(record),'bootstrap/customer-vendor-bootstrap'),1048576,false));

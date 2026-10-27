@@ -223,16 +223,17 @@ async function incompleteDraft(authorityFile,releaseId,settle){
  const sourceAdmission=Object.hasOwn(input,'sourceAdmission')?require('./package-source-policy.cjs').publication(input.sourceRoot,input.package,input.platform,input.source,receipt,input.sourceAdmission):null;
  need(!Object.hasOwn(input,'sourceAdmission')||sourceAdmission,'package-publication-incomplete-draft-source');
  need(owner.inputSha256===originals[1].original.sha256&&same(binding(input),owner.binding)&&files.hash(json(receipt))===input.receiptSha256,'package-publication-incomplete-draft-input');
- need(input.package==='desktop-app'&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
- const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts','desktop-mac');
+ need(['desktop-app','host-app'].includes(input.package)&&input.platform==='mac'&&input.channel==='canary','package-publication-incomplete-draft-scope');
+ const captures=path.join(os.homedir(),'.aglit-ai','package-cd','state','build-attempts',input.package==='host-app'?'host-mac':'desktop-mac');
+ const targetId=path.basename(captures);
  let assertProducer=()=>{};
  const savedAttempt=path.dirname(path.dirname(input.sourceRoot))===captures&&path.basename(input.sourceRoot)==='source'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(path.basename(path.dirname(input.sourceRoot)));
  if(!savedAttempt){
   const admission=sourceAdmission?.admission,stateDirectory=path.join(os.homedir(),'.aglit-ai/package-cd/state');
-  need(admission&&admission.targetId==='desktop-mac'&&admission.stateFile===path.join(stateDirectory,'desktop-mac.json')&&admission.sourceRoot===input.sourceRoot&&admission.source===input.source,'package-publication-incomplete-draft-producer');
+  need(admission&&admission.targetId===targetId&&admission.stateFile===path.join(stateDirectory,targetId+'.json')&&admission.sourceRoot===input.sourceRoot&&admission.source===input.source,'package-publication-incomplete-draft-producer');
   const config=read(path.join(path.dirname(stateDirectory),'config.json'));
   const targets=Array.isArray(config.targets)?config.targets.filter(row=>row.id===admission.targetId):[];
-  need(config.stateDirectory===stateDirectory&&targets.length===1&&targets[0].directory===input.sourceRoot&&targets[0].package==='packages/desktop-app'&&targets[0].platform==='darwin','package-publication-incomplete-draft-producer');
+  need(config.stateDirectory===stateDirectory&&targets.length===1&&targets[0].directory===input.sourceRoot&&targets[0].package==='packages/'+input.package&&targets[0].platform==='darwin','package-publication-incomplete-draft-producer');
   const git=args=>execFileSync('git',['--no-optional-locks','-C',input.sourceRoot,...args],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}}).trim();
   assertProducer=()=>need(git(['rev-parse','HEAD'])===input.source&&git(['status','--porcelain','--untracked-files=normal'])==='','package-publication-incomplete-draft-producer');assertProducer();
  }
@@ -267,7 +268,7 @@ async function incompleteDraft(authorityFile,releaseId,settle){
   const pids=[owner.owner.pid,stage.owner?.pid,...terminalStage.nativeChildren.flatMap(child=>[child.pid,-child.pid]),...children.flatMap(child=>[child.writerPid,-child.group])];
   for(const pid of pids){need(Number.isSafeInteger(pid)&&Math.abs(pid)>1);try{process.kill(pid,0);throw Error('package-publication-native-owner-live');}catch(error){need(error.code==='ESRCH','package-publication-native-closure-held');}}
  }
- const repo='Aglit-AI/desktop-app-release-canary';
+ const repo='Aglit-AI/'+input.package+'-release-canary';
  function github(suffix,absent=false){
   try{return JSON.parse(execFileSync('/opt/homebrew/bin/gh',['api','repos/'+repo+suffix],{encoding:'utf8',env:{...process.env,GH_PROMPT_DISABLED:'1'},timeout:20000,maxBuffer:1048576,stdio:['ignore','pipe','pipe']}));}
   catch(error){
@@ -285,15 +286,21 @@ async function incompleteDraft(authorityFile,releaseId,settle){
   need(Array.isArray(assets)&&github('/git/ref/tags/v'+owner.binding.version,true)===null,'package-publication-incomplete-draft-not-private');
   let snapshots;
   if(release.assets.length){
-   need(Number.isFinite(closedAt)&&assets.length===release.assets.length&&assets.length<names.length&&new Set(assets.map(asset=>asset.id)).size===assets.length&&Date.parse(release.updated_at)>=created&&Date.parse(release.updated_at)<=closedAt,'package-publication-incomplete-draft-changed');
+   need(Number.isFinite(closedAt)&&assets.length>=release.assets.length&&assets.length<=release.assets.length+1&&assets.length<names.length&&new Set(assets.map(asset=>asset.id)).size===assets.length&&Date.parse(release.updated_at)>=created&&Date.parse(release.updated_at)<=closedAt,'package-publication-incomplete-draft-changed');
    const key=asset=>JSON.stringify([asset.id,asset.name,asset.size,asset.state,asset.digest,asset.created_at,asset.updated_at]);
-   need(same(release.assets.map(key).sort(),assets.map(key).sort()),'package-publication-incomplete-draft-asset-changed');
-   assets.sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
-   snapshots=assets.map((asset,index)=>{
+   const uploaded=assets.filter(asset=>asset.state==='uploaded'),starter=assets.filter(asset=>asset.state==='starter');
+   need(uploaded.length+starter.length===assets.length&&starter.length<=1&&same(release.assets.map(key).sort(),uploaded.map(key).sort()),'package-publication-incomplete-draft-asset-changed');
+   uploaded.sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
+   snapshots=uploaded.map((asset,index)=>{
     const expected=stage.assets.find(row=>row.name===names[index]),at=Date.parse(asset.created_at),updated=Date.parse(asset.updated_at);
     need(expected&&asset.name===names[index]&&Number.isSafeInteger(asset.id)&&asset.id>0&&asset.size===expected.size&&asset.state==='uploaded'&&asset.digest==='sha256:'+expected.sha256&&Number.isFinite(at)&&at>=created&&updated>=at&&updated<=closedAt,'package-publication-incomplete-draft-asset-changed');
     return{id:asset.id,name:asset.name,size:asset.size,state:asset.state,digest:asset.digest,createdAt:asset.created_at,updatedAt:asset.updated_at};
    });
+   if(starter.length){
+    const asset=starter[0],expected=stage.assets.find(row=>row.name===names[snapshots.length]),at=Date.parse(asset.created_at);
+    need(expected&&asset.name===expected.name&&Number.isSafeInteger(asset.id)&&asset.id>0&&asset.size===expected.size&&asset.digest===null&&asset.updated_at===asset.created_at&&Number.isFinite(at)&&at>=Date.parse(snapshots.at(-1).updatedAt)&&at<=closedAt,'package-publication-incomplete-draft-asset-changed');
+    snapshots.push({id:asset.id,name:asset.name,size:asset.size,state:'starter',digest:null,createdAt:asset.created_at,updatedAt:asset.updated_at});
+   }
   }else{
    need(release.updated_at===release.created_at&&assets.length<=1,'package-publication-incomplete-draft-changed');
    snapshots=assets.map(asset=>{

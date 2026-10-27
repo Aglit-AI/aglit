@@ -78,7 +78,7 @@ class Channel:
         prefix, metadata_bytes = next(iterator), next(iterator)
         metadata = parse(metadata_bytes)
         self.need(prefix == struct.pack('<I', len(metadata_bytes)), 'windows-electron-provenance-unavailable')
-        length = 4 + len(metadata_bytes) + sum(metadata[name] for name in ('officialExeBytes', 'candidateBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes'))
+        length = 4 + len(metadata_bytes) + sum(metadata[name] for name in ('officialExeBytes', 'candidateBytes', 'asarHeaderBytes', 'sourceLockBytes', 'builderPatchBytes', 'brandingIconBytes'))
         self.need(0 < length <= self.policy['maximumFrameBytes'], 'windows-electron-provenance-unavailable')
         header = json.dumps({'kind': self.policy['requestKind'], 'sequence': self.sequence,
                              'nonce': self.nonce, 'bytes': length}, separators=(',', ':')).encode()
@@ -110,7 +110,7 @@ class Container:
 
     def capture(self, stream, length):
         s = self.scanner
-        s['need'](self.candidate is None and length == sources.packet()['electron']['memberBytes'], 'windows-electron-provenance-unavailable')
+        s['need'](self.candidate is None and sources.packet()['electron']['memberBytes'] <= length <= sources.packet()['branding']['maximumCandidateBytes'], 'windows-electron-provenance-unavailable')
         saved = tempfile.TemporaryFile()
         class Recorded:
             def read(self, size):
@@ -153,7 +153,7 @@ class Container:
         retained, asar_length, _asar_digest = self.asar
         before = os.fstat(candidate.fileno())
         frames, context = sources.prepare_request(candidate, length, io.BytesIO(retained), asar_length,
-                                                  s['SOURCE_COMMIT'], s['SOURCE_LOCK_BYTES'], s['SOURCE_PATCH_BYTES'])
+                                                  s['SOURCE_COMMIT'], s['SOURCE_LOCK_BYTES'], s['SOURCE_PATCH_BYTES'], s['WINDOWS_ICON_SOURCE_BLOB'])
         if s['WINDOWS_ELECTRON_CHANNEL'] is None:
             s['WINDOWS_ELECTRON_CHANNEL'] = Channel(s['SOURCE_COMMIT'], s['need'])
         s['WINDOWS_ELECTRON_CHANNEL'].prove(frames, context, digest)

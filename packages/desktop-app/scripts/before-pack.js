@@ -282,44 +282,6 @@ module.exports = async function beforePack(context) {
   }
   endTimer('copy @img packages');
 
-  // Copy cloudflared package from root node_modules
-  // pnpm hoists this to root, but electron-builder expects it in local node_modules
-  startTimer('copy cloudflared');
-  log('📦 Copying cloudflared package...');
-  const cloudflaredSource = path.join(projectRoot, 'node_modules', 'cloudflared');
-  const cloudflaredTarget = path.join(packageNodeModules, 'cloudflared');
-
-  if (fs.existsSync(cloudflaredSource)) {
-    // Skip if already exists (not a symlink)
-    if (pathExistsNoFollow(cloudflaredTarget)) {
-      const stats = fs.lstatSync(cloudflaredTarget);
-      if (!stats.isSymbolicLink()) {
-        log('  ✅ cloudflared already exists');
-      } else {
-        // Remove symlink, we need real files for packaging
-        fs.unlinkSync(cloudflaredTarget);
-        copyRecursive(cloudflaredSource, cloudflaredTarget);
-        log('  ✅ Copied cloudflared');
-      }
-    } else {
-      copyRecursive(cloudflaredSource, cloudflaredTarget);
-      log('  ✅ Copied cloudflared');
-    }
-  } else {
-    warn('  ⚠️  cloudflared not found in root node_modules');
-  }
-  const pinnedMacCloudflared = context.electronPlatformName === 'darwin' && targetArch === 'arm64'
-    ? require('./utils/mac-cloudflared-package.cjs') : null;
-  pinnedMacCloudflared?.assertInputPolicy();
-  await ensureBundledCloudflaredBinary({
-    cloudflaredTarget,
-    localOutputDirectory: !process.env.AGLIT_GITHUB_RELEASE ? context.outDir : undefined,
-    targetPlatform: context.electronPlatformName,
-    targetArch,
-  });
-  pinnedMacCloudflared?.assertBinary(path.join(cloudflaredTarget, 'bin', 'cloudflared'));
-  endTimer('copy cloudflared');
-
   // Ensure critical runtime packages are present in local node_modules.
   // In pnpm workspaces these can be missing locally after partial installs, which
   // leads to broken packaged apps (e.g. missing Gemini CLI / FFmpeg installer).
@@ -331,7 +293,8 @@ module.exports = async function beforePack(context) {
     { name: '@img/sharp-libvips-win32-x64', required: process.platform === 'win32' },
     { name: '@img/sharp-win32-x64', required: process.platform === 'win32' },
     { name: 'better-sqlite3', required: true },
-    { name: 'ws', required: process.platform === 'win32' },
+    { name: 'undici', required: true },
+    { name: 'ws', required: true },
     { name: '@ffmpeg-installer/ffmpeg', required: true },
     { name: `@ffmpeg-installer/${context.electronPlatformName}-${targetArch}`, required: true },
     { name: '@xenova/transformers', required: true },
@@ -379,6 +342,47 @@ module.exports = async function beforePack(context) {
     });
   }
   endTimer('copy required runtime packages');
+
+  // Refresh the complete provider closure before installing its native binary.
+  // A cloudflared package version change otherwise removes the binary prepared
+  // earlier in this hook. Keep the pinned native admission after every refresh.
+  // Copy cloudflared package from root node_modules
+  // pnpm hoists this to root, but electron-builder expects it in local node_modules
+  startTimer('copy cloudflared');
+  log('📦 Copying cloudflared package...');
+  const cloudflaredSource = path.join(projectRoot, 'node_modules', 'cloudflared');
+  const cloudflaredTarget = path.join(packageNodeModules, 'cloudflared');
+
+  if (fs.existsSync(cloudflaredSource)) {
+    // Skip if already exists (not a symlink)
+    if (pathExistsNoFollow(cloudflaredTarget)) {
+      const stats = fs.lstatSync(cloudflaredTarget);
+      if (!stats.isSymbolicLink()) {
+        log('  ✅ cloudflared already exists');
+      } else {
+        // Remove symlink, we need real files for packaging
+        fs.unlinkSync(cloudflaredTarget);
+        copyRecursive(cloudflaredSource, cloudflaredTarget);
+        log('  ✅ Copied cloudflared');
+      }
+    } else {
+      copyRecursive(cloudflaredSource, cloudflaredTarget);
+      log('  ✅ Copied cloudflared');
+    }
+  } else {
+    warn('  ⚠️  cloudflared not found in root node_modules');
+  }
+  const pinnedMacCloudflared = context.electronPlatformName === 'darwin' && targetArch === 'arm64'
+    ? require('./utils/mac-cloudflared-package.cjs') : null;
+  pinnedMacCloudflared?.assertInputPolicy();
+  await ensureBundledCloudflaredBinary({
+    cloudflaredTarget,
+    localOutputDirectory: !process.env.AGLIT_GITHUB_RELEASE ? context.outDir : undefined,
+    targetPlatform: context.electronPlatformName,
+    targetArch,
+  });
+  pinnedMacCloudflared?.assertBinary(path.join(cloudflaredTarget, 'bin', 'cloudflared'));
+  endTimer('copy cloudflared');
 
   if (bundleWindowsClaude) {
     assertWindowsClaudePair(packageNodeModules);
@@ -740,7 +744,7 @@ function downloadCloudflaredBinary({ binaryPath, targetPlatform, targetArch, ver
   });
 }
 
-function isExecutableCloudflaredBinary(binaryPath) {
+function isExecutableCloudflaredBinary(binaryPath, requestedVersion) {
   if (!fs.existsSync(binaryPath)) {
     return false;
   }
@@ -748,7 +752,7 @@ function isExecutableCloudflaredBinary(binaryPath) {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return result.status === 0;
+  return result.status === 0 && result.stdout.includes(`cloudflared version ${requestedVersion} `);
 }
 
 function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, targetArch, localOutputDirectory }) {
@@ -760,6 +764,7 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
     return;
   }
 
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2026.10.4';
   const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredTarget, 'bin', binaryName);
   const targetMatchesHost = targetPlatform === process.platform && targetArch === process.arch;
@@ -767,7 +772,7 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
   if (
     fs.existsSync(binaryPath) &&
     !shouldForceTargetBinary &&
-    isExecutableCloudflaredBinary(binaryPath)
+    isExecutableCloudflaredBinary(binaryPath, requestedVersion)
   ) {
     log(`  ✅ cloudflared binary already exists: ${binaryName}`);
     return;
@@ -784,7 +789,6 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
     );
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   if (shouldForceTargetBinary) {
     return downloadCloudflaredBinary({
       binaryPath,

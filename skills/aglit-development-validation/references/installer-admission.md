@@ -30,6 +30,13 @@ Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+For Mac privacy-scanner or packaged-resource changes, run the normal complete
+release inspection on the actual retained ZIP and DMG before another Pipeline
+build. A ZIP-only privacy pass does not cover the mounted DMG app inventory or
+extras such as `.VolumeIcon.icns`. Exercise the focused changed-path denials,
+then use the canonical read-only DMG inspection and confirm its owned mount is
+detached. Preserve the retained signed artifacts; never patch their bytes or
+skip source/hash/provenance checks to obtain a pass.
 The thin Host renderer admits exact shared UI leaves through `browserSourceAllowed`
 in `packages/host-app/scripts/compile.cjs`. Trace the normal `setup-renderer.tsx`
 entry when a shared component adds imports: `CustomerProgressRing.tsx` required
@@ -115,3 +122,53 @@ media under native provisioning and blank-disk guards. Preserve previous media
 and metadata, inventory the real new vendor output, and retain VM/disk identity.
 The Windows 11 26H2 test passed the former key prompt and reached real OS
 installation; that alone does not prove guest integration or Desktop readiness.
+
+## Experimental Windows OpenVMM source development
+
+Treat OpenVMM/WHP as a separate disposable source-development engine. Preserve
+the production Hyper-V path and never attach an employee disk, TPM state or
+identity to it. A successful Windows Setup boot is not E2E qualification: require
+installed Windows, actual TPM 2.0 and Secure Boot proof, original guest enrollment,
+Host SDK connection, model reply, browser/terminal/native computer tools, advancing
+stream frames and a cold reopen with the same identity. Record manual installer
+restarts separately from automatic reboot and normal shutdown acceptance.
+
+Official Windows CI OpenVMM binaries can omit the optional host TPM resolver.
+A matching official OpenHCL IGVM payload can supply the guest TPM without weakening
+host Application Control to compile a replacement. Persist the VMGS as a valid
+fixed VHD container, not a raw zero-filled file, and format it only once. The
+Windows VirtualDisk backend rejects NTFS-sparse VHDX files even when qemu-img
+creates a valid dynamic VHDX; rewrite only a newly created empty image into a
+normal file before its first boot. Never apply that rewrite to an existing disk.
+
+Use a fresh pinned-key guest-only transport where Hyper-V PowerShell Direct is
+unavailable. Retry only expected connection-not-ready failures during installation;
+host-key, authentication, native identity and ownership failures stay terminal.
+Retire temporary unattended automatic-login credentials before enrollment. A
+source-development Console UI build also needs its authoritative schema generators
+and exact shared source leaves materialized in the isolated checkout; dependency
+installation alone does not provide generated interfaces.
+
+For the experimental OpenVMM adapter, SSH over the private VSocket endpoint has
+passed guarded guest execution and cold-boot reconnection as the original guest
+SID. On the evaluated Windows stack, a large input packet reached the guest but
+waiting for SSH EOF could stall. Read the host-bounded packet length, retain the
+shared closed packet/identity checks, and verify complete file hashes. Do not use
+a small health command as evidence that setup-sized payloads work. Cached answer
+files retain the original XML plus Windows processed-pass attributes and exact
+password-redaction markers: compare against original private mounted media rather
+than broadly allowing a changed bootstrap command. Keep metadata reads separate
+from live effect admission; repeatedly compiling WHP probes inside provisioning
+metadata reads can exhaust account model-discovery deadlines. Recheck the live
+host and private directory at each native effect, as the existing custody path does.
+
+A persistent OpenVMM VMGS container alone is not TPM identity proof. The evaluated
+prebuilt OpenVMM/OpenHCL path reported `no_persistent_secrets` and ephemeral TPM
+stores; its EK SHA256 changed after engine restart while UUID/SID stayed intact.
+Compare the actual TPM endorsement-key hash across graceful engine stop/reopen.
+Do not use `--test-gsp-by-id` as a shortcut: it supplies a public seed and replaces
+the BIOS GUID. Keep host Application Control enabled; a blocked Cargo helper is
+not authorization to weaken the policy. A new engine build needs the skill's
+explicit build approval. For existing immutable development archives, the owning
+public-asset root and selected build directory must each have an explicit private
+owner/SYSTEM DACL; inheriting private permissions alone does not pass admission.

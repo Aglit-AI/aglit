@@ -1,5 +1,8 @@
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
+// Build offline renderer assets before Metro resolves the terminal and editor.
+execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts/mobile/build-local-ui-assets.cjs')], { stdio: 'inherit' });
 const { resolveMobileReact } = require('./scripts/mobile-react-resolution');
 const { getDefaultConfig } = require('expo/metro-config');
 
@@ -22,6 +25,7 @@ const generatedTypesRoots = [path.join(typesPackageRoot, 'src/generated')]
   .filter(modulePath => fs.existsSync(modulePath))
   .map(modulePath => fs.realpathSync(modulePath));
 const publicApiClientPackageRoot = path.resolve(monorepoRoot, 'packages/public-api-client');
+const hostSetupSharedPackageRoot = path.resolve(monorepoRoot, 'packages/host-setup-shared');
 const cryptoPackageRoot = path.resolve(monorepoRoot, 'packages/crypto');
 const mobilePackageJson = require('./package.json');
 const mobileReact = resolveMobileReact({
@@ -63,6 +67,12 @@ config.transformer = {
 };
 
 const explicitWorkspaceModuleMap = new Map([
+  ['node:zlib', path.resolve(__dirname, 'on-device-computer/unsupportedCompression.ts')],
+  ['just-bash/browser', path.join(path.dirname(require.resolve('just-bash')), 'browser.js')],
+  ...['client/index.js', 'server/index.js', 'inMemory.js', 'types.js'].map(entry => [
+    `@modelcontextprotocol/sdk/${entry}`,
+    path.resolve(path.dirname(require.resolve('@modelcontextprotocol/sdk/inMemory.js')), '../esm', entry),
+  ]),
   ['react', mobileReact.entry],
   ['react-native', path.join(reactNativePackageRoot, 'index.js')],
   ['@aglit-ai/public-api-client', path.resolve(publicApiClientPackageRoot, 'src/index.ts')],
@@ -100,6 +110,7 @@ const explicitWorkspaceModuleMap = new Map([
   ['@aglit-ai/crypto/request-proof', path.resolve(cryptoPackageRoot, 'src/request-proof.ts')],
   ['@aglit-ai/crypto/remote-channel-binding', path.resolve(cryptoPackageRoot, 'src/remote-channel-binding.ts')],
   ['@aglit-ai/types', path.resolve(typesPackageRoot, 'src/index.ts')],
+  ['@aglit-ai/types/generated/runtime-api-types', path.resolve(typesPackageRoot, 'src/generated/runtime-api-types.ts')],
   [
     '@aglit-ai/types/device-metadata-refresh',
     path.resolve(typesPackageRoot, 'src/device-metadata-refresh.ts'),
@@ -157,6 +168,7 @@ config.watchFolders = Array.from(
     typesPackageRoot,
     ...generatedTypesRoots,
     publicApiClientPackageRoot,
+    hostSetupSharedPackageRoot,
     cryptoPackageRoot,
     // The native FIDO bridge shares its request validator with the web viewer.
     path.resolve(monorepoRoot, 'packages/desktop-app/shared'),

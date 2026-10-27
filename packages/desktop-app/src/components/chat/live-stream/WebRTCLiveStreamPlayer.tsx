@@ -1,3 +1,4 @@
+import { mobileNativeRuntimeBridge, isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -584,6 +585,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const toggleFullScreen = useCallback(async () => {
+    const mobile = isMobileNativeRuntimeView() ? mobileNativeRuntimeBridge() : null;
+    if (mobile?.openComputer) { await mobile.openComputer(); return; }
     if (onToggleFullscreen) {
       onToggleFullscreen();
       return;
@@ -1838,6 +1841,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         } ${isInteractive ? 'cursor-none' : 'cursor-default'} ${streamSurfaceRadiusClass} relative flex items-center justify-center overflow-hidden bg-transparent outline-none`}
         style={{
           ...(alignedFullscreenMediaViewportStyle ?? {}),
+          // The native phone desktop is portrait-shaped. Respect the media
+          // height reserved above its action rail so contain keeps the dock visible.
+          ...(isMobileNativeRuntimeView() && streamType === 'desktop' && isFullscreenLike
+            ? { flex: 'none', minHeight: 0 }
+            : {}),
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive
             ? {

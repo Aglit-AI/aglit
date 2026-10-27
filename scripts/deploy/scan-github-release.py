@@ -96,6 +96,9 @@ SDK_SOURCE_BLOBS = None
 DOTNET_SOURCE_BLOBS = None
 OAUTH_PROXY_SOURCE_BLOBS = None
 OAUTH_PROXY_MODULE = None
+ICON_SOURCE_BLOB = None
+WINDOWS_ICON_SOURCE_BLOB = None
+TRAY_SOURCE_BLOB = None
 PUBLIC_BYTE_RANGES = {}
 PORTABLE_GIT_PROVENANCE = None
 OWNED_SOURCE_PATHS = (
@@ -119,9 +122,12 @@ OWNED_SOURCE_PATHS = (
     'packages/host-app/electron/customer-mac-vendor-consumer.ts',
 ) + public_renderer.SOURCE_PATHS + public_sdk.SOURCE_PATHS + public_dotnet.SOURCE_PATHS
 SDK_SOURCE_PATHS = ('packages/sdk/LICENSE', 'packages/sdk/package.json')
+ICON_SOURCE_PATH = 'assets/icons/icon.icns'
+TRAY_SOURCE_PATH = 'packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png'
+WINDOWS_TRAY_MEMBER = 'resources/assets/icons/aglit-trayTemplate@2x.png'
 
 def owned_source_paths():
-    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS if TARGET_PLATFORM == 'mac' else ())))
+    return tuple(dict.fromkeys(OWNED_SOURCE_PATHS + (SDK_SOURCE_PATHS + (ICON_SOURCE_PATH, TRAY_SOURCE_PATH) if TARGET_PLATFORM == 'mac' else ('assets/icons/icon.ico', TRAY_SOURCE_PATH))))
 
 
 def oauth_proxy():
@@ -261,7 +267,7 @@ def read_source_input(raw, source):
 
 def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=None):
     """Bind npm proof to the actual release source, never the verifier's lock."""
-    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS
+    global SOURCE_PATCH_BYTES, SOURCE_COMMIT, NPM_PROVENANCE, CODEX_WINDOWS_PROVENANCE, CODEX_MACOS_PROVENANCE, SDK_PROVENANCE, SOURCE_LOCK_BYTES, OWNED_SOURCE_PROVENANCE, API_ROUTE_PROVENANCE, TECHNICAL_LITERAL_PROVENANCE, RENDERER_LITERAL_PROVENANCE, SDK_SOURCE_BLOBS, DOTNET_SOURCE_BLOBS, OAUTH_PROXY_SOURCE_BLOBS, ICON_SOURCE_BLOB, TRAY_SOURCE_BLOB, WINDOWS_ICON_SOURCE_BLOB
     NPM_PROVENANCE = None
     CODEX_WINDOWS_PROVENANCE = None
     CODEX_MACOS_PROVENANCE = None
@@ -274,6 +280,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     SDK_SOURCE_BLOBS = None
     DOTNET_SOURCE_BLOBS = None
     OAUTH_PROXY_SOURCE_BLOBS = None
+    ICON_SOURCE_BLOB = None
+    WINDOWS_ICON_SOURCE_BLOB = None
+    TRAY_SOURCE_BLOB = None
     PUBLIC_BYTE_PREFIXES.clear()
     PUBLIC_BYTE_RANGES.clear()
     need(isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source), 'source-lock-proof')
@@ -336,7 +345,17 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
                 source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
+    if TARGET_PLATFORM == 'win':
+        need(type(owned_blobs) is dict and type(owned_blobs.get('assets/icons/icon.ico')) is bytes, 'source-icon-proof')
+        WINDOWS_ICON_SOURCE_BLOB = owned_blobs['assets/icons/icon.ico']
+        need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes and 0 < len(owned_blobs[TRAY_SOURCE_PATH]) <= 2 * 1024**2 and
+             owned_blobs[TRAY_SOURCE_PATH].startswith(b'\x89PNG\r\n\x1a\n'), 'source-tray-proof')
+        TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
     if TARGET_PLATFORM == 'mac':
+        need(type(owned_blobs) is dict and type(owned_blobs.get(ICON_SOURCE_PATH)) is bytes, 'source-icon-proof')
+        ICON_SOURCE_BLOB = owned_blobs[ICON_SOURCE_PATH]
+        need(type(owned_blobs.get(TRAY_SOURCE_PATH)) is bytes, 'source-tray-proof')
+        TRAY_SOURCE_BLOB = owned_blobs[TRAY_SOURCE_PATH]
         OAUTH_PROXY_SOURCE_BLOBS = {name: owned_blobs[name] for name in oauth_proxy().SOURCE_PATHS
                                   if owned_blobs is not None and name in owned_blobs}
         try:
@@ -448,6 +467,93 @@ def inspect_portable_git_entry(name, stream, length):
         PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
     return digest
 
+def inspect_tray_entry(name, stream, length):
+    if TARGET_PLATFORM == 'win':
+        if name != WINDOWS_TRAY_MEMBER:
+            return None, None
+        need(type(TRAY_SOURCE_BLOB) is bytes and 0 < length == len(TRAY_SOURCE_BLOB) <= 2 * 1024**2 and
+             count < MAX_ENTRIES and total + length <= MAX_TOTAL, 'public-tray-source-proof')
+        body = stream.read(length + 1)
+        need(type(body) is bytes and body == TRAY_SOURCE_BLOB, 'public-tray-source-proof')
+        # The fixed retina filename is public; every actual image byte retains
+        # the original privacy rules, after exact same-source byte comparison.
+        return scan_stream(io.BytesIO(body), length), None
+    if TARGET_PLATFORM != 'mac' or name not in (
+            'Aglit AI.app/Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
+            'Contents/Resources/assets/icons/aglit-trayTemplate@2x.png',
+            'Aglit AI.app/Contents/_CodeSignature/CodeResources',
+            'Contents/_CodeSignature/CodeResources'):
+        return None, None
+    module = tray_resource()
+    if name in module.SEAL_NAMES and length > 2 * 1024**2:
+        return None, None
+    need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    if name in module.SEAL_NAMES and module.RESOURCE_KEY.encode() not in body:
+        return None, body
+    ranges = []
+    try:
+        if name in module.RESOURCE_NAMES:
+            module.resource(SOURCE_COMMIT, TRAY_SOURCE_BLOB, body)
+        else:
+            ranges = module.ranges(SOURCE_COMMIT, TRAY_SOURCE_BLOB, body)
+    except Exception:
+        raise Rejected('public-tray-source-proof') from None
+    # The email-only key classification must not hide another category which
+    # overlaps a key span, nor any UTF-16 or escaped representation.
+    if ranges:
+        carry = b''
+        for start in range(0, length, 1024 * 1024):
+            window = carry + body[start:start + 1024 * 1024]
+            for view in private_data_views(window):
+                for category, pattern in RULES:
+                    if category != 'email-address':
+                        need(pattern.search(view) is None, category)
+            carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    if ranges:
+        PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest, None
+
+
+def inspect_icon_entry(name, stream, length):
+    # Only the exact copied, selected-source public icon has one compressed-data
+    # coincidence. This is not an image-wide or IDAT-wide privacy exemption.
+    if TARGET_PLATFORM != 'mac' or name not in (
+            'Aglit AI.app/Contents/Resources/icon.icns', 'Contents/Resources/icon.icns',
+            '.VolumeIcon.icns'):
+        return None
+    need(0 < length <= 2 * 1024**2 and count < MAX_ENTRIES and
+         total + length <= MAX_TOTAL, 'inspection-budget')
+    body = stream.read(length + 1)
+    need(type(body) is bytes and len(body) == length, 'entry-size')
+    try:
+        spec = importlib.util.spec_from_file_location('release_public_icon',
+            pathlib.Path(__file__).with_name('public_icns_provenance.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ranges = module.ranges(SOURCE_COMMIT, ICON_SOURCE_BLOB, body)
+    except Exception:
+        raise Rejected('public-icon-source-proof') from None
+    # Every other privacy category sees original bytes in every representation,
+    # including findings that overlap the one proved email interval.
+    carry = b''
+    for start in range(0, length, 1024 * 1024):
+        window = carry + body[start:start + 1024 * 1024]
+        views = private_data_views(window)
+        for index, view in enumerate(views):
+            if any(view == previous for previous in views[:index]):
+                continue
+            for category, pattern in RULES:
+                if category != 'email-address':
+                    need(pattern.search(view) is None, category)
+        carry = window[-4096:]
+    digest = scan_stream(io.BytesIO(body), length, public_ranges=ranges)
+    PUBLIC_BYTE_RANGES[(name, length, digest)] = ranges
+    return digest
+
+
 def inspect_owned_entry(name, stream, length):
     # A Mac ZIP has the one fixed application root; native directory inspection
     # starts at Contents. Both resolve to the verifier's closed logical member.
@@ -465,8 +571,10 @@ def inspect_owned_entry(name, stream, length):
          'inspection-budget')
     body = stream.read(length + 1)
     need(type(body) is bytes and len(body) == length, 'entry-size')
-    if SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM):
-        # SDK proofs classify email only; every other category sees original
+    if (SDK_PROVENANCE is not None and SDK_PROVENANCE.applies(logical, TARGET_PLATFORM) or
+            TECHNICAL_LITERAL_PROVENANCE is not None and
+            TECHNICAL_LITERAL_PROVENANCE.requires_original_non_email_scan(logical, TARGET_PLATFORM)):
+        # Email-only SDK and generated-schema proofs leave other categories on original
         # bytes in every representation before any email span is masked.
         views = private_data_views(body)
         for index, view in enumerate(views):
@@ -659,6 +767,30 @@ def public_name_reason(name):
     return None
 
 
+def tray_resource():
+    spec = importlib.util.spec_from_file_location('release_public_tray',
+        pathlib.Path(__file__).with_name('public_tray_resource_provenance.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def tray_name_sources(name):
+    if TARGET_PLATFORM == 'win':
+        if name != WINDOWS_TRAY_MEMBER:
+            return []
+        need(type(TRAY_SOURCE_BLOB) is bytes and 0 < len(TRAY_SOURCE_BLOB) <= 2 * 1024**2 and
+             TRAY_SOURCE_BLOB.startswith(b'\x89PNG\r\n\x1a\n'), 'public-tray-source-proof')
+        return [{'kind': 'file', 'sourceCommit': SOURCE_COMMIT, 'sourcePath': TRAY_SOURCE_PATH,
+                 'sourceBlobSha256': hashlib.sha256(TRAY_SOURCE_BLOB).hexdigest()}]
+    if TARGET_PLATFORM != 'mac':
+        return []
+    try:
+        return tray_resource().name_sources(name, SOURCE_COMMIT, TRAY_SOURCE_BLOB)
+    except Exception:
+        raise Rejected('public-tray-source-proof') from None
+
+
 def public_name_sources(name):
     if NPM_PROVENANCE is None:
         return []
@@ -692,7 +824,7 @@ def public_path(name):
          'private-resource-path')
     for reason, pattern in RULES:
         need(not pattern.search(name.encode()) or
-             reason == 'email-address' and public_name_sources(name), reason)
+             reason == 'email-address' and (public_name_sources(name) or tray_name_sources(name)), reason)
     return name
 
 def member_name(name, seen):
@@ -909,6 +1041,14 @@ def inspect_entry(name, stream, length, depth, asar_context=None):
 
 def _inspect_entry(name, stream, length, depth, asar_context=None):
     public_path(name)
+    tray_digest, tray_fallback = inspect_tray_entry(name, stream, length)
+    if tray_digest is not None:
+        return tray_digest
+    if tray_fallback is not None:
+        stream = io.BytesIO(tray_fallback)
+    icon_digest = inspect_icon_entry(name, stream, length)
+    if icon_digest is not None:
+        return icon_digest
     if TARGET_PLATFORM == 'win' and asar_context is not None and name == 'Aglit AI.exe':
         return asar_context['windows_electron'].capture(stream, length)
     codex_macos_digest = inspect_codex_macos_entry(name, stream, length)
@@ -1105,6 +1245,19 @@ def verify_public_asar_paths(context):
         verify_public_directories(public_files)
 
 
+def verify_tray_inventory(inventory):
+    if TARGET_PLATFORM != 'mac':
+        return
+    module = tray_resource()
+    for seal_name, resource_name in zip(module.SEAL_NAMES, module.RESOURCE_NAMES):
+        sealed = inventory.get(seal_name)
+        if sealed and sealed[0] == 'file' and any(
+                name == seal_name and digest == sealed[1]
+                for name, _length, digest in PUBLIC_BYTE_RANGES):
+            expected = hashlib.sha256(module.source(SOURCE_COMMIT, TRAY_SOURCE_BLOB)).hexdigest()
+            need(inventory.get(resource_name) == ['file', expected], 'public-tray-resource-proof')
+
+
 def inspection_context():
     global WINDOWS_ELECTRON_MODULE
     windows = None
@@ -1163,6 +1316,7 @@ def inspect_zip(stream, depth=0):
         ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
         verify_public_asar_paths(context)
         verify_public_directories(context['physical'])
+        verify_tray_inventory(inventory)
         if context['windows_electron'] is not None:
             context['windows_electron'].verify()
         return inventory
@@ -1213,6 +1367,7 @@ def directory_inventory(root, prefix=''):
         ASAR_METADATA_OBSERVATIONS.extend(asar_closed.verify_unpacked(context['archives'], context['physical'], need))
         verify_public_asar_paths(context)
         verify_public_directories(context['physical'])
+        verify_tray_inventory(inventory)
         if context['windows_electron'] is not None:
             context['windows_electron'].verify()
         return inventory

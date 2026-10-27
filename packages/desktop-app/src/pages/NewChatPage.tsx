@@ -1,3 +1,4 @@
+import { isMobileNativeRuntimeView, isPrivateNativeRuntimeView, mobileNativeRuntimeBridge, mobileNativeRuntimeDeviceId } from '../api/private-native-runtime';
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
@@ -86,8 +87,7 @@ import {
 } from '@aglit-ai/types';
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
-import { CustomerHostAgentContext } from '../components/setup/CustomerHostAgentContext';
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { NativeRuntimeAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -182,6 +182,16 @@ import {
 
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
+
+function openNativeMobileDesktop(stream: LiveStream | null | undefined): boolean {
+  const nativeBrowser = stream?.type === 'browser' && stream.appId === 'app.aglit.mobile-browser' &&
+    stream.streamId === 'mobile-browser' && stream.windowId === 'mobile-browser' &&
+    stream.captureTransport === 'native-screenshot-frames';
+  const bridge = isMobileNativeRuntimeView() && (stream?.type === 'desktop' || nativeBrowser) ? mobileNativeRuntimeBridge() : null;
+  if (!bridge?.openComputer) return false;
+  void bridge.openComputer().catch(error => console.warn('[NewChatPage] Failed to open native computer:', error));
+  return true;
+}
 
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
@@ -1083,7 +1093,9 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
 
 const useCompactStreamViewport = (): boolean => {
   const [isCompact, setIsCompact] = React.useState(() =>
-    typeof window === 'undefined' ? false : isCompactStreamWindow(window.innerWidth)
+    typeof window === 'undefined'
+      ? false
+      : detectMobileEmbed() || isCompactStreamWindow(window.innerWidth)
   );
 
   React.useEffect(() => {
@@ -1091,12 +1103,15 @@ const useCompactStreamViewport = (): boolean => {
       return;
     }
     const update = () => {
-      setIsCompact(isCompactStreamWindow(window.innerWidth));
+      // Unfolding a phone must keep the mobile chat and desktop-only controls.
+      setIsCompact(detectMobileEmbed() || isCompactStreamWindow(window.innerWidth));
     };
     update();
     window.addEventListener('resize', update);
+    window.addEventListener('aglitMobileBridgeReady', update);
     return () => {
       window.removeEventListener('resize', update);
+      window.removeEventListener('aglitMobileBridgeReady', update);
     };
   }, []);
 
@@ -1735,7 +1750,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     []
   );
-  const nativeAgent = React.useContext(CustomerHostAgentContext);
+  const nativeAgent = React.useContext(NativeRuntimeAgentContext);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1788,7 +1803,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
     );
   }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
-  const effectiveRemoteDeviceId = nativeAgent ? `agent:${nativeAgent.id}` : resolveSelectedRemoteDesktopDeviceId({
+  const effectiveRemoteDeviceId = nativeAgent ? (isMobileNativeRuntimeView() ? mobileNativeRuntimeDeviceId() : `agent:${nativeAgent.id}`) : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
@@ -3233,6 +3248,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!streamId) {
         return;
       }
+      if (openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
       setFocusedLiveStreamId(streamId);
       if (isCompactStreamViewport) {
         setFullscreenLiveStreamId(streamId);
@@ -3252,6 +3268,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [
       forceHydrateLiveStreams,
       isCompactStreamViewport,
+      liveStreams,
       setSelectedLiveStream,
       stableSessionLaunchAgentId,
       streamSessionId,
@@ -3611,6 +3628,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const handleToggleLiveStreamFullscreen = React.useCallback(
     (streamId: string) => {
+      if (fullscreenLiveStreamId !== streamId && openNativeMobileDesktop(liveStreams.find(stream => stream.streamId === streamId))) return;
       if (
         fullscreenLiveStreamId === streamId &&
         isCompactStreamViewport &&
@@ -3621,7 +3639,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }
       setFullscreenLiveStreamId(current => (current === streamId ? null : streamId));
     },
-    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId]
+    [fullscreenLiveStreamId, isCompactStreamViewport, concreteRouteSessionId, liveStreams]
   );
   const handleCloseEmbeddedLiveStream = React.useCallback(() => {
     setFocusedLiveStreamId(null);
@@ -4456,7 +4474,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
-      isCustomerHostGuestView() ||
+      isPrivateNativeRuntimeView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
@@ -6813,6 +6831,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     // Reuse the same presentation state as clicking the desktop preview. A mini-chat
     // handoff may arrive before any frame; the scoped desktop placeholder can attach it.
+    if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     setFocusedLiveStreamId(compactDesktopStream.streamId);
     if (isCompactStreamViewport) setFullscreenLiveStreamId(compactDesktopStream.streamId);
@@ -6827,6 +6846,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     const eventName = `aglit-session-event-${activeChatSessionId}`;
     const revealLinkedDesktop = (event: Event) => {
       if ((event as CustomEvent<{ type?: string }>).detail?.type !== 'live_stream_expand') return;
+      if (openNativeMobileDesktop(compactDesktopStream)) return;
       setParticipantDesktopOpenScope(participantDesktopScope);
       if (compactDesktopStream) {
         setFocusedLiveStreamId(compactDesktopStream.streamId);
@@ -6890,6 +6910,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     placeholderStreamId: compactDesktopStream?.streamId,
   });
   const openChatDesktopFullscreen = React.useCallback(() => {
+    if (openNativeMobileDesktop(compactDesktopStream)) return;
     setParticipantDesktopOpenScope(participantDesktopScope);
     if (compactDesktopStream) {
       setFocusedLiveStreamId(compactDesktopStream.streamId);
@@ -7429,7 +7450,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
             <section
               data-aglit-mobile-stream-surface="true"
-              className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
+              className={`aglit-new-chat-desktop-frame ${isMobileNativeRuntimeView() ? 'is-native-mini-computer' : ''} relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen
                   ? `is-chat-open${showConversationTextOnly || pendingSubmission ? ' is-chat-only' : ''}`
                   : ''

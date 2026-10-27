@@ -3570,6 +3570,8 @@ async function controlPage(res, url) {
   <footer>
     <input id="text" placeholder="Text to type" autocomplete="off">
     <button id="typeText">Type</button>
+    <input id="secureText" type="password" placeholder="Secure text to type" aria-label="Secure text to type" maxlength="32768" autocomplete="off" spellcheck="false">
+    <button id="typeSecureText">Type secure text</button>
     <input id="selector" placeholder="Accessibility ID to tap" autocomplete="off">
     <button id="tapElement">Tap element</button>
   </footer>
@@ -3633,6 +3635,42 @@ async function controlPage(res, url) {
         setStatus(error.message || String(error));
       }
     });
+    const secureText = document.getElementById('secureText');
+    const typeSecureText = document.getElementById('typeSecureText');
+    async function submitSecureText() {
+      if (typeSecureText.disabled) return;
+      let text = secureText.value;
+      secureText.value = '';
+      if (!text) return;
+      if (text.length > 32768) {
+        text = '';
+        setStatus('Secure input is too long');
+        return;
+      }
+      typeSecureText.disabled = true;
+      try {
+        await mobileAction({ action: 'type', text });
+      } catch {
+        setStatus('Secure input failed; inspect the phone before retrying');
+      } finally {
+        text = '';
+        secureText.value = '';
+        typeSecureText.disabled = false;
+      }
+    }
+    typeSecureText.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      void submitSecureText();
+    });
+    secureText.addEventListener('keydown', event => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (!event.repeat) void submitSecureText();
+      }
+    });
+    secureText.addEventListener('keyup', event => event.stopPropagation());
     document.getElementById('tapElement').addEventListener('click', async () => {
       try {
         await mobileAction({ action: 'tap', selector: document.getElementById('selector').value, using: 'accessibility id' });

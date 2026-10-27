@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { isCustomerHostGuestView } from '../api/customer-host-transport';
+import { isPrivateNativeRuntimeView } from '../api/private-native-runtime';
 
 import {
   type AglitWorkspace,
@@ -37,7 +37,7 @@ export function useRemoteWorkspaceSelection() {
     headerDeviceId: remoteHeaderSelectedDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
   });
-  const isRemoteScopedPage = !isCustomerHostGuestView() && Boolean(
+  const isRemoteScopedPage = !isPrivateNativeRuntimeView() && Boolean(
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );
   const workspaceState = useWorkspace({ forcedReferenceId });

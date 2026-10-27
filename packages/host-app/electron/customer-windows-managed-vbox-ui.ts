@@ -11,7 +11,7 @@ import {managedWindowsGuestAdmission,customerWindowsManagedGuestUiRelay} from '.
 import {openCustomerWindowsGuestUi} from './customer-windows-guest-ui';
 
 // Only the native managed VBox adapter admits this private renewal frame. The
-// original customer/Hyper-V relay contracts retain their bounded lifetime.
+// original customer/Hyper-V lease renewal additionally requires fresh native proof.
 const ownerAndLifetime=String.raw`
 const nativeOwner=JSON.parse(process.env.AGLIT_NATIVE_VBOX_OWNER||'null');delete process.env.AGLIT_NATIVE_VBOX_OWNER;
 const nativeOwnerKeys='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId';
@@ -29,11 +29,11 @@ const renewalFrame=String.raw`
   grantExpiresAt=Date.now()+15*60*1000;return;
  }
 `;
-for(const marker of ['function stop(){','function frame(v){','setTimeout(stop,15*60*1000).unref();'])if(customerWindowsManagedGuestUiRelay.split(marker).length!==2)throw Error('Managed relay renewal closure changed');
+for(const marker of ['function stop(){','function frame(v){','setInterval(()=>{if(Date.now()>=expiresAt)stop();},1000).unref();'])if(customerWindowsManagedGuestUiRelay.split(marker).length!==2)throw Error('Managed relay renewal closure changed');
 const renewableRelay=customerWindowsManagedGuestUiRelay
  .replace('function stop(){',()=>ownerAndLifetime+'\nfunction stop(){')
  .replace('function frame(v){',()=>'function frame(v){\n'+renewalFrame)
- .replace('setTimeout(stop,15*60*1000).unref();',()=>"setInterval(()=>{if(Date.now()>=grantExpiresAt)stop();},1000).unref();");
+ .replace('setInterval(()=>{if(Date.now()>=expiresAt)stop();},1000).unref();',()=>"setInterval(()=>{if(Date.now()>=grantExpiresAt||Date.now()>=expiresAt)stop();},1000).unref();");
 const originalRelay=Buffer.from(customerWindowsManagedGuestUiRelay).toString('base64');
 if(managedWindowsGuestAdmission.split(originalRelay).length!==2)throw Error('Managed relay admission closure changed');
 const renewableAdmission=managedWindowsGuestAdmission.replace(originalRelay,()=>Buffer.from(renewableRelay).toString('base64'));

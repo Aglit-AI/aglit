@@ -1,8 +1,12 @@
+import { useMobileComputers } from './on-device-computer/useMobileComputers';
+import { createComputerDocumentBridge } from './on-device-computer/computerDocumentBridge';
+import { TRUSTED_MOBILE_WEB_ORIGIN } from './config/mobileWebViewSecurity';
 import { MobileSubscriptionGate } from './components/MobileSubscriptionGate';
 // Keep native build caches reusable across JavaScript-only revisions.
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Modal,
   AppState,
   type LayoutChangeEvent,
   StatusBar as NativeStatusBar,
@@ -50,6 +54,7 @@ import {
 } from './auth/mobileOAuth';
 import { buildWebSessionSyncFormSource } from './auth/webSessionSyncSource';
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
+import { MobileAdaptiveViewport } from './components/common/MobileAdaptiveViewport';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import { MobileTeamInvitationPage } from './components/pages/MobileTeamInvitationPage';
 import { usePendingTeamInvitation } from './hooks/usePendingTeamInvitation';
@@ -151,6 +156,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 import { resolveMobileWebViewReloadTarget } from './utils/mobileWebViewRuntimeRecovery';
 import { createMobileVoiceRuntimeUrl } from './voice/mobileVoiceRuntimeUrl';
+import { NativeComputerHostPage } from './on-device-computer/NativeComputerHostPage';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
 const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
@@ -1223,6 +1229,18 @@ function AppContent(): React.JSX.Element {
     remoteDevices.length === 0 &&
     !remoteDevicesLoading &&
     !remoteDevicesError;
+
+  const mobileComputerAccount = hasSession && userEmail && !isPublicLoginRequired && !isRestoringSession && remoteAuthBootstrapReady
+    ? userEmail.trim().toLowerCase() : null;
+  const localComputers = useMobileComputers(mobileComputerAccount, Boolean(mobileComputerAccount && remoteDevicesLoaded &&
+    remoteDevicesAccountId === mobileComputerAccount && !remoteDevicesLoading && !remoteDevicesError && remoteDevices.length === 0));
+  const computerToken = useMemo(() => ExpoCrypto.randomUUID(), [mobileComputerAccount]);
+  const computerScope = useRef(mobileComputerAccount); computerScope.current = mobileComputerAccount;
+  const computerDocument = useMemo(() => localComputers.computers ? createComputerDocumentBridge({
+    origin: TRUSTED_MOBILE_WEB_ORIGIN, token: computerToken, computers: localComputers.computers,
+    current: () => Boolean(mobileComputerAccount) && computerScope.current === mobileComputerAccount,
+    send: script => chatWebViewRef.current?.injectJavaScript(script),
+  }) : null, [localComputers.computers, computerToken, mobileComputerAccount]);
 
   const effectiveMobileWebRouteAgentId = mobileWebRouteAgentId;
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
@@ -2911,7 +2929,7 @@ function AppContent(): React.JSX.Element {
   }
 
   return (
-    <MobileSubscriptionGate key={userEmail} client={invitationClient} onSignOut={handleReturnToSignIn}>
+    <MobileSubscriptionGate key={userEmail} client={invitationClient} accountEmail={userEmail} onSignOut={handleReturnToSignIn}>
     <LinearGradient
       colors={['#f3f4f7', '#f3f4f7', '#f3f4f7']}
       locations={[0, 0.48, 1]}
@@ -2936,15 +2954,24 @@ function AppContent(): React.JSX.Element {
           onLayout={handleAuthenticatedSafeAreaContentLayout}
         />
       </SafeAreaView>
+      <Modal visible={Boolean(mobileComputerAccount && localComputers.visible)} animationType="slide" presentationStyle="fullScreen" onRequestClose={localComputers.close}>
+        <MobileAdaptiveViewport>
+        {mobileComputerAccount && localComputers.visible && localComputers.active && <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
+          computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}
+          sourceUrl={`${REMOTE_SURFACE_HOST_URL.replace(/\/+$/, '')}/setup/local-employee?client=mobile`} onClose={localComputers.close} />}
+        </MobileAdaptiveViewport>
+      </Modal>
       <MobileAuthenticatedWebViewPage
         styles={styles}
         source={mobileWebChatSource}
         ready={isMobileWebViewRenderReady}
         webViewRef={chatWebViewRef}
-        bridgeScript={mobileWebBridgeScript}
+        bridgeScript={mobileWebBridgeScript + (computerDocument?.script ?? '')}
         reloadKey={webViewReloadKey}
         loadingError={!mobileWebChatSource ? remoteDevicesError : null}
         noEmployees={!mobileWebChatSource && hasNoAccessibleEmployees}
+        onOpenMobileEmployee={localComputers.reopen}
+        onCreateMobileEmployee={localComputers.computers ? () => { void localComputers.computers!.create().catch(failure => Alert.alert('Unable to create employee', failure.message)); } : undefined}
         onRetry={() => {
           handleMobileWebViewRenderReady(false);
           setWebViewReloadKey(value => value + 1);
@@ -2953,8 +2980,9 @@ function AppContent(): React.JSX.Element {
         onReturnToSignIn={handleReturnToSignIn}
         debugLabel={SHOW_WEBVIEW_DEBUG_OVERLAY ? webViewDebugLabel : null}
         safeAreaInsets={authenticatedWebContentInset}
-        onMessage={handleWebViewMessage}
+        onMessage={event => { event.persist(); void (async () => { if (!computerDocument || !await computerDocument.handle(event)) await handleWebViewMessage(event); })(); }}
         onLoadStart={event => {
+          computerDocument?.reset();
           // The Android WebView also reports in-app history changes as navigation.
           // Keep the mounted UI visible while those routes change inside the WebView.
           const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
@@ -3049,7 +3077,9 @@ export default function App(): React.JSX.Element {
   return (
     <>
       {Platform.OS === 'ios' || Platform.OS === 'android' ? <MobileKeepAwake /> : null}
-      <AppContent />
+      <MobileAdaptiveViewport>
+        <AppContent />
+      </MobileAdaptiveViewport>
     </>
   );
 }

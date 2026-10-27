@@ -53,6 +53,18 @@ exports.default = async function notarizing(context) {
     return;
   }
 
+  const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
+  await require('../../../scripts/deploy/release-timings.cjs').measure('app-notarize', () => notarizeArtifact(appPath));
+  // Notary waits can outlast the signing keychain's existing auto-lock timeout.
+  // Refresh once before electron-builder proceeds to final artifact signing.
+  try {
+    require('./utils/managed-macos-signing-keychain').prepareManagedMacSigningKeychain({ log: () => {}, warn: () => {} });
+  } catch {
+    throw new Error('Managed macOS signing keychain refresh failed after notarization; final artifact signing has not started.');
+  }
+};
+
+async function notarizeArtifact(appPath) {
   // Only a public profile name crosses the subprocess boundary. Credentials stay
   // in the existing Keychain profile managed by native notarytool.
   const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
@@ -72,9 +84,6 @@ exports.default = async function notarizing(context) {
     throw new Error('Notarization helper unavailable');
   }
 
-  const appName = context.packager.appInfo.productFilename;
-  const appPath = path.join(appOutDir, `${appName}.app`);
-
   startTimer('notarization');
   log('🔐 Starting notarization...');
   log(`   App: ${appPath}`);
@@ -84,8 +93,8 @@ exports.default = async function notarizing(context) {
   startTimer('notarization cleanup');
   log('🧹 Cleaning up temporary codesign files...');
   try {
-    const { execSync } = require('child_process');
-    execSync(`find "${appPath}" -name "*.cstemp" -delete`, { stdio: 'pipe' });
+    const { execFileSync } = require('child_process');
+    execFileSync('find', [appPath, '-name', '*.cstemp', '-delete'], { stdio: 'pipe' });
     log('✅ Cleanup completed');
   } catch (error) {
     warn('⚠️  Cleanup skipped (no temp files found)');
@@ -148,12 +157,34 @@ exports.default = async function notarizing(context) {
         continue;
       }
 
-      const category = isTimeoutError(error) ? 'timeout' :
+      const agreementRequired =
+        /\bHTTP(?:\s+status(?:\s+code)?)?\s*:?\s*403\b/i.test(message) &&
+        /\brequired agreement (?:is missing|has expired)\b/i.test(message);
+      const category = agreementRequired ? 'apple-developer-agreement-required' :
+        isTimeoutError(error) ? 'timeout' :
         /Invalid|code signing/i.test(message) ? 'signing-rejected' : 'submission-failed';
-      err(`Notarization failed (${category})`);
-      throw new Error(`Notarization failed (${category})`);
+      const failure = `Notarization failed (${category})` + (agreementRequired
+        ? ': Resolve the required Apple Developer agreement for the configured notary team, verify notarytool history with the same keychain profile, then retry.'
+        : '');
+      err(failure);
+      throw new Error(failure);
     }
   }
 
   throw new Error('Notarization failed after all retry attempts.');
+}
+
+exports.notarizeDmg = async function notarizeDmg(dmgPath) {
+  if (!path.isAbsolute(dmgPath) || path.extname(dmgPath) !== '.dmg') {
+    throw new Error('Absolute Mac DMG required for notarization');
+  }
+  await require('../../../scripts/deploy/release-timings.cjs').measure('dmg-notarize', () => notarizeArtifact(dmgPath));
+  const { spawnSync } = require('child_process');
+  for (const [program, args] of [
+    ['xcrun', ['stapler', 'validate', dmgPath]],
+    ['/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmgPath]],
+  ]) {
+    const result = spawnSync(program, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 65536 });
+    if (result.error || result.status !== 0) throw new Error('Packaged Mac DMG notarization admission failed');
+  }
 };

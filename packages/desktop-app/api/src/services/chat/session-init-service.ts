@@ -8,6 +8,7 @@ import {
   ROOT_AGENT_ID,
   normalizeProviderInput,
   resolveProviderModelSelection,
+  isProviderDefaultModelSelection,
   type Provider,
   type SessionContext,
 } from '@aglit-ai/types';
@@ -454,7 +455,7 @@ export async function initializeAgentSession(
       normalizedModel = systemSettings?.providerSettings?.chatModel ?? null;
     }
     const customerCatalog = normalizedProvider === 'codex' ? await readCustomerModelCatalog() : null;
-    if (!normalizedModel && normalizedProvider) {
+    if ((!normalizedModel || isProviderDefaultModelSelection(normalizedModel)) && normalizedProvider) {
       normalizedModel = customerCatalog ? customerCatalog.defaultModel : resolveProviderModelSelection(normalizedProvider, null) ?? null;
     }
     normalizedModel = normalizeCodexCompatibleModel(normalizedProvider, normalizedModel);

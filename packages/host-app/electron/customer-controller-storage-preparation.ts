@@ -12,6 +12,12 @@ export const customerControllerNamespaces = Object.freeze([
   'customer-mac-factory-clones-v1', 'customer-local-native-restores-v2',
   'customer-local-codex-copy-v1', 'customer-mac-vendor-guests-v1', 'customer-local-vendor-runtime-v1',
 ]);
+// New sandbox-only records are not legacy runtime namespaces. Keep the exact
+// legacy-empty audit projection stable for already admitted controller profiles.
+export const customerControllerRecordNamespaces = Object.freeze([
+  ...customerControllerNamespaces, 'customer-mac-store-guest-v1',
+  'customer-local-provider-copy-v1', 'customer-local-provider-oauth-v1',
+]);
 const databaseName = 'storage-v2.sqlite';
 const auditName = 'legacy-empty-admission.json';
 const sidecars = [databaseName + '-wal', databaseName + '-shm', databaseName + '-journal'];

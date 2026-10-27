@@ -77,15 +77,32 @@ function select(source, historical = false) {
   const sessionPathName = identifier(property(child.arguments[2], 'cwd'), 'child-working-directory');
   const fixtureBindings = new Map([[commandName, "{command:'inert-native-child',args:[],env:{}}"], [sessionPathName, "'fixture-scope'"]]);
   assert.equal(fixtureBindings.size, 2, 'distinct-child-fixture-bindings');
-  // Only the optional customer-browser liveness/cancellation operands may be
-  // unbound by this selected initializer. Derive them from the exact property.
+  // Bind only the exact optional plugin consent and browser operands. Unknown
+  // spreads remain rejected rather than importing their preparation code.
+  let captureConsentSeen = false;
   for (const spread of runtimeObject.properties.filter(ts.isSpreadAssignment)) {
     let expression = spread.expression;
     while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
     assert.ok(ts.isConditionalExpression(expression) && ts.isBinaryExpression(expression.condition) &&
-      expression.condition.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
       ts.isObjectLiteralExpression(expression.whenTrue) && ts.isObjectLiteralExpression(expression.whenFalse) &&
       expression.whenFalse.properties.length === 0, 'closed-customer-browser-spread');
+    const condition = expression.condition;
+    if (ts.isPropertyAccessExpression(condition.left) && condition.left.name.text === 'customerCaptureConsent') {
+      const literalTrue = node => {
+        if (ts.isAsExpression(node) && node.type.getText(ast) === 'const') node = node.expression;
+        return node.kind === ts.SyntaxKind.TrueKeyword || ts.isPrefixUnaryExpression(node) &&
+          node.operator === ts.SyntaxKind.ExclamationToken && ts.isNumericLiteral(node.operand) && node.operand.text === '0';
+      };
+      assert.ok(!captureConsentSeen && condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        condition.left.questionDotToken && literalTrue(condition.right) && expression.whenTrue.properties.length === 1 &&
+        literalTrue(property(expression.whenTrue, 'customerCaptureConsent')), 'closed-customer-capture-consent');
+      const plugin = identifier(condition.left.expression, 'customer-plugin-binding');
+      assert.ok(!fixtureBindings.has(plugin) && !selectedNames.includes(plugin), 'distinct-fixture-binding');
+      fixtureBindings.set(plugin, 'undefined');
+      captureConsentSeen = true;
+      continue;
+    }
+    assert.equal(condition.operatorToken.kind, ts.SyntaxKind.AmpersandAmpersandToken, 'closed-customer-browser-spread');
     const browser = identifier(expression.condition.left, 'customer-browser-binding');
     const cancellation = identifier(expression.condition.right, 'customer-cancellation-binding');
     const customer = property(expression.whenTrue, 'customerBrowser');

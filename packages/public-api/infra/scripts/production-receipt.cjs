@@ -33,7 +33,7 @@ function lease(readOnly=false){
 }
 function selection(held){
   if(!held)return null;const value=json(held.bytes);proof.closed(value,['version','status','id','sourceCommit','receiptSha256']);
-  if(value.version!==1||!['pending','completed'].includes(value.status)||!proof.uuid.test(value.id||'')||!proof.sha.test(value.sourceCommit||'')||
+  if(value.version!==1||!['pending','completed','reconciled-partial'].includes(value.status)||!proof.uuid.test(value.id||'')||!proof.sha.test(value.sourceCommit||'')||
       (value.status==='pending'?value.receiptSha256!==null:!/^[a-f0-9]{64}$/.test(value.receiptSha256||'')))proof.fail();return value;
 }
 function output(file,worker,args){
@@ -65,18 +65,39 @@ function validTime(start,end){if(!Number.isSafeInteger(start)||!Number.isSafeInt
 function changedWithin(before,after,start,end){
   validTime(start,end);if(before.deploymentId===after.deploymentId||Date.parse(after.createdAt)<start-120000||Date.parse(after.createdAt)>end+120000||Date.parse(after.versionCreatedAt)<start-120000||Date.parse(after.versionCreatedAt)>end+120000)proof.fail();
 }
+function reconciledPartial(prior,before){
+  const capsule=path.join(store,prior.id),file=path.join(capsule,'reconciliation.json'),held=required(file),saved=json(held.bytes);
+  proof.closed(saved,['kind','id','sourceCommit','intentSha256','previousSelectionSha256','reconciledAt','outcome','steps','after','nativeClosure']);
+  if(held.sha256!==prior.receiptSha256||saved.kind!=='aglit-public-api-production-reconciliation-v1'||saved.id!==prior.id||saved.sourceCommit!==prior.sourceCommit||saved.outcome!=='partial'||!proof.equal(saved.after,before)||!Array.isArray(saved.steps)||saved.steps.length<1||saved.steps.length>3)proof.fail();
+  const original=required(path.join(capsule,'intent.json')),pending=required(path.join(capsule,'pending-selection.json')),selected=selection(pending),intent=json(original.bytes);
+  if(original.sha256!==saved.intentSha256||pending.sha256!==saved.previousSelectionSha256||selected.status!=='pending'||selected.id!==prior.id||selected.sourceCommit!==prior.sourceCommit||intent.id!==prior.id||intent.snapshot?.sourceCommit!==prior.sourceCommit)proof.fail();
+  validTime(intent.startedAt,saved.reconciledAt);
+  for(let index=0;index<saved.steps.length;index++){
+    const step=saved.steps[index];proof.closed(step,['number','config','intentSha256','outputSha256','resultSha256','versionId']);
+    if(step.number!==index+1||step.config!==proof.bindings[index].config||!proof.uuid.test(step.versionId||'')||step.versionId!==before[index].versionId||[step.intentSha256,step.outputSha256,...(step.resultSha256===null?[]:[step.resultSha256])].some(value=>!/^[a-f0-9]{64}$/.test(value||'')))proof.fail();
+  }
+  const closure=saved.nativeClosure;proof.closed(closure,['kind','operationId','attemptId','sourceCommit','workerPid','workerBirth','finishedAt','observedAt']);
+  if(closure.kind!=='aglit-public-api-publisher-closure-v1'||closure.operationId!==prior.id||closure.sourceCommit!==prior.sourceCommit||!proof.uuid.test(closure.attemptId||'')||!Number.isSafeInteger(closure.workerPid)||closure.workerPid<2||typeof closure.workerBirth!=='string'||!closure.workerBirth||!Number.isFinite(Date.parse(closure.finishedAt))||!Number.isSafeInteger(closure.observedAt)||closure.observedAt>saved.reconciledAt||Date.parse(closure.finishedAt)>closure.observedAt)proof.fail();
+  files.unchanged(file,held);files.unchanged(path.join(capsule,'intent.json'),original);files.unchanged(path.join(capsule,'pending-selection.json'),pending);
+}
 async function beginPublication(options={}){
+  let preflightPhase='publication-options',heldLease;
+  try{
   proof.closed(options,Object.keys(options).includes('requireAPNs')?['requireAPNs']:[]);
   const {requireAPNs=false}=options;if(typeof requireAPNs!=='boolean')proof.fail();
-  const snapshot=proof.snapshot(),credential=proof.token();
+  preflightPhase='publication-snapshot';const snapshot=proof.snapshot();
+  preflightPhase='publication-credential';const credential=proof.token();
+  preflightPhase='publication-lease';
   const stateRoot=path.dirname(store);if(!fs.existsSync(stateRoot))fs.mkdirSync(stateRoot,{mode:0o700});files.directory(stateRoot);
-  await files.privateDirectory(store);const heldLease=lease();
-  try{
+  await files.privateDirectory(store);heldLease=lease();
+  preflightPhase='publication-selection';
   const previous=files.read(selector),prior=selection(previous);
   if(prior?.status==='pending')proof.fail();
   const deadline=AbortSignal.timeout(180000),before=[];
-  for(const worker of snapshot.workers){const observed=await proof.active(worker,credential,deadline);enrolled(worker,observed,requireAPNs);before.push(observed);}
-  proof.unchanged(snapshot);
+  for(const worker of snapshot.workers){preflightPhase='provider-active-'+worker.name;const observed=await proof.active(worker,credential,deadline);preflightPhase='provider-enrollment-'+worker.name;enrolled(worker,observed,requireAPNs);before.push(observed);}
+  preflightPhase='publication-reconciliation';if(prior?.status==='reconciled-partial')reconciledPartial(prior,before);
+  preflightPhase='publication-source-unchanged';proof.unchanged(snapshot);
+  preflightPhase='publication-intent';
   const id=crypto.randomUUID(),capsule=path.join(store,id);files.exclusiveDirectory(capsule);
   const startedAt=Date.now(),intent=write(path.join(capsule,'intent.json'),{kind:'aglit-public-api-production-intent-v1',id,startedAt,snapshot,before,requireAPNs,previousSelectionSha256:previous?.sha256??null});
   const pending={version:1,status:'pending',id,sourceCommit:snapshot.sourceCommit,receiptSha256:null};
@@ -113,7 +134,81 @@ async function beginPublication(options={}){
       console.log('[public-api-publication] Retained exact four-Worker publication receipt at '+snapshot.sourceCommit);
     },
   };
-  }catch(error){heldLease.close();throw error;}
+  }catch(error){if(error&&typeof error==='object')error.publicationPhase=preflightPhase;heldLease?.close();throw error;}
+}
+// Reconcile local custody only. Never upload, resume a step, roll back, discard
+// receipts, or describe a partial four-Worker activation as a completed release.
+async function reconcilePendingPublication({operationId,intentSha256,apply=false,assertNativeClosure}){
+  if(!proof.uuid.test(operationId||'')||!/^[a-f0-9]{64}$/.test(intentSha256||'')||typeof apply!=='boolean'||typeof assertNativeClosure!=='function')proof.fail();
+  const heldLease=lease(!apply);
+  try{
+    const selected=required(selector),current=selection(selected);
+    if(current.status!=='pending'||current.id!==operationId)proof.fail();
+    const capsule=path.join(store,current.id);files.directory(capsule,true);
+    const allowed=new Set(['intent.json','pending-selection.json','reconciliation.json',...Array.from({length:4},(_,i)=>Object.values(stepFiles(capsule,i+1)).map(file=>path.basename(file))).flat()]);
+    const names=fs.readdirSync(capsule);if(names.length>19||names.some(name=>!allowed.has(name)))proof.fail();
+    const held=new Map(),read=file=>{const item=files.read(file);held.set(file,item);return item;};
+    const original=read(path.join(capsule,'intent.json'));if(!original||original.sha256!==intentSha256)proof.fail();
+    const pendingFile=path.join(capsule,'pending-selection.json'),receiptFile=path.join(capsule,'reconciliation.json');
+    const captured=read(pendingFile),orphan=read(receiptFile);
+    if(captured&&!captured.bytes.equals(selected.bytes)||orphan&&!captured)proof.fail();
+    const intent=json(original.bytes);proof.closed(intent,['kind','id','startedAt','snapshot','before','requireAPNs','previousSelectionSha256']);
+    if(intent.kind!=='aglit-public-api-production-intent-v1'||intent.id!==current.id||intent.snapshot.sourceCommit!==current.sourceCommit||intent.snapshot.directory!==proof.root||!proof.equal(intent.snapshot.owner,proof.owner())||!Array.isArray(intent.before)||intent.before.length!==4||typeof intent.requireAPNs!=='boolean'||!Array.isArray(intent.snapshot.workers)||intent.snapshot.workers.length!==4)proof.fail();
+    validTime(intent.startedAt,Date.now());
+    const native=()=>{
+      const value=assertNativeClosure();
+      if(value?.kind!=='aglit-public-api-publisher-closure-v1'||value.sourceCommit!==current.sourceCommit||value.operationId!==current.id||!proof.uuid.test(value.attemptId||'')||!Number.isSafeInteger(value.workerPid)||value.workerPid<2||typeof value.workerBirth!=='string'||!value.workerBirth||!Number.isFinite(Date.parse(value.finishedAt))||Date.parse(value.finishedAt)<intent.startedAt||!Number.isSafeInteger(value.observedAt)||Math.abs(Date.now()-value.observedAt)>10000)proof.fail();
+      return value;
+    };
+    native();
+    const credential=proof.token(),deadline=AbortSignal.timeout(180000),after=[],steps=[];
+    let unstarted=false;
+    for(let index=0;index<4;index++){
+      const worker=intent.snapshot.workers[index],binding=proof.bindings[index],before=intent.before[index],paths=stepFiles(capsule,index+1);
+      if(['name','config','bundle'].some(key=>worker[key]!==binding[key])||before?.name!==worker.name)proof.fail();
+      const input=read(paths.intent),result=read(paths.result),outputFile=read(paths.output),log=read(paths.log);
+      if(!input){
+        if(result||outputFile||log)proof.fail();unstarted=true;
+        const observed=await proof.active(worker,credential,deadline);if(!proof.equal(observed,before))proof.fail();
+        enrolled(worker,observed,intent.requireAPNs);after.push(observed);continue;
+      }
+      if(unstarted||!outputFile||!log)proof.fail();
+      const value=json(input.bytes);proof.closed(value,['kind','id','number','config','sourceCommit','startedAt','before']);
+      if(value.kind!=='aglit-public-api-production-step-v1'||value.id!==current.id||value.number!==index+1||value.config!==worker.config||value.sourceCommit!==current.sourceCommit||!proof.equal(value.before,before))proof.fail();
+      validTime(intent.startedAt,value.startedAt);
+      const command=output(paths.output,worker,deploymentArgs(worker));
+      const observed=await proof.inspect(worker,null,credential,deadline);
+      if(observed.versionId!==command.record.version_id||!proof.equal(before.secretBindings,observed.secretBindings))proof.fail();
+      enrolled(worker,observed,intent.requireAPNs);changedWithin(before,observed,value.startedAt,Date.parse(command.record.timestamp));
+      if(result){
+        const saved=json(result.bytes);proof.closed(saved,['kind','id','number','intentSha256','finishedAt','versionId','after','outputSha256']);
+        if(saved.kind!=='aglit-public-api-production-result-v1'||saved.id!==current.id||saved.number!==index+1||saved.intentSha256!==input.sha256||saved.outputSha256!==outputFile.sha256||saved.versionId!==observed.versionId||!proof.equal(saved.after,observed))proof.fail();
+        validTime(value.startedAt,saved.finishedAt);
+      }
+      after.push(observed);steps.push({number:index+1,config:worker.config,intentSha256:input.sha256,outputSha256:outputFile.sha256,resultSha256:result?.sha256??null,versionId:observed.versionId});
+    }
+    // This operation is for a positively identified partial activation only.
+    if(steps.length<1||steps.length>=4)proof.fail();
+    for(let index=0;index<4;index++)if(!proof.equal(after[index],await proof.active(intent.snapshot.workers[index],credential,deadline)))proof.fail();
+    const unchanged=()=>{files.unchanged(selector,selected);for(const [file,item]of held)files.unchanged(file,item);if(!proof.equal(names.sort(),fs.readdirSync(capsule).sort()))proof.fail();};
+    unchanged();const closure=native(),summary={operationId:current.id,sourceCommit:current.sourceCommit,outcome:'partial',completedSteps:steps.length,totalSteps:4,transition:orphan?'receipt-prepared':captured?'selection-captured':'not-prepared'};
+    if(orphan){
+      reconciledPartial({...current,status:'reconciled-partial',receiptSha256:orphan.sha256},after);
+      const saved=json(orphan.bytes),{observedAt:oldTime,...oldClosure}=saved.nativeClosure,{observedAt:newTime,...freshClosure}=closure;
+      if(saved.intentSha256!==intentSha256||saved.previousSelectionSha256!==selected.sha256||!proof.equal(saved.steps,steps)||!proof.equal(oldClosure,freshClosure))proof.fail();
+    }
+    if(!apply)return {...summary,applied:false};
+    // A stopped local transition can finish only after the same full fresh
+    // provider/native proof. Existing receipt bytes are never overwritten.
+    if(!captured)files.exclusive(pendingFile,selected.bytes);const pending=required(pendingFile);
+    const receipt=orphan??write(receiptFile,{kind:'aglit-public-api-production-reconciliation-v1',id:current.id,sourceCommit:current.sourceCommit,intentSha256,previousSelectionSha256:selected.sha256,reconciledAt:Date.now(),outcome:'partial',steps,after,nativeClosure:closure});
+    held.delete(pendingFile);held.delete(receiptFile);
+    files.replace(selector,Buffer.from(JSON.stringify({version:1,status:'reconciled-partial',id:current.id,sourceCommit:current.sourceCommit,receiptSha256:receipt.sha256})+'\n'),selected,()=>{
+      files.unchanged(path.join(capsule,'intent.json'),original);for(const [file,item]of held)files.unchanged(file,item);files.unchanged(pendingFile,pending);files.unchanged(receiptFile,receipt);
+      if(!proof.equal([...new Set([...names,'pending-selection.json','reconciliation.json'])].sort(),fs.readdirSync(capsule).sort()))proof.fail();native();
+    });
+    return {...summary,applied:true,reconciliationSha256:receipt.sha256};
+  }finally{heldLease.close();}
 }
 async function verifyProduction(){
   // This entrypoint creates no directories/files, starts no Wrangler/build and
@@ -149,4 +244,4 @@ async function verifyProduction(){
   console.log('[public-api-verification] Exact four-Worker publication, UI content and unauthenticated boundaries verified at '+value.sourceCommit);
   }finally{heldLease.close();}
 }
-module.exports={beginPublication,verifyProduction};
+module.exports={beginPublication,verifyProduction,reconcilePendingPublication};

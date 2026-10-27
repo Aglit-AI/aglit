@@ -10,6 +10,8 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),bytes=value=>Buffer.from
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 const instant=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
 const nativePlatform=()=>process.platform==='darwin'?'mac':process.platform==='win32'?'win':null;
+// Presence only: the configured descriptor still needs its ordinary native admission.
+function buildInputConfigured(target){return nativePlatform()!=='mac'||target.platform&&target.platform!=='darwin'||target.package!=='packages/host-app'||target.nativeBuildInput!==undefined;}
 function selected(target){return nativePlatform()!==null&&(target.platform||process.platform)===process.platform&&['packages/desktop-app','packages/host-app'].includes(target.package)&&target.pipelinePlan?.sourcePolicy===MODE;}
 function parse(value){
  const keys=[...schema.required];
@@ -91,9 +93,21 @@ function controllerAdmission(state,target){
  const admission=read(state.sourceAdmission,{building:false});
  need(admission.source===state.sha&&admission.runId===state.execution?.run?.id&&admission.signature===state.signature&&admission.targetId===target.id&&admission.sourceRoot===target.directory,'Frozen run source admission differs');originalState(admission);committed(admission);return true;
 }
+// This is eligibility only; the controller still requires fresh disabled gate,
+// exact signature/admission and native historical closure while holding its lane.
+function pausedCanary(state,target,assertCompletedRecovery){
+ if(process.platform!=='darwin'||!['packages/desktop-app','packages/host-app'].includes(target.package)||(target.platform||process.platform)!=='darwin'||state.phase!=='paused'||state.stage!=='verify-canary'||state.nativeClosureUnconfirmed===true||!same(state.completedStages,['canary']))return null;
+ try{require('../../packages/pipeline-app/src/package-cd-report.cjs').parsePipelineExecution(state.execution);}catch{return null;}
+ const execution=state.execution,attempts=execution.attempts;
+ if(execution.attemptsTruncated||execution.run.status!=='paused'||execution.run.sourceCommit!==state.sha||!attempts.length||attempts.some(row=>row.runId!==execution.run.id||!['build','canary'].includes(row.stepId)||!['succeeded','blocked'].includes(row.status)||!Number.isInteger(row.exitCode)||row.signal!==null||!instant(row.startedAt)||!instant(row.completedAt)||Date.parse(row.completedAt)<Date.parse(row.startedAt)))return null;
+ const last=attempts.at(-1);
+ if(last.stepId!=='canary'||last.status!=='succeeded'||last.exitCode!==0)return null;
+ if(state.recovery!==undefined){if(typeof assertCompletedRecovery!=='function')return null;assertCompletedRecovery(state);}
+ return last;
+}
 function observeSuccessor(state,target,newest,relevant){
  const qualified=controllerAdmission(state,target);
  if(qualified){if(relevant)state.queuedSource=newest;else delete state.queuedSource;}
  return qualified;
 }
-module.exports={observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission};
+module.exports={pausedCanary,buildInputConfigured,observeSuccessor,MODE,ENV,selected,admit,buildAdmission,selectBuild,publication,controllerAdmission,parseAdmission:parse};

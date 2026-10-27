@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Mac Store guest enrollment revision",
+  "description": "Private metadata only. Original native VM custody and protected guest identity remain independently required.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "uid", "installationId", "hostBinding", "nativeVmId", "vmId", "configurationSha256", "guestUuid", "enrollmentRevision"],
+  "properties": {
+    "kind": {"const": "customer-mac-store-enrollment-v1"},
+    "uid": {"type": "integer", "minimum": 1},
+    "installationId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "hostBinding": {"type": "string", "pattern": "^customer-mac:[a-f0-9]{64}$"},
+    "nativeVmId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "vmId": {"type": "string", "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+    "configurationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "guestUuid": {"type": "string", "pattern": "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"},
+    "enrollmentRevision": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}
+  },
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "guestUuid", "guestUid", "enrollmentRevision"],
+      "properties": {
+        "kind": {"const": "customer-mac-store-enrollment-observation-v1"},
+        "guestUuid": {"type": "string", "pattern": "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"},
+        "guestUid": {"const": 501},
+        "enrollmentRevision": {"anyOf": [{"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}, {"const": null}]}
+      }
+    }
+  }
+}

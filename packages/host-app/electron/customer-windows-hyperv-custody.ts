@@ -20,6 +20,7 @@ import provisionScript from '../../../scripts/vm/windows/provision-windows-virtu
 
 type Record=CustomerWindowsGuestRecord&{hypervId:string|null};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const scriptPublications=new Map<string,Promise<void>>();
 /** Fresh customer computers only. Existing registered/employee VMs are never adopted. */
 export class CustomerWindowsHyperVCustody {
  private readonly root:string;
@@ -58,10 +59,21 @@ export class CustomerWindowsHyperVCustody {
   const sources={'hyperv.ps1':customerWindowsHyperVProgram,'hyperv-ui.ps1':customerWindowsHyperVUiProgram,'hyperv-ui-remote.ps1':customerWindowsHyperVUiRemoteProgram,'guest-ui.ps1':customerWindowsGuestUiProgram.replaceAll('$input','$scopeInputStream'),'complete-new-windows-guest-boot.ps1':completeGuestBootScript,'repair-new-windows-virtual-disk-boot.ps1':repairBootScript,'provision-windows-virtual-disk.ps1':provisionScript};
   const sha=createHash('sha256').update(JSON.stringify(sources)).digest('hex');
   const folder=path.win32.join(this.root,'scripts-'+sha.slice(0,16));
+  let publication=scriptPublications.get(folder);
+  if(!publication){
+   publication=(async()=>{
+    await ensureCustomerWindowsPrivateDirectory(folder);
+    for(const [name,source] of Object.entries(sources)){
+     try{await fs.promises.writeFile(path.win32.join(folder,name),Buffer.from('\ufeff'+source),{flag:'wx',mode:0o600});}
+     catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    }
+   })();
+   scriptPublications.set(folder,publication);
+  }
+  try{await publication;}finally{if(scriptPublications.get(folder)===publication)scriptPublications.delete(folder);}
   await ensureCustomerWindowsPrivateDirectory(folder);
   for(const [name,source] of Object.entries(sources)){
    const file=path.win32.join(folder,name),bytes=Buffer.from('\ufeff'+source);
-   try{await fs.promises.writeFile(file,bytes,{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
    const st=await fs.promises.lstat(file);
    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||!(await fs.promises.readFile(file)).equals(bytes))throw Error('Original fixed Hyper-V helper required');
   }
@@ -76,9 +88,16 @@ export class CustomerWindowsHyperVCustody {
    let output='';let bytes=0;let failed=false;
    const timer=setTimeout(()=>{failed=true;child.kill();},timeout);
    child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024**2){failed=true;child.kill();}else output+=chunk.toString();});
-   let diagnostic='';child.stderr.on('data',chunk=>{if(diagnostic.length<16384)diagnostic+=chunk.toString();});child.stdin.on('error',()=>{});
+   let diagnostic='',reportedFallback=false;
+   child.stderr.on('data',chunk=>{
+    if(diagnostic.length<16384)diagnostic+=chunk.toString();
+    if(action==='copy'&&process.env.NODE_ENV==='development'&&!reportedFallback){
+     const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic),errorId=/NativeBaselineCopyErrorId=([A-Za-z0-9_.,:-]{1,180})/.exec(diagnostic);
+     if(fallback&&errorId){reportedFallback=true;console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2]),nativeErrorId:errorId[1]}));}
+    }
+   });child.stdin.on('error',()=>{});
    child.once('error',()=>{clearTimeout(timer);reject(Error('Native Hyper-V operation unavailable'));});
-   child.once('close',code=>{clearTimeout(timer);if(code===0&&action==='copy'&&process.env.NODE_ENV==='development'){const transfer=/NativeBaselineTransfer=(hyper-v-file-service|powershell-direct)/.exec(diagnostic);if(transfer)console.log(JSON.stringify({kind:'development-guest-baseline-transfer',transport:transfer[1]}));const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic);if(fallback)console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2])}));}if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
+   child.once('close',code=>{clearTimeout(timer);if(code===0&&action==='copy'&&process.env.NODE_ENV==='development'){const transfer=/NativeBaselineTransfer=(hyper-v-file-service|powershell-direct)/.exec(diagnostic);if(transfer)console.log(JSON.stringify({kind:'development-guest-baseline-transfer',transport:transfer[1]}));const fallback=/NativeBaselineCopyFallback=([A-Za-z0-9]+Exception):(-?[0-9]+)/.exec(diagnostic);if(fallback&&!reportedFallback)console.log(JSON.stringify({kind:'development-guest-baseline-transfer-fallback',nativeClass:fallback[1],nativeCode:Number(fallback[2])}));}if(code!==0&&process.env.NODE_ENV==='development')fs.writeFileSync(path.win32.join(this.root,'development-hyperv-'+action+'-'+Date.now()+'.log'),diagnostic,{flag:'wx',mode:0o600});code===0&&!failed?resolve(output.trim()):reject(Error(diagnostic.includes('Guest local script policy denied')?'Guest local script policy denied':diagnostic.includes('Owned guest program failed')?('Guest provisioning program failed '+(diagnostic.match(/Owned guest program failed ([A-Za-z]+Exception:[0-9]+:guard-?[0-9]+)/)?.[1]??'')):'Mini computer operation failed; existing machines preserved'));});
    child.stdin.end(JSON.stringify({action,root:this.root,record,options}));
   });
   signal?.throwIfAborted();return result;
@@ -149,6 +168,21 @@ export class CustomerWindowsHyperVCustody {
  }
  async open(display:'separate'|'headless'='separate'){
   if(!['separate','headless'].includes(display))throw Error('Known mini computer display required');const record=await this.record();if(!record)throw Error('Original Hyper-V computer required');const journal=await this.resourceJournal(record);if(journal){const actual=await this.resourceSnapshot(record);if(journal.state!=='settled'||journal.identitySha256!==actual.identitySha256||JSON.stringify(journal.actualValues)!==JSON.stringify(actual.values))throw Error('Resolve original Hyper-V resources before starting');}await this.recordUnattendedPreparation();await this.deps.assertConsent('open-mini-computer',record.vmId);await this.execute('open',record,undefined,60000);
+ }
+ async powerState():Promise<'running'|'stopped'|'suspended'|'unavailable'>{
+  const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';
+  const result=JSON.parse(await this.execute('inspect',record));
+  return result.state==='Running'?'running':result.state==='Saved'?'suspended':result.state==='Off'?'stopped':'unavailable';
+ }
+ async save(beforeSave?:()=>Promise<unknown>){
+  const record=await this.record();if(!record||record.phase!=='setup')return;
+  await this.execute('inspect',record);await beforeSave?.();
+  if(JSON.stringify(await this.record())!==JSON.stringify(record))throw Error('Original VM changed before save');
+  const result=JSON.parse(await this.execute('save',record,undefined,90000));
+  if(Object.keys(result).join(',')!=='state'||!['Saved','Off'].includes(result.state)||JSON.stringify(await this.record())!==JSON.stringify(record))
+    throw Error('Original Hyper-V saved state remains unconfirmed');
+  const actual=JSON.parse(await this.execute('inspect',record));
+  if(actual.state!==result.state)throw Error('Original Hyper-V saved state changed before close');
  }
  async stop(beforeStop?:()=>Promise<unknown>){const record=await this.record();if(!record)return;await this.deps.assertConsent('stop-mini-computer',record.vmId);await beforeStop?.();await this.execute('stop',record,undefined,90000);}
  async readControlState():Promise<'running'|'stopped'|'unavailable'>{const record=await this.record();if(!record||record.phase!=='setup')return'unavailable';const result=JSON.parse(await this.execute('inspect',record));return result.state==='Running'?'running':['Off','Saved'].includes(result.state)?'stopped':'unavailable';}

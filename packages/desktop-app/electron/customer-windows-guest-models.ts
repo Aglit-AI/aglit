@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {readCustomerWindowsCodexImport,validateCustomerWindowsCodexCredential} from '../../host-setup-shared/src/contracts/customer-windows-codex-import';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,16 +10,15 @@ import {pipeline} from 'node:stream/promises';
 import {createModelProxyServer} from '../../model-proxy-service/src/server';
 import type {LocalModelSessionGrant} from '../../model-proxy-service/src/local-model-dispatch-contract';
 import {LocalInferenceDispatch} from './local-inference-dispatch';
-import {createCustomerWindowsGeminiInference} from './customer-windows-gemini-inference';
 import {createCustomerNativeBrowserAuthority} from './customer-native-browser-authority';
 import {CustomerWindowsInferenceCustody} from './customer-windows-inference-custody';
 import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
 
 export type CustomerWindowsModelStartupPhase='ownership'|'selection'|'account'|'account-lease'|'signer'|'proxy'|'browser'|'listen'|'ready';
-export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string};
+export type CustomerWindowsModelSelection={kind:'customer-windows-model-selection-v1';installationId:string;vmId:string;guestSid:string;enrollmentRevision:string;provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string};
 /** Verified updateable guest worker only; the original installed supervisor owns
  * the singleton broker/token and drains this handle before releasing its generation. */
-export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;codexCliPath:string;nodePath:string;geminiWorkerPath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>;onStartupPhase?:(phase:CustomerWindowsModelStartupPhase)=>void}){
+export async function createCustomerWindowsGuestModelWorker(deps:{profile:string;codexCliPath:string;nodePath:string;signal:AbortSignal;admitBrokerRequest(request:IncomingMessage):Promise<void>;onStartupPhase?:(phase:CustomerWindowsModelStartupPhase)=>void}){
  deps.onStartupPhase?.('ownership');
  if(deps.signal.aborted||typeof deps.admitBrokerRequest!=='function')throw new Error('Original native broker required');
  const owner=readCustomerWindowsGuestLocalOwner();if(!owner)throw new Error('Native Windows guest model enrollment required');
@@ -28,9 +28,9 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  if(!fs.existsSync(selectionFile))return null;
  const bytes=custody.read(selectionFile,4096);let selection:CustomerWindowsModelSelection;
  try{selection=JSON.parse(bytes.toString('utf8'));}finally{bytes.fill(0);}
- if(!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId':'accountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId')||selection.kind!=='customer-windows-model-selection-v1'||selection.installationId!==owner.installationId||selection.vmId!==owner.vmId||selection.guestSid!==owner.guestSid||selection.enrollmentRevision!==owner.enrollmentRevision||!['codex','grok','gemini','claude'].includes(selection.provider)||! /^[a-f0-9-]{36}$/.test(selection.accountId)||typeof selection.model!=='string'||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model)||!path.win32.isAbsolute(deps.codexCliPath)||path.win32.basename(deps.codexCliPath).toLowerCase()!=='codex.exe')throw new Error('Closed native Windows model selection required');
- for(const file of [deps.codexCliPath,deps.nodePath,deps.geminiWorkerPath]){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical bundled Windows model worker required');}
- if(path.win32.basename(deps.nodePath).toLowerCase()!=='node.exe'||path.win32.basename(deps.geminiWorkerPath)!=='customer-gemini-worker.js')throw new Error('Verified Windows model worker required');
+ if(!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId':'accountId,enrollmentRevision,guestSid,installationId,kind,model,provider,vmId')||selection.kind!=='customer-windows-model-selection-v1'||selection.installationId!==owner.installationId||selection.vmId!==owner.vmId||selection.guestSid!==owner.guestSid||selection.enrollmentRevision!==owner.enrollmentRevision||!['codex','grok','claude'].includes(selection.provider)||! /^[a-f0-9-]{36}$/.test(selection.accountId)||typeof selection.model!=='string'||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model)||!path.win32.isAbsolute(deps.codexCliPath)||path.win32.basename(deps.codexCliPath).toLowerCase()!=='codex.exe')throw new Error('Closed native Windows model selection required');
+ for(const file of [deps.codexCliPath,deps.nodePath]){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw new Error('Canonical bundled Windows model worker required');}
+ if(path.win32.basename(deps.nodePath).toLowerCase()!=='node.exe')throw new Error('Verified Windows model worker required');
  // Claude inference belongs to its vendor CLI. Its credential file is mutable
  // vendor state, not authority for this browser-only worker.
  deps.onStartupPhase?.('account');
@@ -42,14 +42,13 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const receiptBytes=custody.read(receiptFile,4096);
   try{receipt=JSON.parse(receiptBytes.toString('utf8'));}finally{receiptBytes.fill(0);}
   if(!receipt||Object.keys(receipt).sort().join(',')!=='accountId,guestSid,installationId,kind,provider,sha256,vmId'||receipt.kind!=='customer-windows-provider-copy-v1'||receipt.installationId!==owner.installationId||receipt.vmId!==owner.vmId||receipt.guestSid!==owner.guestSid||receipt.accountId!==selection.accountId||receipt.provider!==selection.provider)throw new Error('Selected guest account receipt required');
-  accountFile=path.win32.join(home,'.'+selection.provider,selection.provider==='gemini'?'oauth_creds.json':'auth.json');
+  accountFile=path.win32.join(home,'.'+selection.provider,'auth.json');
   const credential=custody.read(accountFile,65536);
   try{if(selection.provider==='codex'){readCustomerWindowsCodexImport(receipt,{...owner,accountId:selection.accountId});validateCustomerWindowsCodexCredential(credential);}else if(typeof receipt.sha256!=='string'||createHash('sha256').update(credential).digest('hex')!==receipt.sha256)throw new Error('Selected guest account changed');if(selection.provider==='codex'||selection.provider==='grok'){deps.onStartupPhase?.('account-lease');accountHome=custody.createAccountLease(credential);}}finally{credential.fill(0);}
  }
  let signer:ReturnType<CustomerWindowsInferenceCustody['signer']>|undefined;
  let dispatch:LocalInferenceDispatch|undefined;
  let inference:ReturnType<typeof createModelProxyServer>|undefined;
- let gemini:ReturnType<typeof createCustomerWindowsGeminiInference>|undefined;
  let browser:ReturnType<typeof createCustomerNativeBrowserAuthority>|undefined;
  const lifetime=new AbortController();
  let recheck:ReturnType<typeof setInterval>|undefined;
@@ -58,11 +57,9 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  const close=()=>closing??=(async()=>{
   closed=true;lifetime.abort();deps.signal.removeEventListener('abort',abort);await starting?.catch(()=>undefined);browser?.close();if(recheck)clearInterval(recheck);dispatch?.dispose();grants.clear();signer?.dispose();
   inference?.closeAllConnections();
-  try{await gemini?.dispose();}finally{
-   const servers=[inference].filter((server):server is http.Server=>Boolean(server));
-   try{await Promise.all(servers.map(server=>new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());})));}
-   finally{if(accountHome&&custody.verifyProtectedLocalAccountHome(accountHome))custody.removeAccountLease(accountHome);}
-  }
+  const servers=[inference].filter((server):server is http.Server=>Boolean(server));
+  try{await Promise.all(servers.map(server=>new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());})));}
+  finally{if(accountHome&&custody.verifyProtectedLocalAccountHome(accountHome))custody.removeAccountLease(accountHome);}
  })();
  let pendingModel:Promise<void>=Promise.resolve();
  const acquireModel=async(signal:AbortSignal)=>{
@@ -84,12 +81,13 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.onStartupPhase?.('signer');
  if(selection.provider==='codex'||selection.provider==='grok')signer=custody.signer();
  dispatch=new LocalInferenceDispatch({sign:signer?.sign,resolveGrant:id=>{const grant=grants.get(id);return grant&&grant.expiresAt>Date.now()?{...grant}:null;}});
+ const admittedCodexModels: string[] = [];
  deps.onStartupPhase?.('proxy');
  inference=(selection.provider==='codex'||selection.provider==='grok')?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,
   localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'?{[selection.accountId]:accountHome!}:{}}},
   ...{verifyProtectedLocalAccountHome:custody.verifyProtectedLocalAccountHome},
-  localAccountScoped:true,codexHomes:[],grokHomes:[],grokApiKey:null,localCodexModels:selection.provider==='codex'?[selection.model]:[],allowUnsignedRequests:false,requestLogPath:null,responsesTransportCacheDir:null}):undefined;
+  localAccountScoped:true,codexHomes:[],grokHomes:[],grokApiKey:null,localCodexModels:admittedCodexModels,allowUnsignedRequests:false,requestLogPath:null,responsesTransportCacheDir:null}):undefined;
  const authorize=async(sessionId:string)=>{
   await assertOwner();if(! /^[A-Za-z0-9._-]{1,128}$/.test(sessionId))throw new Error('Native Windows model session unavailable');
   const cfgBytes=custody.read(path.win32.join(deps.profile,'ipc','sdk-ipc.json'),16384);let cfg:{token?:unknown};try{cfg=JSON.parse(cfgBytes.toString('utf8'));}finally{cfgBytes.fill(0);}
@@ -124,8 +122,6 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const next=Buffer.from(JSON.stringify({...original.current,sha256:createHash('sha256').update(updated).digest('hex')}));
   try{custody.replacePrivate(receiptFile!,next);}finally{next.fill(0);}
  };
- gemini=selection.provider==='gemini'?createCustomerWindowsGeminiInference({root:custody.directory(deps.profile,'windows-gemini-inference'),node:deps.nodePath,workerPath:deps.geminiWorkerPath,ownerId:owner.installationId,model:selection.model,custody,
-  assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>currentAccount().credential,rotateCredential:rotate}):undefined;
  const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();let phase='admission';res.once('close',()=>life.abort());return(async()=>{
   await deps.admitBrokerRequest(req);await assertOwner();const count=(name:string)=>req.rawHeaders.filter((_,i)=>i%2===0&&req.rawHeaders[i].toLowerCase()===name).length;
   if(req.method==='GET'&&req.url==='/health'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({kind:'customer-windows-guest-model-worker-v1',installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}));return;}
@@ -136,7 +132,19 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   // Claude keeps its genuine CLI harness. This worker only provides native
   // browser authorization; it must not advertise or accept model traffic.
   if(selection.provider==='claude'){res.writeHead(403);res.end();return;}
-  if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({object:'list',data:[{id:selection.model,object:'model'}]}));return;}
+  const catalog = async () => {
+    if (selection.provider !== 'codex') return { models: [{ id: selection.model, name: selection.model }], defaultModel: selection.model };
+    const original = currentAccount();
+    try {
+      const view = await readCodexAccountModels(original.credential, life.signal, assertOwner);
+      admittedCodexModels.splice(0, admittedCodexModels.length, ...view.models.map(model => model.id));
+      return view;
+    } finally { original.credential.fill(0); }
+  };
+  if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){
+    const view=await catalog();await assertOwner();res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
+    res.end(JSON.stringify({object:'list',default_model:view.defaultModel,data:view.models.map(model=>({...model,object:'model',owned_by:selection.provider}))}));return;
+  }
   if(req.method==='POST'&&req.url==='/backend-api/codex/preflight'){res.writeHead(204);res.end();return;}
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
@@ -146,11 +154,11 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   let releaseModel:(()=>void)|undefined;
   try{
   phase='model-account';releaseModel=await acquireModel(life.signal);
-  if(JSON.parse(body.toString('utf8')).model!==selection.model)throw Error();await authorize(sessionId);
+  const requestModel=JSON.parse(body.toString('utf8')).model;
+  if(!(await catalog()).models.some(model=>model.id===requestModel))throw Error();await authorize(sessionId);
   const original=currentAccount();const sourceDigest=createHash('sha256').update(original.credential).digest('hex');
   try{if(selection.provider==='codex'&&accountHome)custody.replacePrivate(path.win32.join(accountHome,'auth.json'),original.credential);}finally{original.credential.fill(0);}
-  if(gemini){try{const result=await gemini.dispatch(sessionId,requestPath,body,life.signal);try{const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=result.response.headers.get(name);if(value)headers[name]=value;}res.writeHead(result.response.status,headers);if(result.response.body)await pipeline(Readable.fromWeb(result.response.body as any),res);else res.end();}finally{await result.release();}}finally{body.fill(0);}return;}
-  const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:selection.model,expiresAt:Date.now()+240000});
+  const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:requestModel,expiresAt:Date.now()+240000});
   let prepared:Awaited<ReturnType<LocalInferenceDispatch['prepare']>>|undefined;
   phase='signed-dispatch';
   try{prepared=await dispatch!.prepare({ownerId:owner.installationId,sessionId,grantId:id,path:requestPath,body});const address=inference!.address();if(!address||typeof address==='string')throw Error();

@@ -19,7 +19,6 @@ export function LogoBadge({ variant = 'hero' }: LogoBadgeProps) {
       <Image
         source={require('../../assets/icon-trimmed.png')}
         style={[
-          mobileAppStyles.logoBadgeLogo,
           variant === 'hero'
             ? mobileAppStyles.logoBadgeLogoHero
             : mobileAppStyles.logoBadgeLogoTopBar,

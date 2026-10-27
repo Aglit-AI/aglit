@@ -1,0 +1,42 @@
+import type { MobileAgentSetupAdapter } from './mobile-agent-setup';
+/** Private app-owned transport. Installation in a trusted document is a native
+ * capability; a URL, agent ID or session ID never enrolls a remote device. */
+export type PrivateNativeRuntimeState = {
+  version: 1;
+  state: 'setup' | 'ready' | 'unavailable' | 'disconnected';
+  /** The native installation's actual persistent device ID; required when ready. */
+  deviceId?: string;
+};
+
+export type PrivateNativeRuntimeRequest = {
+  version: 1;
+  operationId: string;
+  pathParams: Record<string, string>;
+  query: Record<string, string | string[]>;
+  body?: unknown;
+};
+
+export type PrivateNativeRuntimeResponse = {
+  status: number;
+  headers: Record<string, string>;
+  bodyBase64: string;
+};
+
+export type PrivateNativeRuntimeStreamEvent =
+  | { type: 'open'; status: number; headers: Record<string, string> }
+  | { type: 'data'; bytesBase64: string }
+  | { type: 'end' }
+  | { type: 'error' };
+
+export interface PrivateNativeRuntimeBridge {
+  version: 1;
+  kind: 'mobile';
+  getConnectionState(): Promise<PrivateNativeRuntimeState>;
+  request(input: PrivateNativeRuntimeRequest): Promise<PrivateNativeRuntimeResponse>;
+  openStream(input: PrivateNativeRuntimeRequest, listener: (event: PrivateNativeRuntimeStreamEvent) => void): Promise<() => void>;
+  /** Native host invalidation must precede account/runtime replacement. */
+  onInvalidated(listener: () => void): () => void;
+  connect?(): Promise<void>;
+  setup?: MobileAgentSetupAdapter;
+  openComputer?(): Promise<void>;
+}

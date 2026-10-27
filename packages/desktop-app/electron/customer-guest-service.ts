@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { customerGuestServiceCustody } from './customer-guest-service-custody';
+import { customerGuestBrowserHealthPath } from './customer-guest-service-contract';
 import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, CustomerGuestService, CustomerGuestServiceCapabilities, CustomerGuestModelWorkerFactory, CustomerGuestRuntimeJobObservation } from './customer-guest-service-contract';
 
 type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; closing?: Promise<void> };
@@ -61,12 +62,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         lease = await capabilities.acquireRuntimeWorker(); await assertOwner(); assertStarting();
         const live = selectedRuntime();
         if (!live || lease.generationId !== live.generationId || lease.source !== live.source || lease.generationId !== snapshot.generationId || lease.source !== snapshot.source ||
-            typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' || typeof lease.geminiWorkerPath !== 'string' || !lease.geminiWorkerPath ||
+            typeof lease.assertCurrent !== 'function' || typeof lease.release !== 'function' ||
             !lease.workerExports || typeof lease.workerExports !== 'object') throw new Error('Actual selected held worker required');
         lease.assertCurrent();
         const factory = lease.workerExports[custody.owner.kind === 'customer-local-guest-owner-v1' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker'];
         if (typeof factory !== 'function') throw new Error('Fixed verified worker ABI required');
-        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal, geminiWorkerPath: lease.geminiWorkerPath,
+        worker = await (factory as CustomerGuestModelWorkerFactory)({ signal: startupSignal,
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
         await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
@@ -132,13 +133,28 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     let phase='admission';
     void (async () => {
       await admit(request);
-      const healthRequest = request.method === 'GET' && request.url === '/health';
+      const browserHealthRequest = request.method === 'GET' && request.url === customerGuestBrowserHealthPath;
+      const healthRequest = (request.method === 'GET' && request.url === '/health') || browserHealthRequest;
       const modelsRequest = request.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(request.url ?? '');
       const preflightRequest = request.method === 'POST' && request.url === '/backend-api/codex/preflight';
       if (healthRequest || modelsRequest || preflightRequest) {
         phase='metadata-worker';
-        const handle = await refresh(); await admit(request);
-        if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
+        let handle: Handle | null;
+        if (browserHealthRequest) {
+          phase='browser-job-observation';
+          const sessionHeader = 'x-aglit-guest-session-id', rawSession = request.headers[sessionHeader];
+          const sessionCount = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i].toLowerCase() === sessionHeader).length;
+          if (sessionCount !== 1 || typeof rawSession !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(rawSession)) throw new Error('Actual browser job lookup required');
+          const admittedJob = await runtimeJobHandle(rawSession);
+          const observed = await observe(rawSession); await admit(request);
+          if (affinities.get(rawSession) !== admittedJob.affinity || observed.state !== 'active' || observed.jobId !== admittedJob.affinity.jobId || observed.generationId !== admittedJob.affinity.generationId) throw new Error('Original active browser job unavailable');
+          handle = admittedJob.affinity.handle; handle.lease.assertCurrent();
+          const selected = custody.selection();
+          if (Object.entries(handle.worker.binding).some(([key, value]) => selected[key] !== value)) throw new Error('Original browser job account changed');
+        } else {
+          handle = await refresh(); await admit(request);
+          if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
+        }
         // Exact metadata-only native-owner exceptions. The model catalog uses
         // the selected held worker's read route; it never creates a job or grant.
         if (!healthRequest) {
@@ -187,8 +203,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   const bounded = async (work: Promise<unknown>, milliseconds: number) => { let timer: ReturnType<typeof setTimeout> | undefined; try { await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Original guest broker did not settle')), milliseconds); })]); } finally { if (timer) clearTimeout(timer); } };
   let listenCompletion: Promise<void> | undefined;
   const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
-  let jobPoll: Promise<void> | undefined, pollOffset = 0;
-  const idle = setInterval(() => { if (closed) return; try { const snapshot = selectedRuntime(); if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; } } catch { abort(); }
+  let jobPoll: Promise<void> | undefined, pollOffset = 0, snapshotUnavailable = false;
+  const idle = setInterval(() => { if (closed) return; try { const snapshot = selectedRuntime(); if (current && (!snapshot || current.lease.generationId !== snapshot.generationId || current.lease.source !== snapshot.source)) { retire(current); current = undefined; } snapshotUnavailable = false; } catch {
+    // Unknown selected-runtime observations cannot retire the singleton broker or
+    // its original job leases. Every request still rechecks native custody; new
+    // metadata/work admission fails closed until a selected runtime is observed.
+    if (!snapshotUnavailable) console.warn('[CustomerGuestModelService] Runtime observation unavailable', { phase: 'idle', code: 'snapshot-observation-unavailable' });
+    snapshotUnavailable = true;
+  }
     if (jobPoll || !affinities.size) return; const rows = [...affinities]; const picked = Array.from({ length: Math.min(4, rows.length) }, (_, i) => rows[(pollOffset + i) % rows.length]); pollOffset = (pollOffset + picked.length) % rows.length;
     jobPoll = Promise.all(picked.map(async ([sessionId, affinity]) => { const observation = await observe(sessionId);
       if (observation.state === 'inactive' || observation.state === 'revoked') forgetAffinity(sessionId, affinity);

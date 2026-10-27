@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Mac App Store distribution and upload inputs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "marketingVersion", "buildNumber", "profile", "installerIdentity", "nodeHeaders", "appStoreConnect"],
+  "properties": {
+    "kind": {"const": "aglit-mac-app-store-release-v1"},
+    "marketingVersion": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "buildNumber": {"type": "string", "pattern": "^[1-9][0-9]{0,3}$"},
+    "profile": {"$ref": "#/$defs/input"},
+    "installerIdentity": {"type": "string", "pattern": "^[A-F0-9]{40}$"},
+    "nodeHeaders": {"$ref": "#/$defs/path"},
+    "appStoreConnect": {
+      "type": "object", "additionalProperties": false,
+      "required": ["issuerId", "keyId", "keyPath"],
+      "properties": {
+        "issuerId": {"type": "string", "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"},
+        "keyId": {"type": "string", "pattern": "^[A-Z0-9]{10}$"},
+        "keyPath": {"$ref": "#/$defs/path"}
+      }
+    }
+  },
+  "$defs": {
+    "path": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f\\u007f]+$"},
+    "input": {"type": "object", "additionalProperties": false, "required": ["path", "sha256"], "properties": {
+      "path": {"$ref": "#/$defs/path"},
+      "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    }}
+  }
+}

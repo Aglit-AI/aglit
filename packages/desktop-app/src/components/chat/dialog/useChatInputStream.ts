@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import type { Provider, SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { isMobileNativeRuntimeView, mobileNativeRuntimeBridge } from '../../../api/private-native-runtime';
 import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
@@ -200,6 +201,7 @@ export const useChatInputStream = (
         updateAwaitingUserMessageState(activeSessionId);
       }
       if (
+        !mobileNativeRuntimeBridge() &&
         shouldQueueDurableSessionFollowUp({
           sessionEnded: isKnownEndedSession,
           sessionStopped: isKnownStoppedSession,
@@ -222,13 +224,19 @@ export const useChatInputStream = (
         if (!delivered) reportDeliveryFailure();
         return;
       }
+      if (mobileNativeRuntimeBridge() && !isKnownEndedSession && !isKnownStoppedSession &&
+        (completedSessionSendGates.sessionStreaming || completedSessionSendGates.sendInFlight || completedSessionSendGates.pendingApproval)) {
+        showError('Wait for the current phone task to finish before sending another message.');
+        reportDeliveryFailure();
+        return;
+      }
       const awaitingUserMessage = activeSessionId
         ? !isKnownEndedSession &&
           (awaitingUserMessageRef.current[activeSessionId] ||
             hiddenUntilUserMessageRef.current[activeSessionId])
         : false;
       if (awaitingUserMessage && !attachments?.length) {
-        if (isPublicRemoteContext && activeSessionId) {
+        if ((isPublicRemoteContext || mobileNativeRuntimeBridge()) && activeSessionId) {
           console.warn(
             '[ChatDialogController] Clearing stale awaiting-user state for public remote send',
             { sessionId: activeSessionId }
@@ -257,7 +265,7 @@ export const useChatInputStream = (
         ? pendingToolApproval
         : null;
       if (pendingApproval && !attachments?.length) {
-        if (isPublicRemoteContext && activeSessionId) {
+        if ((isPublicRemoteContext || mobileNativeRuntimeBridge()) && activeSessionId) {
           console.warn(
             '[ChatDialogController] Clearing stale pending-approval gate for public remote send',
             { sessionId: activeSessionId, approvalId: pendingApproval.id }
@@ -396,7 +404,16 @@ export const useChatInputStream = (
           const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
           let init: any;
           const initStart = performance.now();
-          if (isRemoteChat) {
+          if (isMobileNativeRuntimeView()) {
+            init = await runtimeAPI.initSession({
+              agentId,
+              provider: invocationProvider,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+              ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+              userInitiated: true,
+              focus: false,
+            });
+          } else if (isRemoteChat) {
             const initPath = sessionApiConfig?.buildInitSessionPath?.(agentId, invocationProvider);
             if (!initPath) {
               throw new Error('Unable to create session');
@@ -850,11 +867,13 @@ export const useChatInputStream = (
                 : {}),
               sessionId: resolvedSessionId ?? undefined,
               ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
-              suppressUserMessageLog,
-              enableBrowserStream: effectiveStreamPreferences.browser,
-              enableDesktopStream: shouldEnableDesktopStream,
-              enableBrowserStreaming: effectiveStreamPreferences.browser,
-              enableDesktopStreaming: shouldEnableDesktopStream,
+              ...(!mobileNativeRuntimeBridge() ? {
+                suppressUserMessageLog,
+                enableBrowserStream: effectiveStreamPreferences.browser,
+                enableDesktopStream: shouldEnableDesktopStream,
+                enableBrowserStreaming: effectiveStreamPreferences.browser,
+                enableDesktopStreaming: shouldEnableDesktopStream,
+              } : {}),
               ...(voiceMode ? { voiceMode: true } : {}),
             },
             signal: controller.signal,

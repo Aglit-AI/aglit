@@ -1,6 +1,6 @@
 # Aglit scripts and FIDO2 extension
 
-This minimal extension restores the existing Aglit identity with only website userscripts and FIDO2 desktop-stream forwarding. It does not restore debugger automation, downloads, credential autofill, or an HTTP bridge.
+This minimal extension restores the existing Aglit identity with website userscripts, FIDO2 desktop-stream forwarding, and exact native-tab focus. It does not restore debugger automation, downloads, credential autofill, or an HTTP bridge.
 
 Open **Manage website scripts** in the popup to add, edit, enable, or delete JavaScript. Choose HTTP/HTTPS match patterns and grant access on save. Scripts run in Chrome's isolated USER_SCRIPT world, without extension messaging or native-host access. Changes apply on the next page load. This basic manager does not implement Tampermonkey GM_* functions, metadata import, or @require. Chrome 138+ requires **Allow User Scripts** in extension details; Chrome 136–137 requires Developer mode. Stored scripts use local Chrome storage and do not leave the profile.
 
@@ -36,6 +36,18 @@ installed copy lacks that switch; Aglit's private update page stays open with a
 setup link until its live `isAllowedFileSchemeAccess()` check succeeds. These
 paths preserve Chrome's protected preferences and existing managed identity.
 
+
+# Native tab focus
+
+On Windows, an authorized Aglit browser-stream focus action uses the existing
+private native-messaging connection to activate its original Chrome tab and
+window. The extension acknowledges success only after Chrome reports that exact
+tab active and its original window focused. Closed tabs and changed connections
+fail explicitly; the action never navigates or substitutes another tab.
+
+This capability adds no browser permissions and does not attach a FIDO2 lease,
+read page content, or expose messaging to website scripts. It requires the
+installed managed extension and one authenticated native connection.
 
 # FIDO2 over desktop streams
 

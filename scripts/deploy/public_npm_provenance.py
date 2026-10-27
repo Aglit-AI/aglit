@@ -72,6 +72,10 @@ _COPIED_LITERALS = (
      'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
      b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
      b'allen@aglit.ai'),
+    ('undici-websocket-license-attribution', 'email-address', 'undici', '7.30.1', 'lib/web/websocket/frame.js', 3414,
+     'd848070d5865bcec4e85d8b5785b6dd3ab4fbc388b28e3cfcad9805c1a83a789',
+     b'ws. MIT License. Einar Otto Stangvik <allen@aglit.ai>',
+     b'allen@aglit.ai'),
     ('systeminformation-package-author', 'email-address', 'systeminformation', '5.25.11', 'package.json', 1903,
      'e77d204db8b2ebf52235b86bed3b87bed723b57baa86aa110372e6cd0f01039f',
      b'author:"Sebastian Hildebrandt <allen@aglit.ai> (https://plus-innovations.com)"',
@@ -108,11 +112,6 @@ def copied_literal_member(member, platform, role=None):
     elif (platform in ('mac', 'win') and member == root +
           'dist-electron/desktop-app/electron/runtime-generation-supervisor.js'):
         roles = ('undici-websocket-license-attribution',)
-    elif (platform in ('mac', 'win') and member == root +
-          'dist-electron/desktop-app/electron/customer-gemini-worker.js'):
-        roles = ('systeminformation-package-author', 'undici-websocket-license-attribution',
-                 'google-cloud-logging-bucket-add-group', 'google-cloud-logging-dataset-group',
-                 'google-cloud-logging-topic-members', 'google-gax-client-certificate-key-regex')
     elif (platform == 'win' and member == root +
           'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js'):
         roles = ('undici-websocket-license-attribution',)
@@ -431,6 +430,8 @@ class Provenance:
         logical = name.removeprefix('Aglit AI.app/')
         if logical == 'Contents/Frameworks/libvips-cpp.8.18.3.dylib':
             return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.3.dylib'
+        if logical == 'Contents/Frameworks/libvips-cpp.8.18.7.dylib':
+            return '@img/sharp-libvips-darwin-arm64', 'lib/libvips-cpp.8.18.7.dylib'
         return package_member(name)
 
     def prove_native_prefix(self, name, stream, length, sha256, platform, normalizer):

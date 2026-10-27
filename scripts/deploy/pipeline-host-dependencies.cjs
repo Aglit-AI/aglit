@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
 const shortWindows=process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24';
-const PROTOCOL=shortWindows?'aglit-host-dependencies-v4-win-short-copy':'aglit-host-dependencies-v3-copy';
+const PROTOCOL=shortWindows?'aglit-host-dependencies-v5-win-short32-copy':'aglit-host-dependencies-v3-copy';
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function planHostDependencies(source,revision,dependencyRoot){
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
@@ -98,7 +98,9 @@ function planHostDependencies(source,revision,dependencyRoot){
  const identity=JSON.stringify({protocol:PROTOCOL,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
  const owner=Buffer.from(identity+'\n');
  const projects=path.join(source,shortWindows?'node_modules/h':'node_modules/.pipeline-host-projects');
- const directory=path.join(projects,digest(owner));
+ // Keep NSIS template includes below MAX_PATH; the complete owner bytes still
+ // bind this shortened directory and reject any digest-prefix collision.
+ const directory=path.join(projects,shortWindows?digest(owner).slice(0,32):digest(owner));
  if(shortWindows)for(const key of Object.keys(packages)){
   const match=/^(@esbuild\/win32-x64|@cloudflare\/workerd-windows-64)@(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)$/.exec(key);
   if(!match)continue;
@@ -144,12 +146,12 @@ function planHostDependencies(source,revision,dependencyRoot){
    const previous=fs.realpathSync(file);
    if(previous!==target){
     const oldDirectory=path.dirname(previous),legacy=path.join(source,'node_modules/.pipeline-host');
-    if(path.basename(previous)!=='node_modules'||oldDirectory!==legacy&&!(path.dirname(oldDirectory)===projects&&/^[a-f0-9]{64}$/.test(path.basename(oldDirectory))))throw Error('Original host modules preserved');
+    if(path.basename(previous)!=='node_modules'||oldDirectory!==legacy&&!(path.dirname(oldDirectory)===projects&&/^(?:[a-f0-9]{32}|[a-f0-9]{64})$/.test(path.basename(oldDirectory))))throw Error('Original host modules preserved');
     ownedDirectory(oldDirectory);
     const receipt=path.join(oldDirectory,'.inputs.json'),stat=fs.lstatSync(receipt);
     if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>1024**2||process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Protected previous host dependency inputs required');
     const bytes=fs.readFileSync(receipt),record=JSON.parse(bytes);
-    if(!['aglit-host-dependencies-v2',PROTOCOL].includes(record.protocol)||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&digest(bytes)!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
+    if(!['aglit-host-dependencies-v2',...(shortWindows?['aglit-host-dependencies-v4-win-short-copy']:[]),PROTOCOL].includes(record.protocol)||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&(shortWindows&&record.protocol===PROTOCOL?digest(bytes).slice(0,32):digest(bytes))!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
     for(const row of record.files){
      if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||!row[0]||path.isAbsolute(row[0])||row[0].split('/').some(p=>!p||p==='.'||p==='..')||!/^[a-f0-9]{64}$/.test(row[1]))throw Error('Original host dependency receipt preserved');
      const oldFile=path.join(oldDirectory,row[0]),oldStat=fs.lstatSync(oldFile);

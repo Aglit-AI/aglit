@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const os = require('os');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
@@ -92,6 +92,18 @@ function ensureDirectoryExists(dirPath) {
   }
 }
 
+function windowsTar() {
+  const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  return fs.existsSync(executable) ? executable : null;
+}
+
+function runtimeVersion(executable, timeout) {
+  if (process.platform === 'win32') {
+    return execFileSync(executable, ['--version'], { encoding: 'utf8', timeout: 60000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  }
+  return execSync('"' + executable + '" --version', { encoding: 'utf8', windowsHide: true, ...(timeout === undefined ? {} : { timeout }) }).trim();
+}
+
 function isValidArchive(archivePath, filename) {
   if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size <= 0) {
     return false;
@@ -103,10 +115,15 @@ function isValidArchive(archivePath, filename) {
       execSync(`tar -tf "${archivePath}" >/dev/null`, { stdio: 'ignore' });
     } else if (filename.endsWith('.zip')) {
       if (process.platform === 'win32') {
-        execSync(
-          `powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('${archivePath.replace(/'/g, "''")}').Dispose()"`,
-          { stdio: 'ignore', windowsHide: true }
-        );
+        const tar = windowsTar();
+        if (tar) {
+          execFileSync(tar, ['-tf', archivePath], { stdio: 'ignore', windowsHide: true, timeout: 60000 });
+        } else {
+          execSync(
+            `powershell -NoProfile -NonInteractive -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('${archivePath.replace(/'/g, "''")}').Dispose()"`,
+            { stdio: 'ignore', windowsHide: true }
+          );
+        }
       } else {
         execSync(`unzip -tq "${archivePath}"`, { stdio: 'ignore' });
       }
@@ -198,12 +215,18 @@ function extractAndInstall(archivePath, platformConfig) {
     } else if (platformConfig.filename.endsWith('.tar.xz')) {
       execSync(`tar -xf "${archivePath}" -C "${extractDir}"`, { stdio: 'inherit' });
     } else if (platformConfig.filename.endsWith('.zip')) {
-      // Windows environments often don't have `unzip` on PATH. Use PowerShell's Expand-Archive instead.
+      // Extract only the Windows runtime binary; retain PowerShell for older hosts.
       if (process.platform === 'win32') {
-        execSync(
-          `powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath \\"${archivePath}\\" -DestinationPath \\"${extractDir}\\" -Force"`,
-          { stdio: 'inherit', windowsHide: true }
-        );
+        const tar = windowsTar();
+        if (tar) {
+          const member = path.posix.join(path.basename(platformConfig.filename, '.zip'), platformConfig.executable);
+          execFileSync(tar, ['-xf', archivePath, '-C', extractDir, member], { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, timeout: 60000 });
+        } else {
+          execSync(
+            `powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath \\"${archivePath}\\" -DestinationPath \\"${extractDir}\\" -Force"`,
+            { stdio: 'inherit', windowsHide: true }
+          );
+        }
       } else {
         execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
       }
@@ -229,6 +252,8 @@ function extractAndInstall(archivePath, platformConfig) {
 
     // Copy the node binary to runtime directory
     if (fs.existsSync(sourceBinary)) {
+      const sourceInfo = fs.lstatSync(sourceBinary);
+      if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink()) throw new Error('Regular extracted Node.js binary required');
       fs.copyFileSync(sourceBinary, targetBinary);
 
       // Set executable permissions on Unix-like systems
@@ -271,7 +296,7 @@ async function bundleNodejs() {
   // Check if already installed
   if (fs.existsSync(targetBinary)) {
     try {
-      const version = execSync(`"${targetBinary}" --version`, { encoding: 'utf8', windowsHide: true }).trim();
+      const version = runtimeVersion(targetBinary);
       if (version === NODE_VERSION) {
         console.log(`✅ Node.js ${NODE_VERSION} already bundled at: ${targetBinary}`);
         return;
@@ -308,11 +333,7 @@ async function bundleNodejs() {
 
   // Verify installation
   try {
-    const version = execSync(`"${targetBinary}" --version`, {
-      encoding: 'utf8',
-      timeout: 5000, // 5 second timeout
-      windowsHide: true,
-    }).trim();
+    const version = runtimeVersion(targetBinary, 5000);
     console.log(`✅ Successfully bundled Node.js ${version} at: ${targetBinary}`);
   } catch (error) {
     console.warn(`⚠️  Verification failed: ${error.message}`);

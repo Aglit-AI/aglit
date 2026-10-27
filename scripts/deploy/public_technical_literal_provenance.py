@@ -110,6 +110,8 @@ def _types_member(source_path, member, platform):
         'packages/types/src/i18n/translations/en.ts': ('dist/i18n/translations/en.js',),
         'packages/types/src/social-links.ts': ('dist/social-links.js',),
     }.get(source_path, ())
+    if platform in ('mac', 'win') and source_path == 'packages/types/schema/api.openapi.yaml':
+        members += ('dist/generated/runtime-api-types.js',)
     # The API builder also copies these three authored schema leaves beside its
     # compiled types. Preserve the same exact source/context proof as npm copies.
     if (source_path == 'packages/types/schema/api.openapi.yaml'
@@ -253,6 +255,11 @@ class Provenance:
         return any(_member_matches(rule['sourcePath'], member, platform, rule['role'])
                    for rule in self._rules)
 
+
+    def requires_original_non_email_scan(self, member, platform):
+        return (platform in ('mac', 'win') and type(member) is str
+                and member.endswith('/dist/generated/runtime-api-types.js')
+                and _types_member('packages/types/schema/api.openapi.yaml', member, platform))
 
     def prove(self, member, body, start, end, category, platform):
         if (not self.applies(member, platform)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { prepareCustomerNativeAutomation } from '../core/desktop/customer-native-automation-preparation';
 import { ensureConfiguredNativeBrowserExtension, NativeBrowserExtensionDisabledError } from '../core/browser/native-browser-extension-setup';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { readCustomerModelCatalog } from '../provider/customer-model-catalog';
@@ -76,26 +77,36 @@ export class CustomerGuestConfigurationService {
       ? { local_installation_id: owner.principal.installationId, grantId }
       : { ownerId: owner.principal.ownerId, ownerEmail: owner.principal.ownerEmail, grantId };
   }
-  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity'; model: string }) {
+  async configure(input: { grantId: string; employeeName: string; systemPrompt: string; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity'; model: string }) {
     const grant = this.grants.get(input.grantId);
     this.grants.delete(input.grantId); // One use, including all failed attempts.
     if (!grant || grant.expiresAt <= Date.now()) throw new LocalHostTargetError(403, 'guest_configuration_grant_unavailable');
     if (this.busy) throw new LocalHostTargetError(409, 'guest_configuration_pending');
     this.busy = true;
+    let phase: 'owner' | 'automation' | 'catalog' | 'receipt' | 'root' | 'agent-read' | 'agent-write' = 'owner';
     try {
       const live = async () => {
+        const previous = phase; phase = 'owner';
         const current = await this.owner();
         if (!sameOwner(current, grant.owner) || grant.expiresAt <= Date.now())
           throw new LocalHostTargetError(403, 'guest_configuration_owner_changed');
+        phase = previous;
       };
       await live();
+      if (grant.owner.kind === 'local-os' && grant.owner.principal.kind === 'customer-local-guest-owner-v1') {
+        phase = 'automation';
+        await prepareCustomerNativeAutomation();
+        await live();
+      }
+      phase = 'catalog';
       const catalog = await readCustomerModelCatalog();
       const allowed = catalog ? catalog.models.some(model => model.provider === input.provider && model.id === input.model) :
-        (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'gemini' || input.provider === 'claude') &&
+        (input.provider === 'codex' || input.provider === 'grok' || input.provider === 'claude') &&
           PROVIDER_MODELS[input.provider].some(model => model.id === input.model);
       await live();
       if (!allowed)
         throw new LocalHostTargetError(400, 'invalid_guest_configuration');
+      phase = 'receipt';
       let agentId: string;
       if (grant.owner.kind === 'local-os') {
         const owner = grant.owner.principal;
@@ -119,6 +130,7 @@ export class CustomerGuestConfigurationService {
         }
         agentId = receipt.agentId;
       }
+      phase = 'root';
       const root = DefaultAgentService.getAgentById(ROOT_AGENT_ID);
       if (!root) throw new LocalHostTargetError(503, 'guest_default_tools_unavailable');
       if (agentId === ROOT_AGENT_ID) {
@@ -135,9 +147,10 @@ export class CustomerGuestConfigurationService {
           await live();
         };
         await currentRootReceipt();
+        phase = 'agent-read';
         const preserved = await this.agents.getAgent(ROOT_AGENT_ID);
         await live();
-        const harness = (provider: unknown) => ['grok', 'gemini', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
+        const harness = (provider: unknown) => ['grok', 'muse', 'antigravity'].includes(provider as string) ? 'codex' : provider;
         if (!preserved || input.employeeName !== preserved.name || input.systemPrompt !== '' ||
             harness(preserved.providerSettings?.chatProvider) !== harness(input.provider) ||
             preserved.providerSettings?.chatModel !== input.model)
@@ -148,6 +161,7 @@ export class CustomerGuestConfigurationService {
         return {local_installation_id: grant.owner.principal.installationId,
           agentId: ROOT_AGENT_ID, configured: true as const, preservedRoot: true as const};
       }
+      phase = 'agent-read';
       const existing = await this.agents.getAgent(agentId, { skipProviderHydration: true });
       await live();
       // Reconnecting the Host must preserve a model chosen in agent settings.
@@ -160,6 +174,7 @@ export class CustomerGuestConfigurationService {
         remoteMcpEnabled: false, remotePublicChatEnabled: false, enableAutopilotByDefault: false };
       // The code-owned root is an inherited template, not another customer employee.
       const naming = { ignoreCodeManagedRootName: true };
+      phase = 'agent-write';
       if (existing) await this.agents.updateAgent(agentId, configuration, naming);
       else await this.agents.createAgent({ ...configuration, id: agentId,
         baseAgentId: ROOT_AGENT_ID, toolIds: [...root.toolIds] }, naming);
@@ -167,6 +182,18 @@ export class CustomerGuestConfigurationService {
       return grant.owner.kind === 'local-os'
         ? { local_installation_id: grant.owner.principal.installationId, agentId, configured: true as const }
         : { ownerId: grant.owner.principal.ownerId, agentId, configured: true as const };
+    } catch (error) {
+      // Closed diagnostics only: request/agent data and exception text may contain secrets.
+      // A logging failure must never replace the original exception or HTTP behavior.
+      try {
+        const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+        const nativeCode = ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'ENOENT', 'EIO', 'EROFS', 'SQLITE_FULL', 'SQLITE_BUSY', 'SQLITE_CORRUPT', 'SQLITE_READONLY', 'SQLITE_CANTOPEN', 'ERR_SQLITE_ERROR'].includes(code) ? code : null;
+        const category = error instanceof LocalHostTargetError ? 'request' : error instanceof TypeError ? 'type' :
+          error instanceof SyntaxError ? 'syntax' : error instanceof RangeError ? 'range' : error instanceof Error ? 'error' : 'unknown';
+        const status = error instanceof LocalHostTargetError && [400, 401, 403, 404, 409, 429, 500, 503].includes(error.status) ? error.status : null;
+        console.error('[CustomerGuestConfiguration]', { kind: 'aglit-guest-configuration-failure-v1', phase, category, nativeCode, status });
+      } catch {}
+      throw error;
     } finally { this.busy = false; }
   }
 }

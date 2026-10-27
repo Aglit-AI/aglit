@@ -200,10 +200,16 @@ module.exports = async function afterPack(context) {
     context.electronPlatformName === 'darwin'
       ? path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
       : null;
+  if (macAppPath) {
+    const macNames = require('../../../scripts/deploy/macos-app-display-name.cjs');
+    macNames.assertMacAppHelperLookup(macAppPath);
+    macNames.localizeMacAppDisplayName(macAppPath);
+  }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
   if (context.electronPlatformName === 'win32') {
+    await require('../../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context, require);
     // The pinned builder otherwise copies this helper only when NSIS packages
     // appOutDir, after ZIP can already have snapshotted it. Reuse that target's
     // cached copy/sign promise so neither target later changes the shared tree.
@@ -219,6 +225,12 @@ module.exports = async function afterPack(context) {
   }
   assertDesktopPackageContents({ resourcesPath, platform: context.electronPlatformName, arch: context.arch });
   log('Verified removed provider, duplicate and foreign native payloads are absent.');
+  if (macAppPath) {
+    require('./utils/packaged-runtime-module-closure.cjs').assertPackagedRuntimeModuleClosure(
+      path.join(resourcesPath, 'app.asar.unpacked')
+    );
+    log('Verified sealed SDK transitive imports and WebSocket runtime with packaged Node.');
+  }
   const { verifySharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
   verifySharedChromeResources(context, resourcesPath);
   log('Verified exact shared Chrome extension resources before signing.');

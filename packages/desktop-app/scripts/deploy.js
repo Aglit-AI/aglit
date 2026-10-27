@@ -408,12 +408,15 @@ const MANAGED_MAC_UNPACKED_ROOT_ENTRY_PACKAGES = [
   '@openai/codex',
   MANAGED_MAC_CODEX_NATIVE_PACKAGE,
   'undici',
+  'ws',
 ];
 const MANAGED_MAC_REQUIRED_UNPACKED_ROOT_FILES = [
   path.join('@openai', 'codex', 'package.json'),
   path.join('@openai', `codex-darwin-${MANAGED_MAC_CODEX_NATIVE_ARCH}`, 'package.json'),
   path.join('undici', 'package.json'),
   path.join('undici', 'index.js'),
+  path.join('ws', 'package.json'),
+  path.join('ws', 'index.js'),
 ];
 const MANAGED_LINUX_TARGET_ARCH = (process.env.AGLIT_MANAGED_LINUX_ARCH || 'arm64').trim();
 const MANAGED_LINUX_CODEX_NATIVE_PACKAGE = `@openai/codex-linux-${MANAGED_LINUX_TARGET_ARCH}`;
@@ -3483,6 +3486,7 @@ function ensureStagedCloudflaredBinary({
     throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
   }
 
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2026.10.4';
   const binaryName = targetPlatform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
   const binaryPath = path.join(cloudflaredRoot, 'bin', binaryName);
   if (fs.existsSync(binaryPath)) {
@@ -3490,7 +3494,7 @@ function ensureStagedCloudflaredBinary({
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    if (versionResult.status === 0) {
+    if (versionResult.status === 0 && versionResult.stdout.includes(`cloudflared version ${requestedVersion} `)) {
       return;
     }
     fs.rmSync(binaryPath, { force: true });
@@ -3502,7 +3506,6 @@ function ensureStagedCloudflaredBinary({
     throw new Error(`cloudflared installer missing at ${installerCliPath}`);
   }
 
-  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || '2025.8.1';
   const installResult = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
     cwd: cloudflaredRoot,
     env: {
@@ -8157,7 +8160,7 @@ function runManagedEmailGroupSanityCheck({
 }
 
 async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false, managedVmShell = false } = {}) {
-  const signingOnlyGithub = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
+  const githubRelease = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Determine target based on platform
   const platform = process.platform;
   if (platform === 'win32' && process.arch === 'x64') {
@@ -8172,7 +8175,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     targets.push('zip');
   }
   // Public assets are uploaded only by the admitted publisher after inspection.
-  if (signingOnlyGithub) targets.push('--publish', 'never');
+  if (githubRelease) targets.push('--publish', 'never');
   const platformName = platform === 'darwin' ? 'Mac' : platform === 'win32' ? 'Windows' : 'Linux';
 
   log(
@@ -8209,7 +8212,8 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
 
   const env = { ...process.env };
-  if(managedVmShell||signingOnlyGithub)env.APPLE_SKIP_NOTARIZE='1';
+  if (managedVmShell) env.APPLE_SKIP_NOTARIZE = '1';
+  else if (githubRelease && !noSign) delete env.APPLE_SKIP_NOTARIZE;
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
     env.SKIP_CODE_SIGNING = '1';
@@ -8222,7 +8226,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     // archives inside the notarized .app bundle. Apple scans nested archives,
     // which makes notarization fail on bundled native Python extensions.
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
-    if (signingOnlyGithub) {
+    if (githubRelease) {
       // Public prebuild signs native helpers before electron-builder runs. Give
       // those children the same existing keychain as the final bundle signer.
       const keychainPath = prepareManagedMacSigningKeychain({ log, warn });
@@ -8230,7 +8234,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     }
   }
 
-  if (platform === 'darwin' && !noSign && !managedVmShell && !signingOnlyGithub) {
+  if (platform === 'darwin' && !noSign && !managedVmShell) {
     assertMacNotarizationCredentials();
   }
 
@@ -8245,21 +8249,25 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   // Ensure Windows differential update artifacts exist (blockmaps).
   if (platform === 'win32' && !standardArchiveOnly) {
     // Public releases select only their closed installer asset, never builder scratch executables.
-    const installerNames = signingOnlyGithub
+    const installerNames = githubRelease
       ? require('../../../scripts/deploy/github-package-contract.cjs')
         .assetNames(version, 'win', 'desktop-app').filter(name => name.endsWith('.exe'))
       : undefined;
     ensureWindowsBlockmaps(releaseDir, { installerNames });
     validateWindowsReleaseArtifacts(releaseDir, {
-      requireUpdaterManifest: !signingOnlyGithub,
+      requireUpdaterManifest: !githubRelease,
       installerNames,
     });
   }
   if (platform === 'darwin') {
-    if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !signingOnlyGithub });
+    if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version, { requireUpdaterManifest: !githubRelease });
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      if(!managedVmShell&&!signingOnlyGithub)verifyMacNotarization(releaseDir);
+      if (!managedVmShell) verifyMacNotarization(releaseDir);
+      if (githubRelease && !managedVmShell && !standardArchiveOnly) {
+        const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+        await require('./notarize').notarizeDmg(path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`));
+      }
     }
   }
 
@@ -10069,6 +10077,7 @@ Version Types:
 		                  - Legacy build option; shared release archives always stage a coherent full bundle
 		  --managed-release-archive <absolute.zip>
 		                  - Consume the standard release ZIP without a managed-only build or re-signing
+		                  - Managed Mac guests verify Developer ID/hardened runtime without Apple notarization
 		  --managed-release-sha256 <sha256> --managed-release-source <commit>
 		                  - Required reviewed hash/source; requires --os mac|win and explicit --managed-device targets
 		                  - With --build-only: validate locally without changing any device
@@ -11431,10 +11440,13 @@ async function deploySharedInstallerArchive(args) {
     source: values.get('--managed-release-source')?.[0],
     platform: values.get('--os')?.[0],
     allowUnsignedWindows: args.includes('--managed-release-allow-unsigned-windows'),
-    allowUnnotarizedManagedMac: args.includes('--managed-release-signed-mac-vm'),
+    // This entry requires explicit registry-resolved original guest targets below.
+    // Public archive admission retains its notarization requirement.
+    allowUnnotarizedManagedMac: values.get('--os')?.[0] === 'mac',
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);
+  if (args.includes('--managed-release-signed-mac-vm') && options.platform !== 'mac') throw new Error('Signed Mac VM admission requires --os mac');
   if (args.includes('--recover-idle-bootstrap') && (options.platform !== 'mac' || managedDeviceIds.length !== 1)) throw new Error('Idle bootstrap recovery requires one explicit managed Mac guest');
   // This artifact-only path returns before loadEnvFile(). Keep enrolled device
   // identities in the operator checkout, never in the frozen release snapshot.

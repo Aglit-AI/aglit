@@ -1757,10 +1757,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
       };
 
+      const nativeScope = customerGuestConsoleReceipt(req);
       const conversation = await chatHistoryService.getConversationById(
         sessionId,
         explicitAgentId,
         {
+          allowOwnedEmptySession: nativeScope?.canReadSession(
+            sessionId, explicitAgentId ?? nativeScope.agentId
+          ) === true,
           includeMessages: parseBooleanQuery('includeMessages', true),
           includeToolExecutions: parseBooleanQuery('includeToolExecutions', true),
           includeFullToolData: parseBooleanQuery('includeFullToolData', false),

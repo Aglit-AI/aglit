@@ -2,6 +2,7 @@ import { useCallback, type MutableRefObject } from 'react';
 
 import { WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
 import { runtimeAPI } from '../../../api/runtime-api';
+import { isMobileNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getLatestTerminalText, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { debugLogToMain, snapshotToLiveStreamEvent } from './chatDialogStateHelpers';
@@ -227,7 +228,7 @@ export const useLiveStreams = ({
       try {
         const isRemoteRuntime = runtimeAPI.isRemote();
         const isPublicRemote = runtimeAPI.isSharedRemoteContext();
-        const requestedAgentIds = isRemoteRuntime
+        const requestedAgentIds = isRemoteRuntime || isMobileNativeRuntimeView()
           ? [targetAgentId]
           : Array.from(
               new Set(

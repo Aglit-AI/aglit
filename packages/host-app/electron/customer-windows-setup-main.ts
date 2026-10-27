@@ -1,3 +1,4 @@
+import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
 import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
 import type {CustomerDownloadQualification} from './customer-download-observer';
@@ -5,9 +6,10 @@ import { admitComputerSetupResources, readComputerSetupResources } from './custo
 import {customerMiniComputerLauncher} from './customer-mini-computer-menu';
 import {customerMiniComputerRoot,customerSelectedMiniComputer} from './customer-mini-computers';
 import {parseCustomerHostComputersRequest} from '../../host-setup-shared/src/contracts/customer-host-computers';
-import {CUSTOMER_HOST_CONSOLE_ORIGIN} from '../../host-setup-shared/src/contracts/customer-host-console';
+import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../host-setup-shared/src/contracts/customer-host-console';
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
+import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
@@ -25,7 +27,6 @@ import { createCustomerWindowsSetupStorage } from './customer-windows-setup-stor
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
-import { openCustomerDeviceConsole } from './customer-device-console';
 import { customerLocalProviderConnectionSchema, parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-baseline-install';
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
@@ -54,7 +55,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   if ((deps.backgroundVm || deps.developmentWindowsIso || deps.developmentApplication || deps.developmentImportConsent || deps.developmentRenewalCheck) && app.isPackaged) throw Error('Background development mode requires an unpackaged Host');
   const profile=deps.profile??app.getPath('userData');
   const entry = new URL('/setup/local-employee', deps.origin).href;
-  let closed = false;
+  let closed = false,closingRequests=false;
+  const pendingRequests=new Set<Promise<unknown>>();
   let qualificationOperation:CustomerDownloadQualification|undefined;
   const qualificationConsent=async()=>{
     if(!qualificationOperation)return false;
@@ -63,6 +65,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   const installationMedia=createCustomerWindowsQualificationMedia(async()=>await deps.qualification?.()??null);
   let detectedAccounts: Awaited<ReturnType<ReturnType<typeof createCustomerWindowsSetup>['detectAccounts']>> = [];
+  let modelAccounts: CustomerModelAccountView[] = [];
   let nativeValidation: CustomerLocalNativeValidation | undefined;
   let validationVmId: string | undefined;
   let validationEpoch = 0;
@@ -72,7 +75,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (closed || process.platform !== 'win32' || !isCustomerHostRuntime()) throw new Error('Installed Windows customer setup required');
   };
   const assertWindow = (allowQualification=true) => {
-    assertRuntime();
+    assertRuntime();if(closingRequests)throw Error('Original Host connection is closing');
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
     if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
@@ -95,12 +98,15 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         // Reauthorize the same running native VM before its bounded relay expires.
         // This does not start a stopped VM, install software, or copy accounts.
         if((await setup.vmControls.state()).state!=='running')return;
-        const next=await (await setup.getConnection()).openProductUi();
-        if(closed||epoch!==uiEpoch){await next.detach?.();return;}
         const previousLive=actual.isLive?.()===true;
-        if(JSON.stringify(next.nativeIdentity)!==JSON.stringify(actual.nativeIdentity)){await next.detach?.();throw Error('Original native viewer identity changed');}
-        await publishGuest(next,true);
-        if(deps.developmentRenewalCheck&&!app.isPackaged)fs.writeFileSync(path.join(profile,'development-viewer-renewal-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-viewer-renewal-v1',previousLive,newLive:next.isLive?.()===true,sameIdentity:true}),{flag:'wx',mode:0o600});
+        if(!actual.renew)throw Error('Original native viewer renewal unavailable');
+        await actual.renew();
+        if(closed||epoch!==uiEpoch||publishedUi!==actual)return;
+        if(actual.isLive?.()!==true)throw Error('Original native viewer renewal failed');
+        // Preserve the original object, URL and capability. Active SDK/voice and
+        // video streams retain their admitted transport across reauthorization.
+        uiRenewal=setTimeout(()=>void renew(),12*60*1000);uiRenewal.unref();
+        if(deps.developmentRenewalCheck&&!app.isPackaged)fs.writeFileSync(path.join(profile,'development-viewer-renewal-'+Date.now()+'.json'),JSON.stringify({kind:'aglit-development-viewer-renewal-v1',previousLive,newLive:true,sameIdentity:true,transportPreserved:true}),{flag:'wx',mode:0o600});
       }catch{
         if(!closed&&epoch===uiEpoch&&actual.isLive?.()){
           uiRenewal=setTimeout(()=>void renew(),30000);uiRenewal.unref();
@@ -157,6 +163,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (!draft?.primaryProvider || !draft.model) throw new Error('Connect Codex and choose a model before finishing setup');
       const vmId = connection.enrollment.guestHardwareId;
       await setup.assertEnrolledVm(vmId);
+      const view = await accounts.codexModels(signal, vmId);
+      if (!view.models.some(model => model.id === draft.model)) throw new Error('Choose an available model from your connected account');
       const references = await accounts.importSelected(['codex'], vmId, signal);
       if (!await setup.hasCodexLogin(signal))
         await connection.copyProviderAccounts(references, reference => accounts.credential(reference), signal);
@@ -200,12 +208,12 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (creatingWithConsent && action === 'create-mini-computer' && !creatingWithConsent.vmId && vmId) {
         assertWindow(); creatingWithConsent.vmId = vmId; return;
       }
+      if (action === 'create-mini-computer') throw Error('Use Set up mini computer after accepting the license terms');
       if (creatingWithConsent && action === 'install-windows-in-mini-computer' && creatingWithConsent.vmId) {
         assertWindow(); return;
       }
       const descriptions = {
         'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Hyper-V. Windows may require a restart. Aglit does not restart your computer.'],
-        'create-mini-computer': ['Create your mini computer?', 'Create a separate Windows mini computer on this physical computer. Existing virtual machines and personal files are preserved.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
@@ -287,7 +295,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       assertWindow();
       assertWindow();
       const visibleValidation = epoch === validationEpoch && validationVmId === state.vm.vmId ? nativeValidation : undefined;
-      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, draft,
+      visibleState = { ...state, localSetupAvailable: true, resourceOffer: await readComputerSetupResources(profile), requiresConfigurationSave: saved?.requiresSave ?? false, detectedAccounts, modelAccounts, draft,
         vm: { ...state.vm, ...(visibleValidation ? { nativeValidation: visibleValidation } : {}) } };
       return visibleState;
       })();
@@ -298,6 +306,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const next = parseCustomerLocalDraft(fields.input);
       if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
         throw new Error('This Windows setup requires its supported Codex connection');
+      const state = await setup.getState();
+      const view = await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId);
+      assertWindow();
+      if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
+      modelAccounts = [view];
       const current = await choices.readStatus();
       return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
     }
@@ -319,11 +332,26 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
         if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();return{success:true};}
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal,current.vm.vmId)];return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
-    if (fields.action === 'detect-accounts') { detectedAccounts = await setup.detectAccounts(); assertWindow(); return { success: true }; }
-    if (fields.action === 'open-devices') return openCustomerDeviceConsole(assertWindow);
+    if (fields.action === 'detect-accounts') {
+      detectedAccounts = await setup.detectAccounts(); modelAccounts = [];
+      if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
+        try { const state = await setup.getState(); modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId)]; }
+        catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
+      }
+      assertWindow(); return { success: true };
+    }
+    if (fields.action === 'open-devices') {
+      const window=assertWindow();
+      // Setup's automatic open and the user's Open mini computer action share
+      // this Host window. The ordinary web Console has no local VM connection.
+      if(publishedUi?.isLive?.()&&window.webContents.getURL()!==CUSTOMER_HOST_CONSOLE_SETUP)
+        await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP);
+      if(assertWindow()!==window)throw Error('Original Host window changed');
+      window.show();window.focus();return {success:true};
+    }
     if (fields.action === 'prepare-windows') return setup.prepareWindows();
     if (fields.action === 'install-vm-engine') return setup.installEngine();
     if (fields.action === 'open-windows-download') return setup.openWindowsDownload();
@@ -382,7 +410,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     // refuses a missing login instead of claiming that OAuth has completed.
     signInCodex: async () => { await setup.prepareCodexLogin(); },
     select: async () => { assertWindow(); await publishGuest(await (await setup.getConnection()).openProductUi()); },
-    cancel: () => setup.cancelAndStop(),
+    cancel: () => setup.cancelAndStop(),lifecycle:setup.lifecycle,getStartupCheckpoint:()=>setup.startupCheckpoint(),
   });
   const handleRequest = async (event:IpcMainInvokeEvent, request: unknown) => {
     const window = assertWindow(false);
@@ -393,7 +421,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     return executeRequest(request);
   };
-  const executeRequest=async(request:unknown)=>{
+  const executeRequest=(request:unknown)=>{
+    if(closingRequests)throw Error('Original Host connection is closing');
+    const pending=(async()=>{
     if(qualificationOperation)await qualificationConsent();
     assertWindow();
     if(!request||typeof request!=='object'||Array.isArray(request))throw Error('Invalid Windows setup request');
@@ -402,6 +432,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         !actions.some(action => action === fields.action) || (!['save', 'save-resources', 'create-vm', 'open-setup-terms', 'connect-provider'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
     return invokeNative(fields as { action: string; input?: unknown });
+    })();
+    pendingRequests.add(pending);void pending.finally(()=>pendingRequests.delete(pending)).catch(()=>{});return pending;
   };
   if(deps.registerIpc!==false)ipcMain.handle('customer-first-party-setup',handleRequest);
   // Use the shared renderer contract and the same native collection/launcher as
@@ -444,7 +476,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     const {rootDirectory}=require('../../host-setup-shared/src/native/customer-download-maintenance.cjs');
     if(fs.existsSync(path.join(rootDirectory(),'active.json')))throw new Error('Original native qualification still owns this host');
   };
-  const dispose = () => { ++uiEpoch;clearUiRenewal();creationController?.abort(); continuation?.abort(); platformSetup.adapter.dispose(); closed = true; signIn?.abort();activation?.abort(); setup.cancel(); if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1'); };
+  const joinOwnedSetup=async()=>{
+    ++uiEpoch;clearUiRenewal();creationController?.abort();continuation?.abort();signIn?.abort();activation?.abort();setup.cancel();
+    await Promise.allSettled([...pendingRequests]);await setup.cancelAndWait();
+  };
+  let disposing:Promise<void>|undefined;
+  const dispose=()=>disposing??=(async()=>{closingRequests=true;await joinOwnedSetup();await disconnectGuest();platformSetup.adapter.dispose();closed=true;
+    if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,
     async invokeQualification(request:unknown){
@@ -497,6 +535,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     async shutdownComputer() { await setup.vmControls.execute('stop'); },
     stopOriginalVm: () => setup.cancelAndStop(),
+    closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');
@@ -506,7 +545,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
-    readDevelopmentRuntimeDiagnostics:(identityOnly=false)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly);},
+    readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {

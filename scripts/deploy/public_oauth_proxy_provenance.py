@@ -17,7 +17,9 @@ LICENSE_SHA256 = '879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346
 PREFIX_SHA256 = '0a719448c5a367ccd1be358e59a922c38906a09d407aea035214fb40ad2beb94'
 PREFIX_BYTES = 65257568
 ORIGINAL_BYTES = 65767538
-SIGNED_BYTES = 65404928
+# Apple's CodeSigner reserves this CMS estimate before producing the timestamped
+# signature (Security/OSX/libsecurity_codesigning/lib/CodeSigner.cpp).
+CMS_RESERVED_BYTES = 18000
 ROOT = 'Contents/Resources/cli-proxy-api/'
 URL = 'https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.0.39/CLIProxyAPI_8.0.39_darwin_aarch64.tar.gz'
 
@@ -100,9 +102,7 @@ def admitted_prefix(name, body, source, source_blobs, platform):
     need(PREFIX_BYTES + 12 <= len(body) <= PREFIX_BYTES + 16 * 1024**2)
     if len(body) == ORIGINAL_BYTES and hashlib.sha256(body).hexdigest() == EXECUTABLE_SHA256:
         return len(body)
-    # The canonical signer reserves this exact allocation for the fixed program.
-    # No appended bytes gain admission by rewriting the three normalized sizes.
-    need(len(body) == SIGNED_BYTES)
+    # Signing metadata changes the allocation; the public program prefix does not.
     need(struct.unpack_from('<IIII', body) == (0xfeedfacf, 0x100000c, 0, 2))
     count, length = struct.unpack_from('<II', body, 16)
     need(0 < count <= 128 and 0 < length <= 1024**2 and 32 + length < PREFIX_BYTES)
@@ -136,12 +136,7 @@ def admitted_prefix(name, body, source, source_blobs, platform):
     blob = body[offset:]
     magic, used, slots = struct.unpack_from('>III', blob)
     need(magic == 0xfade0cc0 and 0 < slots <= 64 and 12 + slots * 8 <= used <= len(blob))
-    if any(blob[used:]):
-        original = original_signature()
-        padding = original[used:len(blob)]
-        padding += bytes(len(blob) - used - len(padding))
-        need(blob[used:] == padding)
-    ranges, identifiers = [], set()
+    ranges, identifiers, cms = [], set(), None
     for index in range(slots):
         identifier, start = struct.unpack_from('>II', blob, 12 + index * 8)
         need(identifier not in identifiers and 12 + slots * 8 <= start and start + 8 <= used)
@@ -150,10 +145,22 @@ def admitted_prefix(name, body, source, source_blobs, platform):
         need(magic in {0xfade0c00, 0xfade0c01, 0xfade0c02, 0xfade0b01, 0xfade7171, 0xfade7172} and
              size >= 8 and start + size <= used and
              not any(start < end and begin < start + size for begin, end in ranges))
+        if identifier == 65536:
+            need(magic == 0xfade0b01 and size <= CMS_RESERVED_BYTES)
+            cms = (start, size)
         ranges.append((start, start + size))
     end = 12 + slots * 8
     for begin, finish in sorted(ranges):
-        need(not any(blob[end:begin]))
+        # CodeSign packs its component blobs densely, ending with the CMS slot.
+        need(begin == end)
         end = finish
-    need(not any(blob[end:used]))
+    need(end == used and cms is not None and sum(cms) == used)
+    # Derive codesign_allocate's 16-byte allocation from the actual non-CMS
+    # components and the canonical CMS reserve, never from an observed file size.
+    need(len(blob) == (cms[0] + CMS_RESERVED_BYTES + 15) // 16 * 16)
+    if any(blob[used:]):
+        original = original_signature()
+        padding = original[used:len(blob)]
+        padding += bytes(len(blob) - used - len(padding))
+        need(blob[used:] == padding)
     return offset

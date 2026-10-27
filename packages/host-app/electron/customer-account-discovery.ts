@@ -1,3 +1,4 @@
+import {isCustomerMacStoreRuntime} from './customer-mac-store-runtime';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,6 +21,9 @@ export async function detectCustomerAccounts(deps: {
     await deps.assertLive(deps.principal);
   };
   await live();
+  // MAS never probes host default files or another application's Keychain item.
+  // The setup composition separately lists only this app's own protected vault.
+  if(isCustomerMacStoreRuntime())return customerLocalProviders.map(provider=>({provider,status:'missing'}));
   const home = fs.realpathSync(app.getPath('home'));
   if (process.platform !== 'darwin' || fs.statSync(home).uid !== process.getuid?.())
     throw new Error('Local account discovery unavailable');

@@ -1,3 +1,5 @@
+import { isMobileNativeRuntimeView } from '../api/private-native-runtime';
+
 /** Keep all routing identity together when leaving a concrete conversation. */
 export function buildRemoteChatReturnRoute(
   scope: {
@@ -12,6 +14,6 @@ export function buildRemoteChatReturnRoute(
     sessionId: null,
     agentId,
     sessionInitAgentId: agentId,
-    deviceId: scope.deviceId?.trim() || null,
+    deviceId: isMobileNativeRuntimeView() ? null : scope.deviceId?.trim() || null,
   };
 }

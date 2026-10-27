@@ -4,7 +4,7 @@ import {customerWindowsPowerShellEnvironment} from './customer-windows-native';
 
 export function windowsProfileAcl(profile: string, created: boolean): boolean {
   try {
-    if (!process.env.SystemRoot || !/^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot)) return false;
+    if (!process.env.SystemRoot || !/^[A-Za-z]:\\[^\r\n]+$/.test(process.env.SystemRoot)) throw Error('Native SystemRoot unavailable');
     const script = String.raw`
 $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -28,6 +28,14 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
 `;
     return execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script], { encoding:'utf8',input:JSON.stringify({path:profile,created}),timeout:10000,maxBuffer:1024,windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'] }).trim() === 'private';
-  } catch { return false; }
+  } catch(error) {
+    if(process.env.NODE_ENV==='development'){
+      const failure=error as NodeJS.ErrnoException & {status?:number};
+      console.warn(JSON.stringify({kind:'aglit-development-profile-acl-failure-v1',resource:path.win32.basename(profile),
+        nativeCode:['ENOENT','ETIMEDOUT','EACCES','EPERM','ENOBUFS'].includes(failure.code??'')?failure.code:null,
+        status:Number.isInteger(failure.status)?failure.status:null,nativeEnvironment:failure.message==='Native SystemRoot unavailable'}));
+    }
+    return false;
+  }
 }
 

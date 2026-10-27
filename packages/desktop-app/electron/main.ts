@@ -8,7 +8,10 @@ import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './list
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
-import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
+import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
+import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
+import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
+import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -56,6 +59,7 @@ import {
   filterWebRtcSessionsForCurrentRuntimeGeneration,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import {
+  attachRemoteDesktopHostRendererRecovery,
   createRemoteDesktopWebRtcRequestForwarder,
   isRemoteDesktopHostRendererUrl,
 } from './remote-desktop-webrtc-request-forwarder';
@@ -1420,7 +1424,7 @@ const emergencyKillAllAglitProcesses = async (): Promise<{
     cloudflaredTerminationAttempted,
     terminatedOtherAglitPids,
     selfTerminationScheduled: true,
-    message: 'Emergency kill switch activated. Aglit AI shutdown scheduled.',
+    message: 'Emergency kill switch activated. Aglit shutdown scheduled.',
   };
 };
 
@@ -1718,7 +1722,11 @@ try {
   // Set app name based on dev/prod mode for platform-standard userData paths
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
-  if (!configureCustomerHostProfile(app)) app.setName(`Aglit AI${appNameSuffix}`);
+  if (!configureCustomerHostProfile(app)) {
+    app.setName(`Aglit Mini Computer${appNameSuffix}`);
+    // Keep existing profiles when the visible app name changes.
+    app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
+  }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
@@ -2336,6 +2344,7 @@ const resolveDesktopCaptureSourceForStream = async (params: {
 };
 
 type PendingDisplayMediaTarget = {
+  captureConsentRequestId?: string;
   streamId: string;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
@@ -2687,6 +2696,16 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
         const pendingTarget = pendingTargetMatch.target;
 
         try {
+          let nativeConsent: { assertCurrent: () => Promise<void> } | undefined;
+          if (process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1') {
+            const held = pendingTarget?.captureConsentRequestId
+              ? displayMediaConsents.get(pendingTarget.captureConsentRequestId) : undefined;
+            if (!held || pendingTargetMatch.usedFallback || held.sender.id !== webContentsId ||
+                held.frame !== request?.frame || !isOriginalCaptureHostFrame(held.sender, held.frame))
+              throw Error('Original native display request required');
+            nativeConsent = held;
+            await nativeConsent.assertCurrent();
+          }
           let selectedSource: any = await resolveDesktopDisplayMediaSource(pendingTarget);
           const source =
             !selectedSource && pendingTarget
@@ -2744,6 +2763,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
 
           const wantsAudio =
             pendingTarget?.captureSpeakerAudio === true && request?.audioRequested !== false;
+          await nativeConsent?.assertCurrent();
           console.log('[DesktopCapture] Granting getDisplayMedia request', {
             webContentsId,
             pendingTargetKey: pendingTargetMatch.key,
@@ -3539,11 +3559,19 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
     if (!owner || owner.kind !== 'customer-local-guest-owner-v1') throw new Error('Original native guest required');
     Object.assign(process.env, customerModelEnvironment);
     const lifetime = new AbortController();
-    mountCustomerModelCatalog({ environment: customerModelEnvironment, signal: lifetime.signal, assertOwner: async () => {
-      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
-          JSON.stringify(readCustomerGuestModelEnvironment(getUserDataPathEarly())) !== JSON.stringify(customerModelEnvironment))
+    const assertModelOwner = () => {
+      if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
         throw new Error('Original native model connection changed');
-    } });
+    };
+    mountCustomerModelCatalog({ environment: () => {
+      assertModelOwner();
+      const current = readCustomerGuestModelEnvironment(getUserDataPathEarly());
+      if (!current) throw new Error('Original native model connection unavailable');
+      // A native broker restart republishes its private connection. Future Codex
+      // launches must use that same admitted connection instead of the boot snapshot.
+      Object.assign(process.env, current);
+      return current;
+    }, signal: lifetime.signal, assertOwner: async () => { assertModelOwner(); } });
     app.once('will-quit', () => lifetime.abort());
   }
 }
@@ -3562,7 +3590,9 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
   }
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false);
-  return managedRuntime;
+  // Native Mac guests keep the hidden shell and its Electron bridge initialized.
+  const nativeMacGuest = process.platform === 'darwin' && process.env.AGLIT_LOCAL_GUEST === '1';
+  return managedRuntime || nativeMacGuest;
 };
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
@@ -4195,8 +4225,8 @@ const startSdkConsentServer = (): void => {
             buttons: ['Deny', 'Allow Once', 'Always Allow'],
             defaultId: 0,
             cancelId: 0,
-            title: 'Aglit AI Access Request',
-            message: `${displayName} wants to control Aglit AI on your computer.`,
+            title: 'Aglit Mini Computer Access Request',
+            message: `${displayName} wants to control Aglit on your computer.`,
             detail: `This can give full access to your computer and can be very dangerous. Only grant permission to trusted apps.\n\n${detailLines.join('\n')}`,
             noLink: true,
           });
@@ -4298,6 +4328,118 @@ let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
 let managedDesktopHostDocumentUrl: string | null = null;
+let displayMediaConsentRuntime: ReturnType<typeof createNativeCaptureConsentRuntime> | undefined;
+const displayMediaConsentStarts = new Set<Promise<unknown>>();
+const displayMediaConsents = new Map<string, {
+  sender: any; frame: any; assertCurrent: () => Promise<void>;
+  close: (cancel: boolean) => Promise<unknown>;
+}>();
+const isOriginalCaptureHostFrame = (sender: any, frame: any): boolean => {
+  try {
+    return Boolean(sender && !sender.isDestroyed() && frame && !frame.detached &&
+      frame === sender.mainFrame && [
+        [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+        [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+      ].some(([host, documentUrl]) => host && !host.isDestroyed() && documentUrl &&
+        host.webContents === sender && frame.url === documentUrl && sender.getURL() === documentUrl));
+  } catch { return false; }
+};
+const beginCustomerDisplayMediaConsent = async (event: any, payload: {
+  streamId?: string; streamType?: string; webrtcSessionId?: string;
+} & Record<string, unknown>): Promise<string | undefined> => {
+  if (process.platform !== 'darwin' || process.env.AGLIT_LOCAL_GUEST !== '1') return;
+  // Warm capture has no live signaling record and cannot acquire this capability.
+  if (payload.webrtcSessionId === undefined) return;
+  if (Object.keys(payload).some(key => !['streamId','streamType','webrtcSessionId','appId','appName',
+      'windowId','windowTitle','displayId','captureSpeakerAudio'].includes(key)))
+    throw Error('Closed native capture target required');
+  const sender = event.sender, frame = event.senderFrame;
+  if (!isOriginalCaptureHostFrame(sender, frame) || (app as any).isQuitting ||
+      typeof payload.webrtcSessionId !== 'string') throw Error('Original native capture request required');
+  const owner = readCustomerGuestLocalOwner();
+  if (owner?.kind !== 'customer-local-guest-owner-v1') throw Error('Original native capture owner required');
+  const storage = container.resolve<FileStorageManager>('StorageManager');
+  const receipt = await storage.get('customer-local-guest-configuration-v1', 'agent');
+  if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, owner)) throw Error('Configured native capture owner required');
+  const deviceId = getLocalSessionDeviceId();
+  const service = container.resolve(RemoteDesktopWebRtcService);
+  const rtc = service.getSession(payload.webrtcSessionId);
+  if (!rtc || rtc.sessionId !== payload.webrtcSessionId || rtc.agentId !== receipt.agentId || rtc.streamId !== payload.streamId ||
+      rtc.target?.streamType !== payload.streamType ||
+      rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId !== deviceId ||
+      rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId !== deviceId)
+    throw Error('Original native signaling target required');
+  for (const key of ['appId','appName','windowId','windowTitle','displayId','captureSpeakerAudio'] as const)
+    if ((payload[key] ?? (key === 'captureSpeakerAudio' ? false : null)) !==
+        (rtc.target?.[key] ?? (key === 'captureSpeakerAudio' ? false : null)))
+      throw Error('Original native capture target required');
+  const rtcTarget = JSON.stringify([rtc.sessionId, rtc.chatSessionId, rtc.agentId, rtc.streamId, rtc.target]);
+  const assertCurrent = async () => {
+    if ((app as any).isQuitting || !isOriginalCaptureHostFrame(sender, frame) ||
+        JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner) ||
+        getLocalSessionDeviceId() !== deviceId ||
+        JSON.stringify(await storage.get('customer-local-guest-configuration-v1', 'agent')) !== JSON.stringify(receipt))
+      throw Error('Original native capture owner changed');
+    const current = service.getSession(payload.webrtcSessionId!);
+    if (!current || JSON.stringify([current.sessionId,current.chatSessionId,current.agentId,current.streamId,current.target]) !== rtcTarget)
+      throw Error('Original native signaling target changed');
+    if (!isOriginalCaptureHostFrame(sender, frame) || JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner))
+      throw Error('Original native capture frame changed');
+  };
+  await assertCurrent();
+  if (displayMediaConsents.size + displayMediaConsentStarts.size >= 16) throw Error('Bounded native capture requests required');
+  const starting = (async () => {
+    const watch = await (displayMediaConsentRuntime ??= createNativeCaptureConsentRuntime()).acquire();
+    try {
+      if (!watch.ready) throw Error('Native capture consent watcher unavailable');
+      await assertCurrent(); return watch;
+    } catch (error) { await watch.stop(); throw error; }
+  })();
+  displayMediaConsentStarts.add(starting);
+  let watch: Awaited<typeof starting>;
+  try { watch = await starting; } finally { displayMediaConsentStarts.delete(starting); }
+  const requestId = randomUUID();
+  let closing: Promise<unknown> | undefined;
+  const cleanup = () => {
+    sender.removeListener('destroyed', cancel);
+    sender.removeListener('render-process-gone', cancel);
+    if (displayMediaConsents.get(requestId) === entry) displayMediaConsents.delete(requestId);
+  };
+  const entry = { sender, frame, assertCurrent, close: (cancelled: boolean) => {
+    if (!closing) closing = (async () => {
+      try {
+        if (cancelled) return await watch.stop();
+        try { await assertCurrent(); } catch { return await watch.stop(); }
+        return await watch.complete();
+      } finally { cleanup(); }
+    })();
+    return closing;
+  } };
+  const cancel = () => { void entry.close(true); };
+  displayMediaConsents.set(requestId, entry);
+  sender.once('destroyed', cancel);
+  sender.once('render-process-gone', cancel);
+  void watch.done.then(cleanup, cleanup);
+  return requestId;
+};
+const remoteDesktopHostRendererRecoveries = new Map<any,
+  ReturnType<typeof attachRemoteDesktopHostRendererRecovery>>();
+const installRemoteDesktopHostRendererRecovery = (
+  host: any, documentUrl: string, isCurrent: () => boolean
+): void => {
+  const recovery = attachRemoteDesktopHostRendererRecovery({
+    window: host, documentUrl, isCurrent,
+    isQuitting: () => Boolean((app as any).isQuitting || beforeQuitCleanupPromise ||
+      beforeQuitCleanupCompleted || gracefulQuitRequestedFromSignal || quitForUpdateInProgress),
+    onReloaded: () => remoteDesktopWebRtcRequestForwarder.flush(),
+    onError: error => console.warn('[RemoteDesktopWebRtc] Hidden host renderer reload failed:', error),
+  });
+  remoteDesktopHostRendererRecoveries.set(host, recovery);
+  host.once('closed', () => {
+    if (remoteDesktopHostRendererRecoveries.get(host) === recovery)
+      remoteDesktopHostRendererRecoveries.delete(host);
+  });
+};
 let disposeDesktopWebAuthn: ReturnType<typeof registerDesktopWebAuthnIpc> | null = null;
 let disposeManagedExtensionObservation: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
@@ -4453,7 +4595,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     show: false,
     width: 320,
     height: 240,
-    title: 'Aglit Remote Desktop Host',
+    title: 'Aglit Mini Computer — Remote Desktop Host',
     backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -4466,7 +4608,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
   });
   remoteDesktopHostWindow.on('page-title-updated', (event: Event) => {
     event.preventDefault();
-    remoteDesktopHostWindow?.setTitle('Aglit Remote Desktop Host');
+    remoteDesktopHostWindow?.setTitle('Aglit Mini Computer — Remote Desktop Host');
   });
   remoteDesktopHostWindow.on('closed', () => {
     remoteDesktopHostWindow = null;
@@ -4487,6 +4629,8 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
     if (remoteDesktopHostWindow !== hostWindow || hostWindow.isDestroyed())
       throw new Error('Original isolated WebRTC host window changed');
     console.log('[RemoteDesktopWebRtc] Isolated host renderer ready', probe);
+    installRemoteDesktopHostRendererRecovery(hostWindow, remoteDesktopHostDocumentUrl,
+      () => remoteDesktopHostWindow === hostWindow);
     remoteDesktopWebRtcRequestForwarder.flush();
   } catch (error) {
     if (!hostWindow.isDestroyed()) hostWindow.destroy();
@@ -4828,13 +4972,13 @@ const openNewChatFromTray = async (
   mode: 'text' | 'voice'
 ): Promise<void> => {
   if (isMacDemoModeHidden()) {
-    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    showTrayNotification('Aglit', 'Demo Mode is active. Press Escape 10 times to reveal it.');
     return;
   }
   try {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (isMCPOnly) {
-        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        showTrayNotification('Aglit', 'Chat UI is unavailable in MCP-only mode.');
         return;
       }
       await createWindow({ mode: 'local' });
@@ -4862,13 +5006,13 @@ const openNewChatFromTray = async (
     }
   } catch (error) {
     console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
-    showTrayNotification('Aglit AI', `Could not open ${mode} chat for ${agent.name}.`);
+    showTrayNotification('Aglit', `Could not open ${mode} chat for ${agent.name}.`);
   }
 };
 
 const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promise<void> => {
   if (isMacDemoModeHidden()) {
-    showTrayNotification('Aglit AI', 'Demo Mode is active. Press Escape 10 times to reveal it.');
+    showTrayNotification('Aglit', 'Demo Mode is active. Press Escape 10 times to reveal it.');
     return;
   }
   const sessionId =
@@ -4876,7 +5020,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
       ? session.sessionId.trim()
       : '';
   if (!sessionId) {
-    showTrayNotification('Aglit AI', 'This session cannot be opened from the tray.');
+    showTrayNotification('Aglit', 'This session cannot be opened from the tray.');
     return;
   }
 
@@ -4891,7 +5035,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
   try {
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (isMCPOnly) {
-        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        showTrayNotification('Aglit', 'Chat UI is unavailable in MCP-only mode.');
         return;
       }
       await createWindow({ mode: 'local' });
@@ -4899,7 +5043,7 @@ const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promis
     await handleDeepLink(deepLinkUrl);
   } catch (error) {
     console.error('❌ [Tray] Failed to open active session from tray:', error);
-    showTrayNotification('Aglit AI', 'Could not open the selected session.');
+    showTrayNotification('Aglit', 'Could not open the selected session.');
   }
 };
 
@@ -4917,14 +5061,14 @@ const toggleTrayDesktopActionRecording = async (): Promise<void> => {
   try {
     await setTrayDesktopActionRecordingEnabled(targetEnabled);
     showTrayNotification(
-      'Aglit AI',
+      'Aglit',
       targetEnabled
         ? 'Recording desktop actions in the background. This can create a custom tool and a 1:1 custom skill.'
         : 'Stopped recording desktop actions.'
     );
   } catch (error) {
     console.error('❌ [Tray] Failed to toggle desktop action recording from tray:', error);
-    showTrayNotification('Aglit AI', 'Failed to update desktop action recording state.');
+    showTrayNotification('Aglit', 'Failed to update desktop action recording state.');
   }
 };
 
@@ -5411,7 +5555,7 @@ const refreshStatusTrayMenu = async () => {
   template.push({ type: 'separator' });
 
   template.push({
-    label: isMacDemoModeHidden() ? 'Demo Mode active. Press Escape 10x to reveal' : 'Show Aglit AI',
+    label: isMacDemoModeHidden() ? 'Demo Mode active. Press Escape 10x to reveal' : 'Show Aglit',
     enabled: !isMacDemoModeHidden(),
     click: () => {
       // Show dock icon if hidden
@@ -5424,7 +5568,7 @@ const refreshStatusTrayMenu = async () => {
 
   template.push({ type: 'separator' });
   template.push({
-    label: 'Quit Aglit AI',
+    label: 'Quit Aglit',
     click: () => {
       app?.quit?.();
     },
@@ -5463,7 +5607,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
   await refreshStatusTrayMenu();
 
   try {
-    showTrayNotification('Aglit AI', 'Activating Emergency Kill Switch...');
+    showTrayNotification('Aglit', 'Activating Emergency Kill Switch...');
     const fetch = await getFetch();
     const port = getServerPortNumber();
     const response = await fetch(`http://localhost:${port}/system/emergency-kill-switch`, {
@@ -5480,7 +5624,7 @@ const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
     }
   } catch (error) {
     console.error('❌ [Tray] Failed to activate emergency kill switch from tray:', error);
-    showTrayNotification('Aglit AI', 'Emergency Kill Switch failed. Check logs for details.');
+    showTrayNotification('Aglit', 'Emergency Kill Switch failed. Check logs for details.');
   } finally {
     emergencyKillSwitchInFlight = false;
     await refreshStatusTrayMenu();
@@ -5503,7 +5647,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit AI — Manage running sessions');
+  statusTray.setToolTip('Aglit Mini Computer — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -6081,7 +6225,7 @@ const registerAppLevelIpcHandlers = () => {
     const { status, url, token } = await localMacGuest.start(options);
     const guestOrigin = new URL(url).origin;
     const window = new BrowserWindow({
-      title: 'Aglit AI — Local Guest',
+      title: 'Aglit Mini Computer — Local Guest',
       width: 1280,
       height: 800,
       show: false,
@@ -7091,13 +7235,18 @@ const registerAppLevelIpcHandlers = () => {
         windowTitle?: string;
         displayId?: number | null;
         captureSpeakerAudio?: boolean;
+        webrtcSessionId?: string;
       }
     ) => {
       const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
       if (!streamId) {
         return { success: false, error: 'streamId is required' };
       }
+      let captureConsentRequestId: string | undefined;
+      try { captureConsentRequestId = await beginCustomerDisplayMediaConsent(event, payload!); }
+      catch { return { success: false, error: 'Original native capture consent unavailable' }; }
       pendingDisplayMediaTargetsByWebContentsId.set(event.sender.id, {
+        ...(captureConsentRequestId ? { captureConsentRequestId } : {}),
         streamId,
         streamType:
           payload?.streamType === 'desktop' ||
@@ -7125,10 +7274,23 @@ const registerAppLevelIpcHandlers = () => {
             : null;
       return {
         success: true,
+        ...(captureConsentRequestId ? { captureConsentRequestId } : {}),
         ...(getDisplayMetricsForDesktopCapture(targetDisplayId) ?? {}),
       };
     }
   );
+
+  ipcMain.removeHandler('desktop-capture:complete-display-media-request');
+  ipcMain.handle('desktop-capture:complete-display-media-request', async (event: IpcMainInvokeEvent, payload: unknown) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+        Object.keys(payload).join(',') !== 'requestId' || typeof (payload as any).requestId !== 'string')
+      return { success: false };
+    const entry = displayMediaConsents.get((payload as any).requestId);
+    if (!entry || entry.sender !== event.sender || entry.frame !== event.senderFrame ||
+        !isOriginalCaptureHostFrame(event.sender, event.senderFrame)) return { success: false };
+    await entry.close(false);
+    return { success: true };
+  });
 
   // Quit handler
   ipcMain.removeHandler('app:quit');
@@ -9412,14 +9574,9 @@ async function initializeServices() {
         const indexPath = path.join(distDir, 'index.html');
         if (fs.existsSync(indexPath)) {
           console.log(`📄 [SPA] Serving index.html for client route: ${req.path}`);
-          if (isCustomerVmOnlyHost()) {
-            // Vite's relative asset URLs need an origin root for nested setup/auth
-            // pages; /setup/assets is intentionally outside the host allowlist.
-            const html = fs.readFileSync(indexPath, 'utf8');
-            res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
-          } else {
-            res.sendFile(indexPath);
-          }
+          // HTTP client routes resolve Vite's relative assets from the origin root.
+          const html = fs.readFileSync(indexPath, 'utf8');
+          res.type('html').send(html.replace(/<head(?:\s[^>]*)?>/i, '$&<base href="/">'));
         } else {
           next();
         }
@@ -9563,7 +9720,7 @@ async function initializeServices() {
 
                 // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
                 const normalizedTitle =
-                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
+                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit';
                 const normalizedBody =
                   typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
 
@@ -10782,7 +10939,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
+  const windowTitle = isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -10940,25 +11097,19 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
 
-  if (isDev) {
-    const applyDevTitle = (rawTitle?: string) => {
-      const baseTitle = rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit AI';
-      if (baseTitle.includes('(Dev)')) {
-        return baseTitle;
-      }
-      if (baseTitle.startsWith('Aglit AI')) {
-        return baseTitle.replace('Aglit AI', 'Aglit AI (Dev)');
-      }
-      return `${baseTitle} (Dev)`;
-    };
+  const applyAppTitle = (rawTitle?: string) => {
+    const baseTitle = (rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit Mini Computer')
+      .replace(/^Aglit(?: AI)?(?! Mini Computer)(?=$|[\s—–:-])/, 'Aglit Mini Computer');
+    if (!isDev || baseTitle.includes('(Dev)')) return baseTitle;
+    if (baseTitle.startsWith('Aglit')) return baseTitle.replace('Aglit Mini Computer', 'Aglit Mini Computer (Dev)');
+    return `${baseTitle} (Dev)`;
+  };
 
-    mainWindow.on('page-title-updated', (event: Event, title: string) => {
-      event.preventDefault();
-      mainWindow?.setTitle(applyDevTitle(title));
-    });
-
-    mainWindow.setTitle(applyDevTitle(mainWindow.getTitle()));
-  }
+  mainWindow.on('page-title-updated', (event: Event, title: string) => {
+    event.preventDefault();
+    mainWindow?.setTitle(applyAppTitle(title));
+  });
+  mainWindow.setTitle(applyAppTitle(mainWindow.getTitle()));
 
   const allowProdDevtools = process.env.AGLIT_OPEN_DEVTOOLS === '1';
   const disableDevtoolsInProduction = !isDev && !allowProdDevtools;
@@ -11532,6 +11683,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
     }
   } else if (managedHostOnlyWindow) {
+    installRemoteDesktopHostRendererRecovery(createdMainWindow, managedDesktopHostDocumentUrl!,
+      () => mainWindow === createdMainWindow && managedDesktopHostWindow === createdMainWindow);
     remoteDesktopWebRtcRequestForwarder.flush();
   }
 }
@@ -12872,7 +13025,7 @@ if (shouldStartElectronApp) {
       console.warn(`[DesktopApp] ${message} ${detail}`);
       if (mainWindow && !mainWindow.isDestroyed()) {
         await dialog.showMessageBox(mainWindow, {
-          type: 'info', title: 'Aglit is still running', message, detail, buttons: ['Keep Running'],
+          type: 'info', title: 'Aglit Mini Computer is still running', message, detail, buttons: ['Keep Running'],
         }).catch(() => { /* The original process stays alive if its window closes. */ });
       }
     };
@@ -12971,6 +13124,12 @@ if (shouldStartElectronApp) {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       try {
+        await closeCustomerNativeAutomationPreparation();
+        await Promise.allSettled(Array.from(displayMediaConsentStarts));
+        await Promise.all([
+          ...Array.from(displayMediaConsents.values(), request => request.close(true)),
+          ...Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()),
+        ]);
         if (supervisedGenerationKeepAliveInterval) {
           clearInterval(supervisedGenerationKeepAliveInterval);
           supervisedGenerationKeepAliveInterval = null;

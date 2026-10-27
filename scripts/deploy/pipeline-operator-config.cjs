@@ -1,6 +1,33 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const receipts=require('./package-receipt-files.cjs');
+function legacyMobileOperatorRoot(sourceRoot,env) {
+ const source=env.AGLIT_PACKAGE_CD_SOURCE_COMMIT;
+ if(!/^[a-f0-9]{40}$/.test(source||'')||!path.isAbsolute(env.AGLIT_PACKAGE_CD_STATE_DIRECTORY||''))throw Error('Admitted mobile package source required');
+ const legacyFile=path.join(os.homedir(),'.aglit-ai/package-cd/config.json');
+ const operatorFile=path.join(os.homedir(),'.aglit-ai/pipeline/config.json');
+ const legacySaved=receipts.read(legacyFile),operatorSaved=receipts.read(operatorFile);
+ if(!legacySaved||!operatorSaved)throw Error('Original mobile operator configuration unavailable');
+ const legacy=JSON.parse(legacySaved.bytes),operator=JSON.parse(operatorSaved.bytes);
+ if(typeof legacy.stateDirectory!=='string'||!path.isAbsolute(legacy.stateDirectory)||
+    fs.realpathSync(legacy.stateDirectory)!==fs.realpathSync(env.AGLIT_PACKAGE_CD_STATE_DIRECTORY)||
+    !Array.isArray(legacy.targets)||!legacy.targets.some(target=>target.package==='packages/mobile-app'&&target.platform===process.platform))throw Error('Original mobile package runner binding required');
+ const configured=operator.operatorConfigRoot??operator.repo;
+ if(typeof configured!=='string'||!path.isAbsolute(configured))throw Error('Original mobile operator root required');
+ const root=fs.realpathSync(configured);
+ receipts.directory(root);
+ // A Package CD checkout and the operator store must belong to the same
+ // original Git repository. Configuration selects files, never executable code.
+ const git=(directory,args)=>require('node:child_process').execFileSync('git',['--no-optional-locks','-C',directory,...args],{
+  encoding:'utf8',timeout:10000,maxBuffer:65536,stdio:['ignore','pipe','pipe'],
+  env:{...process.env,GIT_NO_REPLACE_OBJECTS:'1',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0'},
+ }).trim();
+ if(fs.realpathSync(sourceRoot)!==sourceRoot||git(sourceRoot,['rev-parse','HEAD'])!==source||
+    fs.realpathSync(git(sourceRoot,['rev-parse','--path-format=absolute','--git-common-dir']))!==
+    fs.realpathSync(git(root,['rev-parse','--path-format=absolute','--git-common-dir'])))throw Error('Original mobile source/operator repository binding required');
+ receipts.unchanged(legacyFile,legacySaved);receipts.unchanged(operatorFile,operatorSaved);
+ return root;
+}
 function operatorConfigurationRoots({sourceRoot,packagePath,env=process.env}) {
  if(typeof sourceRoot!=='string'||!path.isAbsolute(sourceRoot)||typeof packagePath!=='string'||!/^packages\/[a-z0-9-]+$/.test(packagePath))throw Error('Exact pipeline configuration source required');
  const bound=env.AGLIT_PIPELINE_SOURCE_COMMIT!==undefined;
@@ -20,6 +47,10 @@ function operatorConfigurationRoots({sourceRoot,packagePath,env=process.env}) {
   // Existing explicit CLI configuration continues to select operator files.
   operatorRoot=env.AGLIT_DEPLOY_CONFIG_ROOT;
   if(!path.isAbsolute(operatorRoot)||!fs.statSync(operatorRoot).isDirectory())throw Error('Absolute operator configuration directory required');
+ }else if(packagePath==='packages/mobile-app'&&env.AGLIT_PACKAGE_CD_SOURCE_COMMIT!==undefined){
+  // Legacy Package CD also runs credential-free source checkouts. Reuse its
+  // original machine's configured operator store instead of requiring copies.
+  operatorRoot=legacyMobileOperatorRoot(sourceRoot,env);
  }
  return Object.freeze({operatorRoot,operatorPackageRoot:path.join(operatorRoot,packagePath),bound});
 }

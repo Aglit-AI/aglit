@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private original sandboxed Mac guest progress",
+  "description": "Progress and original resource bindings only. Native context, current OS owner, original process and guest proof remain required.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "owner",
+    "nativeVmId",
+    "vmId",
+    "imageDigest",
+    "state",
+    "configurationSha256",
+    "bootstrapStarted",
+    "bootstrapReceipt",
+    "identitySha256",
+    "knownHostsSha256",
+    "manuallyStopped"
+  ],
+  "properties": {
+    "kind": {
+      "const": "customer-mac-store-guest-v2"
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "uid",
+        "hostBinding",
+        "installationId",
+        "nativeSessionId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-local-os-v1"
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[a-f0-9]{64}$"
+        },
+        "installationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "nativeSessionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        }
+      }
+    },
+    "nativeVmId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "vmId": {
+      "type": "string",
+      "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "state": {
+      "enum": [
+        "downloading",
+        "importing",
+        "bootstrapping",
+        "enrolled",
+        "interrupted"
+      ]
+    },
+    "configurationSha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "bootstrapStarted": {
+      "type": "boolean"
+    },
+    "bootstrapReceipt": {
+      "anyOf": [
+        {
+          "$ref": "../../../../scripts/vm/mac/customer-vendor-consumer.schema.json#/$defs/receipt"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "identitySha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "knownHostsSha256": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "manuallyStopped": {
+      "type": "boolean"
+    },
+    "imageDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "basename",
+        "baselineSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-mac-store-guest-artifact-v1"
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "uid",
+            "hostBinding",
+            "installationId",
+            "nativeSessionId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "customer-local-os-v1"
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^customer-mac:[a-f0-9]{64}$"
+            },
+            "installationId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "nativeSessionId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        },
+        "basename": {
+          "type": "string",
+          "pattern": "^guest-baseline-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\\.zip$"
+        },
+        "baselineSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nativeBaseline": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "platform",
+                "arch",
+                "sourceCommit",
+                "version",
+                "url",
+                "bytes",
+                "sha256",
+                "publisherTeamId",
+                "bundleId",
+                "baselineFingerprint"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "aglit-customer-native-guest-archive-v2"
+                },
+                "platform": {
+                  "const": "darwin"
+                },
+                "arch": {
+                  "const": "arm64"
+                },
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 65536,
+                  "maximum": 4294967296
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "publisherTeamId": {
+                  "const": "8DVJD3J343"
+                },
+                "bundleId": {
+                  "const": "ai.aglit.desktop"
+                },
+                "baselineFingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "platform",
+                "arch",
+                "sourceCommit",
+                "version",
+                "bytes",
+                "sha256",
+                "publisherTeamId",
+                "bundleId",
+                "baselineFingerprint",
+                "developmentProfileId",
+                "archiveResource"
+              ],
+              "properties": {
+                "kind": {
+                  "const": "aglit-local-development-guest-baseline-v1"
+                },
+                "platform": {
+                  "const": "darwin"
+                },
+                "arch": {
+                  "const": "arm64"
+                },
+                "sourceCommit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 65536,
+                  "maximum": 2147483648
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "publisherTeamId": {
+                  "const": "8DVJD3J343"
+                },
+                "bundleId": {
+                  "const": "ai.aglit.desktop"
+                },
+                "baselineFingerprint": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "developmentProfileId": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                },
+                "archiveResource": {
+                  "const": "customer-development-guest-runtime.zip"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "legacyRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "nativeVmId",
+        "vmId",
+        "state",
+        "configurationSha256",
+        "bootstrapStarted",
+        "bootstrapReceipt",
+        "identitySha256",
+        "knownHostsSha256",
+        "manuallyStopped"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-mac-store-guest-v1"
+        },
+        "owner": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "uid",
+            "hostBinding",
+            "installationId",
+            "nativeSessionId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "customer-local-os-v1"
+            },
+            "uid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^customer-mac:[a-f0-9]{64}$"
+            },
+            "installationId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "nativeSessionId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        },
+        "nativeVmId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "state": {
+          "enum": [
+            "downloading",
+            "importing",
+            "bootstrapping",
+            "enrolled",
+            "interrupted"
+          ]
+        },
+        "configurationSha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "bootstrapStarted": {
+          "type": "boolean"
+        },
+        "bootstrapReceipt": {
+          "anyOf": [
+            {
+              "$ref": "../../../../scripts/vm/mac/customer-vendor-consumer.schema.json#/$defs/receipt"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "identitySha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "knownHostsSha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "manuallyStopped": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

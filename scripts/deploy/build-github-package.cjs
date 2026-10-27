@@ -14,13 +14,17 @@ function signingPolicy(packageName,platform,policy=platform==='win'?'unsigned-us
   (policy==='signed'||platform==='win'));return policy;
 }
 function buildInside(packageName,platform,policy,reservation){
+ // Store packaging is a separate admitted child after the original Host build.
+ need(process.env.AGLIT_CUSTOMER_WINDOWS_STORE_MODE===undefined&&process.env.AGLIT_CUSTOMER_WINDOWS_STORE_RESOURCES===undefined);
  policy=signingPolicy(packageName,platform,policy);const unsigned=policy!=='signed';
  need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
+ if(packageName==='desktop-app'&&platform==='mac'&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(process.env.APPLE_NOTARY_PROFILE||''))throw Error('Public Mac Desktop build requires an existing APPLE_NOTARY_PROFILE');
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
  // Match build-info's full dirty check before creating the release workspace.
  need(!git(['status','--porcelain']));
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
  const source=git(['rev-parse','HEAD']);
+ if(packageName==='host-app'&&platform==='mac')require('./customer-macos-app-icon.cjs').materializeMacAppIcon(root,source);
  const version=require('./package-release-version.cjs').packageVersion(root,packageName,source,process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source);
  const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
@@ -65,7 +69,6 @@ function buildInside(packageName,platform,policy,reservation){
     need(!signerNames.some(name=>Boolean(env[name])));
     Object.assign(env,{AGLIT_GITHUB_WINDOWS_SIGNING_POLICY:policy,SKIP_CODE_SIGNING:'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
    }
-   if(platform==='mac'){timing.skip('app-notarize');timing.skip('dmg-notarize');}
    run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks',unsigned?'--no-sign':'--sign'],env);
    return env.AGLIT_RELEASE_DIR;
   }

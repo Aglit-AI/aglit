@@ -48,7 +48,7 @@ export function openCustomerMacComputerContext(deps: {
       await setup.custody.completeExplicitVendorStart(options);
       product = { url: active.url, token: active.token, isLive: () => controller.getStatus().state === 'ready' };
       deps.changed(); await deps.show(false); return { success: true, ...active.status };
-    }, stopGuest: shutdown,
+    }, stopGuest: shutdown, openProduct: () => deps.show(false),
     focusGuestWindow: async () => { if (!('custody' in setup)) return false; await setup.custody.openSetup(); return true; },
   });
   if (!('custody' in created)) throw Error('Native Mac computer required');

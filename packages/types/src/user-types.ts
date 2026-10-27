@@ -14,7 +14,9 @@ export type AnywhereAccessSharePlatform =
 
 /** Store-verified billing state. Only trusted purchase verification writes these fields. */
 export type MobileStoreSubscription = {
-  store: 'apple' | 'google';
+  store: 'apple' | 'google' | 'microsoft';
+  /** Private Microsoft Store proof; never returned by profile or subscription APIs. */
+  microsoftStoreKey?: string;
   purchaseId: string;
   productId: string;
   expiresAt: number;
@@ -42,7 +44,7 @@ export type User = {
   provider: OAuthProvider;
   // Profile picture URL from OAuth provider
   picture?: string;
-  mobileSubscriptions?: Partial<Record<'apple' | 'google', MobileStoreSubscription>>;
+  mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related fields
   plan?: Plan;
@@ -89,7 +91,7 @@ export type UpdateUserRequest = {
   email?: string;
   firstName?: string;
   lastName?: string;
-  mobileSubscriptions?: Partial<Record<'apple' | 'google', MobileStoreSubscription>>;
+  mobileSubscriptions?: Partial<Record<'apple' | 'appleMac' | 'google' | 'microsoft', MobileStoreSubscription>>;
   hasSubscription?: boolean;
   // Subscription-related updates
   plan?: Plan;

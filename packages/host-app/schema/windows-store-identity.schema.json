@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Windows Store publisher identity",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "productId",
+    "identityName",
+    "publisher",
+    "publisherDisplayName",
+    "packageFamilyName"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-windows-store-identity-v1"
+    },
+    "productId": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]{12}$"
+    },
+    "identityName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{2,49}$"
+    },
+    "publisher": {
+      "type": "string",
+      "pattern": "^CN=[A-F0-9]{8}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{12}$"
+    },
+    "publisherDisplayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "packageFamilyName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.-]+_[a-z0-9]{13}$"
+    }
+  }
+}

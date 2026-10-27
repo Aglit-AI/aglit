@@ -3,6 +3,7 @@ import type { KVNamespace } from '@cloudflare/workers-types';
 import { mobileSubscriptionStatus, type MobileBillingEnv } from './mobile-subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
 import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
+import { accountSubscriptionTrial } from './account-subscription-trial';
 
 type Env = MobileBillingEnv & {
   USER_TUNNELS: KVNamespace;
@@ -10,8 +11,17 @@ type Env = MobileBillingEnv & {
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_TUNNEL_MANAGEMENT_API_TOKEN?: string;
 };
-/** Scheduling metadata only; the user object remains the subscription source of truth. */
+/** Scheduling metadata and immutable Store purchase ownership; the user object owns access state. */
 export class MobileSubscriptionExpiryState extends DurableObject<Env> {
+  async claimMicrosoftPurchase(userId: string) {
+    if (!userId || userId.length > 256) throw new Error('Invalid subscription owner');
+    return this.ctx.storage.transaction(async storage => {
+      const owner = await storage.get<string>('microsoftPurchaseOwner');
+      if (owner) return owner === userId;
+      await storage.put('microsoftPurchaseOwner', userId);
+      return true;
+    });
+  }
   async schedule(userId: string, at: number) {
     if (!userId || userId.length > 256 || !Number.isFinite(at)) throw new Error('Invalid subscription expiry schedule');
     await this.ctx.storage.put('userId', userId);
@@ -31,7 +41,7 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     const { user } = loaded;
     const status = await mobileSubscriptionStatus(this.env, user, false);
     if (status.entitled) {
-      await this.ctx.storage.setAlarm(status.teamExempt ? Date.now() + 60 * 60 * 1000 : Math.min(status.expiresAt!, Date.now() + 60 * 60 * 1000));
+      await this.ctx.storage.setAlarm(Math.min(status.expiresAt!, Date.now() + 60 * 60 * 1000));
       return;
     }
     const record = await this.env.USER_TUNNELS.get<{ userId: string; enabled?: boolean; devices?: Array<{ deviceId: string; enabled?: boolean }> }>(userId, 'json');
@@ -39,6 +49,11 @@ export class MobileSubscriptionExpiryState extends DurableObject<Env> {
     const managed = new Set(TEAM_ACCESS_CATALOG.flatMap(team => team.deviceIds));
     const devices = (record?.devices ?? []).filter(device => !managed.has(device.deviceId));
     const { user: latest } = await users.getUser(userId);
+    const latestTrial = await accountSubscriptionTrial(this.env.USER_REGISTRY, latest);
+    if (latestTrial.trialActive) {
+      await this.ctx.storage.setAlarm(Math.min(latestTrial.trialExpiresAt!, Date.now() + 60 * 60 * 1000));
+      return;
+    }
     if (Object.values(latest.mobileSubscriptions ?? {}).some(item => item?.active && item.expiresAt > Date.now())) return;
     // Persist revocation before provider cleanup, so old sessions cannot continue while cleanup retries.
     if (record) await this.env.USER_TUNNELS.put(userId, JSON.stringify({ ...record, enabled: false,

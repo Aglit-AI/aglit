@@ -5,10 +5,11 @@ import { spawn } from 'node:child_process';
 import {selectedCustomerGuestRelease,openSelectedCustomerGuestArchive} from './customer-guest-release';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import type { CustomerGuestArtifact } from './customer-mac-guest-provisioning';
+import {installedCustomerDevelopmentGuestBaseline,openCustomerDevelopmentGuestArchive} from './customer-development-guest-baseline';
 
 export { parseCustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
-import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
-export type { CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+import { parseCustomerGuestBaseline, type NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+export type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 const archiveStamp = (s: fs.BigIntStats) => [s.dev, s.ino, s.uid, s.gid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs].join(':');
 /** A fixed signed resource only. Absence selects HTTPS; invalid local bytes never do. */
 async function bundledArchive(baseline: CustomerGuestBaseline, live: () => Promise<void>, signal: AbortSignal) {
@@ -71,6 +72,8 @@ async function bundledArchive(baseline: CustomerGuestBaseline, live: () => Promi
 }
 export function installedCustomerGuestBaseline(): CustomerGuestBaseline {
   if (!isCustomerHostRuntime()) throw new Error('Installed customer controller required');
+  const development=installedCustomerDevelopmentGuestBaseline();
+  if(development)return development;
   const selected=selectedCustomerGuestRelease('darwin');
   if(selected)return parseCustomerGuestBaseline(selected.release.baseline);
   const file = path.join(process.resourcesPath, 'customer-guest-baseline.json');
@@ -89,7 +92,7 @@ export function installedCustomerGuestBaseline(): CustomerGuestBaseline {
 /** Exact pinned public archive only. Never copies or launches the thin host App. */
 export async function acquireCustomerGuestBaseline(directory: string, assertLive: () => Promise<unknown>, signal: AbortSignal): Promise<CustomerGuestArtifact> {
   const baseline = installedCustomerGuestBaseline();
-  const selected=selectedCustomerGuestRelease('darwin');
+  const selected=baseline.kind==='aglit-local-development-guest-baseline-v1'?undefined:selectedCustomerGuestRelease('darwin');
   const original = fs.lstatSync(directory);
   const live = async () => {
     await assertLive();
@@ -103,7 +106,7 @@ export async function acquireCustomerGuestBaseline(directory: string, assertLive
   const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   const owned = fs.fstatSync(fd); let complete = false;
   try {
-    const bundled = selected ? null : await bundledArchive(baseline, live, signal);
+    const bundled = baseline.kind==='aglit-local-development-guest-baseline-v1'?openCustomerDevelopmentGuestArchive(baseline):selected ? null : await bundledArchive(baseline, live, signal);
     if(selected || bundled){
       if(selected && JSON.stringify(selected.release.baseline)!==JSON.stringify(baseline))throw Error('Selected guest release changed');
       const source=selected ? openSelectedCustomerGuestArchive(selected.stagedArchive,baseline.bytes) : bundled!;
@@ -120,6 +123,7 @@ export async function acquireCustomerGuestBaseline(directory: string, assertLive
         complete=true;return Object.freeze({file,sha256:baseline.sha256,nativeBaseline:baseline});
       }finally{source.close();}
     }
+    if(baseline.kind==='aglit-local-development-guest-baseline-v1')throw Error('Local development guest archive is required; downloading a substitute is forbidden');
     let url = baseline.url, response: Response | undefined;
     const timed = AbortSignal.any([signal, AbortSignal.timeout(20 * 60 * 1000)]);
     for (let redirects = 0; redirects <= 4; redirects++) {

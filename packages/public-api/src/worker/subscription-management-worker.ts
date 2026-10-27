@@ -1,8 +1,9 @@
 /** Native stores own billing. All routes inherit the parent consolidated human authentication. */
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { windowsSubscriptionSession, verifyMicrosoftSubscription } from './microsoft-subscription-service';
 import { getTeamManagementActor } from './team-management-access';
-import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
+import { billingState, mobileSubscriptionStatus, verifyStoreSubscription, verifyMacStoreSubscription, StorePurchaseError, type MobileBillingEnv } from './mobile-subscription-service';
 
 const app = new Hono<{ Bindings: MobileBillingEnv; Variables: { authContext?: unknown } }>();
 app.use('*', async (c, next) => {
@@ -13,9 +14,40 @@ app.use('*', async (c, next) => {
 });
 app.onError((error, c) => c.json({ error: error instanceof StorePurchaseError ? 'purchase_not_owned' : 'subscription_verification_unavailable',
   message: error instanceof StorePurchaseError ? error.message : 'Unable to verify subscription. Please try again.' }, error instanceof StorePurchaseError ? 403 : 503));
-app.get('/mobile', async c => {
+app.on('GET', ['/access', '/mobile'], async c => {
   const actor = getTeamManagementActor(c)!;
   const auth = c.get('authContext') as { subject: { id: string } };
+  return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
+});
+app.post('/mac/verify', bodyLimit({ maxSize: 1024, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_purchase' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).join(',') !== 'purchaseId')
+    return c.json({ error: 'invalid_purchase' }, 400);
+  const { purchaseId } = body as { purchaseId?: unknown };
+  if (typeof purchaseId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(purchaseId)) return c.json({ error: 'invalid_purchase' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const auth = c.get('authContext') as { subject: { id: string } };
+  const record = await verifyMacStoreSubscription(c.env, auth.subject.id, purchaseId);
+  await billingState(c.env, auth.subject.id).writeStoreSubscription(record);
+  return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
+});
+app.get('/windows/session', async c => {
+  const auth = c.get('authContext') as { subject: { id: string } };
+  return c.json(await windowsSubscriptionSession(c.env, auth.subject.id));
+});
+app.post('/windows/verify', bodyLimit({ maxSize: 18000, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_purchase' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(key => key !== 'storeKey')) return c.json({ error: 'invalid_purchase' }, 400);
+  const { storeKey } = body as { storeKey?: unknown };
+  if (typeof storeKey !== 'string' || !storeKey.trim() || storeKey.length > 16384)
+    return c.json({ error: 'invalid_purchase' }, 400);
+  const actor = getTeamManagementActor(c)!;
+  const auth = c.get('authContext') as { subject: { id: string } };
+  const record = await verifyMicrosoftSubscription(c.env, auth.subject.id, storeKey);
+  await billingState(c.env, auth.subject.id).writeStoreSubscription(record);
   return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
 });
 app.post('/mobile/verify', bodyLimit({ maxSize: 10000, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {

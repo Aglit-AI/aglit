@@ -85,7 +85,7 @@ export function createCustomerWindowsSetupStorage(deps: {
       try {
         const scope = await live();
         await catalogStorage.get(namespace, key);
-        encrypted = deps.protectedStorage.encryptString(JSON.stringify({ kind: 'customer-windows-computer-catalog-v1', ...scope, catalog: parsed }));
+        encrypted = storage.encodeString(JSON.stringify({ kind: 'customer-windows-computer-catalog-v1', ...scope, catalog: parsed }));
         temporary = path.win32.join(directory, randomUUID() + '.partial');
         await fs.promises.writeFile(temporary, encrypted, { flag: 'wx' });
         await live(); await fs.promises.rename(temporary, catalogFile); temporary = undefined; await live();

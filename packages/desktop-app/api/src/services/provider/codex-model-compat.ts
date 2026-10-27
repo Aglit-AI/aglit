@@ -1,3 +1,4 @@
+import { isProviderDefaultModelSelection } from '@aglit-ai/types';
 import { customerModelCatalogSnapshot, hasCustomerModelCatalog } from './customer-model-catalog';
 
 // Preserve supported explicit model choices. Role defaults belong to the agent,
@@ -8,6 +9,7 @@ const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
   'gpt-6-astra',
   'gpt-6-sol',
+  'gpt-6-luna',
   'gpt-5.6-sol',
   'gpt-5.6-terra',
   'gpt-5.6-luna',
@@ -38,6 +40,7 @@ export const normalizeCodexCompatibleModel = (
   // The native account catalog admits model IDs independently of the harness.
   // Never replace a denied account selection with a different provider's model.
   if (hasCustomerModelCatalog()) {
+    if (isProviderDefaultModelSelection(trimmed)) return customerModelCatalogSnapshot()?.defaultModel ?? null;
     if (!customerModelCatalogSnapshot()?.models.some(value => value.id === trimmed))
       throw new Error('Selected model is unavailable for the connected account');
     return trimmed;

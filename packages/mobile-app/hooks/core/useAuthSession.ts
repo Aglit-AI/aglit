@@ -324,13 +324,10 @@ export function useAuthSession(props: any) {
         await SecureStore.deleteItemAsync(REFRESH_TOKEN_STORAGE_KEY);
       } else if (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0) {
         refreshTokenRef.current = payload.refreshToken;
-        setHasSession(true);
         await SecureStore.setItemAsync(REFRESH_TOKEN_STORAGE_KEY, payload.refreshToken);
       }
 
-      if (hasCookieBackedSession && !payload.refreshToken) {
-        setHasSession(true);
-      } else if (payload.refreshToken === null) {
+      if (!hasCookieBackedSession && payload.refreshToken === null) {
         setHasSession(false);
       }
 
@@ -362,6 +359,12 @@ export function useAuthSession(props: any) {
 
       if (payload.accessToken !== undefined) {
         updateAccessToken(payload.accessToken);
+      }
+      // Account-scoped children can request billing as soon as this becomes
+      // true. Install the complete auth material before publishing readiness.
+      if ((hasCookieBackedSession && !payload.refreshToken) ||
+          (typeof payload.refreshToken === 'string' && payload.refreshToken.length > 0)) {
+        setHasSession(true);
       }
       if (
         hasCookieBackedSession ||

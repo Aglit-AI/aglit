@@ -8,7 +8,11 @@ import { pipeline } from 'node:stream/promises';
 import { parseCustomerMacModelSelection } from './customer-mac-model-selection-contract';
 import { readCustomerGuestLocalOwner } from '../api/src/services/user/customer-guest-local-owner';
 import { createCustomerLocalInference } from './customer-local-inference';
-import { createCustomerGeminiInference } from './customer-gemini-inference';
+import {acquireCustomerCodexSession,parseCustomerCodexSessionCredential,CustomerCodexLegacySessionError,type CustomerCodexSession} from './customer-codex-session';
+import {acquireCustomerGrokSession,CustomerGrokLegacySessionError,type CustomerGrokSession} from './customer-grok-session';
+import {customerGuestAccountRotation} from './customer-guest-account-rotation';
+import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
+import {ensureCustomerGuestCapturePermissions} from './customer-guest-capture-permission-migration';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
 
 /** Updateable, verified guest worker ABI. The installed native supervisor admits
@@ -18,7 +22,7 @@ import { createCustomerNativeBrowserAuthority } from './customer-native-browser-
  * Its native caller supplies the broker capability; full actual owner/account/SDK
  * session and browser policy checks remain inside the worker before dispatch. */
 export async function createCustomerMacGuestModelWorker(deps: {
-  profile: string; codexCliPath: string; nodePath: string; geminiWorkerPath: string;
+  profile: string; codexCliPath: string; nodePath: string;
   signal: AbortSignal;
   /** Stable native broker revalidates its private token/socket and original owner. Never a request/role boolean. */
   admitBrokerRequest(request: IncomingMessage): Promise<void>;
@@ -28,9 +32,10 @@ export async function createCustomerMacGuestModelWorker(deps: {
   if (!owner || owner.kind !== 'customer-local-guest-owner-v1') return null;
   const home = os.homedir(), expected = path.join(home, 'Library/Application Support/Aglit Customer Guest/profile');
   if (deps.profile !== expected) throw new Error('Fixed native guest profile required');
-  const assertOwner = async () => {
+  const assertNativeOwner = () => {
     if (JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(owner)) throw new Error('Original native guest enrollment changed');
   };
+  const assertOwner = async () => { assertNativeOwner(); };
   const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.uid, st.mode, st.nlink].join(':');
   const privateDirectory = (directory: string) => {
     const st = fs.lstatSync(directory);
@@ -64,21 +69,26 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const lifetime = new AbortController(); let closed = false, closing: Promise<void> | undefined;
   const live = async () => { if (closed || deps.signal.aborted) throw new Error('Original guest worker revoked'); await assertOwner(); if (JSON.stringify(json(selectionFile)) !== pinnedSelection) throw new Error('Selected guest account changed'); };
   await live();
-  const account = (provider: 'codex' | 'grok' | 'gemini' | 'muse' | 'antigravity' | 'claude', accountId: string) => {
+  const account = (provider: 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude', accountId: string) => {
     const ledger = path.join(expected, 'provider-account-copies', provider + '.json');
-    const file = path.join(home, '.' + provider, provider === 'claude' ? '.credentials.json' : provider === 'gemini' ? 'oauth_creds.json' : 'auth.json');
+    const file = path.join(home, '.' + provider, provider === 'claude' ? '.credentials.json' : 'auth.json');
     const receipt = json(ledger);
     if (!receipt || Object.keys(receipt).sort().join(',') !== 'accountId,hostBinding,installationId,provider,sha,state,version,vmId' ||
         receipt.version !== 1 || receipt.state !== 'ready' || receipt.provider !== provider || receipt.accountId !== accountId ||
         ['installationId', 'hostBinding', 'vmId'].some(k => receipt[k] !== owner[k as keyof typeof owner]) || !/^[a-f0-9]{64}$/.test(receipt.sha))
       throw new Error('Original copied guest account required');
+    if(provider==='codex'||provider==='grok'){
+      const rotation=customerGuestAccountRotation({home,profile:expected,owner,provider,accountId,assertOwner:assertNativeOwner,read,
+        credentialAccountId:(bytes,expectedAccount)=>provider==='codex'?parseCustomerCodexSessionCredential(bytes,expectedAccount).account_id:(parseOAuthProxyCredential(bytes,'grok'),null)});
+      rotation.credential().fill(0);return rotation;
+    }
     const credential = () => { const current = json(ledger), bytes = read(file, 1048576); if (Object.keys(current).sort().join(',') !== Object.keys(receipt).sort().join(',') ||
         Object.keys(receipt).filter(k => k !== 'sha').some(k => current[k] !== receipt[k]) || createHash('sha256').update(bytes).digest('hex') !== current.sha) { bytes.fill(0); throw new Error('Copied guest account changed'); } return bytes; };
     credential().fill(0);
     const replace = (target: string, bytes: Buffer) => {
       const original = fs.lstatSync(target), temp = target + '.' + randomUUID();
       const fd = fs.openSync(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600), owned = fs.fstatSync(fd);
-      try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); if (stamp(fs.lstatSync(target)) !== stamp(original)) throw new Error('Guest account changed during refresh'); fs.renameSync(temp, target); }
+      try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); if (stamp(fs.lstatSync(target)) !== stamp(original)) throw new Error('Guest account changed during refresh'); fs.renameSync(temp, target); const parent=fs.openSync(path.dirname(target),fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);try{fs.fsyncSync(parent)}finally{fs.closeSync(parent)} }
       finally { fs.closeSync(fd); try { const st = fs.lstatSync(temp); if (st.dev === owned.dev && st.ino === owned.ino) fs.unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
     };
     return { credential, rotate(bytes: Buffer) { const current = json(ledger); credential().fill(0); replace(file, bytes);
@@ -91,6 +101,11 @@ export async function createCustomerMacGuestModelWorker(deps: {
     finally { bytes.fill(0); }
   }
   const browserAccount = selection.browserAccountId ? account('codex', selection.browserAccountId) : undefined;
+  await ensureCustomerGuestCapturePermissions({profile:expected,owner,workerPath:path.join(__dirname,'customer-mac-guest-worker.js'),signal:deps.signal,assertLive:live});
+  const codexAccount=selection.provider==='codex'?selected:browserAccount;
+  const codexAccountId=selection.provider==='codex'?selection.accountId:selection.browserAccountId;
+  let codexSession:CustomerCodexSession|undefined;
+  let grokSession:CustomerGrokSession|undefined;
   const authorize = async (sessionId: string) => {
     await live(); if (closed || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) throw new Error('Guest session denied');
     const sdk = json(path.join(expected, 'ipc/sdk-ipc.json'), 16384);
@@ -104,9 +119,10 @@ export async function createCustomerMacGuestModelWorker(deps: {
       throw new Error('Native guest session scope differs');
     return { ownerId: owner.installationId, sessionId };
   };
-  let inference: Awaited<ReturnType<typeof createCustomerLocalInference>> | ReturnType<typeof createCustomerGeminiInference> | undefined;
+  let inference: Awaited<ReturnType<typeof createCustomerLocalInference>> | undefined;
   const browser = browserAccount && createCustomerNativeBrowserAuthority({ ownerId: owner.installationId, accountId: selection.browserAccountId,
-    signal: lifetime.signal, assertLive: live, assertOwner, authorizeGuestSession: authorize, credential: browserAccount.credential });
+    signal: lifetime.signal, assertLive: live, assertOwner, authorizeGuestSession: authorize, credential:()=>{if(!codexSession)throw Error('Original guest ChatGPT session unavailable');return codexSession.credential()},
+    refreshCredential:()=>{if(!codexSession)throw Error('Original guest ChatGPT session unavailable');return codexSession.refresh()} });
   const handle = (req: IncomingMessage, res: ServerResponse) => { const caller = new AbortController(); res.once('close', () => caller.abort()); return (async () => {
     await deps.admitBrokerRequest(req); await live(); if (closed) throw new Error('Guest models closed');
     const count = (name: string) => req.rawHeaders.filter((_, i) => i % 2 === 0 && req.rawHeaders[i].toLowerCase() === name).length;
@@ -124,10 +140,11 @@ export async function createCustomerMacGuestModelWorker(deps: {
     }
     if (!inference) { res.writeHead(403); res.end(); return; }
     if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(req.url ?? '')) {
-      const models = 'models' in inference ? await inference.models() : [{ id: selection.model, name: selection.model }];
+      const catalog = 'catalog' in inference ? await inference.catalog() : { models: [{ id: selection.model, name: selection.model }], defaultModel: selection.model };
+      const { models } = catalog;
       await live();
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify({ object: 'list', default_model: models.some(model => model.id === selection.model) ? selection.model : null,
+      res.end(JSON.stringify({ object: 'list', default_model: catalog.defaultModel,
         data: models.map(model => ({ id: model.id, name: model.name,
         object: 'model', owned_by: selection.provider })) })); return;
     }
@@ -145,19 +162,26 @@ export async function createCustomerMacGuestModelWorker(deps: {
   const abort = () => { lifetime.abort(); void close().catch(() => undefined); };
   const close = () => closing ??= (async () => {
     closed = true; lifetime.abort(); browser?.close(); deps.signal.removeEventListener('abort', abort);
-    await starting?.catch(() => undefined); await inference?.dispose();
+    await starting?.catch(() => undefined); try{await inference?.dispose()}finally{try{await grokSession?.close()}finally{await codexSession?.close()}}
   })();
   deps.signal.addEventListener('abort', abort, { once: true }); if (deps.signal.aborted) abort();
   try {
-    starting = (async () => { if (selected) inference = selection.provider === 'gemini' ? createCustomerGeminiInference({ root: path.join(expected, 'guest-gemini-inference'),
-      node: deps.nodePath, workerPath: deps.geminiWorkerPath, ownerId: owner.installationId, model: selection.model,
-      assertOwner: live, authorizeGuestSession: authorize, credential: selected.credential, rotateCredential: selected.rotate }) : await createCustomerLocalInference({
+    starting = (async () => { if(codexAccount)codexSession=await acquireCustomerCodexSession({home:path.join(home,'.codex'),legacyRoots:['protected-local-inference','protected-local-inference-source-development'].map(name=>path.join(expected,name)),binding:JSON.stringify({...owner,accountId:codexAccountId}),assertOwner,credential:codexAccount.credential,rotateCredential:codexAccount.rotate});
+      if(selected&&selection.provider==='grok'){
+        const credential=selected.credential();let usesLibrary=false;
+        try{usesLibrary=JSON.parse(credential.toString('utf8'))?.kind==='aglit-oauth-library-credential-v1'}finally{credential.fill(0)}
+        if(usesLibrary)grokSession=await acquireCustomerGrokSession({home:path.join(home,'.grok'),binding:JSON.stringify({...owner,provider:'grok',accountId:selection.accountId}),
+          legacyRoots:['protected-local-inference','protected-local-inference-source-development'].map(name=>path.join(expected,name)),
+          executable:path.join(process.resourcesPath,'cli-proxy-api','cli-proxy-api'),signal:lifetime.signal,assertOwner,credential:selected.credential,rotateCredential:selected.rotate});
+      }
+      if (selected) inference = await createCustomerLocalInference({
       ownerId: owner.installationId, accountId: selection.accountId, provider: selection.provider, model: selection.model,
       codexCliPath: deps.codexCliPath, assertOwner: live, isManagedHost: () => false,
-      credential: selected.credential, rotateCredential: selected.rotate, authorizeGuestSession: authorize }); })();
+      credential: selected.credential, rotateCredential: selected.rotate, authorizeGuestSession: authorize,
+      ...(selection.provider==='codex'?{codexSession}:{}),...(grokSession?{grokSession}:{}), }); })();
     await starting; await live(); if (closed || deps.signal.aborted) throw new Error('Guest worker revoked during startup');
     return Object.freeze({ kind: 'customer-mac-guest-model-worker-v1' as const, handle, close,
       binding: Object.freeze({ installationId: owner.installationId, vmId: owner.vmId, enrollmentRevision: owner.enrollmentRevision,
         provider: selection.provider, accountId: selection.accountId, model: selection.model }), requestBodyDeadlineMs: 15000, maxRequestBytes: 1048576 });
-  } catch { await close(); throw new Error('Native guest models unavailable'); }
+  } catch(error) { await close(); if(error instanceof CustomerCodexLegacySessionError||error instanceof CustomerGrokLegacySessionError){console.warn('[CustomerGuestModelWorker] '+error.code+': '+error.message);throw error}throw new Error('Native guest models unavailable'); }
 }

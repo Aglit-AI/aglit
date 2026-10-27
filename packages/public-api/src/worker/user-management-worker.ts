@@ -4496,9 +4496,12 @@ app.post('/create-with-oauth', async c => {
             c.env.APPLE_PRIVATE_KEY
           );
 
-          // For Apple, redirect_uri should match what was used in the sign-in request
+          // Native Apple authorization has no redirect URI. Use the verified
+          // token audience so older mobile clients cannot supply a web callback.
           const appleRedirectUri =
-            requestBody.redirectUri || 'https://console.aglit.ai/auth/apple/callback';
+            tokenExchangeClientId === getAppleMobileBundleId(c.env)
+              ? undefined
+              : requestBody.redirectUri || 'https://console.aglit.ai/auth/apple/callback';
 
           const tokenResult = await authService.exchangeAppleAuthorizationCode(
             authorizationCode,

@@ -1,0 +1,29 @@
+'use strict';
+const path = require('node:path');
+const { createRequire } = require('node:module');
+
+// signAndEditExecutable=false also disables icon updates.
+// Edit the icon explicitly without enabling certificate discovery or signing.
+async function brandUnsignedWindowsApp(context, packageRequire) {
+  if (context.electronPlatformName !== 'win32' ||
+      context.packager.platformSpecificBuildOptions.signAndEditExecutable !== false) return;
+  const { appInfo } = context.packager;
+  if (appInfo.productName !== 'Aglit Mini Computer' || appInfo.productFilename !== 'Aglit AI') {
+    throw new Error('Expected Aglit product and executable required');
+  }
+  const builderRequire = createRequire(packageRequire.resolve('app-builder-lib'));
+  // The pinned builder edits PE resources through resedit; builder-util no longer
+  // exports executeAppBuilder. Use that same editor without invoking signing.
+  const { editWindowsResources } = builderRequire('./util/resEdit');
+  await editWindowsResources({
+    file: path.join(context.appOutDir, 'Aglit AI.exe'),
+    versionStrings: {
+      ProductName: 'Aglit Mini Computer',
+      FileDescription: 'Aglit Mini Computer',
+    },
+    fileVersion: appInfo.buildVersion,
+    productVersion: appInfo.version,
+    iconPath: path.resolve(__dirname, '../../assets/icons/icon.ico'),
+  });
+}
+module.exports = { brandUnsignedWindowsApp };

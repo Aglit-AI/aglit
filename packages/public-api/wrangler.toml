@@ -51,6 +51,8 @@ run_worker_first = true
 
 # Environment variables for main API worker
 [vars]
+# Confirmed Mac App Store Connect app; required by account and expiry verification.
+APP_STORE_MAC_APP_ID = "6826745396"
 # Enabled only with the stored-namespace rename after this wrapper is live.
 PIPELINE_DEVICE_SERVICE_READY = "1"
 MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
@@ -87,7 +89,7 @@ GOOGLE_IOS_CLIENT_ID = "457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googl
 GOOGLE_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"
 GOOGLE_LOGIN_CLIENT_ID = "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com"
 GOOGLE_LOGIN_IOS_CLIENT_ID = "457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com"
-GOOGLE_LOGIN_ANDROID_CLIENT_ID = "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com"
+GOOGLE_LOGIN_ANDROID_CLIENT_ID = "457287340016-6av0a2tsi110dtuna447e3arksd8b42t.apps.googleusercontent.com"
 FACEBOOK_APP_ID = "1457037565868722"
 # Apple Sign In Configuration
 # APPLE_CLIENT_ID is the Services ID from Apple Developer Portal (for web auth)

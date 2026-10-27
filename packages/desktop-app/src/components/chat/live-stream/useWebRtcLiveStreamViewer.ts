@@ -1578,8 +1578,6 @@ export const useWebRtcLiveStreamViewer = ({
       const signalingQuery = {
         ...(deviceId ? { deviceId } : {}),
         agentId: resolvedWebRtcAgentId,
-        role: 'viewer' as const,
-        waitMs: 25_000,
       };
       const rawIceServers = normalizeWebRtcIceServers((createBody as any)?.iceServers);
       const iceServers = compactMobileWebRtcIceServers(rawIceServers);

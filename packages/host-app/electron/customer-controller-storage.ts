@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
-import { customerControllerNamespaces, hasLegacyControllerProfile, assertControllerLegacyAdmission } from './customer-controller-storage-preparation';
+import { customerControllerRecordNamespaces, hasLegacyControllerProfile, assertControllerLegacyAdmission } from './customer-controller-storage-preparation';
 
 export type CustomerControllerStorage = Pick<FileStorageManager, 'get' | 'put'>;
-const namespaces = new Set(customerControllerNamespaces);
+const namespaces = new Set(customerControllerRecordNamespaces);
 const maximum = 1024 * 1024;
 const stamp = (st: fs.Stats) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.mode, st.uid, st.nlink].join(':');
 
@@ -29,7 +29,9 @@ export function createCustomerControllerStorage(profile: string, assertRuntime: 
   assertControllerLegacyAdmission(profile, root);
   const file = (namespace: string, key: string) => {
     live();
-    if (!namespaces.has(namespace) || typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key) ||
+    if (!namespaces.has(namespace) || namespace === 'customer-mac-store-guest-v1' &&
+        !(process.platform === 'darwin' && (process as NodeJS.Process & {readonly mas?:boolean}).mas === true) ||
+        typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(key) ||
         ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error('Setup record unavailable');
     return path.join(root, namespace + '.json');
   };
@@ -66,6 +68,8 @@ export function createCustomerControllerStorage(profile: string, assertRuntime: 
         fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); live();
         if (previous.prior ? stamp(fs.lstatSync(target)) !== previous.prior : fs.existsSync(target)) throw new Error('Setup record changed');
         fs.renameSync(temporary, target);
+        const parent=fs.openSync(root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+        try{fs.fsyncSync(parent);}finally{fs.closeSync(parent);}
       } finally {
         bytes.fill(0); fs.closeSync(fd);
         try { const st = fs.lstatSync(temporary); if (st.dev === owned.dev && st.ino === owned.ino) fs.unlinkSync(temporary); }

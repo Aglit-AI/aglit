@@ -1,5 +1,19 @@
 # Closed package publisher failure diagnostics
 
+For changes to native computer-handler initialization, run its existing isolated
+contract against the actual compiled member before signing or notarizing:
+
+```sh
+node scripts/deploy/verify-native-elicitation.cjs < packages/desktop-app/dist-electron/desktop-app/api/src/services/core/codex-computer-service.js
+```
+
+Use the task's pinned TypeScript 5.9.3; the existing
+`AGLIT_NATIVE_ELICITATION_TYPESCRIPT` accepts its absolute compiler path if needed.
+Expect all 27 behavior checks and no failures. This check does not launch the app
+or native tools. A changed initializer shape must retain the exact conditional
+guard in the selector, including its compiled spelling; unknown spreads remain
+rejected. The final release scan still checks both actual signed artifact copies.
+
 `github-package-release.cjs` emits one `Package release failure:` JSON record on
 its existing failing CLI path. The record has a fixed kind, internal phase and
 operation enums, a closed error class, whitelisted system code and signal,
@@ -134,3 +148,17 @@ metafile against the scope before treating the narrowed closure as qualified.
 
 The producer normalizes unrecognized operation labels to `unknown`. Existing saved
 diagnostics and logs remain unchanged; reporting does not reinterpret or rewrite them.
+
+Public Mac Desktop builds require the existing `APPLE_NOTARY_PROFILE`. The
+GitHub target must not set `APPLE_SKIP_NOTARIZE`: its signed app runs the normal
+after-sign notarization hook, then packaging verifies the app ticket, notarizes
+and staples the signed DMG, and verifies its ticket and Gatekeeper admission
+before sealing the build receipt. Both notarization stages record actual timing.
+An inherited skip request cannot silently produce another signed-only public build.
+
+Internal managed Mac guest installs use the existing signed-VM admission by
+default after explicit original devices resolve through the registry. They omit
+Apple notarization/Gatekeeper assessment, while retaining the exact archive hash,
+Developer ID team, hardened runtime, clean source, native helper provenance and
+ordinary identity/active-work guards. The public shared-archive validator remains
+strict by default. `--managed-release-signed-mac-vm` remains a compatible alias.

@@ -285,7 +285,7 @@ function createDevicePipelineService(options = {}) {
       state.pipelines[current.id]={...previous,...current,
         ...(previous?.activeRunId ? {activeRunId:previous.activeRunId,status:previous.status==='configuration-error'?'running':previous.status} : {}),
         ...(current.config.selfUpdate!==false&&(changed||previous?.pendingSourceCommit) ? {pendingSourceCommit:commit} : {}),
-        runIds:previous?.runIds || [],gates:previous?.gates || {}};
+        runIds:previous?.runIds || [],gates:{...Object.fromEntries(current.nodes.filter(node=>node.enabledByDefault===false).map(node=>[node.key,false])),...previous?.gates}};
       if(current.config.selfUpdate===false)delete state.pipelines[current.id].pendingSourceCommit;
       delete state.pipelines[current.id].configurationError;
     }
@@ -584,7 +584,7 @@ function createDevicePipelineService(options = {}) {
       if(!node.needs.every(key=>run.commands.find(item=>item.id===key).status==='succeeded'))continue;
       if(command.capacityRetryAt && Date.now()<command.capacityRetryAt)continue;
       delete command.capacityRetryAt;
-      if(value.gates[node.key]===false){command.waitReason='Stage paused';continue;}
+      if((value.gates[node.key]??node.enabledByDefault)===false){command.waitReason='Stage paused';continue;}
       await launch(run,node,command);
     }
     if(run.commands.every(item=>['succeeded','failed','interrupted','skipped'].includes(item.status)&&!item.retryAt)){
@@ -757,7 +757,12 @@ function createDevicePipelineService(options = {}) {
     // owner transfer. Keep an unfinished drain intact: start/tick still refuse
     // package admission, and a different activation cannot consume that hold.
     const drain=state.controllerDrain;
-    if(drain&&(!existing||Object.keys(drain).sort().join(',')!=='drainId,requestedAt'||
+    let recovery;
+    if(drain&&!existing){
+      if(controllerOwnerReferences().length)throw Error('Original controller owners prevent prepared activation recovery');
+      recovery=require('./pipeline-controller-activation-recovery.cjs').recoverPreparedActivation(stateRoot,input,state);
+    }
+    if(drain&&!recovery&&(!existing||Object.keys(drain).sort().join(',')!=='drainId,requestedAt'||
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(drain.drainId||'')||typeof drain.requestedAt!=='string'||!Number.isFinite(Date.parse(drain.requestedAt))||
       read(path.join(stateRoot,'controller-handoffs',drain.drainId+'.json'),null)))
       throw Error('Controller activation requires original unclosed drain custody');
@@ -775,7 +780,10 @@ function createDevicePipelineService(options = {}) {
           external().reattachControllerCustody(proof.custodyHandles||[]);
         }
     }
-    if(!existing){state.controllerActivation=clone(input);save();}
+    if(!existing){
+      if(recovery){const next={...state,controllerActivation:clone(input)};delete next.controllerDrain;recovery.commit(next);state=next;controllerTransfer=undefined;}
+      else{state.controllerActivation=clone(input);save();}
+    }
     activationAttached=input.id;
     return {stateSha256:digest(JSON.stringify(state)),previousStateSha256:input.previousStateSha256,binding:clone(input)};
   }

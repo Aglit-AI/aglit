@@ -4,9 +4,7 @@ import http from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createCustomerLocalInference } from './customer-local-inference';
-import { createCustomerGeminiInference } from './customer-gemini-inference';
 import path from 'node:path';
-import { app } from 'electron';
 
 import { configureCustomerGuest, guestProgram, guestPrelude, guestEnd } from './customer-guest-configuration';
 import { createCustomerNativeBrowserAuthority } from './customer-native-browser-authority';
@@ -16,12 +14,12 @@ export type CustomerGuestModelTransportDependencies = {
   sshArgs: readonly string[]; destination: string; enrollmentVMId: string;
   signal: AbortSignal; assertLive: () => Promise<void>;
   ownerId: string; ownerEmail?: string; localInstallationId?: string; employeeName: string; systemPrompt: string; selectedAccountId: string; model: string; codexCliPath: string;
-  provider: 'codex' | 'grok' | 'gemini';
+  provider: 'codex' | 'grok';
   /** Separate native-approved ChatGPT account when the model provider is not Codex. */
   browserSelectedAccountId?: string;
   assertOwner: () => Promise<unknown>; isManagedHost: () => boolean; fleetPublicKeys: readonly string[];
-  accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok' | 'gemini') => Buffer;
-    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok' | 'gemini') => void };
+  accounts: { credential: (ownerId: string, accountId: string, provider: 'codex' | 'grok') => Buffer;
+    rotateCredential: (ownerId: string, accountId: string, credential: Buffer, provider: 'codex' | 'grok') => void };
 };
 
 /** Starts only the separately approved browser authority; never invokes inference. */
@@ -36,6 +34,7 @@ export async function startCustomerGuestModelTransport(deps: CustomerGuestModelT
 }
 
 async function startTransport(deps: CustomerGuestModelTransportDependencies, browserOnly: boolean) {
+  if (!['codex', 'grok'].includes(deps.provider)) throw new Error('Customer model provider unavailable');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(deps.enrollmentVMId) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))
     throw new Error('Customer model transport unavailable');
@@ -72,21 +71,14 @@ async function startTransport(deps: CustomerGuestModelTransportDependencies, bro
     return { ownerId: deps.ownerId, sessionId };
   };
   const proxyProvider = deps.provider === 'grok' ? 'grok' : 'codex';
-  const inference = browserOnly ? undefined : await (async () => deps.provider === 'gemini' ? createCustomerGeminiInference({
-    root: path.join(app.getPath('userData'), 'protected-gemini-inference'),
-    node: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
-    workerPath: path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'electron', 'customer-gemini-worker.js'),
-    ownerId: deps.ownerId, model: deps.model, assertOwner: deps.assertOwner, authorizeGuestSession: authorize,
-    credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, 'gemini'),
-    rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, 'gemini'),
-  }) : await createCustomerLocalInference({
+  const inference = browserOnly ? undefined : await createCustomerLocalInference({
     ownerId: deps.ownerId, accountId: deps.selectedAccountId, model: deps.model, provider: proxyProvider,
     codexCliPath: deps.codexCliPath, assertOwner: deps.assertOwner, isManagedHost: deps.isManagedHost,
     fleetPublicKeys: deps.fleetPublicKeys,
     credential: () => deps.accounts.credential(deps.ownerId, deps.selectedAccountId, proxyProvider),
     rotateCredential: bytes => deps.accounts.rotateCredential(deps.ownerId, deps.selectedAccountId, bytes, proxyProvider),
     authorizeGuestSession: authorize,
-  }))().catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
+  }).catch(() => { deps.signal.removeEventListener('abort', abort); throw new Error('Customer model transport unavailable'); });
   const token = randomBytes(32); const delegation = Buffer.from(token.toString('hex'), 'ascii'); const connectionId = randomUUID();
   const browser = browserAccountId ? createCustomerNativeBrowserAuthority({
     ownerId: deps.ownerId, accountId: browserAccountId, signal: lifetime.signal,
@@ -121,7 +113,10 @@ async function startTransport(deps: CustomerGuestModelTransportDependencies, bro
         res.writeHead(204); res.end(); return;
       }
       if (req.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(url)) {
-        res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ object: 'list', data: [{ id: deps.model, object: 'model' }] })); return;
+        const catalog = 'catalog' in inference ? await inference.catalog() : { models: [{ id: deps.model, name: deps.model }], defaultModel: deps.model };
+        await deps.assertLive(); await deps.assertOwner();
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({ object: 'list', default_model: catalog.defaultModel, data: catalog.models.map(model => ({ ...model, object: 'model', owned_by: deps.provider })) })); return;
       }
       const requestPath = ['/v1/responses', '/backend-api/codex/responses'].includes(url) ? '/v1/responses' : url === '/v1/chat/completions' ? '/v1/chat/completions' : null;
       if (req.method !== 'POST' || !requestPath || count('x-aglit-session-id') !== 1 || typeof req.headers['x-aglit-session-id'] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(req.headers['x-aglit-session-id'])) { res.writeHead(403); res.end(); return; }

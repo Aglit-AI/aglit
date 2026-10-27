@@ -1,6 +1,7 @@
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
+import { mobileNativeRuntimeBridge, isPrivateNativeRuntimeView, privateNativeRuntimeResponse } from './private-native-runtime';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
@@ -895,7 +896,7 @@ const detectContext = (locationOverride?: {
   if (typeof window === 'undefined') {
     return 'desktop';
   }
-  if(isCustomerHostGuestView())return 'desktop';
+  if(mobileNativeRuntimeBridge() || isPrivateNativeRuntimeView())return 'desktop';
 
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
@@ -1997,6 +1998,11 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  if (mobileNativeRuntimeBridge()) {
+    const response = await privateNativeRuntimeResponse(method, path, body, { signal: options?.signal });
+    if (!response.ok) throw Object.assign(new Error('Native runtime request failed (' + response.status + ')'), { status: response.status });
+    return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+  }
   if(context==='desktop'&&isCustomerHostGuestView()){
     const account=useWebChatDockStore.getState().accountScopeKey,read=options?.protectedChatRead;
     const invalidation=read?warmChatReadInvalidation(account,read.deviceId,read.sessionId):null;
@@ -2735,6 +2741,12 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  if (mobileNativeRuntimeBridge()) {
+    return privateNativeRuntimeResponse(method, path, body, {
+      signal: options?.signal,
+      stream: Object.entries(options?.headers ?? {}).some(([key, value]) => key.toLowerCase() === 'accept' && String(value).includes('text/event-stream')),
+    });
+  }
   if(context==='desktop'&&isCustomerHostGuestView()) {
     const terminalPost=method.toUpperCase()==='POST' && matchPrivateTerminalRoute('POST',new URL(path,'http://native-guest.invalid').pathname)?.operationId==='streamTerminalSessionPublicPost';
     const nativeVideo=matchPrivateTerminalRoute(method.toUpperCase(),new URL(path,'http://native-guest.invalid').pathname)?.operationId==='getRegisteredDeviceWebRtcVideo';
@@ -3458,7 +3470,7 @@ export class RuntimeAPI {
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = readPolicy?.signal ? AbortSignal.any([readPolicy.signal, timeout]) : timeout;
       throwIfRequestAborted(signal);
-      const pending = makeRequest<GetChatResponse>(isCustomerHostGuestView() ? 'desktop' : this.context, 'GET', scopedPath, undefined, {
+      const pending = makeRequest<GetChatResponse>(isPrivateNativeRuntimeView() ? 'desktop' : this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
         // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
         // caches can otherwise replay a successful but old transcript long after new messages

@@ -1,3 +1,6 @@
+import {customerWindowsNativeTabDiagnostic} from './customer-windows-native-tab-diagnostic';
+import {customerWindowsNativeControlsDiagnostic} from './customer-windows-native-controls-diagnostic';
+import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal';
 import {customerWindowsDevelopmentSoftwareRetirement} from './customer-windows-development-software-retirement';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
@@ -22,7 +25,7 @@ import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from '
 import path from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import type {CustomerWindowsGuestLocalOwner} from '../../host-setup-shared/src/contracts/customer-windows-guest-local-owner';
-import {customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
+import {customerWindowsResumeNativeApps,customerWindowsCodexLoginState,customerWindowsSharedAppBootstrap,customerWindowsDevelopmentAppBootstrap,customerWindowsProviderCopy,customerWindowsApplicationCopyPlan} from './customer-windows-guest-bootstrap';
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {type CustomerWindowsCustody,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
@@ -314,7 +317,7 @@ export class CustomerWindowsGuestRuntime {
   finally{input.fill(0);}
  }
 
- async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'='complete'):Promise<object>{
+ async readDevelopmentRuntimeDiagnostics(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'|'native-tabs'='complete'):Promise<object>{
   const transferOnly=detail==='transfer';
   this.deps.assertRuntime();if(!this.deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development runtime required');
   const v=await this.load(),checkpoint=await this.activationCheckpoint();if(!v?.enrollment||!checkpoint?.agentId)throw Error('Original configured guest required');
@@ -322,6 +325,8 @@ export class CustomerWindowsGuestRuntime {
   if(hostPower!=='running')return {kind:'aglit-development-runtime-diagnostic-v1',hostPower};
   await this.assertEnrolledVm(v.vmId);
   if(detail==='runtime-fast')await this.recordDevelopmentVendorObservation(new AbortController().signal);
+  if(detail==='native-tabs')return JSON.parse(await this.run(customerWindowsNativeTabDiagnostic,{owner:v.enrollment},undefined,60000));
+  if(detail==='native-controls')return JSON.parse(await this.run(customerWindowsNativeControlsDiagnostic,{owner:v.enrollment},undefined,60000));
   if(inspectSdkDenials){
    const probe=customerWindowsPrivateFilePrelude+String.raw`
 $ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -540,7 +545,9 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  async assertEnrolledVm(vmId:string):Promise<void>{
   const v=await this.load();if(!v||v.state!=='enrolled'||!v.enrollment||vmId!==v.vmId)throw new Error('Actual enrolled Windows VM required');
   if(this.deps.custody.runGuestProgram){
-   if(await this.run(guestEnrollmentAssertion,v.enrollment)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
+   // The combined live OS/TPM and private-enrollment observations retain the
+   // former two 30-second checks' total budget. No identity proof is cached.
+   if(await this.run(guestEnrollmentAssertion,v.enrollment,undefined,60000)!=='enrolled')throw Error('Existing private native guest enrollment required');return;
   }
   const result=JSON.parse(await this.run(guestIdentityScript,{hardwareId:v.vmId}));
   if(result.guestSid!==v.enrollment.guestSid||result.guestHardwareId!==v.enrollment.guestHardwareId)throw new Error('Native enrolled Windows guest changed');
@@ -649,8 +656,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(this.deps.developmentApplication&&process.env.NODE_ENV==='development')await this.retireDevelopmentSoftware(signal,true);
   const candidates=this.deps.developmentApplication?.archiveRetirementCandidates?.();
   if(candidates&&process.env.NODE_ENV==='development'){
-   const result=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates},signal,120000));
-   if(result.kind!=='aglit-development-guest-archive-retirement-v1'||!Array.isArray(result.removed)||!Number.isSafeInteger(result.freeBefore)||!Number.isSafeInteger(result.freeAfter))throw Error('Native guest archive retirement proof required');
+   if(candidates.length>64)throw Error('Bounded development archive inventory required');
+   const result={kind:'aglit-development-guest-archive-retirement-v1',removed:[] as object[],freeBefore:0,freeAfter:0};
+   // A long-lived source checkout can contain more than one native request's
+   // budget. Keep the guest's 32-entry contract and recheck enrollment per batch.
+   for(let offset=0;offset<Math.max(1,candidates.length);offset+=32){
+    const batch=JSON.parse(await this.run(customerWindowsDevelopmentArchiveRetirement,{owner:v.enrollment,nextSource:baseline.sourceCommit,candidates:candidates.slice(offset,offset+32)},signal,120000));
+    if(batch.kind!==result.kind||!Array.isArray(batch.removed)||batch.removed.length>32||!Number.isSafeInteger(batch.freeBefore)||!Number.isSafeInteger(batch.freeAfter))throw Error('Native guest archive retirement proof required');
+    if(offset===0)result.freeBefore=batch.freeBefore;result.freeAfter=batch.freeAfter;result.removed.push(...batch.removed);
+   }
    const root=(await this.location()).root;await fs.promises.writeFile(path.win32.join(root,'development-guest-archive-retirement-'+Date.now()+'.json'),JSON.stringify(result),{flag:'wx',mode:0o600});
   }
   if(this.deps.custody.growDisk){
@@ -744,15 +758,32 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   }
   return receipt;
  }
+ async resumeNativeApplications(signal:AbortSignal):Promise<void>{
+  const v=await this.load(),checkpoint=await this.activationCheckpoint();
+  if(!v?.enrollment||v.state!=='enrolled'||!checkpoint?.agentId||!['installed','ready'].includes(checkpoint.state))throw Error('Original configured guest required');
+  await this.assertEnrolledVm(v.vmId);
+  if(await this.run(customerWindowsResumeNativeApps,{owner:v.enrollment},signal,4*60*1000)!=='resumed')throw Error('Existing native guest tools unavailable');
+  await this.assertEnrolledVm(v.vmId);
+ }
  async resumeInstalledSharedApplication(signal:AbortSignal):Promise<void>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw Error('Original enrolled guest required');
   await this.assertEnrolledVm(v.vmId);
-  const baseline=this.applicationSource().baseline;
+  const selected=this.applicationSource().baseline;
+  let baseline=selected;
+  const retained=this.deps.developmentApplication?.baselineForSource;
+  if(selected.kind==='aglit-development-windows-guest-v1'&&retained){
+   const prior=JSON.parse(await this.run(customerWindowsDevelopmentCopyIdentity,{owner:v.enrollment,nextSource:selected.sourceCommit},signal));
+   if(!prior||Object.keys(prior).sort().join(',')!=='manifestSha256,sourceCommit,version'||!/^[a-f0-9]{40}$/.test(prior.sourceCommit))throw Error('Original installed development copy required');
+   const previous=retained(prior.sourceCommit);if(!previous)throw Error('Retained installed development build required');
+   const previousFiles=previous.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+   if(previous.sourceCommit!==prior.sourceCommit||previous.version!==prior.version||createHash('sha256').update(JSON.stringify(previousFiles)).digest('hex')!==prior.manifestSha256)throw Error('Original installed development manifest required');
+   baseline=previous;
+  }
   const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   // Reuse the same native bootstrap admission and interactive task. A previous
   // installation receipt cannot prove that its Desktop process is still alive.
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(baseline.kind==='aglit-development-windows-guest-v1'?customerWindowsDevelopmentAppBootstrap():customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:baseline.sourceCommit,version:baseline.version,files,baseline},signal,8*60*1000)),baseline.sourceCommit,baseline.version);
-  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(baseline))throw Error('Original installed Desktop startup unavailable');
+  if(receipt.state!=='installed'||JSON.stringify(this.applicationSource().baseline)!==JSON.stringify(selected)||(retained&&baseline.kind==='aglit-development-windows-guest-v1'&&JSON.stringify(retained(baseline.sourceCommit))!==JSON.stringify(baseline)))throw Error('Original installed Desktop startup unavailable');
   await this.assertEnrolledVm(v.vmId);
   if(baseline.kind==='aglit-development-windows-guest-v1'&&this.deps.developmentApplication&&process.env.NODE_ENV==='development'){
    const root=(await this.location()).root,file=path.win32.join(root,'development-application-bootstrap.json'),temporary=path.win32.join(root,randomUUID()+'.tmp');
@@ -847,15 +878,15 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||references.length>4)throw new Error('Native guest account transfer unavailable');
   const result:{provider:string;accountId:string;state:'copied'}[]=[];
   for(const reference of references){
-   if(signal.aborted||reference.vmId!==v.vmId||!uuid.test(reference.accountId)||!['codex','claude','grok','gemini'].includes(reference.provider))throw new Error('Selected enrolled guest account required');
+   if(signal.aborted||reference.vmId!==v.vmId||!uuid.test(reference.accountId)||!['codex','claude','grok'].includes(reference.provider))throw new Error('Selected enrolled guest account required');
    await this.assertEnrolledVm(v.vmId);const bytes=await credential(reference);
    try{if(bytes.length>65536)throw new Error('Provider account unavailable');const copied=JSON.parse(await this.run(customerWindowsProviderCopy,{owner:v.enrollment,provider:reference.provider,accountId:reference.accountId,credential:bytes.toString('base64')},signal));
     if(!copied||copied.provider!==reference.provider||copied.accountId!==reference.accountId||copied.state!=='copied')throw new Error('Actual provider copy unavailable');result.push(copied);
    }finally{bytes.fill(0);}
   }await this.assertEnrolledVm(v.vmId);return result;
  }
- async configureModelWorker(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal):Promise<void>{
-  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,model,provider':'accountId,model,provider')||!['codex','grok','gemini','claude'].includes(selection.provider)||!uuid.test(selection.accountId)||(selection.browserAccountId&&!uuid.test(selection.browserAccountId))||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model))throw new Error('Closed native guest model selection required');
+ async configureModelWorker(selection:{provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal):Promise<void>{
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!selection||Object.keys(selection).sort().join(',')!==(selection.browserAccountId?'accountId,browserAccountId,model,provider':'accountId,model,provider')||!['codex','grok','claude'].includes(selection.provider)||!uuid.test(selection.accountId)||(selection.browserAccountId&&!uuid.test(selection.browserAccountId))||! /^[A-Za-z0-9._:/-]{1,128}$/.test(selection.model))throw new Error('Closed native guest model selection required');
   await this.assertEnrolledVm(v.vmId);
   const script=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if(!((Get-CimInstance Win32_ComputerSystem).Model -ceq 'VirtualBox' -or ((Get-CimInstance Win32_ComputerSystem).Model -ceq 'Virtual Machine' -and (Get-CimInstance Win32_ComputerSystem).Manufacturer -ceq 'Microsoft Corporation')) -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid.Value -ne $r.owner.guestSid){throw 'Original guest required'};$profile=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\profile';$receipt=Get-Content -LiteralPath (Join-Path $profile ('provider-account-copies\'+$r.selection.provider+'.json')) -Raw|ConvertFrom-Json;if($receipt.installationId -ne $r.owner.installationId -or $receipt.vmId -ne $r.owner.vmId -or $receipt.guestSid -ne $sid.Value -or $receipt.provider -ne $r.selection.provider -or $receipt.accountId -ne $r.selection.accountId){throw 'Actual selected guest account required'};$value=[pscustomobject]@{kind='customer-windows-model-selection-v1';installationId=$r.owner.installationId;vmId=$r.owner.vmId;guestSid=$sid.Value;enrollmentRevision=$r.owner.enrollmentRevision;provider=$r.selection.provider;accountId=$r.selection.accountId;model=$r.selection.model};$rBrowser=$r.selection.browserAccountId;if($rBrowser){$browserReceipt=Get-Content -LiteralPath (Join-Path $profile 'provider-account-copies\\codex.json') -Raw|ConvertFrom-Json;if($browserReceipt.installationId -ne $r.owner.installationId -or $browserReceipt.vmId -ne $r.owner.vmId -or $browserReceipt.guestSid -ne $sid.Value -or $browserReceipt.provider -ne 'codex' -or $browserReceipt.accountId -ne $rBrowser){throw 'Actual selected browser account required'};Add-Member -InputObject $value -NotePropertyName browserAccountId -NotePropertyValue $rBrowser};$file=Join-Path $profile 'windows-model-selection.json';$json=$value|ConvertTo-Json -Compress;if(Test-Path -LiteralPath $file){$st=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $st.Length -gt 4096 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected -or (Get-Content -LiteralPath $file -Raw).Trim() -ne $json){throw 'Existing model selection preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing model selection preserved'}}}else{New-Item -ItemType File -Path $file|Out-Null;$acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','Allow')))};Set-Acl -LiteralPath $file -AclObject $acl;[IO.File]::WriteAllText($file,$json,[Text.UTF8Encoding]::new($false))};[Console]::Write('selected')`;
   if(await this.run(script,{owner:v.enrollment,selection},signal)!=='selected')throw new Error('Native model selection unavailable');await this.assertEnrolledVm(v.vmId);
@@ -913,6 +944,14 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
      // processes for assets/streams; teardown and expiry revoke this lease.
      assertLive:async()=>{this.deps.assertRuntime();},
     }));
+    lease.renewSdkToken=async()=>{
+     await this.assertEnrolledVm(v.vmId);let token:Buffer|undefined;
+     try{
+      const raw=await this.runRecord(v,customerWindowsGuestUiRenewal,{owner:enrollment},AbortSignal.timeout(60000),30000);
+      if(!/^[A-Za-z0-9._~-]{16,8190}$/.test(raw))throw Error('Fresh original guest authorization required');
+      token=Buffer.from(raw);await this.assertEnrolledVm(v.vmId);return token;
+     }catch(error){token?.fill(0);throw error;}
+    };
     let observer:((value:object)=>void)|undefined,diagnostic:number|undefined;
     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
     const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};
@@ -923,7 +962,7 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
      return {...connection,nativeIdentity};
     }catch(error){closeDiagnostic();await lease.close();throw error;}
    },
-   configureModelWorker:(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
+   configureModelWorker:(selection:{provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{
     if(!['/customer-guest/configuration','/customer-guest/session-authority'].includes(operation)||!body||Array.isArray(body))throw new Error('Fixed native SDK operation required');

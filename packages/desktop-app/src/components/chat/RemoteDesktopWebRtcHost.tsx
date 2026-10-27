@@ -112,7 +112,19 @@ type DesktopCaptureSourceResult = {
 type DesktopCaptureTargetResult = Pick<
   DesktopCaptureSourceResult,
   'success' | 'displayBounds' | 'captureWidth' | 'captureHeight' | 'scaleFactor' | 'error'
->;
+> & { captureConsentRequestId?: string };
+
+/** Completion only releases the source-held main-process watch for this request. */
+const withDisplayMediaConsent = async <T,>(target: DesktopCaptureTargetResult | null,
+  acquire: () => Promise<T>): Promise<T> => {
+  try { return await acquire(); }
+  finally {
+    if (target?.captureConsentRequestId) {
+      try { await window.electronAPI?.completeDisplayMediaCapture?.({ requestId: target.captureConsentRequestId }); }
+      catch { console.warn('[RemoteDesktopWebRtcHost] Native capture consent cleanup failed'); }
+    }
+  }
+};
 
 type WebRtcIpcFrameResult = {
   success?: boolean;
@@ -1853,14 +1865,16 @@ export function RemoteDesktopWebRtcHostProvider({
             displayStream = await acquireDesktopDisplayMedia(
               async assertActive => {
                 targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                if (!targetResult?.success) {
-                  throw new Error(targetResult?.error || 'Failed to register warm display media target');
-                }
-                assertActive();
-                resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-                return navigator.mediaDevices.getDisplayMedia(
-                  buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
-                );
+                return withDisplayMediaConsent(targetResult, async () => {
+                  if (!targetResult?.success) {
+                    throw new Error(targetResult?.error || 'Failed to register warm display media target');
+                  }
+                  assertActive();
+                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                  return navigator.mediaDevices.getDisplayMedia(
+                    buildDisplayMediaCaptureConstraints(false, 'desktop', resolutionHint)
+                  );
+                });
               },
               DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
               `Timed out waiting for warm display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
@@ -1873,6 +1887,7 @@ export function RemoteDesktopWebRtcHostProvider({
               track: summarizeVideoTrackQuality(warmTrack),
             });
           } catch (error) {
+            if (targetResult?.error === 'Original native capture consent unavailable') throw error;
             if (isDesktopDisplayMediaAcquisitionPending()) throw error;
             console.warn('[RemoteDesktopWebRtcHost] Warm display media failed; falling back to source-id capture', {
               captureKey,
@@ -2592,6 +2607,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupPayload = {
+            webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
             streamType: request.streamType,
             appId: request.appId,
@@ -2625,21 +2641,23 @@ export function RemoteDesktopWebRtcHostProvider({
               displayStream = await acquireDesktopDisplayMedia(
                 async assertActive => {
                   targetResult = await setDisplayMediaTarget(sourceLookupPayload);
-                  if (!targetResult?.success) {
-                    throw new Error(
-                      targetResult?.error || 'Failed to register desktop display media target'
+                  return withDisplayMediaConsent(targetResult, async () => {
+                    if (!targetResult?.success) {
+                      throw new Error(
+                        targetResult?.error || 'Failed to register desktop display media target'
+                      );
+                    }
+                    assertActive();
+                    getDisplayMediaStartedAt = Date.now();
+                    resolutionHint = getCaptureResolutionHintFromSource(targetResult);
+                    return navigator.mediaDevices.getDisplayMedia(
+                      buildDisplayMediaCaptureConstraints(
+                        request.captureSpeakerAudio === true,
+                        request.streamType,
+                        resolutionHint
+                      )
                     );
-                  }
-                  assertActive();
-                  getDisplayMediaStartedAt = Date.now();
-                  resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-                  return navigator.mediaDevices.getDisplayMedia(
-                    buildDisplayMediaCaptureConstraints(
-                      request.captureSpeakerAudio === true,
-                      request.streamType,
-                      resolutionHint
-                    )
-                  );
+                  });
                 },
                 DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS,
                 `Timed out waiting for display media capture after ${DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS}ms`
@@ -2680,6 +2698,7 @@ export function RemoteDesktopWebRtcHostProvider({
             } catch (error) {
               stopMediaStreamTracks(displayStream);
               displayStream = null;
+              if (targetResult?.error === 'Original native capture consent unavailable') throw error;
               // A deadline does not cancel native startup or its OS consent.
               // Starting getUserMedia here can block behind the same native
               // capture, so allow fallback only after the first request settles.
@@ -2726,6 +2745,7 @@ export function RemoteDesktopWebRtcHostProvider({
         if (!displayStream && canUseLocalMediaCapture()) {
           const sourceLookupStartedAt = Date.now();
           const sourceLookupPayload = {
+            webrtcSessionId: request.webrtcSessionId,
             streamId: request.streamId,
             streamType: request.streamType,
             appId: request.appId,

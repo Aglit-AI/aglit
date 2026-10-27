@@ -18,9 +18,9 @@ launching Electron. Install the Host's development dependency closure in the
 owned worktree first. The launcher also supports its private `.dev/tooling`
 dependency installation, without sharing another checkout's writable dependencies.
 Development profiles and generated assets stay in this checkout's `.dev/`.
-For background diagnosis, append `--background --duration-ms 45000
---capture-setup`. This keeps the local setup window hidden, captures only its
-local setup renderer without input/focus, and requests normal shutdown after
+For bounded diagnosis, append `--bounded --duration-ms 45000
+--capture-setup`. The Host remains visible, captures only its
+local setup renderer without input, and requests normal shutdown after
 the bounded duration. It does not open administrative employee VMs. Without an
 explicit setup operation it does not connect to a guest. Captures and the native preflight stay inside
 the private development profile. A failed native shutdown remains a blocker.
@@ -32,21 +32,30 @@ VM boot nor Desktop/browser readiness. `--managed` remains an explicit Mac-only
 attachment to its original administrative VM; fresh Windows development does
 not adopt an employee VM.
 
-For an explicitly approved Windows development installation, `--background`
+For an explicitly approved Windows development installation, `--bounded`
 also accepts `--set-up-computer=<base64url-JSON>`. The decoded input is the same
 closed `{accepted:true,termsVersion,media}` contract as the first-party setup
 button; the current platform license version must be accepted for this VM.
-The command invokes the actual preload/IPC from the hidden setup page and writes
+The command invokes the actual preload/IPC from the visible setup page and writes
 a private `development-operation-*.json` progress record. `media:"downloaded"`
 uses `.dev/resources/Windows11-26H2-English-x64.iso`, with ordinary native digest
-verification and custody. It boots this owned VM headlessly, preserving physical
-desktop focus. Select another existing development mini computer with the normal
+verification and custody. Its desktop appears through the visible Host stream. Select another existing development mini computer with the normal
 `--aglit-mini-computer=<owned UUID>` flag. Ordinary launches do not perform setup.
 
 [Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
 checks and compatibility with the established installers.
 
 `@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
+
+Model choices in native setup come from the connected account rather than the
+bundled provider list. Codex reads the authenticated ChatGPT model catalog;
+Grok, Claude and Muse use the protected OAuth helper's account-scoped catalog.
+Defaults must be members of that catalog. Free ChatGPT accounts prefer
+`gpt-6-luna` when offered, otherwise the catalog's priority selects the default.
+Other providers use their preferred available model or the first admitted model.
+Saving and guest inference recheck availability; catalog failures never authorize
+bundled model guesses. Existing valid explicit choices stay selected. Antigravity
+remains unavailable, and Windows setup continues to support Codex only.
 
 On macOS, an older full-runtime profile can start a separate controller store only
 after a visible native confirmation and read-only proof that every fixed setup
@@ -362,3 +371,87 @@ flowchart LR
   Retry --> Poll
   Poll -->|Disconnect, quit or update| Hold[Recovery suppressed]
 ```
+
+Windows source development now activates a distinct per-checkout Windows development package. It uses the production manifest's full-trust desktop model, restricted capabilities, native execution level, icons, and private AppData behavior. It is not a strict AppContainer sandbox and is not a Store-signed release. Native context observations must show the actual package family and private data redirection; Electron correctly remains in source mode. The first run prepares native package metadata and may need administrator approval to enable local Developer Mode. Subsequent source edits compile and restart without rebuilding the guest Desktop archive. `--compile-only` compiles without registering, activating, or elevating a package.
+
+Existing source records are migrated once from their original unpackaged encryption context into the canonical OS-private record encoding. Migration validates the original user/host and closed record, retains encrypted backups, preserves VM/account identity, and refuses unreadable ciphertext. Customer records do not require encryption availability; administrative encryption adapters remain unchanged. A damaged profile is preserved rather than adopted or reset.
+
+The current Hyper-V controller still requires an elevated native token; separating VM operations into a narrow on-demand helper is pending implementation and qualification. Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --bounded --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path reconnects to the installed guest API and compiles this checkout’s local console frontend, including canonical chat and audit routes. It does not rebuild or reinstall the guest Desktop package. Source reconnects must not fall through to the mutable public console site. Each bounded run stops its own VM on normal exit.
+
+
+For a short desktop-video diagnosis without a model run, use `--inspect-desktop-ui` with a bounded resume of at least ten minutes. It observes advancing frames for up to 90 seconds after connection and captures the real Host UI and closed WebRTC stages. It does not install Desktop or change accounts.
+
+After the full 18-minute connection hold has passed, `--inspect-product --inspect-reconnect` runs the real tools, repeated replies, a 30-second video observation and save/reopen without repeating that long hold. Its evidence explicitly omits full-hold acceptance. Use a bounded resume of at least 20 minutes, with `--refresh-development-application` only when the installed guest needs the newly prepared baseline.
+
+Customer Hosts enter the native console at `/setup/local-employee`, where the same native connection state selects setup or the ready product. The public homepage is not this native entry. Windows source development serves the same entry from its local frontend bundle; native SDK authorization still comes from the original enrolled connection. Administrative managed-device and Pipeline navigation retain their existing destinations.
+
+Concurrent Windows startup reads wait for private-directory initialization and complete native-helper publication before checking them. Each waiting call still verifies the live path, DACL and exact script bytes; an existing directory with unexpected permissions remains rejected.
+
+For a bounded check of an existing configured Windows computer, append
+`--inspect-product` and use a duration of at least `600000`. The workflow keeps
+the enrolled account, connects through the real Host preload and guest SDK,
+opens its own chat, and asks for a terminal echo, the Example Domain browser
+page title and a VM desktop capture. It records private `development-product-*.json` observations, bounded tool-result
+summaries and a PNG in that computer’s profile. It stops its own chat after
+observation and keeps the Host visible until closed or its bounded timer expires;
+normal Host exit follows the ordinary VM shutdown path. Inspect the
+reported chat, tool results and decoded video-frame progression; an exited
+process or an observation record alone does not establish success. It never
+prints account credentials or grants.
+
+Append `--inspect-connection-stability` with sufficient bounded time to verify
+two follow-up replies, 18 minutes of advancing desktop frames, and save/reopen
+with retained identity, chat history, a fresh reply and advancing reopened video.
+Independent tool failures remain failures even when the transport check passes.
+The audit view and captures are diagnostic evidence, not substitutes for reading
+the actual tool results and inspecting the rendered images.
+
+Windows Chrome tab focus uses the original Codex extension observations and
+requires current desktop-control permission in addition to browser permission.
+After verifying the browser/extension instance, tab layout and window geometry,
+the fixed native adapter selects the unique matching tab through Windows UI
+Automation, then verifies that the original Codex tab is active. It reads browser
+chrome only, refuses ambiguous windows/tabs and shared tab groups, and does not
+install or depend on the separate legacy Aglit browser extension. Mac retains
+its existing native Chrome focus adapter. An actual successful focus call on
+the installed guest is required to qualify either path.
+
+The reviewed Windows browser driver emits full instance identity for page
+actions but omits it from some read-only responses. Its hash-pinned adapter
+retains the original native context's instance ID in those receipts, without
+changing authentication or command guards. Missing or changed identity still
+rejects focus; do not synthesize page input to obtain preview metadata.
+
+Configured Windows reconnects prepare the same reviewed Codex/Chrome native assets as initial setup, without copying accounts or reinstalling Desktop. A Store update can move Codex even when model inference and desktop video remain healthy; verify browser and computer tools separately. For a cold-start diagnostic, place `{"action":"inspect-cold-start-runtime"}` in the selected private profile’s `development-command.json`, then use the same bounded `--resume-mini-computer` command. This fixed development-only action records current public vendor facts and startup failures, then shuts down its original VM in `finally`.
+
+For browser-focus diagnosis, the fixed development command `{"action":"inspect-native-controls"}` resumes only the selected original mini computer, reads bounded extension/bridge metadata and process-session IDs, and saves the VM in `finally`. It exports neither OAuth/bridge secrets nor Chrome page/history content. This diagnoses capability availability; only an actual successful browser focus operation establishes behavior.
+
+Local development and product checks always show the Host window, including bounded runs. The legacy `--background` spelling remains accepted only as an alias for `--bounded`; it no longer hides the Host or selects offscreen rendering. VM desktop activity is visible through the Host stream. Shell helpers retain their normal noninteractive launches.
+
+Configured reconnect must also be verified through the setup renderer without directly invoking activation from an operator. A stopped guest can have a native locked account/model selection while its live model catalogue is empty. The renderer reconnects that unchanged saved selection; new or edited choices still require the live catalogue and ordinary native validation. An installed checkpoint alone must not hide account-review controls behind an idle progress spinner.
+
+Creation uses the setup page's license acceptance and **Set up mini computer**
+action without a second creation confirmation. Advanced settings recommend a
+quarter of CPU cores, currently available RAM and remaining disk space, with
+minimums of 2 cores, 4 GiB RAM and a 64 GB disk. Native admission rechecks capacity
+before creation and leaves at least 2 GiB of available RAM and 20 GB of disk free
+for the host. Insufficient capacity blocks creation rather than offering resources
+the physical computer cannot supply. Existing computers keep their allocations.
+
+Windows viewer renewal must extend the same native transport and guest relay,
+not just the Host's HTTP proxy. Fresh native SDK authorization precedes a closed
+`renew-lease` control frame; the original guest rechecks enrollment and acknowledges
+it before the Host extends its lease. Normal traffic does not renew the helper,
+and loss of the native pipe or enrollment still closes it. Managed VBox's signed
+renewal remains a separate prerequisite. Verify streaming past 15 minutes with
+the same session before claiming this renewal works; the bounded development
+stability check observes 18 minutes and retains independent tool failures.
+
+The PowerShell Direct bridge uses the public asynchronous `Pipeline` input/output
+streams, with at most 128 queued input frames and 256 pending output frames.
+Consumed input leaves the FIFO; neither cumulative polling count nor cumulative
+traffic is a session lifetime limit. Each frame remains bounded to 65,536
+characters and a saturated queue fails closed. Pipe EOF closes input, joins the
+pipeline and disposes its owned runspace before the original native VM session
+is released. Runtime qualification must still exercise real guest traffic and
+cleanup; parsing this program does not prove PowerShell Direct behavior.

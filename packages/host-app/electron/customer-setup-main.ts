@@ -1,10 +1,16 @@
-import { parseComputerSetupInput, computerSetupTermUrl } from '../../host-setup-shared/src/contracts/customer-computer-setup';
+import {customerGuestConfigurationFailure} from './customer-guest-configuration';
+import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
+import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
+import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { customerNativeBootstrapPhaseLabel } from '../../host-setup-shared/src/contracts/customer-native-bootstrap-progress';
 import type {CustomerDownloadQualification} from './customer-download-observer';
+import {customerHostStartupAction,customerHostUnfinishedSetupCheckpoint} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import type { CustomerNativeVmControls } from './customer-host-vm-control';
 import os from 'node:os';
+import fs from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
@@ -12,25 +18,26 @@ import type { FileStorageManager } from '../../host-setup-shared/src/contracts/c
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { isCustomerHostRuntime } from './customer-host-runtime';
-import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
+import { CustomerMacGuestCustody,type CustomerMacGuestCustodyDependencies } from './customer-mac-guest-custody';
+import { CustomerMacStoreCustody } from './customer-mac-store-custody';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
 import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
-import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
+import type { CustomerAccountDetection } from './customer-account-discovery';
 import { copyCustomerGuestAccounts } from './customer-guest-account-copy';
-import { customerCodexCopyState } from './customer-codex-copy-state';
+import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
+import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
-import { openCustomerDeviceConsole } from './customer-device-console';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
 import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
 import {installedCustomerGuestBaseline} from './customer-guest-baseline';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
-import { customerLocalProviders, customerLocalProviderConnectionSchema, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
-import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, customerOAuthProviders, type CustomerOAuthAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
+import { customerLocalProviders, customerMacLocalProviders, customerLocalProviderConnectionSchema, parseCustomerLocalNativeSetupComplete, type CustomerLocalNativeSetupComplete, type CustomerLocalProvider, type CustomerLocalNativeValidation, type CustomerLocalDraft } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
+import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, type CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
@@ -44,22 +51,26 @@ export const customerSetupRequestSchema = {
 
 export function mountCustomerSetup(deps: {
   profile?: string;
+  macStoreRuntime?:Readonly<AdmittedMacStoreRuntime>;
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
-  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'list' | 'listExisting' | 'credential' | 'enrollLocalProvider' | 'signInCodex' | 'oauthAccount'>;
+  accounts: Pick<ReturnType<typeof mountCustomerControllerAccounts>, 'listExisting' | 'credential' | 'signInCodex' | 'codexModels' | 'oauthAccount'>;
   guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
-    assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude' | 'muse' | 'antigravity';
-    selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
+    assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
+    selectedAccountId: string; browserAccountId?: string; existingAgentId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
   window: () => BrowserWindow | null;
   origin: string;
   active?():boolean;
   status(): LocalMacGuestStatus;
   startGuest(options: LocalMacGuestOptions): Promise<unknown>;
   stopGuest(): Promise<unknown>;
+  openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
 }) {
   if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
+  if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
+  const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
   let qualificationOperation:CustomerDownloadQualification|undefined;
@@ -72,7 +83,7 @@ export function mountCustomerSetup(deps: {
   let vmOperationPending = false;
   let hostUpdatePreparing = false;
   let detectedAccounts: CustomerAccountDetection[] = [];
-  let modelAccounts: CustomerOAuthAccountView[] = [];
+  let modelAccounts: CustomerModelAccountView[] = [];
   const active = new Set<AbortController>();
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
@@ -85,26 +96,97 @@ export function mountCustomerSetup(deps: {
     if (closed || !isCustomerHostRuntime()) throw new Error('Packaged customer setup required');
   };
   const profile = deps.profile ?? app.getPath('userData');
+  let observedRuntimeFailure: string | undefined;
+  const recordBootstrapFailure = (stage: 'activation' | 'runtime-state' | 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' | 'model-configuration', error: unknown) => {
+    try {
+      const st = fs.lstatSync(profile);
+      if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== process.getuid?.() || st.mode & 0o077 || fs.realpathSync(profile) !== profile) return;
+      const reason = error instanceof TypeError ? 'type' : error instanceof SyntaxError ? 'syntax' : 'unavailable';
+      const message = error instanceof Error && typeof error.message === 'string' ? error.message : '';
+      const nativeFailure = error instanceof Error ? Object.getOwnPropertyDescriptor(error,'nativeFailure')?.value : undefined;
+      const native = nativeFailure && typeof nativeFailure === 'object' &&
+        ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(nativeFailure.phase) &&
+        ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-consent','microphone'].includes(nativeFailure.step) &&
+        (nativeFailure.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(nativeFailure.command)) &&
+        (nativeFailure.status === null || Number.isInteger(nativeFailure.status) && nativeFailure.status >= 0 && nativeFailure.status <= 255) &&
+        typeof nativeFailure.timedOut === 'boolean' ? {
+          phase:nativeFailure.phase,step:nativeFailure.step,command:nativeFailure.command,status:nativeFailure.status,timedOut:nativeFailure.timedOut,
+        } : undefined;
+      const commandFailure = error instanceof Error ? Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value : undefined;
+      const command = commandFailure && typeof commandFailure === 'object' &&
+        ['command','keepawake','prepare-install','install'].includes(commandFailure.phase) &&
+        (commandFailure.status === null || Number.isInteger(commandFailure.status) && commandFailure.status >= 0 && commandFailure.status <= 255) &&
+        (commandFailure.signal === null || ['SIGTERM','SIGKILL','SIGABRT','SIGSEGV','SIGPIPE','SIGBUS','SIGHUP','SIGINT'].includes(commandFailure.signal)) &&
+        typeof commandFailure.stderrSha256 === 'string' && /^[a-f0-9]{64}$/.test(commandFailure.stderrSha256) ? {
+          phase:commandFailure.phase,status:commandFailure.status,signal:commandFailure.signal,stderrSha256:commandFailure.stderrSha256,
+        } : undefined;
+      const modelFailure=error instanceof Error?Object.getOwnPropertyDescriptor(error,'modelFailure')?.value:undefined;
+      const model=modelFailure&&typeof modelFailure==='object'&&
+        ['admission','owner','publisher','account','selection','health','configuration'].includes(modelFailure.phase)&&
+        (modelFailure.status===null||Number.isInteger(modelFailure.status)&&modelFailure.status>=0&&modelFailure.status<=255)?{phase:modelFailure.phase,status:modelFailure.status}:undefined;
+      const configuration=customerGuestConfigurationFailure(error instanceof Error?Object.getOwnPropertyDescriptor(error,'configurationFailure')?.value:undefined);
+      const value = {kind:'aglit-guest-setup-failed-v1',stage,reason,messageSha256:createHash('sha256').update(message).digest('hex'),...(native?{native}: {}),...(command?{command}: {}),...(model?{model}: {}),...(configuration?{configuration}: {})};
+      fs.writeFileSync(path.join(profile,'guest-setup-failure-'+randomUUID()+'.json'),JSON.stringify(value),{flag:'wx',mode:0o600});
+    } catch { /* Diagnostics never replace the original setup failure. */ }
+  };
   const principal = createCustomerLocalOsOwner(profile, assertRuntime);
   const configuration = customerLocalSetupStorage(deps.storage, principal);
-  const codexCopy = customerCodexCopyState(deps.storage);
+  const providerCopies = customerProviderCopyState(deps.storage);
   const assertScope = async (owner: CustomerLocalOsPrincipal) => {
     if (!sameLocalOsSession(owner, await principal())) throw new Error('Native setup ownership changed');
   };
-  const recordModelAccount = (view: CustomerOAuthAccountView) => {
+  const completionNamespace = 'customer-local-os-setup-v1';
+  const completionKey = (enrollment: Readonly<NativeCustomerGuestEnrollment>) => 'setup-complete:' + enrollment.options.vmId;
+  const readCompletedConfiguration = async (enrollment: Readonly<NativeCustomerGuestEnrollment>): Promise<CustomerLocalNativeSetupComplete | null> => {
+    await assertScope(enrollment.owner);
+    const value = await deps.storage.get(completionNamespace, completionKey(enrollment));
+    await assertScope(enrollment.owner);
+    if (value == null) return null;
+    const receipt = parseCustomerLocalNativeSetupComplete(value), owner = enrollment.owner;
+    if (receipt.uid !== owner.uid || receipt.installationId !== owner.installationId || receipt.hostBinding !== owner.hostBinding ||
+        receipt.vmId !== enrollment.options.vmId || receipt.enrollmentRevision !== enrollment.revision)
+      throw Error('Mini computer enrollment receipt does not match its original identity');
+    await assertScope(owner);
+    return receipt;
+  };
+  const recordModelAccount = (view: CustomerModelAccountView) => {
     modelAccounts = [...modelAccounts.filter(account => account.provider !== view.provider), view];
     detectedAccounts = [...detectedAccounts.filter(account => account.provider !== view.provider), {
       provider: view.provider, status: view.status === 'connected' && view.models.length ? 'available' :
         view.status === 'sign-in-required' ? 'missing' : 'unavailable', source: 'protected-local-login',
     }];
   };
-  const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
+  const assertHostProviderSession = async (owner: CustomerLocalOsPrincipal, provider: CustomerLocalProvider,
+    assertLive: () => Promise<unknown>) => {
+    await assertScope(owner); await assertLive();
+    const current = await custody.current();
+    if (await providerCopies.state(owner, current.vmId, provider) !== 'not-copied')
+      throw Error('The mini computer keeps its existing provider session');
+    const account = deps.accounts.listExisting(owner.installationId).find(value => value.provider === provider);
+    if (!account || !await providerCopies.ownsHostSession(owner, provider, account.id))
+      throw Error('Connect the provider with OAuth before continuing');
+    return account;
+  };
+  const hostProviderModels = async (owner: CustomerLocalOsPrincipal, provider: CustomerLocalProvider,
     signal: AbortSignal, assertLive: () => Promise<unknown>) => {
-    for (const provider of draft.providers) {
-      if (provider === 'codex') continue;
+    const live = async () => { await assertHostProviderSession(owner, provider, assertLive); };
+    await live();
+    try {
+      return await (provider === 'codex' ? deps.accounts.codexModels(owner, signal, live) :
+        deps.accounts.oauthAccount(owner, provider, 'refresh', signal, live));
+    } catch (error) {
+      await live();
       recordModelAccount({ provider, status: 'unavailable', models: [] });
-      const view = await deps.accounts.oauthAccount(owner, provider, 'refresh', signal,
-        async current => { await assertScope(current); await assertLive(); });
+      throw error;
+    }
+  };
+  const checkSelectedAccounts = async (owner: CustomerLocalOsPrincipal, draft: CustomerLocalDraft,
+    signal: AbortSignal, assertLive: () => Promise<unknown>, vmId?: string) => {
+    for (const provider of draft.providers) {
+      // A copied session belongs to the guest, including token rotation. The
+      // guest model admission below verifies the saved choice on every start.
+      if (vmId && await providerCopies.state(owner, vmId, provider) !== 'not-copied') continue;
+      const view = await hostProviderModels(owner, provider, signal, assertLive);
       await assertLive(); recordModelAccount(view);
       if (view.status !== 'connected' || !view.models.length ||
           (draft.primaryProvider === provider && !view.models.some(model => model.id === draft.model)))
@@ -112,16 +194,28 @@ export function mountCustomerSetup(deps: {
     }
   };
   let bootstrapPhase: string | undefined;
-  const custody: CustomerMacGuestCustody = new CustomerMacGuestCustody({
+  const custodyDependencies:CustomerMacGuestCustodyDependencies = {
     storage: deps.storage, profile, qualificationConsent,
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
+      let stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' = 'owner';
+      try {
       const owner = await principal();
       await assertScope(enrollment.owner);
-      const assertLive = async () => { await assertScope(owner); await custody.assertLive(enrollment); };
-      await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      const storedCompletion = await readCompletedConfiguration(enrollment);
+      let expectedCompletion = JSON.stringify(storedCompletion);
+      const assertLive = async () => {
+        await assertScope(owner); await custody.assertLive(enrollment);
+        if (JSON.stringify(await readCompletedConfiguration(enrollment)) !== expectedCompletion)
+          throw Error('Mini computer enrollment receipt does not match its original identity');
+      };
+      const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
+      const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
+      const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
+      bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
+      if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
       const setup = await configuration.readReady();
-      await checkSelectedAccounts(owner, setup, signal, assertLive);
+      if (initialSetup) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
       const window = deps.window();
       if (!window || window.isDestroyed()) throw new Error('Open local setup to finish installation');
       if (!setup.primaryProvider || !setup.model) throw new Error('Save your AI choices before finishing setup');
@@ -133,40 +227,73 @@ export function mountCustomerSetup(deps: {
         await assertLive();
       };
       await assertSavedSetup();
-      let copiedAccountId = await codexCopy.readyAccountId(owner, enrollment.options.vmId);
-      if (!copiedAccountId || setup.providers.some(provider => provider !== 'codex')) {
+      stage = 'accounts';
+      const copiedAccounts = new Map<CustomerLocalProvider, string>();
+      const pendingProviders: CustomerLocalProvider[] = [];
+      // Grok remains the selected model account; native browser control uses
+      // the independent ChatGPT session authorized by activation. Transfer it
+      // through the same durable custody receipt, even when it is not an AI choice.
+      const transferProviders: readonly CustomerLocalProvider[] = setup.primaryProvider === 'grok'
+        ? [...new Set<CustomerLocalProvider>([...setup.providers, 'codex'])] : setup.providers;
+      for (const provider of transferProviders) {
+        const state = await providerCopies.state(owner, enrollment.options.vmId, provider);
+        const accountId = state === 'ready' ? await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) : null;
+        if (accountId) copiedAccounts.set(provider, accountId); else pendingProviders.push(provider);
+      }
+      if (completed && pendingProviders.length)
+        throw Error('The original provider session handoff is uncertain; its guest login was preserved');
+      if (pendingProviders.length) {
         const decision = await qualificationConsent()?{response:1}:await dialog.showMessageBox(window, { type: 'question',
-          title: 'Connect model accounts', message: 'Use your selected model accounts in this mini computer?',
-          detail: `For first setup, copy ${setup.providers.join(', ')} to ${enrollment.options.vmId}. Aglit sends the selected protected accounts over this mini computer’s verified private connection. Accounts already copied into it keep their original login and normal token refresh.`,
-          buttons: ['Cancel', 'Copy accounts'], defaultId: 0, cancelId: 0, noLink: true });
+          title: 'Connect model accounts', message: 'Connect your new Aglit account sessions to this mini computer?',
+          detail: `For first setup, deliver the new ${pendingProviders.join(', ')} sessions through this mini computer’s verified private connection. The mini computer then manages their token refresh. Existing logins in other apps stay unchanged.`,
+          buttons: ['Cancel', 'Connect accounts'], defaultId: 0, cancelId: 0, noLink: true });
         await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
         const selected = [];
-        for (const provider of setup.providers) {
-          const account = await deps.accounts.enrollLocalProvider(owner, provider, signal, assertScope);
-          selected.push({ provider, accountId: account.id });
+        for (const provider of pendingProviders) {
+          const copyingId = await providerCopies.copyingAccountId(owner, enrollment.options.vmId, provider);
+          if (copyingId) {
+            // Retry only this app's recorded fresh session, without refresh.
+            // The guest's O_EXCL/seeding receipt enforces exact original bytes.
+            const account = deps.accounts.listExisting(owner.installationId).find(value => value.provider === provider && value.id === copyingId);
+            if (!account || !await providerCopies.ownsHostSession(owner, provider, copyingId))
+              throw Error('The original provider session handoff is uncertain; its guest login was preserved');
+            selected.push({ provider, accountId: copyingId });
+          } else {
+            const account = await assertHostProviderSession(owner, provider, assertLive);
+            selected.push({ provider, accountId: account.id });
+          }
         }
-        const codex = selected.find(account => account.provider === 'codex');
-        // Retain an uncertain attempt before any guest credential write. Neither
-        // cancellation nor a later host sign-in may overwrite that guest account.
+        // A durable uncertain handoff disables host refresh before any guest
+        // credential write. A retry never overwrites a guest-owned session.
         await assertSavedSetup();
-        if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'copying');
+        for (const account of selected)
+          await providerCopies.record(owner, enrollment.options.vmId, account.provider, account.accountId, 'copying');
         await assertLive();
-        await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
-          guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
-          credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        try {
+          await copyCustomerGuestAccounts({ principal: owner, options: enrollment.options,
+            guestIp: destination.slice(destination.indexOf('@') + 1), accounts: selected,
+            credential: (accountId, provider) => deps.accounts.credential(owner.installationId, accountId, provider), assertLive, signal });
+        } catch { throw Error('The original provider session handoff is uncertain; its guest login was preserved'); }
         await assertLive();
-        if (codex) await codexCopy.record(owner, enrollment.options.vmId, codex.accountId, 'ready');
-        if (codex) copiedAccountId = codex.accountId;
+        for (const account of selected) {
+          await providerCopies.record(owner, enrollment.options.vmId, account.provider, account.accountId, 'ready');
+          copiedAccounts.set(account.provider, account.accountId);
+        }
       }
-      const native = await bootstrapCustomerGuestNative({ enrollment,
+      const copiedAccountId = copiedAccounts.get('codex');
+      if (setup.primaryProvider === 'grok' && !copiedAccountId) throw new Error('Browser account handoff unavailable');
+      stage = 'prerequisites';
+      const native = !initialSetup ? { guidedSteps: [] } : await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
         // The saved first-party setup chooses this fixed guest bootstrap. Genuine
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });
       await assertSavedSetup();
-      if (await codexCopy.readyAccountId(owner, enrollment.options.vmId) !== copiedAccountId) throw new Error('Original Codex account copy changed');
-      bootstrapPhase = 'Connecting your AI…';
+      for (const [provider, accountId] of copiedAccounts)
+        if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');
+      stage = 'model-handoff';
+      if (!completed) bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
         throw new Error('Native setup guidance unavailable');
@@ -174,12 +301,12 @@ export function mountCustomerSetup(deps: {
       // A ready guest keeps its original account, including normal token refresh.
       // The native model selector verifies the guest receipt and private login;
       // host vault contents never replace them during reconnect.
-      const selectedAccountId = setup.primaryProvider === 'codex' ? copiedAccountId :
-        deps.accounts.list(owner.installationId).find(account => account.provider === setup.primaryProvider)?.id;
+      const selectedAccountId = copiedAccounts.get(setup.primaryProvider);
       if (!selectedAccountId) throw new Error('Selected AI account unavailable');
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId,
-        ...(setup.providers.includes('codex') && copiedAccountId ? {browserAccountId: copiedAccountId} : {}), employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
+        ...(copiedAccountId ? {browserAccountId: copiedAccountId} : {}), ...(completed ? {existingAgentId: completed.agentId} : {}),
+        employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
       const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
         {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},producerSourceCommit,since,...(viewer?{viewer}:{})}),
         request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
@@ -191,13 +318,31 @@ export function mountCustomerSetup(deps: {
           nativeValidation.delete(enrollment.options.vmId);
         await transport.close();
       }, configuration: transport.configuration.then(async result => {
-        await assertLive();
+        await assertSavedSetup();
         if (signal.aborted) throw new Error('Native setup cancelled');
+        if (!storedCompletion) {
+          if (completed && result.agentId !== completed.agentId)
+            throw Error('Mini computer enrollment receipt does not match its original identity');
+          const receipt = parseCustomerLocalNativeSetupComplete({ kind: 'customer-local-native-setup-complete-v1',
+            uid: owner.uid, installationId: owner.installationId, hostBinding: owner.hostBinding,
+            vmId: enrollment.options.vmId, enrollmentRevision: enrollment.revision, agentId: result.agentId });
+          await assertLive();
+          await deps.storage.put(completionNamespace, completionKey(enrollment), receipt);
+          expectedCompletion = JSON.stringify(receipt);
+          await assertSavedSetup();
+        } else if (result.agentId !== completed.agentId) {
+          throw Error('Mini computer enrollment receipt does not match its original identity');
+        }
         nativeValidation.set(enrollment.options.vmId, validation);
         return { ...result, readiness: 'installed' as const };
-      }) };
+      }).catch(error => { recordBootstrapFailure('model-configuration',error); throw error; }) };
+      } catch (error) { recordBootstrapFailure(stage,error); throw error; }
     },
-  });
+  };
+  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,
+    configurationComplete: async enrollment => Boolean(await readCompletedConfiguration(enrollment)),
+    configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
+  const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
   const authority = new NativeCustomerMacGuestAuthority(custody);
   const vmControls: CustomerNativeVmControls = {
     async owner() {
@@ -243,7 +388,8 @@ export function mountCustomerSetup(deps: {
         !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
       throw new Error('Customer setup requires its own local window');
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
-    return executeRequest(request);
+    try { return await executeRequest(request); }
+    catch (error) { if (action === 'activate-vm') recordBootstrapFailure('activation',error); throw error; }
   };
   // Source-held native composition shares the exact validated action branches;
   // it never manufactures an IPC event or relaxes the renderer's frame checks.
@@ -255,14 +401,17 @@ export function mountCustomerSetup(deps: {
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
         (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
-    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, 'mac') : undefined;
-    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, 'mac') : undefined;
+    const selectedTerms=async()=>{const current=await custody.current();return current.imageDigest?
+      computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform]};
+    const terms=fields.action==='create-vm'||fields.action==='open-setup-terms'?await selectedTerms():undefined;
+    const creation = fields.action === 'create-vm' ? parseComputerSetupInput(fields.input, setupPlatform,terms) : undefined;
+    const termUrl = fields.action === 'open-setup-terms' ? computerSetupTermUrl(fields.input, setupPlatform,terms) : undefined;
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
     if (fields.action === 'oauth-provider') parseCustomerOAuthAccountRequest(fields.input);
     if (fields.action === 'connect-provider' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).sort().join(',') !== customerLocalProviderConnectionSchema.required.join(',') ||
         !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
-        (fields.input as Record<string, unknown>).source !== customerLocalProviderConnectionSchema.properties.source.const))
+        !customerLocalProviderConnectionSchema.properties.source.enum.some(source=>source===(fields.input as Record<string, unknown>).source)))
       throw new Error('Invalid Codex sign-in request');
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
@@ -300,33 +449,68 @@ export function mountCustomerSetup(deps: {
         try { result = await validation.request('status'); }
         catch { result = { state: 'revoked', reason: 'owner-or-invocation-changed' }; }
       }
-      const platform = await inspectCustomerHostPlatform();
+      const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       current = await custody.current();
-      const codexAccountCopy = await codexCopy.state(scope, current.vmId);
+      const providerAccountCopies: Partial<Record<CustomerLocalProvider, 'not-copied' | 'copying' | 'ready'>> = {};
+      for (const provider of customerMacLocalProviders) providerAccountCopies[provider] = await providerCopies.state(scope, current.vmId, provider);
+      const codexAccountCopy = providerAccountCopies.codex;
+      let setupComplete = false;
+      if (current.state === 'enrolled' && current.vmId) {
+        const completed = await deps.storage.get(completionNamespace, 'setup-complete:' + current.vmId);
+        if (completed != null) {
+          const receipt = parseCustomerLocalNativeSetupComplete(completed);
+          setupComplete = receipt.uid === scope.uid && receipt.installationId === scope.installationId &&
+            receipt.hostBinding === scope.hostBinding && receipt.vmId === current.vmId;
+        }
+        const latest = await custody.current();
+        setupComplete &&= latest.state === 'enrolled' && latest.vmId === current.vmId;
+      }
       await assertOwner();
       if (!current.vmId || nativeValidation.get(current.vmId) !== validation ||
           deps.status().vmId !== current.vmId || deps.status().state === 'stopped') validation = undefined;
       if (validation && result) validation.status = result;
-      const vm = { ...current, runtime: deps.status(), codexAccountCopy,
+      const runtime = deps.status();
+      if (runtime.state === 'error' && typeof runtime.error === 'string') {
+        const fingerprint = createHash('sha256').update(runtime.error).digest('hex');
+        if (fingerprint !== observedRuntimeFailure) { recordBootstrapFailure('runtime-state',new Error(runtime.error)); observedRuntimeFailure = fingerprint; }
+      }
+      const vm = { ...current, runtime, codexAccountCopy, providerAccountCopies, setupComplete,
         ...(bootstrapPhase && deps.status().state === 'starting' ? { phase: bootstrapPhase } : {}),
         ...(current.vmId && nativeGuidance.has(current.vmId) ? { guidedSteps: nativeGuidance.get(current.vmId) } : {}),
         ...(validation?.status ? { nativeValidation: validation.status } : {}) };
       return { localSetupAvailable: true, configurationAvailable: true, requiresConfigurationSave: saved?.requiresSave ?? false,
-        detectedAccounts, modelAccounts, draft, vm, platform };
+        detectedAccounts, modelAccounts, draft, vm, platform,setupTerms:current.imageDigest?
+          computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform] };
     }
     if (fields.action === 'detect-accounts') {
+      if (configurationSaving || vmOperationPending || active.size) throw Error('Finish the current setup step first');
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
-        detectedAccounts = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
-        if (deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex'))
-          detectedAccounts = [{ provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        // Only sessions created by Aglit's native OAuth may be refreshed. Old
+        // imported/unknown vault entries are preserved without being adopted.
+        detectedAccounts = customerMacLocalProviders.map(provider => ({ provider, status: 'missing' }));
         modelAccounts = [];
-        for (const provider of customerOAuthProviders) {
-          if (!deps.accounts.listExisting(scope.installationId).some(account => account.provider === provider)) continue;
+        const current = await custody.current(), saved = await configuration.read();
+        const accounts = deps.accounts.listExisting(scope.installationId);
+        for (const provider of customerMacLocalProviders) {
+          const state = await providerCopies.state(scope, current.vmId, provider);
+          const account = accounts.find(value => value.provider === provider);
+          if (state !== 'not-copied') {
+            const id = state === 'ready' ? await providerCopies.readyAccountId(scope, current.vmId!, provider) :
+              await providerCopies.copyingAccountId(scope, current.vmId!, provider);
+            // Presentation only. Fresh guest model admission verifies the saved
+            // selection; a host catalog never authorizes guest execution.
+            const models = [...new Set([...(account?.id === id ? account.models : []),
+              ...(saved?.primaryProvider === provider && saved.model ? [saved.model] : [])])];
+            recordModelAccount({ provider, status: models.length ? 'connected' : 'unavailable',
+              ...(id ? {accountId:id} : {}), models: models.map(id => ({id,name:id})),
+              defaultModel: saved?.primaryProvider === provider ? saved.model : models[0] ?? null });
+            continue;
+          }
+          if (!account || !await providerCopies.ownsHostSession(scope, provider, account.id)) continue;
           recordModelAccount({ provider, status: 'unavailable', models: [] });
-          try { recordModelAccount(await deps.accounts.oauthAccount(scope, provider, 'refresh', controller.signal,
-            async owner => { await assertScope(owner); await assertOwner(); })); }
+          try { recordModelAccount(await hostProviderModels(scope, provider, controller.signal, assertOwner)); }
           catch { await assertOwner(); controller.signal.throwIfAborted(); }
         }
         await assertOwner(); return { success: true };
@@ -337,13 +521,22 @@ export function mountCustomerSetup(deps: {
       await assertOwner();
       if (configurationSaving || vmOperationPending || active.size) throw new Error('Finish the current setup step first');
       const controller = new AbortController(); active.add(controller);
-      const abort = () => controller.abort();
-      window.webContents.once('destroyed', abort);
+      const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
+      const assertBeforeHandoff = async () => {
+        await assertOwner();
+        if (await providerCopies.state(scope, (await custody.current()).vmId, input.provider) !== 'not-copied')
+          throw Error('The mini computer keeps its existing provider session');
+      };
       try {
+        await assertBeforeHandoff();
         recordModelAccount({ provider: input.provider, status: 'unavailable', models: [] });
-        const result = await deps.accounts.oauthAccount(scope, input.provider, input.mode, controller.signal,
-          async owner => { await assertScope(owner); await assertOwner(); });
-        await assertOwner(); recordModelAccount(result); return result;
+        const result = input.mode === 'refresh' ? await hostProviderModels(scope, input.provider, controller.signal, assertOwner) :
+          await deps.accounts.oauthAccount(scope, input.provider, 'connect', controller.signal,
+            async owner => { await assertScope(owner); await assertBeforeHandoff(); });
+        await assertBeforeHandoff();
+        if (input.mode === 'connect' && result.status === 'connected' && result.accountId)
+          await providerCopies.recordHostSession(scope, input.provider, result.accountId);
+        recordModelAccount(result); return result;
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); }
     }
     if (fields.action === 'connect-provider') {
@@ -356,24 +549,21 @@ export function mountCustomerSetup(deps: {
         const current = await custody.current();
         const assertBeforeCopy = async () => {
           await assertOwner();
-          if (await codexCopy.state(scope, current.vmId) !== 'not-copied')
-            throw new Error('The mini computer keeps its existing Codex login. Host sign-in is available only before the first account copy.');
+          if (await providerCopies.state(scope, current.vmId, 'codex') !== 'not-copied')
+            throw new Error('The mini computer keeps its existing provider session');
         };
         await assertBeforeCopy();
-        const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Sign in to Codex',
-          message: 'Sign in with ChatGPT for your mini computer?',
-          detail: 'Aglit uses the installed, verified official Codex app to open OpenAI’s browser sign-in for first setup. The login is stored encrypted for this computer’s user and copied after you approve setup. This does not replace a login already copied into a mini computer. Your existing Codex app login stays unchanged.',
-          buttons: ['Cancel', 'Sign in with ChatGPT'], defaultId: 0, cancelId: 0, noLink: true });
+        controller.signal.throwIfAborted();
+        const account = await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+        await assertBeforeCopy(); await providerCopies.recordHostSession(scope, 'codex', account.id);
         await assertOwner();
-        if (controller.signal.aborted || decision.response !== 1) throw new Error('Codex sign-in cancelled');
-        await deps.accounts.signInCodex(scope, controller.signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
-        await assertOwner();
-        detectedAccounts = [...detectedAccounts.filter(account => account.provider !== 'codex'), { provider: 'codex', status: 'available', source: 'protected-local-login' }];
+        recordModelAccount(await hostProviderModels(scope, 'codex', controller.signal, assertOwner));
         return { success: true };
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'open-devices') {
-      return openCustomerDeviceConsole(assertOwner);
+      await deps.openProduct();
+      return { success: true };
     }
     if (fields.action === 'check-native-setup') {
       if (configurationSaving || vmOperationPending) throw new Error('Finish the current setup step first');
@@ -402,10 +592,11 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'create-vm') {
       if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
         throw new Error('Finish the current setup step first');
-      const platform = await inspectCustomerHostPlatform();
+      const platform = await inspectCustomerHostPlatform(deps.macStoreRuntime);
       if (!platform.supported || platform.os !== 'mac') throw new Error('Mini computer setup is unavailable on this system');
       vmOperationPending = true;
-      try { const result = await custody.create(creation!.resources); await assertOwner(); return result; }
+      try { if((await selectedTerms()).version!==creation!.termsVersion)throw Error('Original mini computer setup terms changed');
+        const result = await custody.create(creation!.resources); await assertOwner(); return result; }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'vm-instructions') return custody.setupInstructions();
@@ -441,7 +632,7 @@ export function mountCustomerSetup(deps: {
       return custody.enroll((fields.input as { sshUser: string }).sshUser);
     }
     if (fields.action === 'activate-vm') {
-      if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
+      if (configurationSaving || vmOperationPending || active.size) throw new Error('Wait for the current VM operation to finish');
       // Reject an incomplete legacy draft before starting the VM or installing apps.
       await configuration.readReady();
       vmOperationPending = true;
@@ -456,22 +647,34 @@ export function mountCustomerSetup(deps: {
           controller.signal.throwIfAborted();
         };
         return await bootstrapCustomerHostComputer({
+          getStartupCheckpoint:async id=>{
+            await assertComputer(id);
+            const value=await deps.storage.get(completionNamespace,'setup-complete:'+id);
+            await assertComputer(id);
+            if(value==null)return customerHostUnfinishedSetupCheckpoint(current.configuration);
+            const receipt=parseCustomerLocalNativeSetupComplete(value);
+            if(receipt.uid!==scope.uid||receipt.installationId!==scope.installationId||receipt.hostBinding!==scope.hostBinding||receipt.vmId!==id)
+              throw Error('Mini computer enrollment receipt does not match its original identity');
+            // Full native enrollment revision/account/health admission happens
+            // again inside startGuest; this durable record grants no VM access.
+            return{state:'configured' as const,agentId:receipt.agentId};
+          },
+          resumeComputer:async(id,signal)=>{await assertComputer(id);const options=await custody.options();signal.throwIfAborted();return deps.startGuest(options);},
           hasCodexLogin: async id => {
             await assertComputer(id);
-            if (await codexCopy.state(scope, id) === 'ready' ||
-                deps.accounts.listExisting(scope.installationId).some(account => account.provider === 'codex')) return true;
-            const detected = await detectCustomerAccounts({ principal: scope, assertLive: assertScope, signal: controller.signal });
-            await assertComputer(id);
-            return detected.some(account => account.provider === 'codex' && account.status === 'available');
+            if (await providerCopies.state(scope, id, 'codex') !== 'not-copied') return true;
+            const account = deps.accounts.listExisting(scope.installationId).find(account => account.provider === 'codex');
+            return !!account && await providerCopies.ownsHostSession(scope, 'codex', account.id);
           },
           signInCodex: async (id, signal) => {
             const assertBeforeCopy = async () => {
               await assertComputer(id);
-              if (await codexCopy.state(scope, id) !== 'not-copied') throw Error('The mini computer keeps its existing Codex login');
+              if (await providerCopies.state(scope, id, 'codex') !== 'not-copied') throw Error('The mini computer keeps its existing provider session');
               controller.signal.throwIfAborted();
             };
             await assertBeforeCopy();
-            await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+            const account = await deps.accounts.signInCodex(scope, signal, async owner => { await assertScope(owner); await assertBeforeCopy(); });
+            await assertBeforeCopy(); await providerCopies.recordHostSession(scope, 'codex', account.id);
           },
           bootstrapComputer: async (id, signal) => { await assertComputer(id); const options = await custody.options(); signal.throwIfAborted(); return deps.startGuest(options); },
         }, current.vmId, controller.signal);
@@ -492,14 +695,14 @@ export function mountCustomerSetup(deps: {
       return factoryStopped ? { state: 'stopped' } : stopped;
     }
     if (fields.action === 'save') {
-      if (configurationSaving || vmOperationPending || deps.status().state !== 'stopped')
+      if (configurationSaving || vmOperationPending || active.size || deps.status().state !== 'stopped')
         throw new Error('Stop setup before changing your AI accounts');
       configurationSaving = true;
       const controller = new AbortController(); active.add(controller);
       const abort = () => controller.abort(); window.webContents.once('destroyed', abort);
       try {
         await assertOwner();
-        await checkSelectedAccounts(scope, parseCustomerLocalDraft(fields.input), controller.signal, assertOwner);
+        await checkSelectedAccounts(scope, parseCustomerLocalDraft(fields.input), controller.signal, assertOwner, (await custody.current()).vmId);
         const result = await configuration.save(fields.input); await assertOwner(); return result;
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); configurationSaving = false; }
     }
@@ -515,8 +718,9 @@ export function mountCustomerSetup(deps: {
     active.clear();
     nativeGuidance.clear();
     nativeValidation.clear();
-    custody.dispose();
+    const disposed=custody.dispose();
     if (deps.registerIpc !== false) ipcMain.removeHandler('customer-first-party-setup');
+    return Promise.resolve(disposed);
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
@@ -537,21 +741,21 @@ export function mountCustomerSetup(deps: {
       return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },
     assertSelectionIdle() { assertFactoryUpdateIdle(); if (['starting', 'recovering'].includes(deps.status().state)) throw Error('Finish connecting this mini computer first'); },
-    async standbyHostUpdate(requestId:string){const enrollment=await custody.standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
-    async readWarmHostIdentity(){return custody.readWarmHostIdentity();},
+    async standbyHostUpdate(requestId:string){const enrollment=await legacyCustody().standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
+    async readWarmHostIdentity(){return legacyCustody().readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){
       assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
-      try{return await custody.prepareWarmHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      try{return await legacyCustody().prepareWarmHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
       catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
     },
-    async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await custody.commitWarmHostUpdate(candidatePid,proofSha256);},
-    async assertWarmTransferred(requestId:string,candidatePid:number){const status=await custody.warmHostStatus();if(status.requestId!==requestId||status.candidatePid!==candidatePid||status.phase!=='active')throw Error('Original native warm transfer is not active');},
-    async assertWarmHostUpdateSupported(){assertFactoryUpdateIdle();await custody.assertWarmHostUpdateSupported();},
-    async continueHostUpdate(){const enrollment=await custody.continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
-    async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await custody.inspectHostUpdate();assertFactoryUpdateIdle();return value;},
+    async commitWarmHostUpdate(candidatePid:number,proofSha256:string){await legacyCustody().commitWarmHostUpdate(candidatePid,proofSha256);},
+    async assertWarmTransferred(requestId:string,candidatePid:number){const status=await legacyCustody().warmHostStatus();if(status.requestId!==requestId||status.candidatePid!==candidatePid||status.phase!=='active')throw Error('Original native warm transfer is not active');},
+    async assertWarmHostUpdateSupported(){assertFactoryUpdateIdle();await legacyCustody().assertWarmHostUpdateSupported();},
+    async continueHostUpdate(){const enrollment=await legacyCustody().continueHostUpdate();if(!enrollment)return false;await deps.startGuest(enrollment.options);return true;},
+    async inspectFactoryHostUpdate(){assertFactoryUpdateIdle();const value=await legacyCustody().inspectHostUpdate();assertFactoryUpdateIdle();return value;},
     async prepareFactoryHostUpdate(target:{sourceCommit:string;version:string},assertAdmission:()=>Promise<void>){
       assertFactoryUpdateIdle();hostUpdatePreparing=true;let attempted=false;
-      try{return await custody.prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
+      try{return await legacyCustody().prepareHostUpdate(target,async()=>{assertFactoryUpdateIdle(true);await assertAdmission();assertFactoryUpdateIdle(true);attempted=true;});}
       catch(error){if(!attempted)hostUpdatePreparing=false;throw error;}
     },
     async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){

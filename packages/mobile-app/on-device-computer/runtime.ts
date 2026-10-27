@@ -1,0 +1,242 @@
+import type { MobileOAuthProvider } from '../../host-setup-shared/src/contracts/mobile-agent-setup';
+import {
+  createRuntimeApiClient, RUNTIME_API_ROUTE_DEFS,
+  type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
+  type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
+} from '@aglit-ai/types/generated/runtime-api-types';
+import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
+import { MiniComputerMcp } from './mcp';
+import { MobileTerminal, tokenizeCommand } from './terminal';
+import { validateNativeInput } from './schemaValidation';
+import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
+import type { LoginChallenge } from './provider';
+
+export type BrowserAction = Extract<ExecuteOnDeviceComputerToolInput, { action: `browser_${string}` }>;
+export type ComputerPersistence = {
+  deviceId: string;
+  providerNamespace?: string;
+  platform: OnDeviceComputerState['platform'];
+  loadWorkspace(): Promise<unknown>;
+  saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void>;
+  loadConfiguration(): Promise<ConfigureOnDeviceComputerInput | null>;
+  saveConfiguration(input: ConfigureOnDeviceComputerInput): Promise<void>;
+};
+
+export type ComputerEvent = AgentEvent | { role: 'system'; text: string };
+
+export class OnDeviceComputer {
+  readonly client;
+  readonly terminal: MobileTerminal;
+  private readonly mcp: MiniComputerMcp;
+  readonly workspace: MobileWorkspace;
+  private configuration: ConfigureOnDeviceComputerInput | null;
+  private providerConnected = false;
+  private selectedProvider: MobileOAuthProvider = 'codex';
+  private activeTurn: AbortController | null = null;
+  private activeTerminal: AbortController | null = null;
+  private desktopListeners = new Set<() => void>();
+  private desktop: Pick<OnDeviceComputerDesktopState, 'active_app' | 'windows'> = { active_app: 'desktop', windows: ['terminal', 'files', 'browser'].map(app => ({ app, state: 'closed', maximized: true })) as OnDeviceComputerDesktopState['windows'] };
+  private terminalListeners = new Set<() => void>();
+  private transcript = 'Aglit mobile shell\nType help to see supported commands.\n';
+  private providerBusy = false;
+  private readonly adapter: MobileCodexAdapter;
+  private listeners = new Set<(event: ComputerEvent) => void>();
+  private workspaceListeners = new Set<() => void>();
+  private events: ComputerEvent[] = [];
+  private browser: ((action: BrowserAction, signal?: AbortSignal) => Promise<OnDeviceComputerToolResult>) | null = null;
+
+  private constructor(private readonly storage: ComputerPersistence, saved: unknown, configuration: ConfigureOnDeviceComputerInput | null) {
+    this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
+    this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
+    this.terminal = new MobileTerminal(this.workspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
+    this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal));
+    this.adapter = new MobileCodexAdapter((input, signal) => this.executeTool(input, signal), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
+    // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
+    const transport: RuntimeApiTransport = async request => {
+      const schema = RUNTIME_API_ROUTE_DEFS[request.operationId]?.requestBodySchema;
+      if (schema) validateNativeInput(schema, request.input);
+      let result: unknown;
+      switch (request.operationId) {
+        case 'getOnDeviceComputer':
+          if (Object.keys(request.input).length) throw new Error('Unexpected state input');
+          result = this.state(); break;
+        case 'getOnDeviceComputerDesktop':
+          if (Object.keys(request.input).length) throw new Error('Unexpected desktop input');
+          result = this.desktopState(); break;
+        case 'controlOnDeviceComputerWindow': result = this.controlWindow(request.input as ControlOnDeviceComputerWindowInput); break;
+        case 'stopOnDeviceComputerOperation': this.stop(); result = this.desktopState(); break;
+        case 'configureOnDeviceComputer': result = await this.configure(request.input as ConfigureOnDeviceComputerInput); break;
+        case 'executeOnDeviceComputerTool': result = await this.executeTool(request.input as ExecuteOnDeviceComputerToolInput); break;
+        case 'runOnDeviceComputerTurn': result = { text: await this.run((request.input as { message: string }).message) }; break;
+        default: throw new Error('This operation is unavailable on the mobile computer');
+      }
+      return result as never;
+    };
+    this.client = createRuntimeApiClient({ transport });
+  }
+
+  static async open(storage: ComputerPersistence) {
+    const configuration = await storage.loadConfiguration();
+    if (configuration) validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
+    bindNativeCodexAccount(storage.providerNamespace, configuration?.provider ?? 'codex');
+    const computer = new OnDeviceComputer(storage, await storage.loadWorkspace(), configuration);
+    try { computer.providerConnected = await computer.adapter.connected(); }
+    catch (error) { computer.emit({ role: 'system', text: `Provider is unavailable: ${(error as Error).message}` }); }
+    return computer;
+  }
+
+  state(): OnDeviceComputerState {
+    return { device_id: this.storage.deviceId, name: this.configuration?.name ?? 'This phone',
+      assistant_name: this.configuration?.assistant_name ?? 'Lucas', system_prompt: this.configuration?.system_prompt ?? '', model: this.configuration?.model ?? '',
+      configured: Boolean(this.configuration), provider: this.selectedProvider, provider_connected: this.providerConnected,
+      execution_target: 'on-device-computer', platform: this.storage.platform };
+  }
+
+  subscribe(listener: (event: ComputerEvent) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  subscribeWorkspace(listener: () => void) { this.workspaceListeners.add(listener); return () => { this.workspaceListeners.delete(listener); }; }
+  history(): readonly ComputerEvent[] { return this.events; }
+  private emit(event: ComputerEvent) {
+    this.events = [...this.events, event].slice(-150);
+    this.listeners.forEach(listener => listener(event));
+  }
+  attachBrowser(handler: NonNullable<OnDeviceComputer['browser']>) { this.browser = handler; return () => { if (this.browser === handler) this.browser = null; }; }
+  desktopState(): OnDeviceComputerDesktopState {
+    return { ...this.desktop, windows: this.desktop.windows.map(window => ({ ...window })), terminal_text: this.transcript,
+      terminal_cwd: this.terminal.cwd, terminal_running: Boolean(this.activeTerminal) };
+  }
+  subscribeDesktop(listener: () => void) { this.desktopListeners.add(listener); return () => { this.desktopListeners.delete(listener); }; }
+  private publishDesktop() { this.desktopListeners.forEach(listener => listener()); }
+  private controlWindow(input: ControlOnDeviceComputerWindowInput) {
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.controlOnDeviceComputerWindow.requestBodySchema!, input);
+    const window = this.desktop.windows.find(window => window.app === input.app)!;
+    if (input.operation === 'close' || input.operation === 'minimize') {
+      window.state = input.operation === 'close' ? 'closed' : window.state === 'closed' ? 'closed' : 'minimized';
+      if (this.desktop.active_app === input.app) this.desktop.active_app = 'desktop';
+    } else {
+      for (const other of this.desktop.windows) if (other.app !== input.app && other.state === 'open') other.state = 'minimized';
+      window.state = 'open'; this.desktop.active_app = input.app;
+      if (input.operation === 'maximize') window.maximized = true;
+      if (input.operation === 'restore') window.maximized = false;
+    }
+    this.publishDesktop(); return this.desktopState();
+  }
+  terminalHistory() { return this.transcript; }
+  subscribeTerminal(listener: () => void) { this.terminalListeners.add(listener); return () => { this.terminalListeners.delete(listener); }; }
+  private appendTerminal(text: string, clear = false) {
+    this.transcript = clear ? '' : (this.transcript + text).slice(-64000);
+    this.terminalListeners.forEach(listener => listener()); this.publishDesktop();
+  }
+  stop() { this.activeTurn?.abort(); this.activeTerminal?.abort(); }
+  get configuredProvider(): MobileOAuthProvider { return this.configuration?.provider ?? 'codex'; }
+  providerSupported(provider: MobileOAuthProvider) { return this.adapter.supports(provider); }
+  selectProvider(provider: MobileOAuthProvider) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
+    if (this.selectedProvider === provider) return;
+    if (!this.providerSupported(provider)) throw new Error('This OAuth provider is unavailable in this native build');
+    this.selectedProvider = provider; this.providerConnected = false; this.adapter.clear();
+    bindNativeCodexAccount(this.storage.providerNamespace, provider);
+  }
+  async providerStatus() { this.providerConnected = await this.adapter.connected(); return this.providerConnected; }
+  providerModels() { return this.adapter.models(); }
+  get supportsChatGPT() { return this.adapter.available; }
+  clearConversation() { if (this.activeTurn) throw new Error('Stop the current turn first'); this.adapter.clear(); this.events = []; }
+
+  async connectChatGPT(model: string, signal: AbortSignal, onChallenge: (challenge: LoginChallenge | null) => void) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Wait for the current provider operation');
+    if ((!model.trim() && this.selectedProvider === 'codex') || model.length > 128) throw new Error('Choose a model');
+    this.providerBusy = true;
+    try {
+      await this.adapter.authorize(model.trim(), signal, onChallenge);
+      if (signal.aborted) throw new Error('Connection cancelled');
+      this.providerConnected = true; this.adapter.clear();
+    } finally { this.providerBusy = false; }
+  }
+  async disconnect() {
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation first');
+    await this.adapter.disconnect(); this.providerConnected = false; this.adapter.clear();
+  }
+
+  private async configure(input: ConfigureOnDeviceComputerInput) {
+    if (this.activeTurn || this.providerBusy) throw new Error('Stop the current operation before changing configuration');
+    const normalized = { provider: input.provider ?? this.selectedProvider, name: input.name.trim(), assistant_name: input.assistant_name.trim(), model: input.model.trim(), ...(input.system_prompt !== undefined ? { system_prompt: input.system_prompt } : {}) };
+    if (!normalized.name || !normalized.assistant_name || !normalized.model) throw new Error('Complete the computer name, assistant name and model');
+    if (normalized.provider !== this.selectedProvider || !this.providerConnected) throw new Error('Connect and verify the selected provider first');
+    await this.storage.saveConfiguration(normalized); this.configuration = normalized; this.adapter.clear();
+    return this.state();
+  }
+
+  async executeTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> {
+    return this.mcp.call(input, signal);
+  }
+
+  private async performTool(input: ExecuteOnDeviceComputerToolInput, signal?: AbortSignal): Promise<OnDeviceComputerToolResult> {
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.executeOnDeviceComputerTool.requestBodySchema!, input);
+    if (signal?.aborted) throw new Error('Stopped');
+    switch (input.action) {
+      case 'files_list': {
+        const entries = this.workspace.list(input.path);
+        return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
+      }
+      case 'files_read': return { text: this.workspace.read(input.path), path: input.path };
+      case 'files_write': await this.workspace.write(input.path, input.content, input.expected_content); return { text: `Saved ${input.path}`, path: input.path };
+      case 'files_edit': await this.workspace.edit(input.path, input.old_text, input.new_text); return { text: `Edited ${input.path}`, path: input.path };
+      case 'files_mkdir': await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
+      case 'files_delete': await this.workspace.remove(input.path); return { text: `Deleted ${input.path}` };
+      case 'window_control': this.controlWindow({ app: input.app, operation: input.operation }); return { text: `${input.app}: ${input.operation}` };
+      case 'terminal_execute': {
+        if (this.activeTerminal) throw new Error('A terminal command is already running');
+        const controller = new AbortController(); this.activeTerminal = controller; this.publishDesktop();
+        const cancel = () => controller.abort();
+        signal?.addEventListener('abort', cancel, { once: true });
+        if (signal?.aborted) cancel();
+        this.appendTerminal(`\n${this.terminal.cwd} $ ${input.command}\n`);
+        try {
+          let text: string;
+          if (/^codex(?:\s|$)/.test(input.command.trim())) {
+            const words = tokenizeCommand(input.command);
+            if (words[1] !== 'exec' || words.length !== 3 || !words[2].trim()) throw new Error('Use codex exec "your request"');
+            if (this.activeTurn) throw new Error('Codex is already running');
+            // The wrapper is a model turn; allow that turn's own terminal tools to run.
+            this.activeTerminal = null;
+            text = await this.run(words[2]);
+          } else text = await this.terminal.execute(input.command, controller.signal);
+          this.appendTerminal(`${text}\n`, input.command.trim() === 'clear');
+          return { text };
+        } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
+        finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }
+      }
+      default: return this.browserAction(input, signal);
+    }
+  }
+
+  private async browserAction(input: BrowserAction, signal?: AbortSignal) {
+    if (!this.browser) throw new Error('Open this computer in the app to use its browser');
+    return this.browser(input, signal);
+  }
+
+  createSessionRunner(session: MobileCodexSession) {
+    const adapter = new MobileCodexAdapter((input, signal) => this.executeTool(input, signal), () => {}, session, () => ({ namespace: this.storage.providerNamespace, provider: this.configuredProvider }));
+    return { run: async (message: string, signal: AbortSignal) => {
+      if (!this.configuration) throw new Error('Finish computer setup first');
+      if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
+      if (this.activeTurn || this.providerBusy) throw new Error('Another phone inference is already running');
+      if (signal.aborted) throw new Error('Stopped');
+      const controller = new AbortController(); this.activeTurn = controller;
+      const stop = () => controller.abort();
+      signal.addEventListener('abort', stop, { once: true });
+      try { return await adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+      finally { signal.removeEventListener('abort', stop); if (this.activeTurn === controller) this.activeTurn = null; }
+    } };
+  }
+
+  async run(message: string): Promise<string> {
+    validateNativeInput(RUNTIME_API_ROUTE_DEFS.runOnDeviceComputerTurn.requestBodySchema!, { message });
+    if (!message.trim()) throw new Error('Enter a message');
+    if (!this.configuration) throw new Error('Finish computer setup first');
+    if (this.selectedProvider !== this.configuredProvider) throw new Error('Finish or cancel provider setup first');
+    if (this.activeTurn || this.providerBusy) throw new Error('A provider operation is already running');
+    const controller = new AbortController(); this.activeTurn = controller;
+    try { return await this.adapter.run(message, this.configuration.model, this.configuration.assistant_name, controller.signal, this.configuration.system_prompt); }
+    finally { this.activeTurn = null; }
+  }
+}

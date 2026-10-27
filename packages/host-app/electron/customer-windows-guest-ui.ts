@@ -21,7 +21,7 @@ export interface CustomerWindowsGuestUiLease {
   onInvalidated?(listener:()=>void):()=>void;
 }
 const channelPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-type Frame = {kind:'open'|'opened'|'end'|'close'|'pause'|'resume';channel:string}|{kind:'data';channel:string;data:string};
+type Frame = {kind:'open'|'opened'|'end'|'close'|'pause'|'resume'|'renew-lease'|'renewed';channel:string}|{kind:'data';channel:string;data:string};
 
 /** One native guest process multiplexes assets, HTTP streams and WebSockets.
  * There is no unguarded host TCP tunnel to a guest-local authenticated API. */
@@ -29,7 +29,8 @@ class GuestChannels {
   private readonly channels = new Map<string, Duplex>();
   private pending = '';
   private ended = false;
-  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,invalidFrames:0,closed:false,httpFailures:0,lastHttpFailure:null as string|null};
+  private renewal?:{channel:string;finish(error?:Error):void};
+  private readonly progress={hostOpens:0,hostBytes:0,guestOpens:0,guestBytes:0,relayRenewals:0,invalidFrames:0,closed:false,httpFailures:0,lastHttpFailure:null as string|null};
   recordHttpFailure(error:NodeJS.ErrnoException){const code=error.code??'';this.progress.httpFailures++;this.progress.lastHttpFailure=/^[A-Z][A-Z0-9_]{1,64}$/.test(code)?code:'unclassified';this.report();}
   private report(){try{this.observe?.({...this.progress,activeChannels:this.channels.size});}catch{/* Passive diagnosis cannot authorize or interrupt a channel. */}}
   constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void,private readonly observe?:(value:object)=>void) {
@@ -59,8 +60,12 @@ class GuestChannels {
   }
   private receive(value:unknown):void {
     const v=value as Frame;
-    if(!v||typeof v!=='object'||Array.isArray(v)||!channelPattern.test(v.channel)||!['opened','data','end','close'].includes(v.kind)||
+    if(!v||typeof v!=='object'||Array.isArray(v)||!channelPattern.test(v.channel)||!['opened','data','end','close','renewed'].includes(v.kind)||
       Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+    if(v.kind==='renewed'){
+      if(this.renewal?.channel!==v.channel)throw Error();
+      this.progress.relayRenewals++;this.report();this.renewal.finish();return;
+    }
     if(v.kind==='opened')this.progress.guestOpens++;if(v.kind==='data')this.progress.guestBytes+=v.data.length;this.report();
     const stream=this.channels.get(v.channel);if(!stream)return;
     if(v.kind==='data') {
@@ -95,11 +100,19 @@ class GuestChannels {
     Object.assign(stream,{setNoDelay:()=>stream,setKeepAlive:()=>stream,setTimeout:()=>stream,ref:()=>stream,unref:()=>stream});
     stream.on('error',()=>{});this.channels.set(channel,stream);this.send({kind:'open',channel});return stream;
   }
-  destroy():void {if(this.ended)return;this.ended=true;this.progress.closed=true;this.report();for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
+  renew():Promise<void>{
+    if(this.ended||this.renewal)return Promise.reject(Error('Original native relay renewal unavailable'));
+    return new Promise<void>((resolve,reject)=>{
+      const channel=randomUUID(),timer=setTimeout(()=>finish(Error('Native relay renewal acknowledgement unavailable')),8000);
+      const finish=(error?:Error)=>{clearTimeout(timer);this.renewal=undefined;error?reject(error):resolve();};
+      this.renewal={channel,finish};this.send({kind:'renew-lease',channel},error=>{if(error&&this.renewal?.channel===channel)finish(error);});
+    });
+  }
+  destroy():void {if(this.ended)return;this.ended=true;this.renewal?.finish(Error('Original native relay detached'));this.progress.closed=true;this.report();for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
 }
 
 export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease,observe?:(value:object)=>void):Promise<{
-  url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
+  url:string;token:string;detach():Promise<void>;renew():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
   requestNativePipelineExchange:NonNullable<CustomerHostProductConnection['requestNativePipelineExchange']>;
 }> {
   await lease.assertLive();
@@ -122,27 +135,34 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
     if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));
     // Join an actual native reauthorization before closing its original lease.
     // A late token must be erased, never published into a detached proxy.
-    await renewing;lease.sdkToken.fill(0);
+    await renewing?.catch(()=>undefined);lease.sdkToken.fill(0);
     await lease.close();
   })();
   const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});},observe);
   const armExpiry=()=>{clearTimeout(expiry);expiry=setTimeout(()=>{void detach().catch(()=>{});},Math.max(0,expiresAt-Date.now()));expiry.unref();};
   armExpiry();
+  const renew=():Promise<void>=>{
+    if(detachPromise||revoked||Date.now()>=expiresAt||!lease.renewSdkToken)return Promise.reject(Error('Original native viewer renewal unavailable'));
+    return renewing??=(async()=>{
+      let next:Buffer|undefined;
+      try{
+        await lease.assertLive();next=await lease.renewSdkToken!();
+        if(!Buffer.isBuffer(next)||!/^[A-Za-z0-9._~-]{16,8190}$/.test(next.toString('utf8')))throw Error('Fresh native guest viewer authorization required');
+        await lease.assertLive();
+        if(detachPromise||revoked||Date.now()>=expiresAt)throw Error('Original native viewer expired during renewal');
+        // Renew every layer only after fresh native authorization. An unchanged
+        // host proxy must not outlive the guest relay's independent deadline.
+        await channels.renew();
+        await lease.assertLive();
+        if(detachPromise||revoked||Date.now()>=expiresAt)throw Error('Original native viewer expired during renewal');
+        const previous=lease.sdkToken;lease.sdkToken=next;next=undefined;previous.fill(0);
+        expiresAt=Date.now()+15*60*1000;renewAt=Date.now()+10*60*1000;armExpiry();
+      }finally{next?.fill(0);}
+    })().finally(()=>{renewing=undefined;});
+  };
+  const renewOrDetach=async()=>{try{await renew();}catch(error){void detach().catch(()=>{});throw error;}};
   if(lease.renewSdkToken){
-    renewal=setInterval(()=>{
-      if(detachPromise||renewing||Date.now()<renewAt)return;
-      renewing=(async()=>{
-        let next:Buffer|undefined;
-        try{
-          await lease.assertLive();next=await lease.renewSdkToken!();
-          if(!Buffer.isBuffer(next)||!/^[A-Za-z0-9._~-]{16,8190}$/.test(next.toString('utf8')))throw Error('Fresh native guest viewer authorization required');
-          await lease.assertLive();
-          if(detachPromise||Date.now()>=expiresAt)return;
-          const previous=lease.sdkToken;lease.sdkToken=next;next=undefined;previous.fill(0);
-          expiresAt=Date.now()+15*60*1000;renewAt=Date.now()+10*60*1000;armExpiry();
-        }finally{next?.fill(0);}
-      })().catch(()=>{void detach().catch(()=>{});}).finally(()=>{renewing=undefined;});
-    },1000);renewal.unref();
+    renewal=setInterval(()=>{if(!detachPromise&&!renewing&&Date.now()>=renewAt)void renewOrDetach().catch(()=>{});},1000);renewal.unref();
   }
   // Main-only capability: renderer proxy traffic never receives SDK injection
   // for this route. The original enrolled relay and protected SDK token remain
@@ -236,6 +256,6 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   try {
     await new Promise<void>((resolve,reject)=>{server!.once('error',reject);server!.listen(0,'127.0.0.1',resolve);});
     const address=server.address();if(!address||typeof address==='string')throw Error();
-    await lease.assertLive();return {requestNativePipelineExchange,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
+    await lease.assertLive();return {requestNativePipelineExchange,renew:renewOrDetach,url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
   }catch(error){await detach();throw error;}
 }

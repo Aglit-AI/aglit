@@ -4,7 +4,7 @@ const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const {canonicalPackageOwner}=require('./package-cd-dispatcher.cjs');
-const {parsePackageCdRecoveryStatus}=require('../src/package-cd-report.cjs');
+const {parsePackageCdRecoveryStatus,parsePipelineExecution}=require('../src/package-cd-report.cjs');
 const {readNativeCommandClosure}=require('./package-cd-native-command-closure.cjs');
 const {legacySpawnFailure,admitLegacySpawnFailure}=require('./package-cd-spawn-failure.cjs');
 
@@ -23,22 +23,23 @@ function releaseSignature(config,target) {
 // source may use a changed current plan only within the same package/root/branch.
 function targetForSignature(config,target,signature) {
   let value;try{value=JSON.parse(signature);}catch{throw Error('Original failed command signature unavailable');}
-  if(!Array.isArray(value)||value.length<5||value.length>10||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
+  if(!Array.isArray(value)||value.length<5||value.length>11||value[0]!==target.package||value[1]!==path.resolve(target.directory)||value[2]!==config.branch||
       !Array.isArray(value[3])||!value[3].length||value[3].length>16||new Set(value[3]).size!==value[3].length||value[3].some(stage=>typeof stage!=='string'||stage==='build'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(stage))||
       !Array.isArray(value[4])||value[4].some(input=>typeof input!=='string'||!/^[A-Za-z0-9._/-]+$/.test(input)||input.startsWith('/')||input.split('/').includes('..')))throw Error('Original failed command plan identity changed');
   const previous={...target,stages:value[3],inputs:value[4]};
-  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','pipelinePlan'])delete previous[key];
+  for(const key of ['buildScript','rootScriptScope','nativeBuildInput','macNotaryProfile','pipelinePlan'])delete previous[key];
   let index=5;
   if(typeof value[index]==='string'){
     if(!/^[a-z0-9][a-z0-9:-]*$/.test(value[index]))throw Error('Original build script invalid');
     previous.buildScript=value[index++];
   }
-  for(const key of ['rootScriptScope','nativeBuildInput']){
+  for(const key of ['rootScriptScope','nativeBuildInput','macNotaryProfile']){
     const item=value[index];
     if(!item||typeof item!=='object'||Array.isArray(item)||!Object.hasOwn(item,key))continue;
     if(Object.keys(item).length!==1)throw Error('Original command plan metadata invalid');
     const field=item[key];
     if(key==='rootScriptScope'&&!['all','inputs'].includes(field)||key==='nativeBuildInput'&&(typeof field!=='string'||!path.isAbsolute(field)||path.resolve(field)!==field||/[\x00-\x1f\x7f]/.test(field)))throw Error('Original command plan metadata invalid');
+    if(key==='macNotaryProfile'&&(previous.package!=='packages/desktop-app'||previous.platform!=='darwin'||typeof field!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(field)))throw Error('Original Mac Desktop notarization profile invalid');
     previous[key]=field;index++;
   }
   const policy=value[index];
@@ -68,6 +69,28 @@ function targetForSignature(config,target,signature) {
   if(index!==value.length||releaseSignature(config,previous)!==signature)throw Error('Original failed command signature is not canonical');
   return previous;
 }
+// A disabled gate can pause an already failed Host command without erasing its
+// failure. This classification grants no succession: all native predecessor,
+// original state/signature, recovery and new-source checks still run below.
+function pausedClosedCommandFailure(config,target,state) {
+  if(!state||typeof state!=='object'||Array.isArray(state)||!config||!target||process.platform!=='darwin'||target.package!=='packages/host-app'||target.platform&&target.platform!=='darwin'||
+      state.id!==target.id||state.package!==target.package||state.phase!=='paused'||state.failureCommandClosed!==true||
+      state.nativeClosureUnconfirmed!==undefined&&state.nativeClosureUnconfirmed!==false||
+      typeof state.error!=='string'||!state.error||!instant(state.failedAt)||!instant(state.startedAt)||
+      !commit.test(state.sha||'')||typeof state.stage!=='string'||state.stage==='build')return false;
+  try {
+    const execution=parsePipelineExecution(state.execution),latest=execution.attempts.at(-1);
+    return execution.run.sourceCommit===state.sha&&execution.run.pipelineId===(config.report?.runner||'agle')+':'+target.id&&
+      execution.run.status==='paused'&&execution.attemptsTruncated===false&&
+      latest?.stepId===state.stage&&latest.status==='blocked'&&latest.signal===null&&
+      Number.isInteger(latest.exitCode)&&latest.exitCode>0&&latest.exitCode<=255&&
+      instant(latest.startedAt)&&instant(latest.completedAt)&&
+      Date.parse(state.startedAt)<=Date.parse(latest.startedAt)&&Date.parse(latest.completedAt)<=Date.parse(state.failedAt)&&
+      execution.attempts.slice(0,-1).every(attempt=>['succeeded','blocked'].includes(attempt.status)&&
+        instant(attempt.completedAt)&&Date.parse(attempt.completedAt)<=Date.parse(latest.startedAt));
+  } catch { return false; }
+}
+
 function recoveryClosed(state, assertRecoveryClosed) {
   if (state.recovery===undefined) return true;
   const recovery=parsePackageCdRecoveryStatus(state.recovery);
@@ -132,7 +155,7 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const historicalHost=process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===false;
   const historicalSpawn=process.platform==='darwin'&&legacySpawnFailure(state);
   const reconciledNativeClosure=readNativeCommandClosure(config,target,state,original);
-  if (!['build-failed','attention','waiting'].includes(state.phase) || !completed ||
+  if (!(['build-failed','attention','waiting'].includes(state.phase)||pausedClosedCommandFailure(config,previousTarget,state)) || !completed ||
       JSON.stringify(state.completedStages)!==JSON.stringify(completed) || typeof state.error!=='string' || !state.error ||
       state.failureCommandClosed!==true&&!historicalHost&&!historicalSpawn&&!reconciledNativeClosure || state.nativeClosureUnconfirmed===true || state.id!==target.id || state.package!==target.package ||
       !commit.test(state.sha||'') || state.sha===nextSource || !instant(state.startedAt) || !instant(state.failedAt) ||
@@ -260,4 +283,4 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   return {nextSource,stateFile,stateSha256:original.sha256,signature,previousSignature:state.signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
     archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,...(sourceCustody?{preparedSourceCommit,sourceCustody}:{}),assertUnchanged};
 }
-module.exports={preserveClosedCommandFailure,targetForSignature};
+module.exports={preserveClosedCommandFailure,targetForSignature,pausedClosedCommandFailure};

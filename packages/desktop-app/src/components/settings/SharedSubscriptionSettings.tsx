@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PublicApiSchema } from '@aglit-ai/types';
+import type { createDesktopPublicApiClient } from '../../lib/publicApiClient';
+import type { MacStoreBillingRequest, MacStoreBillingResult } from '../../../../host-setup-shared/src/contracts/mac-store-billing';
+import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
+
+type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
+type StoreBridge = { request(input: { action: 'catalog' } | { action: 'purchase' | 'restore'; serviceTicket: string; publisherUserId: string }): Promise<{ price?: string; trialAvailable?: boolean; storeKey?: string; cancelled?: boolean }> };
+const storeNames = { apple: 'App Store', google: 'Google Play', microsoft: 'Microsoft Store' };
+const managementLinks = { apple: 'https://apps.apple.com/account/subscriptions', google: 'https://play.google.com/store/account/subscriptions', microsoft: 'https://account.microsoft.com/services' };
+
+type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void> };
+export function SharedSubscriptionSettings({ userId, client, nativeStatus, openExternal }: Props) {
+  const native = (window as unknown as { electronAPI?: { windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
+  const mac = native?.macStoreBilling, bridge = mac ?? native?.windowsStoreBilling;
+  const [status, setStatus] = useState<Status | null>(null);
+  const [catalog, setCatalog] = useState<{ price: string; trialAvailable: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const scope = useRef(0);
+  const refresh = useCallback(async (recoverCurrent = true) => {
+    const generation = scope.current;
+    let next = nativeStatus ? await nativeStatus()
+      : await client.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
+    if (!next || typeof next.entitled !== 'boolean' || typeof next.hasSubscription !== 'boolean') throw new Error('Subscription status is unavailable');
+    if (generation !== scope.current) throw new Error('Account changed. Open billing again.');
+    // A failed silent StoreKit lookup must not discard the verified account
+    // status or prevent an explicit purchase/restore from opening StoreKit.
+    setStatus(next);
+    if (mac && recoverCurrent && !next.entitled) {
+      // Pending approvals and reinstalls recover without another checkout or a
+      // silent AppStore.sync prompt. Every native result still needs the server.
+      const current = await mac.request({ action: 'current', appleAccountToken: next.appleAccountToken });
+      for (const transaction of current.transactions ?? []) {
+        if (generation !== scope.current) throw new Error('Account changed. Open billing again.');
+        next = await client.invoke('/subscriptions/mac/verify', { purchaseId: transaction.purchaseId }, { signal: AbortSignal.timeout(30000) });
+        if (generation !== scope.current) throw new Error('Account changed. Open billing again.');
+        await mac.request({ action: 'finish', transactionId: transaction.transactionId });
+      }
+    }
+    if (generation !== scope.current) throw new Error('Account changed. Open billing again.');
+    setStatus(next); return next;
+  }, [client, nativeStatus, mac]);
+  const refreshCatalog = useCallback(async () => {
+    if (!bridge) return;
+    const generation = scope.current; setCatalogBusy(true);
+    try {
+      const result = await bridge.request({ action: 'catalog' });
+      if (generation === scope.current && typeof result.price === 'string') setCatalog({ price: result.price, trialAvailable: result.trialAvailable === true });
+    } catch { if (generation === scope.current) setCatalog(null); }
+    finally { if (generation === scope.current) setCatalogBusy(false); }
+  }, [bridge]);
+  useEffect(() => {
+    const generation = ++scope.current;
+    setStatus(null); setCatalog(null); setError(''); setBusy(false);
+    if (!userId) { setChecking(false); setCatalogBusy(false); return; }
+    setChecking(true);
+    const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); })
+      .finally(() => { if (generation === scope.current) setChecking(false); });
+    // The Mac bridge permits one StoreKit operation at a time.
+    if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); });
+    else void refreshCatalog();
+    const foreground = () => { if (document.visibilityState === 'visible') void refresh().catch(() => {}); };
+    document.addEventListener('visibilitychange', foreground);
+    const timer = setInterval(foreground, 60000);
+    return () => { ++scope.current; clearInterval(timer); document.removeEventListener('visibilitychange', foreground); };
+  }, [userId, refreshCatalog, refresh, mac]);
+  useEffect(() => {
+    if (!status?.expiresAt) return;
+    if (status.expiresAt <= Date.now()) return;
+    const timer = setTimeout(() => {
+      setStatus(value => value && value.expiresAt && value.expiresAt <= Date.now() ? { ...value, entitled: false, hasSubscription: false, trialActive: false } : value);
+      void refresh().catch(() => {});
+    }, Math.min(Math.max(0, status.expiresAt - Date.now()), 2147483647));
+    return () => clearTimeout(timer);
+  }, [status, refresh]);
+  const transact = async (action: 'purchase' | 'restore') => {
+    if (!bridge || busy || !userId) return;
+    const generation = scope.current;
+    const live = () => { if (generation !== scope.current) throw new Error('Account changed. Open billing again.'); };
+    setBusy(true); setError('');
+    try {
+      const current = await refresh(false); live();
+      if (action === 'purchase' && current.entitled) return;
+      if (mac) {
+        const result = await mac.request({ action, appleAccountToken: current.appleAccountToken }); live();
+        if (result.cancelled) return;
+        if (result.pending) { setError('Your purchase is awaiting App Store approval. Check access again after it is approved.'); return; }
+        for (const transaction of result.transactions ?? []) {
+          const next = await client.invoke('/subscriptions/mac/verify', { purchaseId: transaction.purchaseId }, { signal: AbortSignal.timeout(30000) }); live();
+          // The UI acknowledges the native transaction after server verification;
+          // finishing a StoreKit transaction never grants account access.
+          await mac.request({ action: 'finish', transactionId: transaction.transactionId }); live();
+          setStatus(next);
+        }
+        const next = await refresh(); live();
+        if (!next.entitled) setError('No active subscription was found for this account.');
+      } else {
+        const session = await client.invoke('/subscriptions/windows/session', {}, { signal: AbortSignal.timeout(15000) }); live();
+        const result = await native!.windowsStoreBilling!.request({ action, serviceTicket: session.serviceTicket, publisherUserId: session.publisherUserId }); live();
+        if (result.cancelled) return;
+        if (!result.storeKey) throw new Error('Purchase details are unavailable. Try Restore purchases.');
+        const next = await client.invoke('/subscriptions/windows/verify', { storeKey: result.storeKey }, { signal: AbortSignal.timeout(60000) }); live();
+        setStatus(next);
+        if (!next.entitled) setError('No active subscription was found for this account.');
+      }
+    } catch (failure) {
+      if (generation === scope.current) setError(failure instanceof Error ? failure.message : 'Unable to verify the subscription. Try Restore purchases.');
+    } finally { if (generation === scope.current) setBusy(false); }
+  };
+  const follow = (event: import('react').MouseEvent<HTMLAnchorElement>, link: keyof typeof managementLinks | 'terms' | 'privacy', url: string) => {
+    const nativeLinks = (window as unknown as { electronAPI?: { subscriptionLinks?: { open(link: string): Promise<void> } } }).electronAPI?.subscriptionLinks;
+    if (!nativeLinks && !openExternal) return;
+    event.preventDefault();
+    const generation = scope.current;
+    void (nativeLinks ? nativeLinks.open(link) : openExternal!(url)).catch(() => { if (generation === scope.current) setError('Unable to open this page. Try again.'); });
+  };
+  const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
+  return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Aglit subscription">
+    <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600 dark:text-neutral-400">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p></div>
+    {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.entitled ? <div role="status">
+      <p className="font-medium">{status.hasSubscription ? 'Subscription active' : '30-day account trial active'}</p>
+      {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Managed through {storeNames[status.store]}. You can use it on all your devices.</p> : null}
+      {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
+    </div> : bridge ? <div className="space-y-3">
+      {catalog ? <><p className="text-lg font-medium">{catalog.price} per month</p><p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per month. ' : ''}Renews monthly unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600 dark:text-neutral-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
+      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : 'Subscribe monthly'}</button>
+    </div> : <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">Subscribe in the Aglit iOS or Android app. Your subscription will also work here when you sign in with the same account.</p>}
+    {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
+    {userId ? <div className="flex flex-wrap gap-2">
+      {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
+      <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
+      {status?.store ? <a className={button} href={managementLinks[status.store]} onClick={event => follow(event, status.store!, managementLinks[status.store!])} target="_blank" rel="noreferrer">Manage subscription</a> : null}
+    </div> : null}
+    <p className="flex gap-4 text-xs text-neutral-600 dark:text-neutral-400"><a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
+  </section>;
+}

@@ -1,3 +1,4 @@
+import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {loginCustomerWindowsCodex} from './customer-windows-codex-login';
 import { resolveCustomerWindowsCodexLoginCommand } from './customer-windows-codex-command';
 import fs from 'node:fs';
@@ -6,11 +7,12 @@ import {randomUUID} from 'node:crypto';
 import {readCustomerWindowsNativeOwner} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory,runCustomerWindowsVerification} from './customer-windows-guest-custody';
 import {isPrivateCustomerProfile} from './customer-host-package';
-import {loginCustomerCodex,normalizeCustomerGeminiCredential} from './customer-codex-login';
+import {loginCustomerCodex} from './customer-codex-login';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 
-type Provider='codex'|'claude'|'grok'|'gemini';
-const providers:readonly Provider[]=['codex','claude','grok','gemini'];
+type Provider='codex'|'claude'|'grok';
+const providers:readonly Provider[]=['codex','claude','grok'];
+const historicalProviders:readonly string[]=[...providers,'gemini'];
 // Other OAuth providers currently have a qualified Mac helper only. Keep the
 // Windows account flow scoped to its actual supported credential adapter.
 const windowsProviders=['codex'] as const;
@@ -48,7 +50,6 @@ function normalize(provider:Provider,input:Buffer):Buffer {
   const v=JSON.parse(input.toString('utf8'));
   const token=(value:unknown):value is string=>typeof value==='string'&&Boolean(value.trim())&&value.length<=65536;
   if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('Provider account unavailable');
-  if(provider==='gemini')return normalizeCustomerGeminiCredential(input);
   if(provider==='codex'){
     if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.agent_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
       !token(v.tokens?.access_token)||!token(v.tokens?.refresh_token)||!token(v.tokens?.id_token)||
@@ -91,14 +92,14 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
   const file=async(provider:Provider)=>{
     await live();
     if(!path.win32.isAbsolute(deps.home)||(await fs.promises.realpath(deps.home)).toLowerCase()!==deps.home.toLowerCase())throw new Error('Native user home required');
-    const parent=path.win32.join(deps.home,{codex:'.codex',claude:'.claude',grok:'.grok',gemini:'.gemini'}[provider]);
-    const target=path.win32.join(parent,provider==='claude'?'.credentials.json':provider==='gemini'?'oauth_creds.json':'auth.json');
+    const parent=path.win32.join(deps.home,{codex:'.codex',claude:'.claude',grok:'.grok'}[provider]);
+    const target=path.win32.join(parent,provider==='claude'?'.credentials.json':'auth.json');
     const st=await fs.promises.lstat(target);
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>65536||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase()||
       await runCustomerWindowsVerification(accountFileScript,{directory:parent,file:target})!=='owned')throw new Error('Provider account unavailable');
     return target;
   };
-  type AccountIndex={kind:'customer-windows-account-index-v1';sid:string;hostBinding:string;vmId:string;accounts:Partial<Record<Provider,string>>};
+  type AccountIndex={kind:'customer-windows-account-index-v1';sid:string;hostBinding:string;vmId:string;accounts:Partial<Record<Provider|'gemini',string>>};
   const readIndex=async(vmId:string):Promise<AccountIndex>=>{
     const owner=await live();const target=path.win32.join(directory,'index-'+vmId+'.dpapi');
     const empty:AccountIndex={kind:'customer-windows-account-index-v1',...owner,vmId,accounts:{}};
@@ -106,7 +107,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>32768||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw new Error('Private fixed account index required');
     const fd=await fs.promises.open(target,'r');let bytes:Buffer|undefined;
     try{const before=await fd.stat();if(before.ino!==st.ino||before.dev!==st.dev||before.size!==st.size)throw Error();bytes=Buffer.alloc(before.size);let offset=0;while(offset<bytes.length){const read=await fd.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw Error();offset+=read.bytesRead;}const after=await fd.stat();const current=await fs.promises.lstat(target);if(after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||current.ino!==before.ino||current.dev!==before.dev)throw Error();
-     const value=JSON.parse(storage.decodeString(bytes));if(!value||Object.keys(value).sort().join(',')!=='accounts,hostBinding,kind,sid,vmId'||value.kind!==empty.kind||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||value.vmId!==vmId||!value.accounts||typeof value.accounts!=='object'||Array.isArray(value.accounts)||Object.entries(value.accounts).some(([provider,id])=>!providers.includes(provider as Provider)||typeof id!=='string'||!uuid.test(id)))throw Error();return value;
+     const value=JSON.parse(storage.decodeString(bytes));if(!value||Object.keys(value).sort().join(',')!=='accounts,hostBinding,kind,sid,vmId'||value.kind!==empty.kind||value.sid!==owner.sid||value.hostBinding!==owner.hostBinding||value.vmId!==vmId||!value.accounts||typeof value.accounts!=='object'||Array.isArray(value.accounts)||Object.entries(value.accounts).some(([provider,id])=>!historicalProviders.includes(provider)||typeof id!=='string'||!uuid.test(id)))throw Error();return value;
     }catch{throw new Error('Original native account index required');}finally{bytes?.fill(0);await fd.close();}
   };
   const writeIndex=async(index:AccountIndex)=>{
@@ -125,6 +126,24 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     }finally{bytes?.fill(0);credential?.fill(0);}
   };
   const api={
+    async codexModels(signal: AbortSignal, vmId?: string) {
+      await live(); signal.throwIfAborted();
+      let credential: Buffer | null = null;
+      if (vmId) {
+        await deps.assertEnrolledVm(vmId);
+        const accountId = (await readIndex(vmId)).accounts.codex;
+        if (accountId) credential = await api.credential({ provider: 'codex', accountId, vmId });
+      }
+      credential ??= await readLogin();
+      if (!credential) {
+        const target = await file('codex');
+        const bytes = await fs.promises.readFile(target);
+        try { credential = normalize('codex', bytes); await file('codex'); }
+        finally { bytes.fill(0); }
+      }
+      try { return await readCodexAccountModels(credential, signal, live); }
+      finally { credential.fill(0); }
+    },
     async signIn(signal:AbortSignal){
       await live();if(importing)throw Error('Provider import already pending');importing=true;
       let credential:Buffer|undefined,normalized:Buffer|undefined,encoded:Buffer|undefined;

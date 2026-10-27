@@ -143,6 +143,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   codex: [
     { id: 'gpt-6-astra', name: 'gpt-6-astra', supportsVision: true },
     { id: 'gpt-6-sol', name: 'gpt-6-sol', supportsVision: true },
+    { id: 'gpt-6-luna', name: 'gpt-6-luna', supportsVision: true },
     {
       id: DEFAULT_AGLIT_MODEL,
       name: DEFAULT_AGLIT_MODEL,

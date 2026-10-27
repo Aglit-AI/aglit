@@ -13,10 +13,33 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 
-// 2025.11.1 regressed quick-tunnel creation for our Anywhere Access flow.
-// Keep a known-good default until upstream stabilizes again.
-const CLOUDFLARED_VERSION = '2025.8.1';
+// Keep developer installs aligned with the reviewed packaged connector.
+const CLOUDFLARED_VERSION = '2026.10.4';
+// Archive digests from Cloudflare's official GitHub release asset metadata.
+const CLOUDFLARED_ASSETS = {
+  'cloudflared-darwin-amd64.tgz': {
+    'bytes': 21798275,
+    'sha256': 'f11fbef4207d715892331917dafd437f032cf4b7137ed64dea3008338c1c613d'
+  },
+  'cloudflared-darwin-arm64.tgz': {
+    'bytes': 19834425,
+    'sha256': '68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f'
+  },
+  'cloudflared-linux-amd64': {
+    'bytes': 40247428,
+    'sha256': 'ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42'
+  },
+  'cloudflared-linux-arm64': {
+    'bytes': 37660620,
+    'sha256': '2b7203b4fb0ba28a0c1e12f8855ce2c25f76d266a8d5edafac5540b6812acff6'
+  },
+  'cloudflared-windows-amd64.exe': {
+    'bytes': 55344848,
+    'sha256': '411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8'
+  }
+};
 
 function expandHome(inputPath) {
   if (!inputPath) return inputPath;
@@ -73,6 +96,7 @@ class CloudflaredInstaller {
 
     try {
       const output = await this.execCommand(`"${localPath}" --version`);
+      if (!output.includes(`cloudflared version ${CLOUDFLARED_VERSION} `)) return false;
       this.log(`✅ cloudflared already installed: ${output.trim()}`);
       return true;
     } catch {
@@ -107,8 +131,9 @@ class CloudflaredInstaller {
     }
 
     return {
-      url: `https://github.com/cloudflare/cloudflared/releases/latest/download/${filename}`,
+      url: `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${filename}`,
       filename,
+      ...CLOUDFLARED_ASSETS[filename],
       isTarball: filename.endsWith('.tgz'),
       isWindows: this.platform === 'win32'
     };
@@ -181,6 +206,15 @@ class CloudflaredInstaller {
     const finalPath = path.join(INSTALL_DIR, binaryName);
 
     try {
+      const digest = crypto.createHash('sha256');
+      let bytes = 0;
+      for await (const chunk of fs.createReadStream(downloadPath)) {
+        bytes += chunk.length;
+        digest.update(chunk);
+      }
+      if (bytes !== downloadInfo.bytes || digest.digest('hex') !== downloadInfo.sha256) {
+        throw new Error('Downloaded cloudflared does not match the pinned release checksum');
+      }
       if (downloadInfo.isTarball) {
         // Extract tarball
         this.log(`📦 Extracting tarball...`);

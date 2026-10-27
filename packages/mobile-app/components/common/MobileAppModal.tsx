@@ -4,6 +4,7 @@ import {
   Platform,
   type ModalProps as ReactNativeModalProps,
 } from 'react-native';
+import { MobileAdaptiveViewport } from './MobileAdaptiveViewport';
 
 type MobileAppModalProps = ReactNativeModalProps & {
   landscapeOnly?: boolean;
@@ -43,7 +44,7 @@ export function MobileAppModal({
       supportedOrientations={resolvedSupportedOrientations}
       {...rest}
     >
-      {children}
+      {transparent ? children : <MobileAdaptiveViewport>{children}</MobileAdaptiveViewport>}
     </ReactNativeModal>
   );
 }
