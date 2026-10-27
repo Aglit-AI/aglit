@@ -13,6 +13,7 @@ STOP=False
 DEADLINE=time.monotonic()+840
 VOLUME=None
 CURRENT_PLAN=None
+REQUESTED_COMPONENT=None
 def need(ok,message):
     if not ok:raise RuntimeError(message)
 require=need
@@ -814,12 +815,18 @@ def maintenance_ancestor(owner):
         need(candidate > 1 and candidate not in seen, 'Original maintenance ancestor unavailable')
         seen.add(candidate)
         args, native = original_argv(candidate)
-        if len(args) == 14 and args[1] == str(wrapper):
+        if len(args) in (14, 18) and args[1] == str(wrapper):
             need(Path(args[0]).is_absolute() and Path(args[0]).name == 'node'
                  and args[2:9] == ['--label', 'package-output-retention', '--wait-ms', '0',
                                     '--disk-mode', 'maintenance', '--']
                  and args[9] == args[0] and args[10:12] == [str(collector), '--inside'],
                  'Exact nonallocating package maintenance command required')
+            if len(args) == 18:
+                need(args[14] == '--operation' and UUID_RE.fullmatch(args[15])
+                     and args[16:] == ['--component', 'expanded-app']
+                     and Path(CONTEXT['capsule']).name == args[15]
+                     and REQUESTED_COMPONENT in (None, sha(b'artifacts/mac-arm64')),
+                     'Exact original expanded-app maintenance selection required')
             trigger = maintenance_trigger(CONTEXT, args[12], args[13])
             start_ns = int(native['startSeconds']) * 1_000_000_000 + int(native['startMicroseconds']) * 1000
             need(expected_source['identity'][7] <= start_ns
@@ -1137,13 +1144,14 @@ def summary(witness, digest):
 
 
 def main():
-    global CONTEXT, VOLUME, CURRENT_PLAN, DEADLINE
+    global CONTEXT, VOLUME, CURRENT_PLAN, DEADLINE, REQUESTED_COMPONENT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--capsule', type=Path, required=True)
     parser.add_argument('--allocation-sha256', required=True)
     parser.add_argument('--component')
     parser.add_argument('action', choices=['seal', 'retire'])
     args = parser.parse_args()
+    REQUESTED_COMPONENT = args.component
     DEADLINE = time.monotonic() + 840
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
