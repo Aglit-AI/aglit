@@ -6,13 +6,14 @@ import { extractBearerCredential } from './bearer-credential';
  * Built with Hono for optimal Cloudflare Workers performance.
  */
 
+import { handleUserDeviceHeartbeat } from './user-device-heartbeat-handler';
 import { handleUpdateUserProfile } from './user-profile-update-handler';
 import { acceptedTeamNotificationRecipient } from './team-notification-recipient-policy';
 import { buildFcmData } from './fcm-notification-data';
 import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { mergeDeviceTelemetry } from './device-telemetry';
-import { loadCurrentDeviceTelemetries } from './device-telemetry-store';
+import { loadCurrentDeviceTelemetries, writeCurrentDeviceTelemetry } from './device-telemetry-store';
 import { authorizedManagedDeviceIds } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
@@ -66,7 +67,7 @@ import {
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
-import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
+import { getEmployeeDesktopLabel, remoteDeviceRegistrationSignature } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
   vmRecoveryForDevice,
@@ -6577,6 +6578,8 @@ app.get('/me/remote-access', requireAuth, async c => {
 
 // ======================================================================// MULTI-DEVICE REMOTE ACCESS ENDPOINTS
 // ======================================================================
+app.post('/me/devices/:deviceId/heartbeat', requireAuth, handleUserDeviceHeartbeat);
+
 /**
  * POST /me/devices
  * Register or update a user-owned device for remote access.
@@ -6681,6 +6684,15 @@ app.post('/me/devices', requireAuth, async c => {
       lastUpdated: now,
       lastSeen: now,
     };
+
+    // Old clients and process restarts may repeat registration. Preserve live
+    // presence without rewriting the owner list, device row or either index.
+    if (existingDevice?.enabled === true && newDevice.enabled && normalizedPlatform && normalizedSpecs &&
+        remoteDeviceRegistrationSignature(existingDevice) === remoteDeviceRegistrationSignature(newDevice) &&
+        await writeCurrentDeviceTelemetry(c.env, { deviceId, platform: normalizedPlatform,
+          specs: normalizedSpecs, lastSeen: now })) {
+      return c.json({ success: true, deviceId, deviceName, totalDevices: record.devices.length });
+    }
 
     if (existingIndex >= 0) {
       record.devices[existingIndex] = newDevice;
@@ -6881,8 +6893,8 @@ app.get('/me/devices', requireAuth, async c => {
     });
     const managedDevices = await listManagedRegistryDevicesForUser(c.env, acting.subject);
     const [telemetry, liveDevices] = await Promise.all([
-      loadCurrentDeviceTelemetries(c.env, managedDevices.map(device => device.deviceId)).catch(error => {
-        console.warn('[UserManagement] Managed-device telemetry unavailable', {
+      loadCurrentDeviceTelemetries(c.env, [...personalDevices, ...scopedDevices, ...managedDevices].map(device => device.deviceId)).catch(error => {
+        console.warn('[UserManagement] Device telemetry unavailable', {
           error: error instanceof Error ? error.message : String(error),
         });
         return new Map();
@@ -6943,7 +6955,8 @@ app.get('/me/devices', requireAuth, async c => {
       }
     >();
 
-    for (const device of personalDevices) {
+    for (const registration of personalDevices) {
+      const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
       if (isHiddenHostTransportDeviceId(device.deviceId)) {
         continue;
       }
@@ -6972,7 +6985,8 @@ app.get('/me/devices', requireAuth, async c => {
     const authorizedManagedDeviceIds = new Set(
       managedDevices.map(device => device.deviceId.toLowerCase())
     );
-    for (const device of scopedDevices) {
+    for (const registration of scopedDevices) {
+      const device = mergeDeviceTelemetry(registration, [telemetry.get(registration.deviceId)]);
       // Company membership can expose shared rows, but cannot override the
       // managed computer's effective team policy used by remote authentication.
       const normalizedDeviceId = device.deviceId.trim().toLowerCase();
