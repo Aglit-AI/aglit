@@ -120,7 +120,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
 
       val notificationId = (data["id"] ?: data["sessionId"] ?: data.hashCode().toString()).hashCode()
       val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(context.applicationInfo.icon)
+        .setSmallIcon(R.drawable.notification_icon)
         .setContentTitle(data["title"] ?: "Aglit AI")
         .setContentText(data["message"] ?: data["body"] ?: "Action required")
         .setPriority(NotificationCompat.PRIORITY_HIGH)
