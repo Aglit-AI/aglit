@@ -3,6 +3,7 @@ import { MOBILE_PROVIDER_SIGN_IN_TIMEOUT_MS, type MobileOAuthProvider } from '..
 import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
 import { authorizeMobileProxy, mobileProxyAvailable, mobileProxyModels, prepareMobileProviderProxy, stopMobileProviderProxy } from './mobileProviderProxy';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { withMobileComputerExecution, type MobileComputerExecution } from './backgroundExecution';
 import { RUNTIME_API_ROUTE_DEFS, type ExecuteOnDeviceComputerToolInput } from '@aglit-ai/types/generated/runtime-api-types';
 
 export type AgentEvent = { role: 'user' | 'assistant' | 'tool'; text: string };
@@ -159,7 +160,7 @@ export const bindNativeCodexAccount = (namespace?: string, provider?: MobileOAut
 export class MobileCodexAdapter {
   private thread: { id: string; model: string; assistant: string; tools: boolean; generation: number } | null = null;
   constructor(
-    private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal) => Promise<{ text: string }>,
+    private readonly execute: (input: ExecuteOnDeviceComputerToolInput, signal: AbortSignal, execution?: MobileComputerExecution) => Promise<{ text: string }>,
     private readonly event: (event: AgentEvent) => void,
     private readonly session?: MobileCodexSession,
     private readonly selection?: () => { namespace?: string; provider: MobileOAuthProvider },
@@ -294,14 +295,17 @@ export class MobileCodexAdapter {
   async run(message: string, model: string, assistant: string, signal: AbortSignal, systemPrompt = ''): Promise<string> {
     const timing = this.session?.timing ?? startMobileTurnTiming();
     try {
-      if (!await this.connected(timing)) throw new Error('Connect your provider account in computer settings first.');
-      const output = await this.turn(message, model, assistant, signal, true, systemPrompt, timing);
+      const output = await withMobileComputerExecution(`${assistant}: computer task`, signal, async execution => {
+        if (!await this.connected(timing)) throw new Error('Connect your provider account in computer settings first.');
+        execution.progress();
+        return this.turn(message, model, assistant, execution.signal, true, systemPrompt, timing, execution);
+      });
       timing.mark('provider_complete');
       return output;
     } catch (error) { timing.mark('provider_error'); throw error; }
   }
 
-  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming): Promise<string> {
+  private async turn(message: string, model: string, assistant: string, signal: AbortSignal, visible: boolean, systemPrompt = '', timing?: MobileTurnTiming, execution?: MobileComputerExecution): Promise<string> {
     await connection.open();
     if (signal.aborted) throw new Error('Stopped. Your files are saved.');
     if (!this.thread || this.thread.model !== model || this.thread.assistant !== assistant || this.thread.tools !== visible || this.thread.generation !== connection.generation) {
@@ -322,6 +326,7 @@ export class MobileCodexAdapter {
       if (this.session) { this.session.threadId = result.thread.id; await this.session.publish({ type: 'thread', threadId: result.thread.id }); }
     }
     timing?.mark('thread_ready');
+    execution?.progress();
     const threadId = this.thread.id;
     const toolController = new AbortController();
     const stopTools = () => toolController.abort();
@@ -337,6 +342,13 @@ export class MobileCodexAdapter {
     let finish: (error?: Error) => void = () => {};
     const done = new Promise<void>((resolve, reject) => { finish = error => { if (settled) return; settled = true; error ? reject(error) : resolve(); }; });
     void done.catch(() => {});
+    let publications = Promise.resolve();
+    const publish = (event: MobileProviderEvent) => {
+      if (!this.session) return Promise.resolve();
+      publications = publications.then(() => this.session!.publish(event));
+      void publications.catch(error => finish(error));
+      return publications;
+    };
     const receive = (envelope: RpcMessage) => {
       const params = envelope.params;
       if (envelope.method === 'bridge/failed') { finish(new Error('Codex disconnected')); return; }
@@ -354,6 +366,7 @@ export class MobileCodexAdapter {
         return;
       }
       if (eventTurnId !== turnId) { rejectCall(envelope); return; }
+      execution?.progress();
       if (serverCall || (envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string' && params.delta) ||
           (envelope.method === 'item/completed' && params.item?.type === 'agentMessage' && params.item.text)) timing?.mark('first_response');
       if (envelope.id !== undefined && envelope.method) {
@@ -371,13 +384,13 @@ export class MobileCodexAdapter {
                 !params.arguments || Object.keys(params.arguments).length !== 1 ||
                 typeof params.arguments.request_json !== 'string' || params.arguments.request_json.length > 300000) throw new Error('Invalid mobile tool call');
             input = JSON.parse(params.arguments.request_json) as ExecuteOnDeviceComputerToolInput;
-            if (this.session) await this.session.publish({ type: 'tool_start', id: callId, input });
+            await publish({ type: 'tool_start', id: callId, input });
             if (visible) this.event({ role: 'tool', text: `Running ${input.action}` });
-            const result = await this.execute(input, toolController.signal);
+            const result = await this.execute(input, toolController.signal, execution);
             text = result.text;
-            if (this.session) await this.session.publish({ type: 'tool_complete', id: callId, input, result });
+            await publish({ type: 'tool_complete', id: callId, input, result });
           } catch (error) { text = error instanceof Error ? error.message : 'Mobile tool failed'; success = false; }
-          if (!success && this.session) await this.session.publish({ type: 'tool_error', id: callId, input, error: text });
+          if (!success) await publish({ type: 'tool_error', id: callId, input, error: text });
           if (visible) this.event({ role: 'tool', text: text.slice(0, 4000) });
           await connection.reply(id, { contentItems: [{ type: 'inputText', text: text.slice(0, 32000) }], success });
         })().catch(error => finish(error));
@@ -385,11 +398,11 @@ export class MobileCodexAdapter {
       }
       if (params?.threadId !== threadId) return;
       if (this.session && envelope.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
-        void this.session.publish({ type: 'text_delta', delta: params.delta, id: params.itemId }).catch(error => finish(error));
+        void publish({ type: 'text_delta', delta: params.delta, id: params.itemId });
       }
       if (envelope.method === 'item/completed' && params.item?.type === 'agentMessage') {
         const text = params.item.text;
-        if (typeof text === 'string' && text && this.session) void this.session.publish({ type: 'message', id: params.item.id, text }).catch(error => finish(error));
+        if (typeof text === 'string' && text && this.session) void publish({ type: 'message', id: params.item.id, text });
         if (typeof text === 'string' && text) { output += (output ? '\n' : '') + text; if (visible) this.event({ role: 'assistant', text }); }
       }
       if (envelope.method === 'turn/completed') {
@@ -406,6 +419,7 @@ export class MobileCodexAdapter {
     const timer = setTimeout(abort, 180000);
     signal.addEventListener('abort', abort, { once: true });
     try {
+      if (signal.aborted) throw new Error('Stopped. Your files are saved.');
       if (visible) this.event({ role: 'user', text: message });
       const result = await connection.request('turn/start', { threadId, input: [{ type: 'text', text: message, text_elements: [] }] }, late => {
         if (typeof late?.turn?.id === 'string') void connection.request('turn/interrupt', { threadId, turnId: late.turn.id }).catch(() => {});
@@ -417,10 +431,15 @@ export class MobileCodexAdapter {
       const buffered = early.splice(0); earlySize = 0;
       for (const envelope of buffered) receive(envelope);
       await done;
+      await publications;
       return output;
     } finally {
       for (const envelope of early.splice(0)) rejectCall(envelope);
       clearTimeout(timer); signal.removeEventListener('abort', abort); signal.removeEventListener('abort', stopTools); toolController.abort(); unsubscribe();
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([publications.catch(() => {}), new Promise<void>(resolve => { drainTimer = setTimeout(resolve, 5000); })]);
+      } finally { clearTimeout(drainTimer); }
       if (!completedNormally) {
         if (turnId) void connection.request('turn/interrupt', { threadId, turnId }).catch(() => {});
         this.clear();

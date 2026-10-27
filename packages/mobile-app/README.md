@@ -31,6 +31,12 @@ When relaunching a physical iPhone dev client, the fresh Metro URL passed at lau
 
 Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
 
+### On-device computer background work
+
+Explicit model turns and standalone terminal commands request a native execution lease while the app is active. Android uses a visible, stoppable data-sync foreground service when notifications are enabled. iOS uses continued processing where admitted, otherwise a finite background task; this is not a 24/7 service. Native expiry interrupts the operation and preserves saved files/messages. If a lease is unavailable, work can continue only while Aglit stays active. Closing the computer, explicit Stop, and account revocation still cancel work. Persisted chat turns interrupted by process termination remain interrupted and are never automatically replayed.
+
+The lease protects existing execution; it does not supply the currently absent Android Codex harness. Mobile OS limits still apply to WebView/browser rendering and interaction in the background. Return to the app for browser work that needs a visible page, approval, login, or other user interaction.
+
 ### Package releases
 
 Package builds create signed store artifacts and save their source and hash.
