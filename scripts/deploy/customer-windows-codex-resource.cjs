@@ -32,7 +32,7 @@ try{
   $reader=[Xml.XmlReader]::Create($entry,$settings)
   try{$doc=[Xml.XmlDocument]::new();$doc.XmlResolver=$null;$doc.Load($reader)}finally{$reader.Dispose();$entry.Dispose()}
   $identity=$doc.DocumentElement.SelectSingleNode('*[local-name()="Identity"]')
-  if(!$identity -or $identity.Attributes.Count -ne 4 -or $identity.Name -cne 'Identity' -or $identity.GetAttribute('Name') -cne 'OpenAI.Codex' -or $identity.GetAttribute('ProcessorArchitecture') -cne 'x64' -or $identity.GetAttribute('Version') -cne $r.version -or $identity.GetAttribute('Publisher') -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Exact official installer identity required'}
+  if(!$identity -or $identity.Attributes.Count -ne 4 -or $identity.LocalName -cne 'Identity' -or $identity.GetAttribute('Name') -cne 'OpenAI.Codex' -or $identity.GetAttribute('ProcessorArchitecture') -cne 'x64' -or $identity.GetAttribute('Version') -cne $r.version -or $identity.GetAttribute('Publisher') -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Exact official installer identity required'}
  }finally{$zip.Dispose()}
 }finally{$stream.Dispose()}
 [Console]::Write('reviewed')`;
