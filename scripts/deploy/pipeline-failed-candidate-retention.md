@@ -261,3 +261,10 @@ producer still must match its original source commit byte for byte; the collecto
 reads that producer's own required package names. This adds no retirement
 authority: original journal closure, source custody, native references, current
 and donor exclusions, and original cleanup locks remain required.
+
+Closed Desktop capture retirement also recognizes the original supported native
+inspection/reboot reconciliation when its immutable archived failure flag remains
+false. The existing closure verifier must accept the original receipt and controls,
+and its callback must match the exact closed dispatch row and reconciliation event.
+The archived state and successor admission remain unchanged; absent processes, a
+closed row alone or unknown native closure cannot qualify the capture.
