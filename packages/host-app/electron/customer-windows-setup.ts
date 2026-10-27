@@ -141,11 +141,10 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         if (command !== 'start') await stopOriginal(signal, deps.disconnectGuest);
         if (command !== 'stop') {
           const original=await custody.ownerRecord();
-          const power=await powerState();
           await custody.open(deps.backgroundVm?'headless':'separate',signal);
           await runtime.waitForEnrollment(signal);
-          if(power==='stopped')await runtime.resumeInstalledSharedApplication(signal);
-          // Reconnect only; do not repeat account import, app install or configuration.
+          // Windows/Desktop owns its installed software startup and recovery.
+          // Reconnect only: no original Desktop inventory or guest tool checks.
           const reconnectDeadline=Date.now()+60000;
           for (;;) {
             deps.assertControlActive?.();
@@ -376,10 +375,9 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     openVm:() => exclusive(async signal => {
       if(!await custody.hasPreparedInstallation()){reportActivation('Preparing Windows…');await runtime.resumeUnattendedPreparation(signal);}
-      const power=await powerState();
       reportActivation('Starting your mini computer…');await custody.open(deps.backgroundVm?'headless':'separate',signal);
       await runtime.waitForEnrollment(signal);
-      if(await configured()){reportActivation('Connecting your mini computer…');if(power==='stopped')await runtime.resumeInstalledSharedApplication(signal);}
+      if(await configured())reportActivation('Connecting your mini computer…');
     }),
     retireDevelopmentSoftware:(apply=false) => exclusive(signal => runtime.retireDevelopmentSoftware(signal,apply)),
     stopVm:() => exclusive(async () => custody.stop()),
