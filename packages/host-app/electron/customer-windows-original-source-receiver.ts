@@ -9,7 +9,7 @@ import { isPrivateCustomerProfile } from './customer-host-package';
 import { runCustomerWindowsVerification } from './customer-windows-private-custody';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { customerWindowsSourceLocalPath, customerWindowsSourceRequestUuid,
-  parseCustomerWindowsOriginalSourceRequest } from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
+  parseCustomerWindowsOriginalSourceRequest, type CustomerWindowsOriginalSourceStage, type CustomerWindowsOriginalSourceFailure } from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
 
 /** Native activation carries only this UUID, never a path or executable. The
  * main entry must dispatch only in an already-running single-instance Host. */
@@ -171,8 +171,10 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
     // and exact original Host occurrence validation.
     consumed.add(requestId);
     let response:CustomerWindowsOriginalSourceResponse;
+    let failureStage:CustomerWindowsOriginalSourceStage='lease';
     try{
       if(request.action==='stop'){
+        failureStage='stop';
         if(!current||current.lease.id!==request.leaseId)throw Error('Exact active source lease required');
         await current.close();response={kind:'aglit-windows-original-source-response-v1',requestId,status:'stopped',backendReload:'unavailable',leaseId:request.leaseId};
       }else{
@@ -192,11 +194,11 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
         });
         try{
           const assertSourceRoot=()=>assertCheckout(request.sourceRoot,request.sourceCommit,lease);
-          await assertSourceRoot();
-          const node=await prepareCustomerWindowsOriginalSourceNode(lease);
-          producer=await startCustomerWindowsOriginalSourceProducer({profile:deps.profile,sourceRoot:request.sourceRoot,
+          failureStage='checkout';await assertSourceRoot();
+          failureStage='node';const node=await prepareCustomerWindowsOriginalSourceNode(lease);
+          failureStage='producer';producer=await startCustomerWindowsOriginalSourceProducer({profile:deps.profile,sourceRoot:request.sourceRoot,
             baseline:installedCustomerWindowsGuestBaseline(),lease,node,assertSourceRoot});
-          renderer=await mountCustomerWindowsOriginalSourceRenderer({contents:deps.window.webContents,lease,source:producer,restore});
+          failureStage='renderer';renderer=await mountCustomerWindowsOriginalSourceRenderer({contents:deps.window.webContents,lease,source:producer,restore});
           const owned={lease,producer,renderer,close};current=owned;
           unsubscribe=lease.onRevoked(()=>{void close().catch(()=>undefined);});
           let observing=false;
@@ -204,14 +206,20 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
             if(observing||closing)return;observing=true;
             void renderer!.assertLive().catch(()=>close()).finally(()=>{observing=false;}).catch(()=>undefined);
           },15000);heartbeat.unref();
-          await lease.assertLive();await deps.window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
-          const sourceSha256=await renderer.assertLive();await assertNative();await lease.assertLive();
+          failureStage='navigation';await lease.assertLive();await deps.window.loadURL(CUSTOMER_HOST_CONSOLE_ORIGIN+'/');
+          failureStage='observation';const sourceSha256=await renderer.assertLive();await assertNative();await lease.assertLive();
           if(current!==owned)throw Error('Original source presentation changed');
           response={kind:'aglit-windows-original-source-response-v1',requestId,status:'renderer-source-ready',
             backendReload:'unavailable',leaseId:lease.id,sourceSha256,expiresAt:lease.expiresAt};
         }catch(error){await close();throw error;}
       }
-    }catch{
+    }catch(error){
+      const reasons=['Original local-test source lease unavailable','Source worktree unavailable','Original Node extraction unavailable','Original source Node file required','Original source Node bytes changed','Original Vite source producer unavailable','Original renderer source producer unavailable','Closed source file snapshot required','Admitted source snapshot required','Original source presentation changed'];
+      const reason=error instanceof Error&&reasons.includes(error.message)?error.message:'Source boundary unavailable';
+      const diagnostic:CustomerWindowsOriginalSourceFailure={kind:'aglit-windows-original-source-failure-v1',requestId,stage:failureStage,reason};
+      // A separate fixed private CreateNew receipt preserves the closed response
+      // protocol and records no source paths, arbitrary errors or credentials.
+      try{await assertNative();await runCustomerWindowsVerification(nativeAdmission,{mode:'response',directory,path:path.join(directory,'diagnostic.json'),json:JSON.stringify(diagnostic)});}catch{/* Diagnostic failure cannot admit a source request. */}
       response={kind:'aglit-windows-original-source-response-v1',requestId,status:'rejected',backendReload:'unavailable'};
     }
     try{

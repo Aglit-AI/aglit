@@ -25,3 +25,7 @@ export function parseCustomerWindowsOriginalSourceRequest(v: unknown): CustomerW
     return v as CustomerWindowsOriginalSourceRequest;
   throw Error('Original source request action required');
 }
+
+/** Private native diagnostic only; no paths, content or credentials. */
+export type CustomerWindowsOriginalSourceStage = 'lease' | 'checkout' | 'node' | 'producer' | 'renderer' | 'navigation' | 'observation' | 'stop';
+export type CustomerWindowsOriginalSourceFailure = Readonly<{kind:'aglit-windows-original-source-failure-v1';requestId:string;stage:CustomerWindowsOriginalSourceStage;reason:string}>;
