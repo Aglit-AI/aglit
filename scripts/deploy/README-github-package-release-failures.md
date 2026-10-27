@@ -29,6 +29,21 @@ The native publication owner reports coordinator failures as the fixed category
 bounded HTTP status in its existing diagnostic without emitting the response
 body. A conflict is still a hold, not permission to take over.
 
+Publication owners are scoped by package, channel and platform. Different
+platforms retain independent OS update pointers; a nonclosed owner of the same
+version still excludes another platform because both would modify its GitHub
+tag and release. The original package/channel table is preserved as a fenced
+archive; current owners use `package_publication_platform_owners`. Its migration
+retains the original binding, nonce digest, authentication scope and outcome.
+
+New native writers authorize platform assets separately and acquire the shared
+global-latest gate only around the final release promotion. Explicit gate
+contention waits for at most three minutes; unknown failures never replay a
+mutation. The gate releases after successful promotion, or the existing owner
+proves its native child closed through normal settlement. Legacy writers keep
+their original whole-writer exclusion, including an already held Windows owner;
+elapsed time or platform migration does not settle that original outcome.
+
 For an existing original owner, `package-publication-owner.cjs --inspect
 <absolute-publication-authority.json>` sends `package-publication-inspect` through
 the installed native runner credentials. The closed request requires the exact
