@@ -156,14 +156,16 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
   };
   let stopping: Promise<void> | undefined;
-  const cancelAndStop = (): Promise<void> => stopping ??= (async () => {
+  const cancelAndStop = (allowInactiveForHostClose = false): Promise<void> => stopping ??= (async () => {
       operation?.abort(); await operationSettled;
       await live();
       const saved = await custody.savedState();
       // Creation cannot boot until custody reaches setup. A new, interrupted,
       // or already stopped VM needs no ACPI request during ordinary app quit.
       if (saved.state === 'setup' && (await custody.inspect()).runtime === 'running'){
-        nativeVmControl=true;
+        // Native Host cleanup has already disabled control ingress. Its original
+        // owner/custody checks still apply; this selector is never read from IPC.
+        nativeVmControl=!allowInactiveForHostClose;
         try{await exclusive(signal => stopOriginal(signal, deps.disconnectGuest));}
         finally{nativeVmControl=false;}
       }

@@ -543,7 +543,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } };
     },
     async shutdownComputer() { await setup.vmControls.execute('stop'); },
-    stopOriginalVm: () => setup.cancelAndStop(),
+    stopOriginalVm: (forHostClose = false) => setup.cancelAndStop(forHostClose),
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
       if(state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId||!draft)throw Error('Original configured Windows guest required');

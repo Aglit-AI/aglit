@@ -496,7 +496,7 @@ async function startController() {
   });
   const stopOriginal = async (intent?:CustomerHostVmCloseIntent) => {
     if(process.platform==='win32'&&setup&&'stopOriginalVm'in setup){
-      await setup.stopOriginalVm();
+      await setup.stopOriginalVm(intent==='host-close');
       await stopGuest(intent);
       return;
     }
