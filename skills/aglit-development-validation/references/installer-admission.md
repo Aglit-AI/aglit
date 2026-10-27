@@ -156,6 +156,10 @@ expected length, SHA-256 and native cache checks. Preserve a verified existing
 public ISO when testing reuse; it is separate from private VM and account state.
 
 Host account catalog reads need the actual Host owner and credential-file checks.
+When adding a shared contract imported by the setup renderer, update the exact
+`browserSourceAllowed` contract list in `packages/host-app/scripts/compile.cjs`.
+TypeScript compilation alone does not exercise this frozen browser input boundary;
+the actual package bundle must admit the new source before installation.
 Look up the owner-bound account index before requiring guest SSH: an absent guest
 account leaves the default Host catalog independent of guest enrollment. Preserve
 live guest proof when resolving guest-scoped credentials, importing or running
