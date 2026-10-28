@@ -122,6 +122,9 @@ try {
   $schemaPath=Join-Path $r.toolingRoot 'scripts\deploy\retire-closed-windows-package-publication.schema.json'
   $definition=[IO.File]::ReadAllText($schemaPath)|ConvertFrom-Json;$pointerPolicy=$definition.'$defs'.publishedPlatformPointer;$pointers=0
   foreach($name in $workspace.Names()){
+   # Retain the normal resume/failure records as held private evidence, never
+   # as retirement authority or members of the copied-payload deletion set.
+   if($name-cin@('publication-resume-proof.json','publication-writer-failure.json')){$null=Read-Bounded (Join-Path $op.workspace $name);continue}
    if($name-cin$allowed){continue}
    Need ($op.state-ceq'cleanup-deferred'-and$op.publication.published-eq$true-and$name-cmatch$pointerPolicy.directoryPattern)
    $pointers++;Need ($pointers-le$pointerPolicy.maximumDirectories)
