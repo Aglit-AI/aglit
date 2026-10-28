@@ -67,6 +67,12 @@ workspace overrides; do not use `--ignore-workspace` or regenerate the lockfile.
 Scripts stay disabled because the signed Host already supplies the native
 runtime. Compilation checks the prepared tools without starting an app or VM.
 
+Run the source launcher from the existing authorized Terminal or SSH session.
+Native signing uses its existing GUI Keychain job separately; that job does not
+establish permission for a source compiler to write the Host container. If macOS
+denies container access, use the normal Terminal launch and its scoped app-data
+consent flow, then retry the exact failed write. Preserve existing permissions.
+
 Each physical development Mac needs its own source checkout, local source
 session and Host profile. The signed shell may be reused across Macs only
 when its actual development provisioning profile admits each target. Signing
