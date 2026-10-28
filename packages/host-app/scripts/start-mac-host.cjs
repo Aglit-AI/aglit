@@ -52,7 +52,7 @@ async function main(args=process.argv.slice(2)){
  for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.once(sig,stop);
  const watcher=fs.watch(output,(_event,name)=>{if(name==='closed.json')void close();});
  console.info(JSON.stringify({kind:'aglit-native-host-development-v1',source,nativeShellSource:entry.sourceCommit,vmLifecycleOwner:'Aglit Host',rendererReload:true,controllerRestart:true}));
- try{const child=spawn('/usr/bin/open',['-a',app,'--args','--aglit-host-source='+id,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
+ try{const child=spawn('/usr/bin/open',[...(selected.profileId?['-n']:[]),'-a',app,'--args','--aglit-host-source='+id,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
   await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Development Host launch failed')));});
   const deadline=Date.now()+30000;while(!fs.existsSync(path.join(output,'started.json'))&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
   if(!fs.existsSync(path.join(output,'started.json')))throw Error('Host did not start its source session; preserve any already running Host and inspect its startup error');
