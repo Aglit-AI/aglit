@@ -14,10 +14,11 @@ import {approvedBaseline,parseCatalog} from '../../host-setup-shared/src/contrac
 import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
-import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {installCustomerGuestApp,resumeCustomerGuestApp,repairUnconfiguredCustomerGuestApp,customerGuestExistingAppCommand,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
 import {customerMacGuestAwakeCommand} from './customer-mac-guest-awake';
 import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
+import {customerGuestArchiveIdentity} from './customer-guest-archive-identity';
 import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
 import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 const denied=()=>Error('Original sandboxed mini computer custody required');
@@ -230,7 +231,15 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async install(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal){
     await this.assertLive(enrollment);
     const source=this.sourceDevelopment();
-    if(source){this.developmentGuest=await this.selectDevelopmentGuest(enrollment,ssh,destination);await source.start(enrollment,ssh,destination,signal);await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
+    if(source){
+      const original=await this.selectDevelopmentGuest(enrollment,ssh,destination);
+      // An existing native base is attested without resuming its packaged job.
+      // Only canonical app absence permits the normal one-time installation.
+      const identity=await customerGuestArchiveIdentity(enrollment.artifact.file,enrollment.artifact.sha256);
+      try{await runCustomerGuestCommand('ssh',[...ssh,destination,customerGuestExistingAppCommand(enrollment.options.vmId,enrollment.publisherTeamId,identity,enrollment.options.guestApiPort,enrollment.artifact.nativeBaseline,false)],()=>this.assertLive(enrollment),signal,120000,'install')}
+      catch(error){if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
+        await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort)}
+      this.developmentGuest=original;await source.start(enrollment,ssh,destination,signal);await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
     else if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     if(!this.deps.startLocalBootstrap)throw Error('Native model bootstrap is unavailable');

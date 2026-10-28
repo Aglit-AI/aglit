@@ -50,9 +50,11 @@ export const customerSetupRequestSchema = {
   oauthProvider: customerOAuthAccountRequestSchema,
 };
 
+import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
 export function mountCustomerSetup(deps: {
   profile?: string;
   macStoreRuntime?:Readonly<AdmittedMacStoreRuntime>;
+  sourceDevelopment?:{start(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal):Promise<void>};
   registerIpc?: boolean;
   qualification?():Promise<CustomerDownloadQualification|null>;
   storage: Pick<FileStorageManager, 'get' | 'put'>;
@@ -69,7 +71,7 @@ export function mountCustomerSetup(deps: {
   openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
 }) {
-  if (process.platform === 'win32') return mountCustomerWindowsFirstPartySetup(deps);
+  if (process.platform === 'win32') return {...mountCustomerWindowsFirstPartySetup(deps),originalDevelopmentGuest:async():Promise<OriginalDesktopSourceGuest|undefined>=>undefined};
   if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
   const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
@@ -349,7 +351,7 @@ export function mountCustomerSetup(deps: {
       } catch (error) { recordBootstrapFailure(stage,error); throw error; }
     },
   };
-  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,
+  const custody = deps.macStoreRuntime ? new CustomerMacStoreCustody({...custodyDependencies,sourceDevelopment:deps.sourceDevelopment,
     configurationComplete: async enrollment => Boolean(await readCompletedConfiguration(enrollment)),
     configurationReady:async()=>{try{await configuration.readReady();return true}catch{return false}}},deps.macStoreRuntime) : new CustomerMacGuestCustody(custodyDependencies);
   const legacyCustody=()=>{if(!(custody instanceof CustomerMacGuestCustody))throw Error('App Store updates are managed by the App Store');return custody};
@@ -734,6 +736,7 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, vmControls, dispose, handleRequest,
+    async originalDevelopmentGuest():Promise<OriginalDesktopSourceGuest|undefined>{return custody instanceof CustomerMacStoreCustody?custody.originalDevelopmentGuest():undefined;},
     async invokeQualification(request:unknown){
       const qualification=await deps.qualification?.();
       if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
