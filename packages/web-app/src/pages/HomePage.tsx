@@ -29,6 +29,9 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
+import { ProductIntroduction } from '../../../host-setup-shared/src/ui/ProductIntroduction';
+import '../../../host-setup-shared/src/ui/product-introduction.css';
+import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
@@ -2472,45 +2475,11 @@ function MarketingHomePage() {
           </section>
         ) : null}
 
-        <section
-          className="home-reference-hero w-full max-w-[1600px] lg:min-h-[calc(100vh-5rem)]"
-          data-analytics-section="hero"
-        >
-          <div className="home-reference-copy animate-fade-in-up">
-            <div className="home-reference-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div>
-            <h1>
-              Give your agent
-              <br />
-              <span>a mini computer</span>
-            </h1>
-            <p>
-              Give your agent its own browser, files, and apps, with clear boundaries and an outcome. Watch the
-              work happen live—then review the proof.
-            </p>
-            <div className="home-reference-cta">
-              <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
-              <button
-                type="button"
-                onClick={() => {
-                  void handleConsoleClick();
-                }}
-                data-analytics-skip="true"
-                className="home-reference-button"
-              >
-                Console
-              </button>
-            </div>
-            {customerDownloadCaption(customerDownload) && (
-              <div className="mt-3 text-xs text-black/55" role="status">
-                {customerDownloadCaption(customerDownload)}
-              </div>
-            )}
-          </div>
-
-          <div className="home-product-hero-wrap w-full">
-            <HomeHeroDepth />
-          </div>
-        </section>
+        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<>
+          <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
+          <button type="button" onClick={() => { void handleConsoleClick(); }} data-analytics-skip="true" className="home-reference-button">Console</button>
+          {customerDownloadCaption(customerDownload) ? <div className="w-full text-xs text-black/55" role="status">{customerDownloadCaption(customerDownload)}</div> : null}
+        </>} />
 
         <section
           id="product-showcase"
@@ -2630,11 +2599,9 @@ function MarketingHomePage() {
               MINI COMPUTER SUPPORT <span>006</span>
             </div>
             <small>AN AI COMPUTER OF ITS OWN</small>
-            <h2>A mini computer for Mac and Windows.</h2>
+            <h2>{productIntro.platformTitle}</h2>
             <p>
-              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC
-              with an Intel or AMD processor.
-              Your AI can use its browser, files, and apps while you keep working on your own computer.
+              {productIntro.platformDescription}
             </p>
           </div>
           <div className="home-platforms-deck" aria-label="Supported computers">

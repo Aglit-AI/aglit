@@ -46,6 +46,15 @@ API into a replacement JavaScript generation, through the [existing Electron wat
 existing watcher requests that lifecycle. These are existing source-development
 entries, not a command to replace an installed customer runtime or its account.
 
+Live-stream React views and styles use renderer HMR. Shared publisher transport,
+protocol and media-profile implementations live in
+`packages/desktop-app/shared/remote-media/`; the renderer paths re-export them for
+compatibility. Changes to that shared closure require the owned backend/native
+JavaScript generation reload above because the persistent publisher bundles it.
+The Electron watcher watches `shared/`, not the entire live-stream UI directory,
+so a visual-only stream edit does not trigger a main/MCP rebuild. This source
+boundary does not supply the missing signed-prebuilt guest reload adapter below.
+
 For native Mac Host development, use the [Host-owned source loop](native-mac-development.md).
 The signed development Host loads its private compiled controller and setup UI;
 renderer edits reload the setup page and controller edits use normal Host

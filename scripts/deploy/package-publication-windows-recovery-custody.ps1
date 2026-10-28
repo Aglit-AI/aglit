@@ -4,7 +4,9 @@ function Need($v){if(!$v){throw 'package-publication-recovery-custody-denied'}}
 function Closed($v,$keys){Need ($null-ne$v-and(@($v.PSObject.Properties.Name|Sort-Object)-join',')-ceq(@($keys|Sort-Object)-join','))}
 Need ([Environment]::Is64BitProcess-and[Environment]::OSVersion.Platform-eq[PlatformID]::Win32NT)
 $raw=[Console]::In.ReadLine();Need ($raw-and$raw.Length-le65536);$r=$raw|ConvertFrom-Json
-Closed $r @('authority','settle','node','toolingRoot','sourceHashes');Need ($r.settle-is[bool])
+$draft=$r.PSObject.Properties.Name-ccontains'releaseId'
+$keys=@('authority','settle','node','toolingRoot','sourceHashes');if($draft){$keys+=@('releaseId');Need (($r.releaseId-is[long]-or$r.releaseId-is[int])-and$r.releaseId-gt0-and$r.releaseId-le9007199254740991)}
+Closed $r $keys;Need ($r.settle-is[bool])
 $leaves=@('package-publication-owner.cjs','package-publication-owner.schema.json','package-receipt-files.cjs','pipeline-windows-private.cjs','customer-controller-windows-custody.cjs','customer-controller-windows-custody.schema.json','github-package-release.cjs','github-package-contract.cjs','github-package-release.schema.json','customer-installer-manifest.schema.json','customer-installer-windows-manifest.schema.json','package-release-version.cjs','package-release-inputs.cjs','package-native-publication.schema.json','package-publication.cjs','package-publication.schema.json','package-publication-windows-recovery.cjs','package-publication-windows-recovery.schema.json','package-publication-windows-recovery.ps1','package-publication-windows-retirement.schema.json','package-publication-windows-recovery-custody.ps1','package-publication-windows-recovery-custody.schema.json','package-source-admission.schema.json')
 Closed $r.sourceHashes $leaves;foreach($name in $leaves){Need ($r.sourceHashes.$name-is[string]-and$r.sourceHashes.$name-cmatch'^[a-f0-9]{64}$')}
 foreach($p in @($r.authority,$r.node,$r.toolingRoot)){Need ($p-is[string]-and$p.Length-le4096-and$p-cmatch'^[A-Za-z]:\\'-and$p-notmatch'[\x00-\x1f\x7f"]'-and[IO.Path]::GetFullPath($p)-ieq$p)}
@@ -75,9 +77,9 @@ try {
  $follow=[AglitRecoveryHeld]::File($selector,$true)
  try{$target=[AglitRecoveryHeld]::Final($follow.SafeFileHandle);Hold-Parents $target;$null=Hold-File $target;Need ([AglitRecoveryHeld]::Hash($follow)-ceq$hashes[$target])}finally{$follow.Dispose()}
  $start=New-Object Diagnostics.ProcessStartInfo;$start.FileName=$r.node
- $mode=if($r.settle){'--settle-unpublished-held'}else{'--inspect-unpublished-held'}
+ $mode=if($draft){if($r.settle){'--settle-incomplete-draft-held'}else{'--inspect-incomplete-draft-held'}}else{if($r.settle){'--settle-unpublished-held'}else{'--inspect-unpublished-held'}}
  $script=Join-Path $r.toolingRoot 'scripts\deploy\package-publication-owner.cjs'
- $start.Arguments='"'+$script+'" '+$mode+' "'+$r.authority+'"';$start.WorkingDirectory=$r.toolingRoot;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
+ $start.Arguments='"'+$script+'" '+$mode+' "'+$r.authority+'"';if($draft){$start.Arguments+=' --release-id '+$r.releaseId};$start.WorkingDirectory=$r.toolingRoot;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
  $start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
  foreach($key in @('NODE_OPTIONS','NODE_PATH','PIPELINE_RUNNER_TOKEN','PIPELINE_BUILD_TOKEN','PIPELINE_GITHUB_TOKEN')){$start.EnvironmentVariables.Remove($key)}
  $child=New-Object Diagnostics.Process;$child.StartInfo=$start;Need ($child.Start())
@@ -92,16 +94,16 @@ try {
  foreach($file in $held.Keys){Need ([AglitRecoveryHeld]::Hash($held[$file])-ceq$hashes[$file])}
  Need ($stdout.Length-le32768-and$stderr.Length-le4096)
  if($child.ExitCode-ne0){
-  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
+  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect(?:-(?:http-[1-5][0-9]{2}|transport|response|active|unauthorized))?|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
   throw 'package-publication-recovery-child-denied'
  }
  Need ($stderr.Length-eq0)
  $result=$stdout|ConvertFrom-Json
- Closed $result @('version','state','binding','nativeOwnerClosed','unpublished')
+ if($draft){Closed $result @('version','state','binding','nativeOwnerClosed','incompleteDraft','draft')}else{Closed $result @('version','state','binding','nativeOwnerClosed','unpublished')}
  Need ($result.version-eq1-and$result.state-cin@('held','closed')-and$result.nativeOwnerClosed-ceq$true)
  Closed $result.binding @('packageName','channel','platform','source','version','receiptSha256','operationId')
  Need ($result.binding.packageName-ceq'desktop-app'-and$result.binding.platform-ceq'win'-and$result.binding.channel-ceq'canary'-and$result.binding.source-ceq$owner.binding.source-and$result.binding.version-ceq$owner.binding.version-and$result.binding.receiptSha256-ceq$owner.binding.receiptSha256-and$result.binding.operationId-ceq$owner.binding.operationId)
- Closed $result.unpublished @('snapshotSha256');Need ($result.unpublished.snapshotSha256-cmatch'^[a-f0-9]{64}$')
+ if($draft){Closed $result.incompleteDraft @('releaseId','snapshotSha256');Need ($result.incompleteDraft.releaseId-eq$r.releaseId-and$result.incompleteDraft.snapshotSha256-cmatch'^[a-f0-9]{64}$'-and$result.draft.releaseId-eq$r.releaseId)}else{Closed $result.unpublished @('snapshotSha256');Need ($result.unpublished.snapshotSha256-cmatch'^[a-f0-9]{64}$')}
  [Console]::Write(($result|ConvertTo-Json -Depth 5 -Compress))
 } catch {[Console]::Error.WriteLine('package-publication-recovery-custody-held');exit 1}
 finally {

@@ -1,4 +1,4 @@
-import { SharedSubscriptionSettings } from './SharedSubscriptionSettings';
+import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -2186,9 +2186,15 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [t]);
 
   const readNativeSubscription = useCallback(async () => {
+    if (isCustomerHostGuestView()) {
+      // Original-VM SDK authorization does not authenticate an Aglit account.
+      // Use the same account-scoped public client as Host sign-in and purchase verification.
+      if (!user?.id) throw new Error('Sign in to check your subscription.');
+      return settingsPublicApiClient.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
+    }
     const result = await typedApi.call<{ subscription: import('@aglit-ai/types').PublicApiSchema.components['schemas']['SubscriptionAccessStatus'] }>({ method: 'GET', path: '/subscriptions/status', skipCache: true });
     return result.subscription;
-  }, []);
+  }, [user?.id]);
   const handleOpenExternalUrl = useCallback(async (url: string) => {
     try {
       await typedApi.post('/system/open-external', { url });
@@ -2444,7 +2450,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'billing-overview':
-        return <SharedSubscriptionSettings onClose={onClose} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
+        return <SubscriptionIntroduction userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>
@@ -3452,7 +3458,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       <Dialog
         isOpen={isOpen && !isLoginDialogOpen}
         onClose={onClose}
-        maxWidth="3xl"
+        maxWidth={selectedSettingsSectionMeta?.id === 'billing-overview' ? '6xl' : '3xl'}
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         description={
           selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description

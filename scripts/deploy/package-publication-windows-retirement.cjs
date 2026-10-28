@@ -6,7 +6,7 @@ const {spawnSync,execFileSync}=require('node:child_process');
 const files=require('./package-receipt-files.cjs');
 const {assetNames,releaseAssetNames,parseReceipt,updater,fields}=require('./github-package-contract.cjs');
 const schema=require('./package-publication-windows-retirement.schema.json');
-const ownerSchema=require('./package-publication-owner.schema.json'),inputSchema=require('./package-native-publication.schema.json');
+const ownerSchema=require('./package-publication-owner.schema.json');
 const ROOT=path.resolve(__dirname,'../..'),tokens=new WeakMap(),HEX=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const OWN=['package-publication-windows-retirement.cjs','package-publication-windows-retirement.schema.json','package-publication-windows-retirement.ps1','README-package-publication-windows-retirement.md'];
 const BOOTSTRAP=String.raw`$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$text=[Console]::In.ReadToEnd();if($text.Length-gt262144){exit 1};$v=$text|ConvertFrom-Json;if((@($v.PSObject.Properties.Name|Sort-Object)-join ',')-cne'request,source'-or$v.source-isnot[string]-or$v.request-isnot[string]-or$v.request.Length-gt65536){exit 1};$bytes=[Convert]::FromBase64String($v.source);if($bytes.Length-lt1-or$bytes.Length-gt131072-or[Convert]::ToBase64String($bytes)-cne$v.source){exit 1};$code=[Text.UTF8Encoding]::new($false,$true).GetString($bytes);[Console]::SetIn([IO.StringReader]::new($v.request));& ([ScriptBlock]::Create($code))`;
@@ -31,9 +31,10 @@ function native(request){
 }
 function publisherRole(options,purpose){
  need(['deploy','verify'].includes(purpose)&&process.cwd()===ROOT&&process.argv.length>=4&&fs.realpathSync(path.resolve(process.argv[1]))===path.join(__dirname,'github-package-release.cjs')&&process.argv[2]===options.packageName,'publication-windows-publisher-role-required');
- const args=process.argv.slice(3),v={};need(args.length%2===0);for(let n=0;n<args.length;n+=2){need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel'].includes(args[n])&&!Object.hasOwn(v,args[n]));v[args[n]]=args[n+1];}
+ const args=process.argv.slice(3),v={};need(args.length%2===0);for(let n=0;n<args.length;n+=2){need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id'].includes(args[n])&&!Object.hasOwn(v,args[n]));v[args[n]]=args[n+1];}
  need(v['--mode']===purpose&&v['--platform']==='win'&&v['--release-dir']===options.directory&&v['--source']===options.source&&v['--version']===options.version);
  const channel=v['--channel']??'stable',signingPolicy=v['--windows-signing-policy']??'signed';need(['canary','stable'].includes(channel)&&['signed','unsigned-user-accepted'].includes(signingPolicy));
+ if(Object.hasOwn(v,'--resume-authority')||Object.hasOwn(v,'--resume-release-id'))need(purpose==='deploy'&&options.packageName==='desktop-app'&&channel==='canary'&&path.isAbsolute(v['--resume-authority']??'')&&/^[1-9][0-9]{0,15}$/.test(v['--resume-release-id']??'')&&Number.isSafeInteger(Number(v['--resume-release-id'])),'publication-windows-resume-role-required');
  return Object.freeze({purpose,packageName:options.packageName,source:options.source,version:options.version,channel,signingPolicy});
 }
 function prepare(options,readonly){
@@ -70,7 +71,7 @@ function complete(token,record,expectedOperation,published){
  const p=stagePaths(record,s.stage.evidence);files.unchanged(p.evidence,expectedOperation);need(same(JSON.parse(expectedOperation.bytes),record));
  need(Array.isArray(record.nativeChildren)&&record.nativeChildren.length>0&&record.nativeChildren.length<=32&&record.nativeChildren.every(r=>Number.isSafeInteger(r.pid)&&r.pid>1&&r.status===0&&r.error===false&&r.signal===null&&r.isolatedProcessGroup===false&&r.groupAbsent===false));
  const proofs=[];const evidenceJson=leaf=>{const file=path.join(p.workspace,leaf),proof=heldJson(file);proofs.push({file,proof});return proof;};
- const input=evidenceJson('publication-input.json'),i=input.value;closed(i,inputSchema.required);
+ const input=evidenceJson('publication-input.json'),i=require('./github-package-release.cjs').parsePublicationInput(input.value);
  need(i.kind==='aglit-native-package-publication-v1'&&i.operationId===record.id&&i.sourceRoot===ROOT&&i.directory===p.output&&i.package===record.packageName&&i.platform==='win'&&i.source===record.requestedSource&&i.version===record.releaseVersion&&i.channel===s.role.channel&&i.stageEvidence===p.evidence);
  const receipt=parseReceipt(i.receipt);need(files.hash(json(receipt))===i.receiptSha256&&receipt.package===i.package&&receipt.platform==='win'&&receipt.sourceCommit===i.source&&receipt.version===i.version&&(receipt.windowsSigningPolicy??'signed')===s.role.signingPolicy);
  const repository='Aglit-AI/'+i.package+'-release'+(i.channel==='canary'?'-canary':'');need(published.repository===repository&&published.url==='https://github.com/'+repository+'/releases/tag/v'+i.version);

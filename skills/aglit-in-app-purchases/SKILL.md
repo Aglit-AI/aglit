@@ -19,6 +19,10 @@ P00000: Never use the user's personal name in a package name, bundle identifier,
 
 Do not hard-code a localized checkout price or invent trial eligibility. Store catalog and verified entitlement determine the offer. Never grant access from local flags, an unverified receipt, client-decoded JWS, pending payment or cancellation. Finish transactions only after the owning verification boundary accepts them. Keep existing immutable account binding and schema validation.
 
+## Free access before purchase
+
+The user's latest direction is to preserve the existing Persona/Buddy store purchase and trial model, and ensure Mini Computer Mac and Windows honor the existing 30-day Aglit account trial. An earlier separate no-checkout companion evaluation was considered and withdrawn; do not implement or advertise it as current intent. Read [cross-store free-access guidance](references/free-access-policy.md) before changing duration, entitlement gates, onboarding or store offers. App-funded access must remain distinct from an auto-renewing store introductory offer. Preserve paid ownership, dismissible purchase navigation and local mini-computer functionality on Mac and Windows; source documentation does not establish native delivery.
+
 ## Purchase screen
 
 Show the actual subscription title, duration, localized renewal price, eligible trial and subsequent charge, automatic renewal/cancellation conditions, Restore Purchases, subscription management, privacy policy and Terms of Use. Apple Standard EULA is `https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`; supplemental AI-use terms do not replace it. Preserve the Persona terms gate before purchase/model/voice hooks.
