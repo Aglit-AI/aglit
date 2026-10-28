@@ -26,11 +26,21 @@ public static class RecoveryParent {
 '@;if(![RecoveryParent]::Same($r.pid,$r.birth)){throw 'parent'};$row=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid) -OperationTimeoutSec 5;$parentArgs=[RecoveryParent]::Args($row.CommandLine);if($parentArgs[1]-cne'-NoLogo'-or$parentArgs[2]-cne'-NoProfile'-or$parentArgs[3]-cne'-NonInteractive'-or$parentArgs[4]-cne'-File'-or$parentArgs[5]-ine$r.script){throw 'parent-args'};[Console]::Write('true')`;
  const text=execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',ps],{input:json({pid:gate.parentPid,birth:gate.parentBirthFileTime,script}),encoding:'utf8',timeout:15000,maxBuffer:4096,windowsHide:true,stdio:['pipe','pipe','pipe'],env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',TEMP:process.env.TEMP,TMP:process.env.TMP}});need(text==='true');
 }
-function prepare({owner,input,terminalStage,read,children,completionSha256,githubExecutable}){
+function prepare({owner,input,terminalStage,read,children,completionSha256,githubExecutable,retainedTooling=false}){
  need(process.platform==='win32'&&process.arch==='x64');
  const profile=terminalStage.windowsRetirement?.profile;need(contract.fields(profile,retirement.$defs.profile)&&profile.ownerPid===terminalStage.owner?.pid&&profile.ownerImage.toLowerCase()===process.execPath.toLowerCase());
- need(terminalStage.sourceRoot===input.sourceRoot&&terminalStage.sourceRevision===input.source&&terminalStage.requestedSource===input.source&&terminalStage.id===input.operationId&&terminalStage.workspace===path.dirname(owner.input)&&terminalStage.platform==='win'&&terminalStage.packageName==='desktop-app'&&terminalStage.releaseVersion===input.version&&terminalStage.state==='cleaned'&&terminalStage.device===null&&terminalStage.owner.uid===null&&terminalStage.owner.birth===null);
+ need(terminalStage.sourceRoot===input.sourceRoot&&(retainedTooling?/^[a-f0-9]{40}$/.test(terminalStage.sourceRevision):terminalStage.sourceRevision===input.source)&&terminalStage.requestedSource===input.source&&terminalStage.id===input.operationId&&terminalStage.workspace===path.dirname(owner.input)&&terminalStage.platform==='win'&&terminalStage.packageName==='desktop-app'&&terminalStage.releaseVersion===input.version&&terminalStage.state==='cleaned'&&terminalStage.device===null&&terminalStage.owner.uid===null&&terminalStage.owner.birth===null);
  need(terminalStage.tooling?.['package-publication-windows-owner.ps1']===FENCE);
+ if(retainedTooling){
+  // Retained package source and the original reviewed publication tooling are
+  // distinct frozen identities. Prove the original tooling from Git; never
+  // rewrite the historical capsule to make it match the new repair tooling.
+  const git=args=>execFileSync('git',['--no-optional-locks','-C',input.sourceRoot,...args],{timeout:15000,maxBuffer:2097152,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}});
+  const head=git(['rev-parse','HEAD']).toString('utf8').trim();need(/^[a-f0-9]{40}$/.test(head));git(['merge-base','--is-ancestor',terminalStage.sourceRevision,head]);
+  const rows=Object.entries(terminalStage.tooling);need(rows.length>0&&rows.length<=64);
+  for(const [name,sha]of rows){need(/^[A-Za-z0-9-]+\.(?:cjs|json|ps1|py|md)$/.test(name)&&/^[a-f0-9]{64}$/.test(sha));need(files.hash(git(['show',terminalStage.sourceRevision+':scripts/deploy/'+name]))===sha);}
+ }
+
  // The exact reviewed wrapper creates an unnamed, non-inheritable job with
  // KILL_ON_JOB_CLOSE, no breakaway, and assigns the child before recording its
  // intent and opening its stdin gate. A different fence needs a fresh review.

@@ -153,6 +153,11 @@
           "pattern": "^[a-f0-9]{64}$"
         }
       }
+    },
+    "releaseId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     }
   }
 }

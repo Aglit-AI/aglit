@@ -97,8 +97,9 @@ $parentRow=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.requesterPid) 
 $parentArgs=[AglitPublicationRetirement]::Arguments($parentRow.CommandLine)
 $publisher=Join-Path $r.sourceRoot 'scripts\deploy\github-package-release.cjs'
 Need (($parentArgs[0]-ieq$r.node-or$parentArgs[0]-cin@('node','node.exe')) -and [IO.Path]::GetFullPath($parentArgs[1])-ieq$publisher -and $parentArgs[2]-ceq$r.role.packageName)
-$options=@{};for($n=3;$n-lt$parentArgs.Count;$n+=2){Need ($n+1-lt$parentArgs.Count -and $parentArgs[$n]-cin@('--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel') -and !$options.ContainsKey($parentArgs[$n]));$options[$parentArgs[$n]]=$parentArgs[$n+1]}
+$options=@{};for($n=3;$n-lt$parentArgs.Count;$n+=2){Need ($n+1-lt$parentArgs.Count -and $parentArgs[$n]-cin@('--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id') -and !$options.ContainsKey($parentArgs[$n]));$options[$parentArgs[$n]]=$parentArgs[$n+1]}
 $channel=if($options.ContainsKey('--channel')){$options['--channel']}else{'stable'};$signing=if($options.ContainsKey('--windows-signing-policy')){$options['--windows-signing-policy']}else{'signed'}
+if($options.ContainsKey('--resume-authority')-or$options.ContainsKey('--resume-release-id')){Need ($r.role.purpose-ceq'deploy'-and$r.role.packageName-ceq'desktop-app'-and$channel-ceq'canary'-and$options['--resume-authority']-cmatch'^[A-Za-z]:\\'-and$options['--resume-release-id']-cmatch'^[1-9][0-9]{0,15}$')}
 Need ($options['--platform']-ceq'win' -and $options['--release-dir']-ieq$r.originalDirectory -and $options['--source']-ceq$r.role.source -and $options['--version']-ceq$r.role.version -and $options['--mode']-ceq$r.role.purpose -and $channel-ceq$r.role.channel -and $signing-ceq$r.role.signingPolicy)
 $held=[Collections.Generic.List[IDisposable]]::new()
 function Hold([string]$p,[bool]$directory,[bool]$exclusive,[bool]$private){$h=[AglitPublicationRetirement+Held]::new($p,$sid,$directory,$exclusive,$private);$held.Add($h);return $h}
