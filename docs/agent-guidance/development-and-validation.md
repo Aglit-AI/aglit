@@ -66,6 +66,26 @@ API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
 
+### Standalone source SDK authorization
+
+The standalone `dev:api` entry enables an OS-local operator for its isolated
+`(Dev)` profile. Requests still require the private SDK credential and an actual
+loopback peer. The profile must remain owned by the current OS user and must not
+be writable by other users; its canonical IPC directory and discovery file must
+remain private, owned and free of symlinks. Missing or invalid credentials return
+401 even on routes with an optional OAuth alternative.
+
+This entry grants access to that development profile, not an enrolled guest,
+employee identity, managed device, production profile or model proxy. Enrolled
+and managed runtimes retain their existing authorization. Environment flags,
+routing IDs and HTTP headers cannot enable the source operator by themselves.
+
+A successful SDK request does not prove model readiness. Direct Codex development
+account routing currently uses the original Host-approved guest account adapter;
+a fresh standalone physical-host profile does not have that account handoff.
+Report that missing supported adapter instead of copying account tokens, enrolling
+a fabricated owner or disabling production proxy enforcement.
+
 ### Explicit lean desktop preset
 
 Use `pnpm run dev:lean` (or `node scripts/dev/dev.js --preset=lean`) when the

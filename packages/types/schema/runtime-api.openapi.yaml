@@ -97,6 +97,9 @@ components:
         require a request-private receipt for the stored terminal owner, persisted chat and
         current runtime. The operator principal is never an employee impersonation or a grant
         to widen the terminal profile.
+        The standalone source-development API admits its OS-owned isolated development
+        profile through this credential and the actual loopback peer. This grants no
+        enrolled guest, employee identity, managed-device or model-proxy authority.
 
   schemas:
     OnDeviceComputerState:
