@@ -1,0 +1,246 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {spawn,execFileSync} from 'node:child_process';
+import {pipeline} from 'node:stream/promises';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import {guestProgram} from './customer-guest-configuration';
+import type {OriginalDesktopSourceGuest} from './customer-desktop-source-receiver';
+const {parseCustomerDesktopDevelopmentRuntime,descriptorName,archiveName}=require('../../host-setup-shared/src/contracts/customer-desktop-development-runtime.cjs');
+
+type Staged={generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string};
+type Handle=Readonly<{close():Promise<void>}>;
+type RuntimeHandle=Handle&Readonly<{assertReady():Promise<void>}>;
+const sessions=new Map<string,{binding:string;promise:Promise<RuntimeHandle>}>();
+const stamp=(s:fs.BigIntStats)=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeNs,s.ctimeNs].join(':');
+function heldResource(file:string,maximum:number){
+ const s=fs.lstatSync(file,{bigint:true});
+ if(!s.isFile()||s.isSymbolicLink()||![0n,BigInt(process.getuid!())].includes(s.uid)||s.nlink!==1n||(s.mode&0o022n)||s.size<1n||s.size>BigInt(maximum)||fs.realpathSync(file)!==file)throw Error('Sealed development runtime resource required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ const verify=()=>{if(stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(s)||stamp(fs.lstatSync(file,{bigint:true}))!==stamp(s))throw Error('Development runtime resource changed')};
+ try{verify();return{fd,size:Number(s.size),verify,close:()=>fs.closeSync(fd)}}catch(error){fs.closeSync(fd);throw error}
+}
+const program=String.raw`
+const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto'),net=require('node:net');
+const uid=process.getuid(),home=process.env.HOME,sha=b=>crypto.createHash('sha256').update(b).digest('hex'),delay=ms=>new Promise(r=>setTimeout(r,ms));
+const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+function directory(p,create=false){if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original development directory required');}
+function read(p,max=16384,privateMode=true){const s=fs.lstatSync(p),fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&(privateMode?0o077:0o022))||s.size<1||s.size>max||fs.realpathSync(p)!==p||stamp(s)!==stamp(fs.fstatSync(fd)))throw Error('Original development receipt required');const b=fs.readFileSync(fd);if(b.length!==s.size||stamp(s)!==stamp(fs.fstatSync(fd))||stamp(s)!==stamp(fs.lstatSync(p)))throw Error('Original development receipt changed');return b}finally{fs.closeSync(fd)}}
+function exists(p){try{return fs.lstatSync(p)}catch(e){if(e.code==='ENOENT')return;throw e}}
+const command=(p,args,max=65536)=>cp.execFileSync(p,args,{encoding:'utf8',timeout:30000,maxBuffer:max,stdio:['ignore','pipe','pipe']});
+const ownerPath=path.join(home,'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'),ownerBytes=read(ownerPath),owner=JSON.parse(ownerBytes);
+const expected={kind:'customer-local-guest-owner-v1',installationId:data.installationId,hostBinding:data.hostBinding,vmId:data.vmId,enrollmentRevision:data.enrollmentRevision,guestUid:uid};
+if(uid!==data.guestUid||Object.keys(owner).sort().join(',')!==Object.keys(expected).sort().join(',')||Object.keys(expected).some(k=>owner[k]!==expected[k])||!/^VirtualMac/.test(command('/usr/sbin/sysctl',['-n','hw.model'])))throw Error('Original enrolled guest required');
+const root=path.join(home,'Library/Application Support/Aglit Customer Guest'),profile=path.join(root,'profile'),base=path.join(home,'Library/Application Support/Aglit Host Development'),workspace=path.join(base,'sources',data.vmId,'workspace'),runtime=path.join(base,'runtime',data.vmId,data.sourceSessionId);
+directory(profile);directory(workspace);directory(runtime);
+const sessionPath=path.join(runtime,'session.json'),sessionBytes=read(sessionPath),session=JSON.parse(sessionBytes);
+if(session.kind!=='aglit-desktop-development-session-v1'||session.sourceSessionId!==data.sourceSessionId||session.initialGenerationSha256!==data.initialGenerationSha256||Object.keys(expected).some(k=>k!=='kind'&&session[k]!==expected[k]))throw Error('Original development session required');
+const initial=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',data.initialGenerationSha256,'desktop-app/electron/runtime-supervisor.js');
+const socketDirectory='/private/tmp/aglit-desktop-'+uid+'-'+sha(data.vmId+'\0'+data.sourceSessionId).slice(0,24),socket=path.join(socketDirectory,'control.sock');
+function current(){if(!read(ownerPath).equals(ownerBytes)||!read(sessionPath).equals(sessionBytes))throw Error('Original guest owner changed')}
+async function status(){
+ const d=exists(socketDirectory);if(!d)return;
+ directory(socketDirectory);const s=exists(socket);if(!s)return;
+ if(!s.isSocket()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(socket)!==socket)throw Error('Uncertain existing development runtime preserved');
+ const id=crypto.randomUUID();const reply=await new Promise((resolve,reject)=>{const c=net.createConnection(socket);let text='';c.setTimeout(5000,()=>c.destroy(Error('Existing runtime did not answer')));c.on('connect',()=>c.write(JSON.stringify({kind:'aglit-development-generation-control-v1',id,action:'status'})+'\n'));c.on('data',b=>{text+=b;if(text.length>4096)c.destroy(Error());else if(text.includes('\n')){c.end();try{resolve(JSON.parse(text.trim()))}catch(e){reject(e)}}});c.on('error',reject);c.on('end',()=>{if(!text.includes('\n'))reject(Error('Existing runtime response incomplete'))})});
+ if(!reply||reply.kind!=='aglit-development-generation-result-v1'||reply.id!==id||reply.state!=='ready'||! /^[a-f0-9]{64}$/.test(reply.generationSha256))throw Error('Existing source runtime is not ready');current();return reply;
+}
+async function health(){const response=await fetch('http://127.0.0.1:8787/health',{redirect:'error',signal:AbortSignal.timeout(5000)});if(!response.ok)throw Error('Local Public API forward is unavailable');const text=await response.text();if(text.length>16384)throw Error('Bounded Public API health required');}
+const cache=path.join(workspace,'packages/desktop-app/.cache'),container=path.join(cache,'dev-electron-dist'),app=path.join(container,'Aglit AI (Dev).app'),exe=path.join(app,'Contents/MacOS/Electron');
+const originalResources=path.join(root,'Aglit AI.app/Contents/Resources');
+function verifyApp(){
+ if(command('/usr/libexec/PlistBuddy',['-c','Print :CFBundleVersion',path.join(root,'Aglit AI.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/Info.plist')]).trim()!==data.resource.electronVersion)throw Error('Original native dependency ABI differs from the development shell');
+ const s=fs.lstatSync(app);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o022)||fs.realpathSync(app)!==app)throw Error('Original development shell required');
+ command('/usr/bin/codesign',['--verify','--deep','-R','=identifier "ai.aglit-dev.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',app]);
+ if(sha(read(path.join(app,'Contents/Resources/app/dev-entry.cjs'),2*1024**2,false))!==data.resource.entrySha256)throw Error('Sealed development entry changed');
+ for(const suffix of ['app.asar.unpacked/dist-electron','app.asar.unpacked/node_modules','python-venvs']){const p=path.join(app,'Contents/Resources',suffix),target=path.join(originalResources,suffix),s=fs.lstatSync(p);if(!s.isSymbolicLink()||s.uid!==uid||fs.readlinkSync(p)!==path.relative(path.dirname(p),target)||fs.realpathSync(p)!==target)throw Error('Original signed native resources required');}
+}
+let cancelled=false;for(const sig of ['SIGTERM','SIGHUP'])process.once(sig,()=>{cancelled=true});
+async function run(){
+ current();await health();const running=await status();if(running){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ if(data.action==='probe'){if(exists(app))verifyApp();process.stdout.write(JSON.stringify({state:exists(app)?'installed':'missing'}));return;}
+ // Only this incoming directory is temporary. Existing apps and unknown cache
+ // entries are preserved, including on verification or activation failure.
+ for(const p of [cache,container])directory(p,true);
+ if(!exists(app)){
+  const incoming=fs.mkdtempSync(path.join(container,'.incoming-'));fs.chmodSync(incoming,0o700);
+  try{
+   const archive=path.join(incoming,'runtime.zip'),fd=fs.openSync(archive,'wx',0o600),digest=crypto.createHash('sha256');let total=0;
+   try{for await(const b of process.stdin){total+=b.length;if(total>data.resource.bytes)throw Error('Development runtime transfer exceeded bound');fs.writeSync(fd,b);digest.update(b)}fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+   if(total!==data.resource.bytes||digest.digest('hex')!==data.resource.sha256)throw Error('Development runtime transfer changed');
+   command('/usr/bin/python3',['-I','-S','-c',data.zipInspection,archive,String(data.resource.expandedBytes)],4096);
+   const expanded=path.join(incoming,'expanded');fs.mkdirSync(expanded,{mode:0o700});command('/usr/bin/ditto',['-x','-k','--norsrc','--noextattr',archive,expanded]);
+   if(fs.readdirSync(expanded).join(',')!=='Aglit AI (Dev).app')throw Error('One signed development shell required');
+   const candidate=path.join(expanded,'Aglit AI (Dev).app');
+   command('/usr/bin/codesign',['--verify','--deep','-R','=identifier "ai.aglit-dev.desktop" and anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',candidate]);
+   if(sha(read(path.join(candidate,'Contents/Resources/app/dev-entry.cjs'),2*1024**2,false))!==data.resource.entrySha256)throw Error('Development runtime entry changed');
+   current();if(exists(app))throw Error('Development shell destination became occupied');fs.renameSync(candidate,app);verifyApp();
+  }finally{fs.rmSync(incoming,{recursive:true,force:true})}
+ }else verifyApp();
+ const label='ai.aglit.customer-guest.'+data.vmId,plist=path.join(root,'runtime.plist'),devLabel='ai.aglit.customer-development.'+data.vmId+'.'+data.sourceSessionId,devPlist=path.join(runtime,'development-runtime.plist');
+ const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\s*pid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\s*state = (?:not running|exited)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
+ const alive=pid=>{try{process.kill(pid,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}};
+ const waitGone=async pid=>{const deadline=Date.now()+45000;while(alive(pid)){if(Date.now()>deadline)throw Error('Original runtime shutdown remains unconfirmed');await delay(200)}};
+ if(inspectLabel(devLabel))throw Error('Existing source owner preserved');
+ const appProcesses=()=>command('/bin/ps',['-axo','comm=']).split('\n').some(p=>p.trim().startsWith(container+'/'));
+ if(appProcesses())throw Error('Existing development executable preserved');
+ const oldPid=inspectLabel(label),originalPlist=read(plist,65536);
+ const specification=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',plist]));
+ if(specification.Label!==label||!Array.isArray(specification.ProgramArguments)||!specification.ProgramArguments[0]?.startsWith(path.join(root,'Aglit AI.app/Contents/MacOS')+'/')||fs.realpathSync(specification.ProgramArguments[0])!==specification.ProgramArguments[0])throw Error('Original guest supervisor required');
+ if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
+ command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+ const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+ const xml='<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,initial,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
+ if(exists(devPlist)){if(read(devPlist,65536).toString('utf8')!==xml)throw Error('Existing source launcher changed');}else fs.writeFileSync(devPlist,xml,{flag:'wx',mode:0o600});
+ for(const name of ['desktop.out.log','desktop.err.log']){const file=path.join(runtime,name);if(!exists(file))fs.writeFileSync(file,'',{flag:'wx',mode:0o600});const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Private source runtime log required');}
+ let stopped=false,launched=false;
+ try{
+  current();if(!read(plist,65536).equals(originalPlist))throw Error('Original supervisor plist changed');
+  if(cancelled)throw Error('Source activation cancelled');
+  if(oldPid){command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);stopped=true;await waitGone(oldPid)}
+  current();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
+  const deadline=Date.now()+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}await delay(500)}throw Error('Development source runtime did not become ready');
+ }catch(error){
+  if(launched){const pid=inspectLabel(devLabel,true);if(pid!==undefined)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);if(pid)await waitGone(pid);if(appProcesses())throw Error('Source shutdown uncertain; original app preserved without a second owner');}
+  if(stopped){if(oldPid&&alive(oldPid))throw Error('Original shutdown uncertain; rollback deferred');current();if(!read(plist,65536).equals(originalPlist)||inspectLabel(label))throw Error('Original rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,plist]);}
+  throw error;
+ }
+}
+run().catch(error=>{const message=typeof error?.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?error.message:'Original Desktop development runtime is unavailable; existing app and profile preserved';process.stderr.write(JSON.stringify({kind:'aglit-desktop-development-runtime-failed-v1',message})+'\n');process.exitCode=1});
+`;
+const zipInspection=String.raw`
+import sys,zipfile,stat,posixpath
+root='Aglit AI (Dev).app'
+external={
+ root+'/Contents/Resources/app.asar.unpacked/dist-electron':'../../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron',
+ root+'/Contents/Resources/app.asar.unpacked/node_modules':'../../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules',
+ root+'/Contents/Resources/python-venvs':'../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/python-venvs'}
+# Derive the three canonical links exactly as the signing layout does.
+workspace='/Users/admin/Library/Application Support/Aglit Host Development/sources/aglit-00000000-0000-4000-8000-000000000000/workspace'
+app=workspace+'/packages/desktop-app/.cache/dev-electron-dist/'+root
+base='/Users/admin/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources'
+for key in list(external):
+ suffix=key.split('/Contents/Resources/',1)[1]
+ external[key]=posixpath.relpath(base+'/'+suffix,posixpath.dirname(app+'/Contents/Resources/'+suffix))
+with zipfile.ZipFile(sys.argv[1]) as z:
+ rows=z.infolist()
+ if not 1<=len(rows)<=4096 or sum(i.file_size for i in rows)!=int(sys.argv[2]): raise RuntimeError('Bounded signed shell archive required')
+ names=set();folded=set();links={}
+ for i in rows:
+  name=i.filename.rstrip('/')
+  if not name or name.split('/')[0]!=root or any(p in ['', '.', '..'] for p in name.split('/')) or '\\' in name or any(ord(c)<32 for c in name) or name in names or name.casefold() in folded or i.flag_bits&1: raise RuntimeError('Closed shell archive paths required')
+  names.add(name);folded.add(name.casefold());mode=i.external_attr>>16
+  if stat.S_ISLNK(mode):
+   if not 0<i.file_size<=4096: raise RuntimeError('Bounded shell link required')
+   target=z.read(i).decode('utf-8');resolved=posixpath.normpath(posixpath.join(posixpath.dirname(name),target))
+   if target.startswith('/') or (not resolved.startswith(root+'/') and external.get(name)!=target): raise RuntimeError('Canonical signed shell links required')
+   if name in external and external[name]!=target: raise RuntimeError('Original signed shell resource link changed')
+   links[name]=target
+  elif not i.is_dir() and stat.S_IFMT(mode) not in [0,stat.S_IFREG]: raise RuntimeError('Regular shell files required')
+ if not set(external).issubset(links): raise RuntimeError('Original native resource links required')
+ for name in names:
+  parts=name.split('/')
+  if any('/'.join(parts[:n]) in links for n in range(1,len(parts))): raise RuntimeError('Shell archive cannot write through a link')
+ print('verified')
+`;
+const idleInspection=String.raw`
+import os,sys,json,sqlite3,stat
+root=sys.argv[1];uid=os.getuid()
+def directory(p):
+ s=os.lstat(p)
+ if not stat.S_ISDIR(s.st_mode) or stat.S_ISLNK(s.st_mode) or s.st_uid!=uid or s.st_mode&0o022 or os.path.realpath(p)!=p: raise RuntimeError('Original guest runtime required')
+def regular(p):
+ s=os.lstat(p)
+ if not stat.S_ISREG(s.st_mode) or stat.S_ISLNK(s.st_mode) or s.st_uid!=uid or s.st_nlink!=1 or s.st_mode&0o022 or os.path.realpath(p)!=p: raise RuntimeError('Original guest database required')
+ return s
+directory(root);file=os.path.join(root,'storage-v2.sqlite');before=regular(file)
+for suffix in ['-wal','-shm']:
+ if os.path.lexists(file+suffix): regular(file+suffix)
+db=sqlite3.connect('file:'+file+'?mode=ro',uri=True,timeout=1)
+try:
+ db.execute('BEGIN');row=db.execute('SELECT CASE WHEN length(CAST(value AS BLOB))<=4194304 THEN value ELSE NULL END FROM storage_entries WHERE namespace=? AND key=? AND deleted=0',('deploy','runtime-generations')).fetchone()
+ if not row or not isinstance(row[0],str) or not 0<len(row[0].encode())<=4194304: raise RuntimeError('Original runtime state required')
+ state=json.loads(row[0])
+finally: db.close()
+after=regular(file)
+if (before.st_dev,before.st_ino,before.st_uid,before.st_mode)!=(after.st_dev,after.st_ino,after.st_uid,after.st_mode): raise RuntimeError('Guest database changed')
+if not isinstance(state,dict) or any(k not in ['rollbackGenerationId','activeGenerationId','generations','lastPromotedGeneration','sessionPins','updatedAt','revision'] for k in state) or state.get('sessionPins')!={}: raise RuntimeError('Guest sessions must drain before initial source activation')
+generations=state.get('generations')
+if not isinstance(generations,dict) or len(generations)>128: raise RuntimeError('Bounded original runtime state required')
+for key,g in generations.items():
+ if not isinstance(g,dict) or g.get('id')!=key or g.get('connectedWebRtcPeerSessionIds',[])!=[]: raise RuntimeError('Guest viewers must drain before initial source activation')
+import subprocess
+override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
+if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original invocation registry required')
+jobs=os.path.join(root,'runtime/active-provider-invocations')
+if os.path.lexists(jobs):
+ directory(os.path.dirname(jobs));directory(jobs)
+ with os.scandir(jobs) as entries:
+  if next(entries,None) is not None: raise RuntimeError('Guest provider work must finish before initial source activation')
+print('idle')
+`;
+
+/** A sealed native resource is staged once. Ordinary edits use the existing UDS. */
+export async function ensureCustomerDesktopDevelopmentRuntime(staged:Staged,guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<Handle>{
+ signal.throwIfAborted();await guest.assertLive();
+ const capability=getMacDevelopmentSourceCapability(),e=guest.enrollment;
+ if(!capability||guest.sourceSessionId!==capability.sessionId||!/^admin@(10\.|192\.168\.)[0-9.]+$/.test(guest.destination)||!Number.isSafeInteger(staged.guestUid)||staged.guestUid<1||![staged.generationSha256,staged.initialGenerationSha256].every(value=>/^[a-f0-9]{64}$/.test(value)))throw Error('Signed original guest source runtime required');
+ const expected='/Users/admin/Library/Application Support/Aglit Host Development/sources/'+e.options.vmId+'/workspace/packages/desktop-app/dist-dev-electron/host-builds/'+staged.generationSha256+'/desktop-app/electron/main.js';
+ if(staged.entryPath!==expected)throw Error('Original staged source entry required');
+ const binding=JSON.stringify({session:guest.sourceSessionId,owner:e.owner,revision:e.revision,options:e.options,ssh:guest.sshArgs,destination:guest.destination,guestUid:staged.guestUid,initial:staged.initialGenerationSha256}),key=e.options.vmId+'\0'+guest.sourceSessionId;
+ const previous=sessions.get(key);if(previous){if(previous.binding!==binding)throw Error('Original source runtime binding changed');const handle=await previous.promise;await handle.assertReady();return handle;}
+ const record={binding,promise:undefined as unknown as Promise<RuntimeHandle>};
+ const forget=()=>{if(sessions.get(key)===record)sessions.delete(key)};
+ record.promise=start(staged,guest,signal,capability,forget);sessions.set(key,record);
+ try{return await record.promise}catch(error){forget();throw error;}
+}
+async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:AbortSignal,capability:NonNullable<ReturnType<typeof getMacDevelopmentSourceCapability>>,forget:()=>void):Promise<RuntimeHandle>{
+ const cancellation=new AbortController(),combined=AbortSignal.any([signal,cancellation.signal]);
+ const assertCurrent=async()=>{combined.throwIfAborted();if(getMacDevelopmentSourceCapability()!==capability)throw Error('Signed source capability changed');await guest.assertLive();};
+ const processes=new Set<ReturnType<typeof spawn>>();let tunnel:ReturnType<typeof spawn>|undefined,tunnelClosed=false,closePromise:Promise<void>|undefined;
+ const stop=async(child:ReturnType<typeof spawn>)=>{if(child.exitCode!==null||child.signalCode!==null)return;const ended=new Promise<void>(resolve=>child.once('close',()=>resolve()));child.kill('SIGTERM');const timer=setTimeout(()=>child.kill('SIGKILL'),2000);try{await ended}finally{clearTimeout(timer)}};
+ const close=()=>{if(closePromise)return closePromise;closePromise=(async()=>{forget();signal.removeEventListener('abort',onAbort);cancellation.abort();await Promise.all([...processes].map(stop));})();return closePromise;};
+ const onAbort=()=>{void close().catch(()=>{});};
+ const descriptor=heldResource(path.join(process.resourcesPath,descriptorName),16384);let resource:any;
+ try{
+  resource=parseCustomerDesktopDevelopmentRuntime(JSON.parse(fs.readFileSync(descriptor.fd,'utf8')));
+  const bundle=path.resolve(process.resourcesPath,'../..');
+  if(!bundle.endsWith('.app')||path.dirname(process.execPath)!==path.join(bundle,'Contents/MacOS'))throw Error('Original signed development Host required');
+  execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier \"ai.aglit.desktop.store\" and anchor apple generic and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'ignore',timeout:30000});
+  descriptor.verify();
+ }finally{descriptor.close();}
+ const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection};
+ async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>){
+  await assertCurrent();const source='const data='+JSON.stringify({...b,action})+';\n'+program;
+  const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
+  let out=Buffer.alloc(0),diagnostic='',failed=false,kill:ReturnType<typeof setTimeout>|undefined;
+  const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
+  const timer=setTimeout(abort,300000);combined.addEventListener('abort',abort,{once:true});
+  child.stdout!.on('data',chunk=>{if(out.length+chunk.length>4096)abort();else out=Buffer.concat([out,chunk])});child.stderr!.on('data',chunk=>{if(diagnostic.length+chunk.length<=4096)diagnostic+=chunk.toString('utf8')});child.stdin!.on('error',()=>{});
+  const ended=new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
+  const transfer=archive?pipeline(fs.createReadStream('',{fd:archive.fd,autoClose:false,start:0,end:archive.size-1}),child.stdin!,{signal:combined}):Promise.resolve(child.stdin!.end());
+  try{const settled=await Promise.allSettled([ended,transfer]);if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();await assertCurrent();return JSON.parse(out.toString('utf8'));}
+  finally{clearTimeout(timer);if(kill)clearTimeout(kill);combined.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
+ }
+ signal.addEventListener('abort',onAbort,{once:true});
+ try{
+  await assertCurrent();
+  tunnel=spawn('/usr/bin/ssh',[...guest.sshArgs,'-N','-T','-o','ExitOnForwardFailure=yes','-R','127.0.0.1:8787:127.0.0.1:8787','-R','127.0.0.1:5174:127.0.0.1:5174',guest.destination],{stdio:['ignore','ignore','pipe']});processes.add(tunnel);tunnel.stderr!.resume();tunnel.on('error',()=>{tunnelClosed=true});tunnel.once('close',()=>{tunnelClosed=true;void close().catch(()=>{})});
+  let observed:any;const deadline=Date.now()+15000;
+  while(Date.now()<deadline){if(tunnelClosed)throw Error('Original local source forwards are unavailable');try{observed=await rpc('probe');break}catch(error){combined.throwIfAborted();if(Date.now()+500>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,500));}}
+  if(!observed||tunnelClosed)throw Error('Original local Public API forward did not become healthy');
+  if(observed.state!=='ready'){
+   let archive:ReturnType<typeof heldResource>|undefined;
+   try{
+    if(observed.state==='missing'){
+     archive=heldResource(path.join(process.resourcesPath,archiveName),512*1024**2);
+     if(archive.size!==resource.bytes)throw Error('Sealed source runtime size changed');
+     const digest=createHash('sha256'),buffer=Buffer.alloc(65536);let offset=0;while(offset<archive.size){const n=fs.readSync(archive.fd,buffer,0,Math.min(buffer.length,archive.size-offset),offset);if(!n)throw Error('Source runtime archive incomplete');digest.update(buffer.subarray(0,n));offset+=n;}archive.verify();if(digest.digest('hex')!==resource.sha256)throw Error('Sealed source runtime hash changed');
+    }else if(observed.state!=='installed')throw Error('Original development runtime state unavailable');
+    observed=await rpc('ensure',archive);
+   }finally{archive?.close();}
+  }
+  if(observed.state!=='ready'||! /^[a-f0-9]{64}$/.test(observed.generationSha256)||tunnelClosed)throw Error('Original source runtime readiness unavailable');
+  await assertCurrent();return Object.freeze({async assertReady(){if(tunnelClosed)throw Error('Original source forwards closed');const status=await rpc('probe');if(status.state!=='ready'||tunnelClosed)throw Error('Original source runtime is not ready');},async close(){signal.removeEventListener('abort',onAbort);await close();}});
+ }catch(error){signal.removeEventListener('abort',onAbort);await close();throw error;}
+}
