@@ -33,6 +33,10 @@ Development lifecycle stages are capped to 80 entries in the app cache, without
 account/provider/command data. Guest serial boot diagnostics use a separate cache
 file; neither diagnostic redirects the app process's stdin/stdout.
 
+For each new `RCT_EXTERN_METHOD`, verify its matching Swift `@objc` selector in
+the compiled app and exercise the actual phone call. A declaration can compile
+while its implementation is missing, leaving the JavaScript promise pending.
+
 The preview frontend is the actual `packages/web-app` build, served inside the
 guest by `scripts/mobile/linux-preview-server.cjs`. Build it with
 `VITE_PUBLIC_API_BASE_URL=/__aglit-prod/api` and

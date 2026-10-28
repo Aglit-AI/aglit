@@ -338,6 +338,15 @@ final class MobileVitreModule: RCTEventEmitter {
       view.back(); resolve(nil)
     }
   }
+  @objc(loopbackForTab:address:resolver:rejecter:)
+  func loopbackForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      do { try view.navigateLoopback(address) { error in
+        if let error { reject("loopback", error.localizedDescription, error) } else { resolve(nil) }
+      } } catch { reject("loopback", error.localizedDescription, error) }
+    }
+  }
   @objc(previewForTab:message:resolver:rejecter:) func previewForTab(_ tabId: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
     DispatchQueue.main.async {
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
