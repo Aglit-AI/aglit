@@ -1,3 +1,5 @@
+import {customerWindowsDevelopmentRuntimeProgram,customerWindowsDevelopmentRuntimeActivation} from './customer-windows-development-runtime';
+import type {CustomerWindowsRuntimeReload,CustomerWindowsRuntimeReloadResult} from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
 import {customerWindowsNativeTabDiagnostic} from './customer-windows-native-tab-diagnostic';
 import {customerWindowsNativeControlsDiagnostic} from './customer-windows-native-controls-diagnostic';
 import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal';
@@ -496,6 +498,26 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   // original physical-host/VM/SID custody and the held live relay, never the ID.
   const deviceFingerprint=createHash('sha256').update('aglit-customer-native-chat-v1\0'+enrollmentSha256).digest('hex');
   return Object.freeze({...value,deviceFingerprint,vmId:v.enrollment.vmId,hostBinding:v.enrollment.hostBinding,enrollmentSha256}) as Readonly<import('../../host-setup-shared/src/contracts/customer-host-bridge-audit').CustomerHostBridgeIdentity>;
+ }
+
+ /** Called only by the original LOCAL-TEST Host's native development receiver. */
+ async reloadDevelopmentRuntime(input:CustomerWindowsRuntimeReload):Promise<CustomerWindowsRuntimeReloadResult>{
+  this.deps.assertRuntime();
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled development guest required');
+  const before=await fs.promises.lstat(input.archivePath);
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>128*1024**2)throw Error('Bounded signed runtime archive required');
+  const bytes=await fs.promises.readFile(input.archivePath);
+  if(createHash('sha256').update(bytes).digest('hex')!==input.archiveSha256)throw Error('Signed runtime archive changed');
+  await this.ensureHostTransport(v);
+  const requestId=randomUUID();
+  const staged=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'stage',owner:v.enrollment,requestId},undefined,30000));
+  await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',input.archivePath,staged.archive],undefined,120000));
+  const after=await fs.promises.lstat(input.archivePath);
+  if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('Runtime transfer source changed');
+  const result=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'activate',owner:v.enrollment,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(customerWindowsDevelopmentRuntimeActivation).toString('base64'),data:{archive:staged.archive,archiveSha256:input.archiveSha256,sourceCommit:input.sourceCommit,requestId}},undefined,790000));
+  await this.assertEnrolledVm(v.vmId);
+  if(result.generationId!=='dev-'+requestId||result.sourceCommit!==input.sourceCommit||!Number.isSafeInteger(result.supervisorPid)||result.supervisorPid<1)throw Error('Original development runtime result unavailable');
+  return result;
  }
 
  private async ensureHostTransport(v:SecretRecord){
