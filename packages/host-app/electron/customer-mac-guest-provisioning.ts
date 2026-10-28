@@ -189,7 +189,7 @@ type CustomerGuestInitialRepair = Readonly<{originalIdentity:Readonly<CustomerGu
 function customerGuestRepairGuard(owner:CustomerGuestRepairOwner,idle:boolean):string {
   const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
   if(!owner||Object.keys(owner).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,vmId'||
-    ![owner.installationId,owner.vmId,owner.enrollmentRevision].every(value=>uuid.test(value))||!/^customer-mac:[a-f0-9]{64}$/.test(owner.hostBinding))throw Error('Original unconfigured guest owner required');
+    ![owner.installationId,owner.enrollmentRevision].every(value=>uuid.test(value))||!name.test(owner.vmId)||!/^customer-mac:[a-f0-9]{64}$/.test(owner.hostBinding))throw Error('Original unconfigured guest owner required');
   const program=String.raw`import os,sys,json,stat,sqlite3
 expected=json.loads(sys.argv[1]);idle=sys.argv[2]=='1';uid=os.getuid()
 root=os.path.join(os.path.expanduser('~'),'Library/Application Support/Aglit Customer Guest/profile')
@@ -223,9 +223,12 @@ if idle:
  try:
   db.execute('BEGIN')
   if db.execute('SELECT 1 FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 LIMIT 1',('customer-local-guest-configuration-v1','agent')).fetchone(): raise RuntimeError('Configured guest app cannot be replaced during setup')
+  row=db.execute('SELECT CASE WHEN length(CAST(value AS BLOB))<=4194304 THEN value ELSE NULL END FROM storage_entries WHERE namespace=? AND key=? AND deleted=0',('deploy','runtime-generations')).fetchone()
+  if not row or not isinstance(row[0],str) or not 0<len(row[0].encode())<=4194304: raise RuntimeError('Original guest runtime state required')
+  state=json.loads(row[0])
  finally: db.close()
  if (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink)!=(lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_nlink))(os.lstat(dbfile)): raise RuntimeError('Original guest database changed')
- state=json.loads(read('deploy/runtime-generations.json',4*1024*1024))
+ if not isinstance(state,dict) or any(k not in ['rollbackGenerationId','activeGenerationId','generations','lastPromotedGeneration','sessionPins','updatedAt','revision'] for k in state): raise RuntimeError('Original closed guest runtime state required')
  generations=state.get('generations');pins=state.get('sessionPins')
  if state.get('activeGenerationId','unknown') is not None or not isinstance(generations,dict) or len(generations)>128 or pins!={} or state.get('lastPromotedGeneration') is not None: raise RuntimeError('Original idle guest runtime required')
  pids=[]
@@ -235,6 +238,10 @@ if idle:
   if pid is not None:
    if type(pid) is not int or pid<=1: raise RuntimeError('Original guest process identity required')
    pids.append(pid)
+ # PathManager.getActiveProviderInvocationsDir in the admitted original build.
+ import subprocess
+ override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
+ if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original guest invocation registry required')
  jobs=os.path.join(root,'runtime/active-provider-invocations')
  try:
   directory(os.path.dirname(jobs));directory(jobs)
