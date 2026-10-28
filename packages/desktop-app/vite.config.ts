@@ -20,6 +20,17 @@ const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
 const reactPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react'));
 const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react-dom'));
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
+const customerHostSourceRoots = [
+  path.resolve(__dirname, '..'),
+  monorepoNodeModulesPath,
+  // Isolated checkouts can reuse dependencies through a symlink. Vite
+  // resolves asset requests to the real directory before checking access.
+  fs.realpathSync(monorepoNodeModulesPath),
+  ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
+    ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
+    : []),
+];
+
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
@@ -374,7 +385,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           return cleaned === code ? null : { code: cleaned, map: null };
         },
       },
-      ...(sourceHostUi ? [customerHostReactRefreshRuntime()] : []),
+      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), {
+        name: 'aglit-host-source-dependency-roots',
+        // Reuse exactly the ordinary roots even with older installed adapters.
+        configResolved(config) { config.server.fs.allow = customerHostSourceRoots.map(root => root.replace(/\\/g, '/')); config.server.fs.strict = true; },
+      } satisfies Plugin] : []),
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
@@ -449,16 +464,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
       fs: {
         // Allow serving files from workspace packages (for shared-ui HMR)
-        allow: [
-          path.resolve(__dirname, '..'),
-          monorepoNodeModulesPath,
-          // Isolated checkouts can reuse dependencies through a symlink. Vite
-          // resolves asset requests to the real directory before checking access.
-          fs.realpathSync(monorepoNodeModulesPath),
-          ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
-            ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
-            : []),
-        ],
+        allow: customerHostSourceRoots,
       },
       proxy: sourceHostUi ? {} : {
         '/api': {
@@ -668,7 +674,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/crypto',
         '@aglit-ai/types',
         '@aglit-ai/public-api-client',
-        'micromark-util-symbol',
       ],
       // Forced pre-bundling is CPU/memory heavy; enable only when explicitly requested.
       force: forceOptimizeDeps,

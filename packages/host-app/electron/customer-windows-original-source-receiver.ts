@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 import { admitCustomerWindowsOriginalSourceLease as admitLease } from './customer-windows-original-source-lease';
@@ -195,6 +196,13 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
         try{
           const assertSourceRoot=()=>assertCheckout(request.sourceRoot,request.sourceCommit);
           failureStage='checkout';await lease.assertLive();await assertSourceRoot();await lease.assertLive();
+          // Filesystem reads follow native local-volume, owner and reparse admission.
+          const generated=['desktop-api-types.ts','public-api-types.ts','runtime-api-types.ts','docs-examples.ts','tool-builder-input.ts','tool-ids.ts','tool-schemas.ts'];
+          for(const name of generated){
+            try{if(!(await fs.stat(path.join(request.sourceRoot,'packages/types/src/generated',name))).isFile())throw Error();}
+            catch{throw Error('Generated renderer inputs required');}
+          }
+          await assertSourceRoot();await lease.assertLive();
           failureStage='node';const node=await prepareCustomerWindowsOriginalSourceNode(lease);
           failureStage='producer';producer=await startCustomerWindowsOriginalSourceProducer({profile:deps.profile,sourceRoot:request.sourceRoot,
             baseline:installedCustomerWindowsGuestBaseline(),lease,node,assertSourceRoot});
@@ -214,7 +222,7 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
         }catch(error){await close();throw error;}
       }
     }catch(error){
-      const reasons=['Original local-test source lease unavailable','Source worktree unavailable','Original Node extraction unavailable','Original source Node file required','Original source Node bytes changed','Original Vite source producer unavailable','Original renderer source producer unavailable','Closed source file snapshot required','Admitted source snapshot required','Original source presentation changed'];
+      const reasons=['Generated renderer inputs required','Original local-test source lease unavailable','Source worktree unavailable','Original Node extraction unavailable','Original source Node file required','Original source Node bytes changed','Original Vite source producer unavailable','Original renderer source producer unavailable','Closed source file snapshot required','Admitted source snapshot required','Original source presentation changed'];
       const reason=error instanceof Error&&reasons.includes(error.message)?error.message:'Source boundary unavailable';
       const diagnostic:CustomerWindowsOriginalSourceFailure={kind:'aglit-windows-original-source-failure-v1',requestId,stage:failureStage,reason};
       // A separate fixed private CreateNew receipt preserves the closed response

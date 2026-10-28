@@ -511,10 +511,17 @@ node scripts/sync/sync-public-api-types.js
 node scripts/sync/sync-runtime-api.js
 ```
 
-The source request now rejects missing generated renderer inputs before native
-activation. In the installed 5.0.15936 diagnosis, the owned Vite server returned
+The source request now rejects missing generated renderer inputs after native
+checkout admission. In the installed 5.0.15936 diagnosis, the owned Vite server returned
 HTTP 500 for the types barrel because `generated/runtime-api-types` was absent;
 the missing file itself returned 200 after generation. A splash timeout alone
 does not identify a module failure. Inspect bounded asset status/pending evidence
 before restarting a source lease. The producer preserves configured Vite `fs`
 fields while enforcing `strict: true`, and entry transforms propagate failures.
+
+The bounded HTTP trace also confirmed font binaries returned 403 when the
+installed adapter discarded configured dependency roots. Source mode reuses
+exactly the ordinary roots with strict serving enabled. A separate
+`remark-footnotes.js` 500 came from excluding `micromark-util-symbol` from
+optimization, leaving imports of unexported private subpaths. Bundle it normally.
+Neither failure is inferred from the splash timer.
