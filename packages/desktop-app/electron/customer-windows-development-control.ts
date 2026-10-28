@@ -69,7 +69,7 @@ export async function startWindowsCustomerDevelopmentControl(replace:(candidate:
       typeof request.id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(request.id)||
       request.action==='replace'&&(typeof request.generationSha256!=='string'||!/^[a-f0-9]{64}$/.test(request.generationSha256)))throw Error('A closed development request is required');
     let error:string|undefined;
-    if(request.action==='replace'){
+    if(request.action==='replace'&&request.generationSha256!==selected){
       let candidate:Generation|undefined;
       try{candidate=await admission.prepareGeneration(request.generationSha256);admission.assertCurrent();const adopted=candidate;candidate=undefined;await replace(adopted);selected=request.generationSha256;}
       catch{await candidate?.close();error='The updated development runtime did not become ready';}
