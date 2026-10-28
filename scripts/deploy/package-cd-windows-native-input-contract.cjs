@@ -15,7 +15,7 @@ function parse(raw){
  for(let i=0;i<tokens.length;i++){const t=tokens[i];if(t==='{')stack.push(new Set());else if(t==='[')stack.push(null);else if(t==='}'||t===']')stack.pop();else if(t.startsWith('"')&&tokens[i+1]===':'){const key=JSON.parse(t),keys=stack[stack.length-1];if(!keys||keys.has(key))fail();keys.add(key);}}
  const v=JSON.parse(text);object(v,schema.required,Object.keys(schema.properties));
  if(v.kind!==schema.properties.kind.const||!schema.properties.package.enum.includes(v.package)||!schema.properties.windowsSigningPolicy.enum.includes(v.windowsSigningPolicy))fail();
- const required=['AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE']:[])];
+ const required=['AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(v.package==='host-app'?['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS','AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX','AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE']:[])];
  object(v.inputs,required);const seen=new Set();
  for(const pin of Object.values(v.inputs)){object(pin,['path','sha256']);if(typeof pin.path!=='string'||pin.path.length>4096||!/^[A-Za-z]:\\/.test(pin.path)||/[\x00-\x1f\x7f]/.test(pin.path)||path.win32.resolve(pin.path).toLowerCase()!==pin.path.toLowerCase()||typeof pin.sha256!=='string'||!/^[a-f0-9]{64}$/.test(pin.sha256)||seen.has(pin.path.toLowerCase()))fail();seen.add(pin.path.toLowerCase());}
  if(v.windowsSigningPolicy==='signed')parseWindowsPublisher(v.publisher);

@@ -1,7 +1,12 @@
 import type { MobileBillingEnv, StoreSubscription } from './mobile-subscription-service';
 import { billingAccountIds, StorePurchaseError } from './mobile-subscription-service';
 
-export const WINDOWS_SUBSCRIPTION_STORE_ID = '9PK11WMNKCJX';
+const WINDOWS_SUBSCRIPTION_PRODUCTS = {
+  monthly: { storeId: '9PK11WMNKCJX', billingPeriod: 'month' },
+  yearly: { storeId: '9NRRSX6GNSL0', billingPeriod: 'year' },
+} as const;
+export type WindowsSubscriptionPlan = keyof typeof WINDOWS_SUBSCRIPTION_PRODUCTS;
+const WINDOWS_SUBSCRIPTION_STORE_IDS = new Set<string>(Object.values(WINDOWS_SUBSCRIPTION_PRODUCTS).map(product => product.storeId));
 const KEY_AUDIENCE = 'https://purchase.mp.microsoft.com/v6.0/keys';
 const KEY_PREFIX = 'http://schemas.microsoft.com/marketplace/2015/08/claims/key/';
 const GUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -21,9 +26,10 @@ async function microsoftToken(env: MobileBillingEnv, resource: 'https://onestore
     throw new Error('Invalid Microsoft Store authentication response');
   return result.access_token;
 }
-export async function windowsSubscriptionSession(env: MobileBillingEnv, userId: string) {
+export async function windowsSubscriptionSession(env: MobileBillingEnv, userId: string, plan: WindowsSubscriptionPlan = 'monthly') {
+  if (plan !== 'monthly' && plan !== 'yearly') throw new StorePurchaseError('Invalid Microsoft Store plan');
   return { serviceTicket: await microsoftToken(env, 'https://onestore.microsoft.com/b2b/keys/create/purchase'),
-    publisherUserId: (await billingAccountIds(userId)).googleAccountId, storeId: WINDOWS_SUBSCRIPTION_STORE_ID };
+    publisherUserId: (await billingAccountIds(userId)).googleAccountId, plan, ...WINDOWS_SUBSCRIPTION_PRODUCTS[plan] };
 }
 /** Decoding rejects mismatches early. It grants nothing: Microsoft must accept the exact signed key below. */
 async function keyClaims(env: MobileBillingEnv, userId: string, key: string): Promise<StoreKeyClaims> {
@@ -80,13 +86,13 @@ export async function verifyMicrosoftSubscription(env: MobileBillingEnv, userId:
       { b2bKey: storeKey, pageSize: '100', ...(continuationToken ? { continuationToken } : {}) });
     if (!Array.isArray(response.items) || response.items.length > 100) throw new Error('Invalid Microsoft Store subscription response');
     for (const item of response.items) {
-      if (item.productId !== WINDOWS_SUBSCRIPTION_STORE_ID || expectedPurchaseId && item.id !== expectedPurchaseId) continue;
+      if (!WINDOWS_SUBSCRIPTION_STORE_IDS.has(item.productId) || expectedPurchaseId && item.id !== expectedPurchaseId) continue;
       if (typeof item.id !== 'string' || !item.id || item.id.length > 512 || typeof item.recurrenceState !== 'string')
         throw new Error('Invalid Microsoft Store subscription');
       const expiresAt = Date.parse(item.expirationTime);
       if (!Number.isFinite(expiresAt)) throw new Error('Microsoft Store expiry unavailable');
       candidates.push({ store: 'microsoft', purchaseId: item.id, microsoftStoreKey: storeKey,
-        productId: WINDOWS_SUBSCRIPTION_STORE_ID, expiresAt,
+        productId: item.productId, expiresAt,
         active: ['Active', 'InDunning'].includes(item.recurrenceState) && expiresAt > Date.now(), verifiedAt: Date.now() });
     }
     if (!response.continuationToken) break;

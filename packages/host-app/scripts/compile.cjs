@@ -37,8 +37,8 @@ const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer
 function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
- if(['CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','CustomerSetupFields.tsx','CustomerSetupStateHeader.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
- if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
+ if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
+ if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
 }
@@ -75,7 +75,7 @@ function compilationDiagnostic(error){
   const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
   const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
   const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
-  return {reason,source:sourceName(item?.location?.file),guardSource:reason==='source-admission'?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
+  return {reason,source:sourceName(item?.location?.file),guardSource:['source-admission','input-custody'].includes(reason)?sourceName(item?.detail?.guardSource):null,line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
  }):[];
  const privacyReasons=['email-address','private-key','access-token','credential-url','private-workspace-resource','private-network','developer-profile'];
  const privacyReason=error?.code==='AGLIT_HOST_RELEASE_PRIVACY'?privacyReasons.find(reason=>error.message==='Host release privacy check rejected: '+reason)??null:null;
@@ -111,7 +111,7 @@ async function build(output){
   const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
   if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env'))throw Object.assign(Error('Thin controller source denied'),{guardSource:relative});
   let snapshot=snapshots.get(real);if(!snapshot){let loading=snapshotLoads.get(real);if(!loading){loading=(async()=>{const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
-   if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
+   if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Object.assign(Error('Canonical compiler input required'),{guardSource:relative});}
    try { const bytes=fs.readFileSync(fd);totalInput+=bytes.length;if(totalInput>134217728)throw Error('Compiler input budget exceeded');
     if(compilerCustody){await compilerCustody.admit(real,bytes);if(inputStamp(fs.fstatSync(fd))!==inputStamp(st)||inputStamp(fs.lstatSync(real))!==inputStamp(st))throw Error('Actual held compiler input changed');}
     if(!relative.includes('node_modules/')){const frozen=execFileSync('git',['-C',repo,'show',source+':'+relative],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432});if(!bytes.equals(frozen))throw Error('Compiler input differs from frozen Git');}
@@ -123,6 +123,15 @@ async function build(output){
  const snapshotPlugin=allowed=>({name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json|ps1|py|sh)$/},async args=>{const snapshot=await readSnapshot(args.path,allowed),real=fs.realpathSync(args.path);return{contents:snapshot.bytes.toString('utf8'),resolveDir:path.dirname(real),loader:real.endsWith('.py')||real.endsWith('.ps1')||real.endsWith('.sh')?'text':real.endsWith('.json')?'json':real.endsWith('.tsx')?'tsx':real.endsWith('.ts')?'ts':'js'};});}});
  const inputStamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.uid,st.nlink].join(':');
  try{
+ let profileAclNative;
+ const profileAclSources=['packages/host-app/native/windows-profile-acl.cpp','packages/host-app/scripts/build-windows-profile-acl.cjs'];
+ if(windows){
+  compileStage='native-profile-acl';
+  for(const relative of profileAclSources)await readSnapshot(path.join(repo,relative),name=>profileAclSources.includes(name));
+  windows.createPrivateWindowsDirectory(output);created=true;
+  const nativeOutput=path.join(output,'native');windows.createPrivateWindowsDirectory(nativeOutput);
+  profileAclNative=require('./build-windows-profile-acl.cjs').buildWindowsProfileAcl({root:repo,output:nativeOutput,sourceCommit:source});
+ }
  let physical;
  if(windows){
   compileStage='physical-source-bundle';
@@ -133,7 +142,7 @@ async function build(output){
  }
  compileStage='node-bundle';
   results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
-   define:{__AGLIT_SOURCE_HOST_UI__:'false',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:physical?JSON.stringify({version:1,files:physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256}))}):'undefined'},
+   define:{__AGLIT_SOURCE_HOST_UI__:'false',__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__:profileAclNative?JSON.stringify(profileAclNative):'undefined',__AGLIT_PHYSICAL_PIPELINE_RESOURCES__:physical?JSON.stringify({version:1,files:physical.files.map(({path,bytes,sha256})=>({path,bytes:bytes.length,sha256}))}):'undefined'},
    outdir:path.join(output,'app/controller'),outExtension:{'.js':'.cjs'},alias,bundle:true,write:false,metafile:true,platform:'node',target:'node20',format:'cjs',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(sourceAllowed)],external:['electron','original-fs']}));
  compileStage='browser-bundle';
   for(const name of ['react','react-dom']){own(name);}
@@ -143,6 +152,7 @@ async function build(output){
    outdir:path.join(output,'app/renderer'),alias:browserAlias,bundle:true,write:false,metafile:true,platform:'browser',target:'es2022',format:'iife',jsx:'automatic',define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"production"'},minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin(browserSourceAllowed)]}));
  compileStage='compiled-inputs';
   const inputs=new Map(policyInputs);
+  if(profileAclNative)for(const relative of profileAclSources){const snapshot=snapshots.get(fs.realpathSync(path.join(repo,relative)));if(!snapshot)throw Error('Held native profile verifier source required');inputs.set(relative,hash(snapshot.bytes));}
   inputs.set('scripts/vm/mac/customer-vendor-bootstrap.schema.json',hash(execFileSync('git',['-C',repo,'show',source+':scripts/vm/mac/customer-vendor-bootstrap.schema.json'],{stdio:['ignore','pipe','ignore']})));
   for(const [index,result] of results.entries()){const allowed=index===0?sourceAllowed:browserSourceAllowed;
    for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&(index!==0||!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path)))throw compiledInputError('external-runtime',null,item.path);
@@ -150,6 +160,7 @@ async function build(output){
     // esbuild records this compiler-owned metadata literal as a zero-byte virtual input.
     // Its complete executable source and resource digests are verified below.
     if(index===0&&physical&&name==='<define:__AGLIT_PHYSICAL_PIPELINE_RESOURCES__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
+    if(index===0&&profileAclNative&&name==='<define:__AGLIT_WINDOWS_PROFILE_ACL_NATIVE__>'&&Object.keys(entry).sort().join(',')==='bytes,imports'&&entry.bytes===0&&Array.isArray(entry.imports)&&entry.imports.length===0)continue;
     const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!allowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw compiledInputError('runtime-source',relative);
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw compiledInputError('input-changed',relative);if(compilerCustody){await compilerCustody.admit(real,snapshot.bytes);if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');}inputs.set(relative,hash(snapshot.bytes));}}
@@ -183,7 +194,7 @@ async function build(output){
   if(git(['rev-parse','HEAD'])!==source||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen source changed during controller compile');
   for(const [file,snapshot]of snapshots)if(inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(file))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');
   if(windows)assertReleaseInputCoverage(releaseInputs('host-app','win',relative=>JSON.parse(fs.readFileSync(path.join(repo,relative),'utf8'))),[...inputs.keys()].filter(name=>!name.split('/').includes('node_modules')));
-  if(windows)windows.createPrivateWindowsDirectory(output);else fs.mkdirSync(output,{mode:0o700});created=true;const app=path.join(output,'app');
+  if(!created){if(windows)windows.createPrivateWindowsDirectory(output);else fs.mkdirSync(output,{mode:0o700});created=true;}const app=path.join(output,'app');
   if(windows){for(const directory of [app,path.join(app,'controller'),path.join(app,'renderer')])windows.createPrivateWindowsDirectory(directory);}else fs.mkdirSync(app,{mode:0o700});
   for(const result of results)for(const file of result.outputFiles){try{assertPublicHostBytes(Buffer.from(file.contents));if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}catch(error){error.outputLabel=path.relative(app,file.path).split(path.sep).join('/');throw error;}}
   fs.mkdirSync(path.join(app,'renderer'),{recursive:true,mode:0o700});
@@ -193,7 +204,7 @@ async function build(output){
   fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}},null,2),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
   compileStage='privacy';
-  const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));assertPublicHostBytes(bytes);return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
+  const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,...(profileAclNative?{windowsProfileAcl:profileAclNative}:{}),files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));assertPublicHostBytes(bytes);return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
   fs.writeFileSync(path.join(output,'customer-controller-build.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o400});
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
  }catch(error){if(created)throw new Error('Controller build did not finish; exact task output retained for inspection',{cause:error});throw error;}finally{try{await Promise.allSettled(snapshotLoads.values());if(compilerCustody)await compilerCustody.close();}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}}

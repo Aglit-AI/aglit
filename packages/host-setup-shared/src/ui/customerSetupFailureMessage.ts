@@ -1,3 +1,5 @@
+import { parseCustomerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveFailure, type CustomerWindowsSetupSaveStage } from '../contracts/customer-windows-setup-save-failure';
+type WindowsSaveFailureCode = `SETUP_WINDOWS_SAVE_${Uppercase<CustomerWindowsSetupSaveStage>}_${Uppercase<CustomerWindowsSetupSaveFailure['errorClass']>}_${CustomerWindowsSetupSaveFailure['nativeCode']}`;
 const publicMessages = {
   SETUP_MACOS_HOST_REQUIRED: 'This mini computer needs macOS 26 or later on your Mac.',
   SETUP_MACOS_COMPATIBILITY_CHECK_FAILED: 'Aglit couldn’t check macOS compatibility. Reopen Aglit and try again. Your mini computer is preserved.',
@@ -18,7 +20,7 @@ const publicMessages = {
   SETUP_ENROLLMENT_RECOVERY_REQUIRED: 'Aglit couldn’t recover the original setup record. Your mini computer is preserved. Keep it and contact support to continue setup.',
   SETUP_MACOS_DOWNLOAD_INTERRUPTED: 'The macOS download was interrupted. Retry setup to resume.',
   SETUP_MACOS_PREPARATION_INTERRUPTED: 'macOS image preparation was stopped. Retry setup to resume. Your downloaded image is preserved.',
-  SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft requires a browser download. Open Microsoft download, then choose Use downloaded Windows.',
+  SETUP_WINDOWS_DOWNLOAD_REQUIRED: 'Microsoft needs confirmation before downloading Windows. Continue with Microsoft inside Aglit, or choose Use downloaded Windows.',
   SETUP_TERMS_REQUIRED: 'Review and accept the software license terms for this mini computer, then try again.',
   SETUP_MEMORY_REQUIRED: 'Not enough memory to start this mini computer. Shut down or reduce another mini computer first.',
   SETUP_MEMORY_CHECK_FAILED: 'Couldn’t check available memory. Try again after other mini computers finish starting.',
@@ -43,11 +45,25 @@ const publicMessages = {
   SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
 } as const;
 
-export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages; message: string }>;
+export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages | WindowsSaveFailureCode; message: string }>;
 
 /** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
 export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
   const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
+  const windowsSave = parseCustomerWindowsSetupSaveFailureMessage(message);
+  if (windowsSave) {
+    const messages = {
+      state: 'Aglit couldn’t read this mini computer’s setup. Retry setup. Your mini computer is preserved.',
+      models: 'Aglit couldn’t check your connected account’s model choices. Try again.',
+      owner: 'Aglit couldn’t verify this setup window. Reopen setup and try again.',
+      selection: 'Choose an available model from your connected account, then try again.',
+      preferences: 'Aglit couldn’t read your saved AI choices. Your existing choices are preserved.',
+      apply: 'Aglit couldn’t apply your AI choices. Retry setup. Your mini computer is preserved.',
+      persist: 'Aglit couldn’t finish saving your AI choices. Reopen setup and check them before continuing.',
+    } as const;
+    return { code: `SETUP_WINDOWS_SAVE_${windowsSave.stage.toUpperCase()}_${windowsSave.errorClass.toUpperCase()}_${windowsSave.nativeCode}` as WindowsSaveFailureCode,
+      message: messages[windowsSave.stage] };
+  }
   const matches = (expected: string) => message === expected || message.endsWith(`: ${expected}`);
   const causes: ReadonlyArray<readonly [keyof typeof publicMessages, readonly string[]]> = [
     ['SETUP_MACOS_HOST_REQUIRED', ['This macOS image requires macOS 26 or later on your Mac']],

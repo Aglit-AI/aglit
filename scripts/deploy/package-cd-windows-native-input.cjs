@@ -24,10 +24,25 @@ async function admit({sourceRoot,source,packageName,selector=process.env.AGLIT_P
  const registry=path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(sourceRoot),'data/managed-device-registry.json');
  if(hash(fleetBytes)!==fleet.sha256||!fleetBytes.equals(require('./customer-guest-public-fleet.cjs').derivePublicFleetExclusions(custody.heldBytes(registry,1048576))))fail();
  if(packageName==='host-app'){
+  const transport=require('../../packages/host-setup-shared/src/contracts/customer-windows-host-transport.json').node;
+  const transportPin=value.inputs.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE,transportProof=proofs[inputs.findIndex(([name])=>name==='AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE')];
+  if(transportPin.sha256!==transport.sha256||transportProof.bytes!==transport.bytes)fail();
+  require('./customer-windows-codex-resource.cjs').admit({root:sourceRoot,source,file:value.inputs.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX.path});
   const baselinePin=value.inputs.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,baselineBytes=custody.heldBytes(baselinePin.path,16777216);if(hash(baselineBytes)!==baselinePin.sha256)fail();const baseline=JSON.parse(baselineBytes);
   require('./package-customer-mac.cjs').validate(require('./customer-windows-guest-archive.schema.json'),baseline);
   const archive=value.inputs.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,index=inputs.findIndex(([name])=>name==='AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE');
   if(archive.sha256!==baseline.sha256||proofs[index].bytes!==baseline.bytes)fail();
+  const enginePin=value.inputs.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,engineBytes=custody.heldBytes(enginePin.path,16384);
+  if(hash(engineBytes)!==enginePin.sha256)fail();
+  const hostRequire=require('node:module').createRequire(path.join(sourceRoot,'packages/host-app/package.json'));
+  const descriptor=JSON.parse(engineBytes),validate=new(hostRequire('ajv/dist/2020').default)({strict:true}).compile(hostRequire('./schema/windows-openvmm-assets.schema.json'));
+  if(!validate(descriptor))fail();
+  const upstream=hostRequire('./scripts/windows-openvmm-pins.cjs');
+  if(descriptor.engineSourceCommit!==upstream.engineSourceCommit)fail();
+  if(descriptor.files.notices.bytes!==upstream.notices.bytes||descriptor.files.notices.sha256!==upstream.notices.sha256)fail();
+  for(const [name,pin] of Object.entries(upstream.files))if(descriptor.files[name].sha256!==pin.sha256)fail();
+  const resources=Object.values(descriptor.files),resourceProofs=custody.admitWindowsArtifactFiles(resources.map(row=>path.join(path.dirname(enginePin.path),row.path)));
+  for(let i=0;i<resources.length;i++)if(resourceProofs[i].sha256!==resources[i].sha256||resourceProofs[i].bytes!==resources[i].bytes)fail();
   // This admits an existing genuine v2 baseline. It never invents its URL,
   // public signing policy, privacy result, native publisher or VM qualification.
  }

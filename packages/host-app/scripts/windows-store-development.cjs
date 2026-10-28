@@ -34,9 +34,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const mt=path.join(kit,version,'x64/mt.exe'),image=path.join(target,path.basename(electron)),nativeManifest=path.join(layout,'electron-execution.manifest');
   execFileSync(mt,['-nologo','-inputresource:'+image+';#1','-out:'+nativeManifest],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
   const original=fs.readFileSync(nativeManifest,'utf8'),level=require('./windows-host-execution.cjs').requestedExecutionLevel;
-  if(level!=='requireAdministrator'||!original.includes('level="asInvoker"'))throw Error('Original source execution manifest required');
-  fs.writeFileSync(nativeManifest,original.replace('level="asInvoker"','level="'+level+'"'));
-  execFileSync(mt,['-nologo','-manifest',nativeManifest,'-outputresource:'+image+';#1'],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
+  if(level!=='asInvoker'||!original.includes('level="asInvoker"')||!original.includes('uiAccess="false"'))throw Error('Standard-user source execution manifest required');
 
  }
  custody.admitWindowsDirectory(layout,false);

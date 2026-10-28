@@ -16,7 +16,10 @@ using namespace winrt;
 using namespace Windows::Foundation;
 using namespace Windows::Data::Json;
 using namespace Windows::Services::Store;
-static constexpr wchar_t STORE_ID[] = L"9PK11WMNKCJX";
+static constexpr wchar_t MONTHLY_STORE_ID[] = L"9PK11WMNKCJX";
+static constexpr wchar_t MONTHLY_PRODUCT_ID[] = L"ai.aglit.host.monthly";
+static constexpr wchar_t YEARLY_STORE_ID[] = L"9NRRSX6GNSL0";
+static constexpr wchar_t YEARLY_PRODUCT_ID[] = L"ai.aglit.host.yearly";
 static HANDLE channel = INVALID_HANDLE_VALUE;
 static HWND ownerWindow = nullptr;
 static std::wstring nonce;
@@ -45,28 +48,43 @@ static IAsyncAction Run(JsonObject input) {
     auto context = StoreContext::GetDefault();
     check_hresult(context.as<IInitializeWithWindow>()->Initialize(ownerWindow));
     auto action = input.GetNamedString(L"action");
+    auto plan = input.HasKey(L"plan") ? input.GetNamedString(L"plan") : hstring(L"monthly");
+    if (plan != L"monthly" && plan != L"yearly") throw_hresult(E_INVALIDARG);
+    const bool yearly = plan == L"yearly";
+    auto storeId = yearly ? YEARLY_STORE_ID : MONTHLY_STORE_ID;
+    auto productId = yearly ? YEARLY_PRODUCT_ID : MONTHLY_PRODUCT_ID;
     JsonObject result; result.Insert(L"ok", JsonValue::CreateBooleanValue(true));
-    if (action == L"catalog") {
+    StoreProduct product{nullptr};
+    bool matchingPeriod = false, trial = false;
+    // Validate the currently published selected offer again before purchase; a
+    // cached UI catalog and a developer-supplied ID cannot select another plan.
+    if (action == L"catalog" || action == L"purchase") {
       auto query = co_await context.GetAssociatedStoreProductsAsync({ L"Durable" });
       check_hresult(query.ExtendedError());
-      StoreProduct product{nullptr};
-      for (auto const& item : query.Products()) if (item.Value().StoreId() == STORE_ID) product = item.Value();
+      for (auto const& item : query.Products()) if (item.Value().StoreId() == storeId) product = item.Value();
       if (!product) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-      bool monthly = false, trial = false;
+      if (product.InAppOfferToken() != productId) throw_hresult(E_UNEXPECTED);
       for (auto const& sku : product.Skus()) {
         if (!sku.IsSubscription()) continue;
         auto info = sku.SubscriptionInfo();
-        if (info.BillingPeriod() == 1 && info.BillingPeriodUnit() == StoreDurationUnit::Month) {
-          monthly = true;
-          if (info.HasTrialPeriod() && info.TrialPeriod() == 1 && info.TrialPeriodUnit() == StoreDurationUnit::Month) trial = true;
-        }
+        const bool matches = yearly ? ((info.BillingPeriod() == 1 && info.BillingPeriodUnit() == StoreDurationUnit::Year) ||
+              (info.BillingPeriod() == 12 && info.BillingPeriodUnit() == StoreDurationUnit::Month))
+          : info.BillingPeriod() == 1 && info.BillingPeriodUnit() == StoreDurationUnit::Month;
+        if (!matches) throw_hresult(E_UNEXPECTED);
+        matchingPeriod = true;
+        if (info.HasTrialPeriod() && info.TrialPeriod() == 1 && info.TrialPeriodUnit() == StoreDurationUnit::Month) trial = true;
       }
-      if (!monthly) throw_hresult(E_UNEXPECTED);
+      if (!matchingPeriod) throw_hresult(E_UNEXPECTED);
+    }
+    if (action == L"catalog") {
+      result.Insert(L"plan", JsonValue::CreateStringValue(plan));
+      result.Insert(L"storeId", JsonValue::CreateStringValue(storeId));
+      result.Insert(L"billingPeriod", JsonValue::CreateStringValue(yearly ? L"year" : L"month"));
       result.Insert(L"price", JsonValue::CreateStringValue(product.Price().FormattedRecurrencePrice()));
       result.Insert(L"trialAvailable", JsonValue::CreateBooleanValue(trial));
     } else {
       if (action == L"purchase") {
-        auto purchase = co_await context.RequestPurchaseAsync(STORE_ID);
+        auto purchase = co_await context.RequestPurchaseAsync(storeId);
         check_hresult(purchase.ExtendedError());
         if (purchase.Status() == StorePurchaseStatus::NotPurchased) {
           result.Insert(L"cancelled", JsonValue::CreateBooleanValue(true)); Write(result); PostMessage(ownerWindow, WM_CLOSE, 0, 0); co_return;
@@ -101,7 +119,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   try {
     init_apartment(apartment_type::single_threaded);
     int count = 0; auto args = CommandLineToArgvW(GetCommandLineW(), &count);
-    if (!args || count != 4) throw_hresult(E_INVALIDARG);
+    if (!args) throw_hresult(E_INVALIDARG);
+    if (count == 1) {
+      LocalFree(args);
+      if (Elevated()) throw_hresult(E_ACCESSDENIED);
+      // The listed subscription entry opens the original product. Billing pipe
+      // requests still require their exact nonce-bound activation below.
+      auto activation = create_instance<IApplicationActivationManager>(CLSID_ApplicationActivationManager);
+      auto appId = PackageFamily() + L"!Aglit";
+      DWORD pid = 0; check_hresult(activation->ActivateApplication(appId.c_str(), L"", AO_NOERRORUI | AO_NOSPLASHSCREEN, &pid)); return 0;
+    }
+    if (count != 4) { LocalFree(args); throw_hresult(E_INVALIDARG); }
     std::wstring mode = args[1], id = args[2]; nonce = args[3]; LocalFree(args);
     if (!std::regex_match(id, std::wregex(L"[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) || !std::regex_match(nonce, std::wregex(L"[a-f0-9]{64}"))) throw_hresult(E_INVALIDARG);
     if (mode == L"--activate") {
@@ -122,9 +150,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     auto input = JsonObject::Parse(to_hstring(bytes));
     auto action = input.GetNamedString(L"action");
     for (auto const& field : input) {
-      if (field.Key() != L"action" && field.Key() != L"serviceTicket" && field.Key() != L"publisherUserId") throw_hresult(E_INVALIDARG);
+      if (field.Key() != L"action" && field.Key() != L"plan" && field.Key() != L"serviceTicket" && field.Key() != L"publisherUserId") throw_hresult(E_INVALIDARG);
     }
     if (action != L"catalog" && action != L"purchase" && action != L"restore") throw_hresult(E_INVALIDARG);
+    if (input.HasKey(L"plan")) {
+      auto plan = input.GetNamedString(L"plan");
+      if (action == L"restore" || (plan != L"monthly" && plan != L"yearly")) throw_hresult(E_INVALIDARG);
+    }
     // Validate credentials before showing any purchase UI.
     if (action != L"catalog") {
       auto ticket = input.GetNamedString(L"serviceTicket"), account = input.GetNamedString(L"publisherUserId");

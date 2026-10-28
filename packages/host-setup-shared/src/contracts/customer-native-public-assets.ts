@@ -1,3 +1,4 @@
+import customerWindowsCodexRelease from './customer-windows-codex-release.json';
 import {windowsNativePipeSource} from '../../../../scripts/deploy/windows-native-pipe.cjs';
 /** Reviewed official Mac distribution. A mutable vendor URL never grants admission. */
 export const customerMacCodexRelease = {
@@ -14,17 +15,7 @@ export const customerMacCodexRelease = {
 } as const;
 
 /** Actual official MSIX: native Store publisher, manifest and public assets verified. */
-export const customerWindowsCodexRelease = {
- "version": "26.1016.6573.0",
- "url": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix",
- "sha256": "ace6a186a30c7b8a399c8498ee33238f2e30a54f9e12665ad7998a9f9d20f5b0",
- "bytes": 976180016,
- "plugin": "26.1016.51333",
- "browser": "3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4",
- "host": "ba807edbcc83ecea5be1f66c65d44675ea3a64ad4a92508b54173c0d0c93e23c",
- "installManifest": "f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab",
- "browserClient": "21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965"
-} as const;
+export {default as customerWindowsCodexRelease} from './customer-windows-codex-release.json';
 
 /** Fixed public-resource program, executed only after enrolled guest/vendor admission.
  * Never receives accounts, configuration files, permission grants or readiness claims.
@@ -60,6 +51,9 @@ function prepareCustomerNativePublicAssets(input) {
    '26.1013.40934':{plugin:'26.1013.40934',browser:'44594ea0a8238c09dfb46e28acdd610e5053a05011047e1c78fb98f210195a4e',host:'2296f0eb19652d45cebe67cf26e454eef52031a40b9ed2d21184c761f67f05cd',installManifest:'b606b106974face8c96208a2fecee1d507527dcc3ea81f2a341b6e2acbd829ce',browserClient:'78f5a38ab02f23b68e4650e3bfe9ec2f269c5e004f30a1f59eee927a221a2e2f'},
    '26.1016.51333':{plugin:'26.1016.51333',browser:'3b3fdb19a1f4642898e2bf974f8ff98767d453fd4500cf2e89415720b1e36ad4',host:'96a24a8b0bea4c149104775b2a6c23b3b89224b249d22ee8b1fbfe8350dc9557',installManifest:'f46dba950bc8f0fe6502d49914370e37b359829a0933343050a2da7d22e03fab',browserClient:'21de226fd4b51f20100a8aa86df0c383c2befc3031f818faabd54d2458fc8965'},
    [currentMacRelease.version]:currentMacRelease};
+ // Reviewed Store 26.1023.6123.0 public components, observed under the original
+ // enrolled guest. An unrecognized byte set still fails closed below.
+ if(windows)versions['26.1023.6123.0']={plugin:'26.1023.50603',browser:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb',host:'e3e1f3bd7400f1f2e2be8cb1c7dfcea50c05ebdb20b38efcf2813f5701c69286',installManifest:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2',browserClient:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'};
  let reviewed=versions[native.version];
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
   else{run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',app]);run('/usr/sbin/spctl',['--assess','--type','execute',app]);
@@ -126,19 +120,55 @@ function prepareCustomerNativePublicAssets(input) {
    if(result.length>4096||total>128*1024*1024)fail();}};walk(source,'');return result;};
  const equal=(file,value,privatePath=true,executable=false)=>{const st=inspect(file,false,privatePath);if(!windows&&Boolean(st.mode&0o100)!==executable)fail();if(!windows&&!privatePath&&(st.uid!==uid||(st.mode&0o022)))fail();return bytes(file).equals(value);};
  const write=(file,value,privatePath=true,executable=false)=>{if(fs.existsSync(file)){if(windows&&privatePath)protectWindows([file]);if(!equal(file,value,privatePath,executable))fail();return;}const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,executable?0o700:0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}inspect(file,false,privatePath);if(windows&&privatePath)createdWindowsPaths.add(file);};
+ const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
+ // A prior generated path is a locator to reconcile, never executable authority.
+ // Derive it without filesystem I/O: the old Store leaf may no longer exist.
+ // Full-object equality below still rejects every unknown/custom field.
+ const priorWindowsResources=previous=>{
+  if(!windows)return [];
+  const cli=previous?.mcpServers?.cua_repl?.env?.CODEX_CLI_PATH??previous?.codexCliPath;
+  if(typeof cli!=='string'||cli.length>1024)return [];
+  const prefix=path.join(path.dirname(app),'OpenAI.Codex_'),suffix=path.join('','_x64__2p2nqsd0c76g0','app','resources','codex.exe');
+  if(!cli.startsWith(prefix)||!cli.endsWith(suffix))return [];
+  const version=cli.slice(prefix.length,cli.length-suffix.length);
+  if(!/^\d+\.\d+\.\d+\.\d+$/.test(version)||version.length>64)return [];
+  const resources=path.join(path.dirname(app),'OpenAI.Codex_'+version+'_x64__2p2nqsd0c76g0','app','resources');
+  if(path.join(resources,'codex.exe')!==cli)return [];
+  return [{version,resources}];
+ };
+ // Preserve exact old public configuration outside the inventoried plugin tree.
+ // Unknown fields are never dropped: callers prove the entire prior object first.
+ const replaceGenerated=(file,oldBytes,nextBytes,label)=>{
+  const before=inspect(file,false,true);if(!bytes(file).equals(oldBytes))fail();
+  const preserved=directory(profile,'native-asset-preserved-configs');
+  write(path.join(preserved,label+'-'+digest(oldBytes)+'.json'),oldBytes);protectWindows(Array.from(privatePaths));
+  const staged=file+'.aglit-'+crypto.randomUUID();try{write(staged,nextBytes);protectWindows([staged]);const now=inspect(file,false,true);
+   if(now.ino!==before.ino||now.dev!==before.dev||now.mtimeMs!==before.mtimeMs||now.ctimeMs!==before.ctimeMs||!bytes(file).equals(oldBytes))fail();
+   fs.renameSync(staged,file);privatePaths.delete(staged);privatePaths.add(file);
+  }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+  if(!equal(file,nextBytes,true))fail();
+ };
+ const sameGeneratedMcp=(previous,next)=>{
+  if(!previous?.mcpServers?.cua_repl?.env||!next?.mcpServers?.cua_repl?.env)return false;
+  const normalized=JSON.parse(JSON.stringify(previous));
+  for(const key of ['SKY_CUA_NATIVE_PIPE','SKY_CUA_NATIVE_PIPE_DIRECTORY','NODE_REPL_UNTRUSTED_ENV_ALLOWLIST'])normalized.mcpServers.cua_repl.env[key]=next.mcpServers.cua_repl.env[key];
+  if(canonical(normalized)===canonical(next))return true;
+  return priorWindowsResources(previous).some(prior=>{
+   const expected=JSON.parse(JSON.stringify(next)),server=expected.mcpServers.cua_repl,modules=path.join(prior.resources,'cua_node/bin/node_modules'),node=path.join(prior.resources,'cua_node/bin/node.exe');
+   server.command=node;server.args=[path.join(modules,'@oai/cua-repl/bin/cua-repl.mjs')];
+   Object.assign(server.env,{NODE_REPL_NODE_MODULE_DIRS:modules,NODE_REPL_NODE_PATH:node,NODE_REPL_TRUSTED_CODE_PATHS:root+path.delimiter+modules,
+    BROWSER_USE_CODEX_APP_VERSION:prior.version,SKY_CUA_SERVICE_PATH:path.join(modules,'@oai/sky/bin/windows/codex-computer-use.exe'),
+    CODEX_CLI_PATH:path.join(prior.resources,'codex.exe'),CUA_REPL_NODE_REPL_PATH:path.join(prior.resources,'cua_node/bin/node_repl.exe')});
+   return canonical(normalized)===canonical(expected);
+  });
+ };
  const installTree=(source,parent,name,rewrite)=>{const leaves=inventory(source);if(rewrite){const leaf=leaves.find(item=>item.relative==='.mcp.json'&&!item.directory);if(!leaf)fail();leaf.value=Buffer.from(JSON.stringify(rewrite(JSON.parse(leaf.value.toString('utf8')))));}
   const destination=path.join(parent,name);if(fs.existsSync(destination)){inspect(destination,true,true);const actual=inventory(destination,true);protectWindows(Array.from(privatePaths));if(actual.length!==leaves.length)fail();for(let index=0;index<leaves.length;index++){const a=actual[index],b=leaves[index];if(a.relative!==b.relative||a.directory!==b.directory)fail();
    if(!a.directory){const file=path.join(destination,a.relative);
     if(windows&&rewrite&&a.relative==='.mcp.json'&&!a.value.equals(b.value)){
      const previous=JSON.parse(a.value.toString('utf8')),next=JSON.parse(b.value.toString('utf8'));
-     const before=inspect(file,false,true),canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
-     if(!previous?.mcpServers?.cua_repl?.env||!next?.mcpServers?.cua_repl?.env)fail();
-     for(const key of ['SKY_CUA_NATIVE_PIPE','SKY_CUA_NATIVE_PIPE_DIRECTORY','NODE_REPL_UNTRUSTED_ENV_ALLOWLIST'])previous.mcpServers.cua_repl.env[key]=next.mcpServers.cua_repl.env[key];
-     if(canonical(previous)!==canonical(next))fail();
-     const staged=file+'.aglit-'+crypto.randomUUID();try{write(staged,b.value);protectWindows([staged]);const now=inspect(file,false,true);
-      if(now.ino!==before.ino||now.dev!==before.dev||now.mtimeMs!==before.mtimeMs||now.ctimeMs!==before.ctimeMs||!bytes(file).equals(a.value))fail();
-      fs.renameSync(staged,file);privatePaths.delete(staged);privatePaths.add(file);
-     }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+     if(!sameGeneratedMcp(previous,next))fail();
+     replaceGenerated(file,a.value,b.value,'mcp');
     }
     if(!equal(file,b.value,true,b.executable))fail();
    }}return destination;}
@@ -188,7 +218,13 @@ function prepareCustomerNativePublicAssets(input) {
  const hostRoot=directory(profile,'native-browser-host/chrome-'+reviewed.plugin);
  for(const relative of Object.keys(expected)){directory(hostRoot,path.posix.dirname(relative));write(path.join(hostRoot,relative),bytes(path.join(chrome,relative)),true,!windows&&relative===hostRelative);}
  const host=path.join(hostRoot,hostRelative),hostConfig={schemaVersion:1,channel:'prod',browserClientPath:path.join(hostRoot,'scripts/browser-client.mjs'),codexCliPath:cli,nodePath:node,nodeReplPath:repl,proxyHost:'127.0.0.1',proxyPort:0};
- write(path.join(path.dirname(host),'extension-host-config.json'),Buffer.from(JSON.stringify(hostConfig,null,2)+'\n'));
+ const hostConfigPath=path.join(path.dirname(host),'extension-host-config.json'),hostConfigBytes=Buffer.from(JSON.stringify(hostConfig,null,2)+'\n');
+ if(windows&&fs.existsSync(hostConfigPath)&&!bytes(hostConfigPath).equals(hostConfigBytes)){
+  const oldBytes=bytes(hostConfigPath),previous=JSON.parse(oldBytes.toString('utf8'));
+  if(!priorWindowsResources(previous).some(prior=>canonical(previous)===canonical({...hostConfig,
+    codexCliPath:path.join(prior.resources,'codex.exe'),nodePath:path.join(prior.resources,'cua_node/bin/node.exe'),nodeReplPath:path.join(prior.resources,'cua_node/bin/node_repl.exe')})))fail();
+  replaceGenerated(hostConfigPath,oldBytes,hostConfigBytes,'extension-host-config');
+ }else write(hostConfigPath,hostConfigBytes);
  // Register Chrome only; never write browser account/profile/preferences or restart it.
  const manifest={allowed_origins:['chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/','chrome-extension://odlomjlbamekndcpllcnffbgeohgkmjh/'],description:'ChatGPT browser native messaging host',name:'com.openai.codexextension',path:host,type:'stdio'};
  let manifestPath;
@@ -317,7 +353,10 @@ function prepareCustomerNativePublicAssets(input) {
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();
  if(!JSON.parse(bytes(manifestPath)).allowed_origins.includes('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')||JSON.parse(bytes(manifestPath)).path!==host)fail();
- return {prepared:true,pluginVersion:reviewed.plugin,credentialFilesCreated:false,nativeRuntimeHandoff:'unverified'};
+ const configurationSha256=windows?digest(Buffer.from(JSON.stringify([
+  digest(bytes(path.join(cacheParent,reviewed.plugin,'.mcp.json'))),digest(bytes(hostConfigPath))]))):undefined;
+ return {prepared:true,pluginVersion:reviewed.plugin,credentialFilesCreated:false,nativeRuntimeHandoff:'unverified',
+  ...(windows?{configurationSha256}:{})};
 }
 `).replace(/\bfail\(\)/g,()=> 'fail('+(nativeAssetGuardCount++)+')');
 export const customerNativePublicAssetsGuardCount=nativeAssetGuardCount;

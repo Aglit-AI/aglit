@@ -44,6 +44,13 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; manag
     site: 'async fetchBlocked(t,r){let n=await pf(t,r.endpoint,{method:"GET"});',
     managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=GE(s??[]),',
   },
+  // Store app 26.1023.6123.0 / plugin 26.1023.50603. The reviewed identity,
+  // site-status and managed-header guards retain their existing contracts.
+  '0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb': {
+    identity: 'e.fetch(`${Is(e)}/aura/identity`,{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(t,r){let n=await mf(t,r.endpoint,{method:"GET"});',
+    managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=zE(s??[]),',
+  },
 
 };
 
@@ -332,16 +339,18 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   // but omits it from read-only results. Retain the actual admitted native
   // context in those receipts; never infer identity or synthesize page input
   // merely to obtain preview metadata. Authentication/command guards stay intact.
-  if(process.platform==='win32'&&hash==='97f898d95ed976cbf5f724ad9b2b203d93a0d0a5e02b1bc3e57e2cf06e55f811'){
+  const receiptCall = hash==='97f898d95ed976cbf5f724ad9b2b203d93a0d0a5e02b1bc3e57e2cf06e55f811' ? 'hl'
+    : hash==='0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb' ? 'bl' : undefined;
+  if(process.platform==='win32'&&receiptCall){
     adapted=replaceOnce(adapted,
-      'hl(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,params:O})',
-      'hl(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,extensionInstanceId:M.clientInfo.metadata?.extensionInstanceId,params:O})');
+      `${receiptCall}(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,params:O})`,
+      `${receiptCall}(o,Ie,{browserId:M.browserId,browserFamily:M.clientInfo.family,extensionInstanceId:M.clientInfo.metadata?.extensionInstanceId,params:O})`);
     adapted=replaceOnce(adapted,
-      'hl(l.runtime,l.backend,{...u,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})',
-      'hl(l.runtime,l.backend,{...u,extensionInstanceId:l.context.clientInfo.metadata?.extensionInstanceId,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})');
+      `${receiptCall}(l.runtime,l.backend,{...u,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})`,
+      `${receiptCall}(l.runtime,l.backend,{...u,extensionInstanceId:l.context.clientInfo.metadata?.extensionInstanceId,cloudBrowserHandoff:s?.cloudBrowserHandoff,currentUrl:l.currentUrl,params:l.params})`);
     adapted=replaceOnce(adapted,
-      'hl(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family})',
-      'hl(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family,extensionInstanceId:Xe.info.metadata?.extensionInstanceId})');
+      `${receiptCall}(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family})`,
+      `${receiptCall}(o,Wr,{browserId:Xe.id,browserFamily:Xe.info.family,extensionInstanceId:Xe.info.metadata?.extensionInstanceId})`);
   }
   // The reviewed six references resolve WASM and documentation beside the vendor
   // source. Keep that asset base while leaving the vendor source untouched.

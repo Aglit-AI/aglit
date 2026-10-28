@@ -411,3 +411,153 @@ but still needs a running-engine check; its diagnostic receipt grants no access.
 OpenVMM is still a development backend. The shipping Windows Store package retains
 `requireAdministrator` and `allowElevation`; neither Store unelevated operation
 nor a physical Windows Home host has been qualified.
+
+## Windows ownership split (2026-10-27)
+
+Host sign-in selects its pinned, signature-verified private CLI dependency;
+it does not register or launch the physical host's Codex desktop app. Desktop
+inside the original VM owns native tools, compatibility and recovery. Host
+reconnect verifies the original enrollment and complete admitted Desktop payload,
+then reuses its Limited interactive launcher without checking Codex/plugin
+versions or rerunning native-tool bootstrap. Initial legacy provisioning remains
+separate from this reconnect path.
+
+The changed reconnect program returned `resumed` on the original enrolled guest
+with full file-hash admission and a clean SSH exit. Host/engine process births,
+enrollment and settings were unchanged. This was a source-bound changed-action
+check; installed 5.0.97 still contains the old coupled bootstrap and is not a
+reconnect acceptance pass. Its actual current guest Codex registration was
+rejected by the earlier package version gate before the native worker.
+
+Tool readiness remains a separate explicit Desktop session-authority challenge;
+neither `resumed` nor a migration's `prepared` receipt proves a successful tool.
+The new Desktop-owned migration stays behind registry authorization and emits
+versioned receipts with `toolVerification: not-performed`. Its payload delivery,
+actual wrapper/browser/computer use, fresh-peer video/input and final Store
+submission remain unverified. The existing signed-sandbox renderer/API source
+adapter also still needs actual cold-load and owned reload acceptance.
+
+
+### Windows Host and Desktop ownership
+
+Host installs the admitted Desktop once and preserves the enrolled VM. Configured reconnect starts the original VM and reconnects transport without replaying the original Desktop inventory or checking Codex, plugins, or tool validation. Desktop owns current official guest Codex discovery, initial native setup and compatibility recovery. Tool readiness remains separate from product connection readiness and grants no tool authority.
+
+The private transport executable is still admitted against the original baseline in the current implementation; separating that stable transport from Desktop updates remains an open migration, not a completed property. Store source-adapter admission also requires canonical non-reparse Git metadata; a checkout whose common Git directory traverses OneDrive can be rejected before any HMR is admitted.
+
+
+### Original Store source adapter cold loading (2026-10-27)
+
+Installed 5.0.99 rejected its first source document after Vite returned HTML 200.
+A bounded capture reproduced four optimized dependency filenames beginning with
+`@` (`@noble_*` and `@tanstack_*`) that the generated-input matcher excluded.
+The generated-input matcher now permits `@` only under the same task-local Vite
+deps directory; the existing closed path, file, owner, hash and epoch checks remain.
+The fixed producer finishes the renderer entry warmup before announcing readiness
+so its first admitted graph does not race optimized dependency generation.
+
+Nested lease checks also amplified each asset's pre/post captures into up to 48
+PowerShell owner queries without overlap. Source checks now keep explicit live
+custody boundaries in the native producer instead of duplicating them inside the
+checkout observer. Concurrent owner and enrollment reads share only the ongoing
+native principal observation; no settled authority or TTL is introduced.
+
+The installed-99 diagnostic lease reached `renderer-source-ready` after a temporary
+source-only ESM adjustment, but the visible renderer stayed on its startup failure
+screen. That is not HMR, reply or tool acceptance. The lease was stopped, its exact
+producer exited, temporary source diagnostics were reverted, and the original
+Host/engine occurrences stayed running. Require two visible renderer edits and a
+revert without re-navigation or VM restart, then a fresh visible reply, before
+claiming the development loop works. Backend generation reload remains separate.
+
+
+### Store package acceptance: listed subscription entry
+
+Microsoft rejected the production 5.0.99 upload before certification because its
+subscription Application used `AppListEntry="none"` without a HeadlessAppBypass
+waiver. The manifest now lists that entry normally; an ordinary parameterless
+launch opens the same package's original Aglit application. Billing pipe actions
+still require the exact activation selector and nonce, and both native executables
+retain normal-user manifests. Package inspection requires the listed entry rather
+than accepting a hidden/headless registration. Store acceptance and installed
+subscription activation remain separate checks.
+
+### Reconnect transport ownership (5.0.101 candidate)
+
+Host reconnect and chat identity use the independently pinned
+`windows-host-transport/node.exe` resource, copied once into the original guest's
+private `host-transport-v1` directory. They no longer select Desktop's original
+baseline or executable. Missing-only migration verifies the original enrollment,
+private parent, executable bytes and native file custody; conflicting existing
+bytes fail closed and are preserved. Desktop owns its installation and tools.
+Reconnect no longer repeats guest power-policy preparation.
+
+The finite SSH packet and UI header use one asynchronous inherited-pipe stream.
+A read-only original-guest round trip completed and closed cleanly on October 28
+at 00:21 UTC. The maximum small-packet invocation measured 8,106 bytes against
+the existing 8,191-byte limit. This is transport diagnosis, not installed reconnect
+acceptance. Configured reconnect failures now retain a private bounded stage and
+closed native failure classification; no credentials or raw stderr are persisted.
+Installed reconnect, renderer edit/edit/revert, visible reply and Store submission
+remain separate release gates.
+
+### Source checkout generated inputs
+
+The original Store renderer uses the source checkout's shared types barrel.
+Before starting its lease, run the existing generators in that checkout:
+
+```
+node scripts/sync/sync-api-types.js
+node scripts/sync/sync-public-api-types.js
+node scripts/sync/sync-runtime-api.js
+```
+
+The source request now rejects missing generated renderer inputs after native
+checkout admission. In the installed 5.0.15936 diagnosis, the owned Vite server returned
+HTTP 500 for the types barrel because `generated/runtime-api-types` was absent;
+the missing file itself returned 200 after generation. A splash timeout alone
+does not identify a module failure. Inspect bounded asset status/pending evidence
+before restarting a source lease. The producer preserves configured Vite `fs`
+fields while enforcing `strict: true`, and entry transforms propagate failures.
+
+The bounded HTTP trace also confirmed font binaries returned 403 when the
+installed adapter discarded configured dependency roots. Source mode reuses
+exactly the ordinary roots with strict serving enabled. A separate
+`remark-footnotes.js` 500 came from excluding `micromark-util-symbol` from
+optimization, leaving imports of unexported private subpaths. Bundle it normally.
+Neither failure is inferred from the splash timer.
+
+The native producer runs from private custody, so PostCSS explicitly resolves
+its Tailwind config and content paths resolve relative to that config. A 200
+CSS module can otherwise omit utility classes. Include both CSS config files
+in the admitted source snapshot; request success alone is not visible HMR proof.
+
+### Measured Windows source admission cost
+
+A bounded installed 15936 source run on the original Store owner measured 1,002
+upstream Vite assets at median 0 ms/p95 2 ms, while renderer resource timing was
+median 12.006 s/p95 12.877 s. The product appeared after 265.461 s. One fully
+captured sequential asset probe took 8.721 s through the admitted native protocol
+versus 9 ms upstream. The other two upstream requests completed, but their final
+browser JSON was not captured. Do not infer their end-to-end timings.
+
+During the 480-second observation the Host made 94 graph captures, read 2.45 GB
+of logical process I/O, and had at least 437 observed PowerShell children,
+including 87 source-checkout observations and zero profile-ACL children. These
+are process counters and sampled births, not physical disk traffic or a RAM-leak
+finding. The exact outside-Git evidence is `source-hotpath-measured-summary.json`
+in the task's maintenance directory.
+
+Owner and checkout readers now reuse fixed, bounded read-only PowerShell
+implementations. Every request still queries current native identity or repeats
+volume/ancestor/owner/DACL/HEAD admission; only implementation code and runspaces
+persist. There is no settled authority-result cache. The checkout reader closes
+with its source lease; the owner reader closes with normal Host shutdown. Graph
+capture retains every byte/alias/epoch check and its deterministic digest while
+reading at most eight files concurrently. A concurrent edit gets one fresh
+capture; authority and alias failures do not retry.
+
+Direct native diagnostics matched the original owner for five fresh reads
+(473 ms cold, then 8–9 ms), and admitted five fresh checkout reads (716 ms cold,
+then 20–39 ms). Wrong HEAD was rejected and both readers closed. These source
+checks do not establish installed performance or the required two visible HMR
+edits. Recheck those in the original installed Store owner after packaging.

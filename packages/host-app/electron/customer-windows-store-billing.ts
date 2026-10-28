@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
-import { parseWindowsStoreBillingRequest, type WindowsStoreBillingResult } from '../../host-setup-shared/src/contracts/windows-store-billing';
+import { parseWindowsStoreBillingRequest, WINDOWS_STORE_PRODUCTS, type WindowsStoreBillingResult } from '../../host-setup-shared/src/contracts/windows-store-billing';
 import { customerWindowsStoreMode } from './customer-host-package';
 
 /** Store billing is a separate normal-user package application. Hyper-V elevation never enters checkout. */
@@ -70,10 +70,11 @@ export function mountCustomerWindowsStoreBilling(options: { window: () => Browse
                 ready = true; client.write(JSON.stringify(request) + '\n'); continue;
               }
               if (reply.ok !== true) { complete(new Error('Microsoft Store is unavailable. Check Store sign-in and try again.')); return; }
-              if (Object.keys(reply).some(key => !['nonce', 'ok', 'price', 'trialAvailable', 'storeKey', 'cancelled'].includes(key))) { complete(new Error('Invalid Store response')); return; }
+              if (Object.keys(reply).some(key => !['nonce', 'ok', 'price', 'trialAvailable', 'plan', 'storeId', 'billingPeriod', 'storeKey', 'cancelled'].includes(key))) { complete(new Error('Invalid Store response')); return; }
               if (request.action === 'catalog') {
-                if (typeof reply.price !== 'string' || !reply.price.trim() || reply.price.length > 256 || typeof reply.trialAvailable !== 'boolean') { complete(new Error('Subscription unavailable in Microsoft Store')); return; }
-                complete(undefined, { price: reply.price, trialAvailable: reply.trialAvailable });
+                const plan = request.plan ?? 'monthly', product = WINDOWS_STORE_PRODUCTS[plan];
+                if (reply.plan !== plan || reply.storeId !== product.storeId || reply.billingPeriod !== product.billingPeriod || typeof reply.price !== 'string' || !reply.price.trim() || reply.price.length > 256 || typeof reply.trialAvailable !== 'boolean') { complete(new Error('Selected subscription unavailable in Microsoft Store')); return; }
+                complete(undefined, { price: reply.price, trialAvailable: reply.trialAvailable, plan, storeId: reply.storeId, billingPeriod: reply.billingPeriod });
               } else if (reply.cancelled === true) complete(undefined, { cancelled: true });
               else if (typeof reply.storeKey === 'string' && reply.storeKey.length > 0 && reply.storeKey.length <= 16384) complete(undefined, { storeKey: reply.storeKey });
               else complete(new Error('Store purchase details are unavailable. Try Restore purchases.'));

@@ -2,15 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {app} from 'electron';
 import {customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
 import {customerWindowsCodexDependencyProgram} from './customer-windows-codex-dependency-program';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
 import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-private-custody';
+import {openCustomerWindowsCodexResource} from './customer-windows-codex-resource';
 
 type WindowsCodexLoginOptions={profile:string;assertOwner():Promise<unknown>;signal:AbortSignal};
-/** Reuse the official installed CLI, or fetch the pinned signed dependency into
+/** Resolve the pinned signed dependency into
  * this private app profile. Does not register an app or open a browser. */
-export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='automatic'):Promise<string>{
+export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLoginOptions,mode:'automatic'|'dependency'='dependency'):Promise<string>{
  await options.assertOwner();options.signal.throwIfAborted();
  if(!['automatic','dependency'].includes(mode))throw Error('Closed native Codex dependency operation required');
  const root=path.win32.join(options.profile,'codex-sign-in-'+customerWindowsCodexRelease.version);
@@ -20,22 +22,28 @@ export async function resolveCustomerWindowsCodexCommand(options:WindowsCodexLog
  try{await fs.promises.writeFile(helper,bytes,{flag:'wx'});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
  const stat=await fs.promises.lstat(helper);
  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||!(await fs.promises.readFile(helper)).equals(bytes))throw Error('Original native Codex dependency worker required');
- const command=await new Promise<string>((resolve,reject)=>{
+ const packaged=app.isPackaged?await openCustomerWindowsCodexResource(options.signal):undefined;
+ let command:string;
+ try{
+ await packaged?.assertCurrent();
+ command=await new Promise<string>((resolve,reject)=>{
   const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',helper],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','ignore'],signal:options.signal});
   let result='',failed=false;const timeout=setTimeout(()=>{failed=true;child.kill();},300000);
   child.stdout.on('data',bytes=>{result+=bytes.toString();if(result.length>4096){failed=true;child.kill();}});child.stdin.on('error',()=>{});
   child.on('error',()=>{failed=true;});child.once('close',code=>{clearTimeout(timeout);if(failed||code!==0||options.signal.aborted)reject(Error('Official Codex sign-in dependency unavailable'));else resolve(result.trim());});
-  child.stdin.end(JSON.stringify({root,mode}));
+  child.stdin.end(JSON.stringify({root,mode,packagePath:packaged?.path??null}));
  });
+ await packaged?.assertCurrent();
+ }finally{await packaged?.close();}
  await options.assertOwner();options.signal.throwIfAborted();
  if(!path.win32.isAbsolute(command)||command.includes(String.fromCharCode(10))||command.includes(String.fromCharCode(13)))throw Error('Official Codex CLI required');return command;
 }
 
-/** Login uses only the current user's verified official Store CLI. No shell,
+/** Host login uses only its scoped verified official CLI dependency. No shell,
  * inherited Codex profile, token output or renderer-provided executable. */
 export async function loginCustomerWindowsCodex(options:{profile:string;assertOwner():Promise<unknown>;signal:AbortSignal}):Promise<Buffer>{
  await options.assertOwner();options.signal.throwIfAborted();
- const command=await resolveCustomerWindowsCodexCommand(options);
+ const command=await resolveCustomerWindowsCodexCommand(options,'dependency');
  await options.assertOwner();options.signal.throwIfAborted();
  const directory=await fs.promises.mkdtemp(path.join(options.profile,'codex-login-'));
  await ensureCustomerWindowsPrivateDirectory(directory);

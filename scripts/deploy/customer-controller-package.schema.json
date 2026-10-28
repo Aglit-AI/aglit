@@ -10,6 +10,16 @@
     "sourceInputs"
   ],
   "properties": {
+    "windowsProfileAcl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "bytes", "sha256"],
+      "properties": {
+        "path": { "const": "windows-profile-acl.node" },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 4194304 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
     "kind": {
       "const": "aglit-customer-controller-build-v1"
     },

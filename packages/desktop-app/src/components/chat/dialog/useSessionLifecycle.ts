@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { getRuntimeAPI, type GetChatResponse } from '../../../api/runtime-api';
+import { isPrivateNativeRuntimeView } from '../../../api/private-native-runtime';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
@@ -618,7 +619,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         matchesSessionConversationScope(initialSession, deviceId, agentId)
           ? initialSession
           : null;
-      if (!terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
+      if (!force && !terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
         // RemoteChatPage already owns the concrete route preload. Adopt that bounded message
         // window synchronously instead of fetching the same offset again when ChatDialog mounts.
         hydratedSessionsRef.current.add(targetSessionId);
@@ -956,7 +957,14 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const isRemoteChat = !!sessionApiConfig?.buildInitSessionPath;
       let init: { success?: boolean; sessionId?: string; prewarmed?: boolean };
 
-      if (isRemoteChat) {
+      if (isPrivateNativeRuntimeView()) {
+        init = await getRuntimeAPI().initSession({
+          agentId,
+          ...(normalizedSessionContext ? { context: normalizedSessionContext } : {}),
+          userInitiated: true,
+          focus: false,
+        });
+      } else if (isRemoteChat) {
         const sessionProvider =
           normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ?? 'claude';
         const sessionModel = resolvedAgent?.providerSettings?.chatModel;

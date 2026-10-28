@@ -1,15 +1,4 @@
-/// <reference path="./native-assets.d.ts" />
-import windowsNativeChromeSettingsSource from '../../../scripts/deploy/windows-native-chrome-extension-settings.ps1';
-import windowsNativeChromeProfileSource from '../../../scripts/deploy/initialize-windows-native-chrome-profile.ps1';
-import {createHash} from 'node:crypto';
-import { customerWindowsCodexPackage } from './customer-windows-codex-package';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
-import {customerNativePublicAssetsSource,customerNativePublicAssetsGuardCount,customerWindowsCodexRelease} from '../../host-setup-shared/src/contracts/customer-native-public-assets';
-const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
-let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});
-process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.stdout.write('failed:'+customerNativePublicAssetsStage+':guard'+customerNativePublicAssetsGuard);process.exitCode=1}});`;
-if(windowsPublicAssetsProgram.includes("\n'@"))throw Error('Fixed native assets source delimiter required');
-const windowsPublicAssetsSha256=createHash('sha256').update(windowsPublicAssetsProgram).digest('hex');
 const windowsGuestApplicationOwnerPrelude=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -26,187 +15,12 @@ foreach($p in @($parent,$profile,$application)){
  if(!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Private guest application required'}
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest application required'}}
 }
-`;
-/** The same signed native tools are prepared on initial setup and cold reconnect. */
-function windowsNativeBrowserBootstrapProgram(development:boolean):string {return String.raw`
-${customerWindowsCodexPackage}
-
-# The same exact native-extension settings merge used by managed bootstrap.
-$nativeChromePolicyPath='HKLM:\Software\Policies\Google\Chrome';$nativeChromeSettings=@{}
-$nativeChromePrevious=Get-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -ErrorAction SilentlyContinue
-if($nativeChromePrevious -and ![string]::IsNullOrWhiteSpace([string]$nativeChromePrevious.ExtensionSettings)){
- try{$nativeChromeParsed=$nativeChromePrevious.ExtensionSettings|ConvertFrom-Json -ErrorAction Stop;if($nativeChromeParsed -isnot [pscustomobject]){throw 'Native Chrome settings object required'};foreach($property in $nativeChromeParsed.PSObject.Properties){$nativeChromeSettings[$property.Name]=$property.Value}}catch{throw 'Existing guest Chrome policy preserved'}
-}
-$nativeChromeSettings=& {
-${windowsNativeChromeSettingsSource}
-} -Settings $nativeChromeSettings
-New-Item -Path $nativeChromePolicyPath -Force|Out-Null
-Set-ItemProperty -LiteralPath $nativeChromePolicyPath -Name ExtensionSettings -Type String -Value ($nativeChromeSettings|ConvertTo-Json -Depth 20 -Compress)
-& {
-${windowsNativeChromeProfileSource}
-} -ChromePath $chrome -EnsureRunning
-$vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
-$vendorApps=@($vendorManifest.Package.Applications.Application)
-if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}
-$vendorTaskName='Aglit Browser App '+$r.owner.installationId
-$vendorTarget='shell:AppsFolder\'+$vendorPackage.PackageFamilyName+'!'+$vendorApps[0].Id
-# Task Scheduler may return the account name after registration by SID.
-# Resolve that native principal back to the actual current guest SID.
 function OwnsGuestInteractiveTask($task){
  $account=[string]$task.Principal.UserId
  try{$taskSid=if($account -match '^S-1-'){New-Object Security.Principal.SecurityIdentifier($account)}else{(New-Object Security.Principal.NTAccount($account)).Translate([Security.Principal.SecurityIdentifier])}}catch{return $false}
  return $taskSid.Value -ceq $sid.Value
 }
-$vendorTask=Get-ScheduledTask -TaskName $vendorTaskName -ErrorAction SilentlyContinue
-if($vendorTask){if(!(OwnsGuestInteractiveTask $vendorTask) -or $vendorTask.Principal.LogonType -ne 'Interactive' -or $vendorTask.Principal.RunLevel -ne 'Limited' -or @($vendorTask.Actions).Count -ne 1 -or $vendorTask.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $vendorTask.Actions[0].Arguments -ne $vendorTarget){throw 'Existing native app task preserved'}}else{
- $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $vendorTarget
- $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
- Register-ScheduledTask -TaskName $vendorTaskName -Action $action -Principal $principal|Out-Null
-}
-Start-ScheduledTask -TaskName $vendorTaskName
-$pluginManifest=Join-Path $vendorPackage.InstallLocation 'app\resources\plugins\openai-bundled\plugins\unified-computer-use\.codex-plugin\plugin.json'
-$pluginVersion=[string](Get-Content -LiteralPath $pluginManifest -Raw|ConvertFrom-Json).version
-if($pluginVersion -cnotmatch '^\d+\.\d+\.\d+$'){throw 'Actual native plugin version required'}
-$vendorPipeFile=Join-Path ([Environment]::GetFolderPath('UserProfile')) ('.codex\plugins\cache\openai-bundled\unified-computer-use\'+$pluginVersion+'\.mcp.json')
-# The existing owned guest invocation supplies cancellation and child cleanup.
-# A slow first launch is not a separate setup deadline.
-$nativeDeadline=[DateTime]::UtcNow.AddSeconds(90)
-for(;;){
- $nativeReady=$false
- if(Test-Path -LiteralPath $vendorPipeFile -PathType Leaf){
-  $pipeItem=Get-Item -LiteralPath $vendorPipeFile -Force
-  if(($pipeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $pipeItem.Length -gt 65536){throw 'Bounded native app configuration required'}
-  $pipeConfig=Get-Content -LiteralPath $vendorPipeFile -Raw|ConvertFrom-Json
-  $pipePath=[string]$pipeConfig.mcpServers.cua_repl.env.SKY_CUA_NATIVE_PIPE_DIRECTORY
-  if($pipePath -cmatch '^\\\\\.\\pipe\\(codex-computer-use-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$'){
-   $pipe=New-Object IO.Pipes.NamedPipeClientStream('.', $Matches[1], [IO.Pipes.PipeDirection]::InOut)
-   try{$pipe.Connect(250);$nativeReady=$pipe.IsConnected}catch [TimeoutException]{}catch [IO.IOException]{}finally{$pipe.Dispose()}
-  }
- }
- if($nativeReady){break}
- if([DateTime]::UtcNow -ge $nativeDeadline){throw 'Native app connection unavailable'}
- Start-Sleep -Milliseconds 500
-}
-# Launch the admitted native app before preparing its live browser transport.
-# Only public signed vendor resources enter profile/codex-home/.codex.
-$vendorResources=Join-Path $vendorPackage.InstallLocation 'app\resources'
-$nativeNode=Join-Path $vendorResources 'cua_node\bin\node.exe'
-$nodeItem=Get-Item -LiteralPath $nativeNode -Force
-if($nodeItem.PSIsContainer -or ($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual signed native runtime required'}
-$nativeInput=[pscustomobject]@{profile=$profile;resources=$vendorResources;vendorVersion=$vendorPackage.Version.ToString()}|ConvertTo-Json -Compress
-${customerWindowsPrivateFilePrelude}
-$nativeFile=Join-Path $profile 'prepare-native-assets-${windowsPublicAssetsSha256}.cjs'
-$nativeText=@'
-${windowsPublicAssetsProgram}
-'@
-$nativeBytes=[Text.Encoding]::UTF8.GetBytes($nativeText)
-if(Test-Path -LiteralPath $nativeFile){
- [AglitPrivateGuestFile]::Verify($nativeFile,$sid.Value,$true)
- if([Convert]::ToBase64String([IO.File]::ReadAllBytes($nativeFile)) -cne [Convert]::ToBase64String($nativeBytes)){throw 'Original native assets worker preserved'}
-}else{
- $stream=[IO.File]::Open($nativeFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
- try{$stream.Write($nativeBytes,0,$nativeBytes.Length)}finally{$stream.Dispose()}
- $acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
- foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
- Set-Acl -LiteralPath $nativeFile -AclObject $acl
- [AglitPrivateGuestFile]::Verify($nativeFile,$sid.Value,$false)
-}
-$nativeScriptStream=[IO.File]::Open($nativeFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-$nativeStart=New-Object Diagnostics.ProcessStartInfo
-$nativeStart.FileName=$nativeNode;$nativeStart.Arguments='"'+$nativeFile+'"'
-$nativeStart.UseShellExecute=$false;$nativeStart.CreateNoWindow=$true;$nativeStart.RedirectStandardInput=$true;$nativeStart.RedirectStandardOutput=$true;$nativeStart.RedirectStandardError=$true
-$nativeStart.EnvironmentVariables.Clear()
-foreach($name in @('SystemRoot','USERPROFILE','HOME')){$nativeStart.EnvironmentVariables[$name]=if($name -eq 'SystemRoot'){$env:SystemRoot}else{[Environment]::GetFolderPath('UserProfile')}}
-$nativeStart.EnvironmentVariables['PATH']=Join-Path $env:SystemRoot 'System32'
-Add-Type -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Threading;
-using Microsoft.Win32.SafeHandles;
-public sealed class AglitCustomerNativeAssetJob : IDisposable {
- [StructLayout(LayoutKind.Sequential)] struct Limits {public long ProcessTime,JobTime;public uint Flags;public UIntPtr MinWorkingSet,MaxWorkingSet;public uint ActiveLimit;public UIntPtr Affinity;public uint Priority,Scheduling;}
- [StructLayout(LayoutKind.Sequential)] struct Io {public ulong ReadOperations,WriteOperations,OtherOperations,ReadBytes,WriteBytes,OtherBytes;}
- [StructLayout(LayoutKind.Sequential)] struct Extended {public Limits Limits;public Io Io;public UIntPtr ProcessMemory,JobMemory,PeakProcessMemory,PeakJobMemory;}
- [StructLayout(LayoutKind.Sequential)] struct Accounting {public long UserTime,KernelTime,PeriodUserTime,PeriodKernelTime;public uint PageFaults,TotalProcesses,ActiveProcesses,TerminatedProcesses;}
- [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateJobObject(IntPtr security,string name);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref Extended data,uint length);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(SafeFileHandle job,IntPtr process);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateJobObject(SafeFileHandle job,uint code);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(SafeFileHandle job,int kind,out Accounting data,uint length,IntPtr returned);
- SafeFileHandle handle;
- public AglitCustomerNativeAssetJob(){handle=CreateJobObject(IntPtr.Zero,null);Extended data=new Extended();data.Limits.Flags=0x2000;if(handle.IsInvalid||!SetInformationJobObject(handle,9,ref data,(uint)Marshal.SizeOf(typeof(Extended)))){Dispose();throw new InvalidOperationException("Private native asset job unavailable");}}
- public void Assign(Process process){if(!AssignProcessToJobObject(handle,process.Handle))throw new InvalidOperationException("Owned native asset process required");}
- public void Settle(bool terminate){if(terminate&&!TerminateJobObject(handle,1))throw new InvalidOperationException("Owned native asset interruption unavailable");Stopwatch timer=Stopwatch.StartNew();for(;;){Accounting data;if(!QueryInformationJobObject(handle,1,out data,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))throw new InvalidOperationException("Owned native asset settlement unavailable");if(data.ActiveProcesses==0)return;if(timer.ElapsedMilliseconds>=5000)throw new InvalidOperationException("Owned native asset children remain active");Thread.Sleep(50);}}
- public void Dispose(){if(handle!=null){handle.Dispose();handle=null;}}
-}
-'@
-$nativeProcess=New-Object Diagnostics.Process;$nativeProcess.StartInfo=$nativeStart
-$nativeJob=New-Object AglitCustomerNativeAssetJob
-$nativeStarted=$false;$nativeAssigned=$false;$nativeSettled=$false
-try{
- if(!$nativeProcess.Start()){throw 'Native assets process unavailable'}
- $nativeStarted=$true
- # The fixed worker waits for private stdin before it can start any native child.
- $nativeJob.Assign($nativeProcess);$nativeAssigned=$true
- $out=$nativeProcess.StandardOutput.ReadToEndAsync();$err=$nativeProcess.StandardError.ReadToEndAsync()
- $nativeProcess.StandardInput.Write($nativeInput);$nativeProcess.StandardInput.Close()
- if(!$nativeProcess.WaitForExit(180000)){throw 'Native asset preparation timed out'}
- $nativeResult=$out.GetAwaiter().GetResult()
- if($nativeProcess.ExitCode -ne 0 -or $nativeResult -cne 'prepared'){
-  if(${development ? '$true' : '$false'} -and $nativeResult -cmatch '^failed:([0-9]{1,2}):guard(-?[0-9]{1,3})$'){
-   $failureFile=Join-Path $profile ('native-assets-failure-'+[guid]::NewGuid().ToString()+'.json')
-   $failureValue=@{kind='aglit-native-assets-failure-v1';stage=[int]$Matches[1];guard=[int]$Matches[2]}|ConvertTo-Json -Compress
-   $stream=[IO.File]::Open($failureFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
-   try{$bytes=[Text.Encoding]::UTF8.GetBytes($failureValue);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
-   $acl=New-Object Security.AccessControl.FileSecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-   foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
-   Set-Acl -LiteralPath $failureFile -AclObject $acl
-  }
-  if($nativeResult -match '^failed:([0-9]+):guard(-?[0-9]+)$'){
-   $nativeResult='failed:'+$Matches[1]
-   switch -Exact ($Matches[2]){
-${Array.from({length:customerNativePublicAssetsGuardCount},(_,id)=>"    '"+id+"'{throw 'Native public asset check "+id+" failed'}").join('\n')}
-   }
-  }
-  switch -Exact ($nativeResult){
-   'failed:0'{throw 'Native public asset guard stage 0 failed'}
-   'failed:1'{throw 'Native public asset guard stage 1 failed'}
-   'failed:2'{throw 'Native public asset guard stage 2 failed'}
-   'failed:3'{throw 'Native public asset guard stage 3 failed'}
-   'failed:4'{throw 'Native public asset guard stage 4 failed'}
-   'failed:5'{throw 'Native public asset guard stage 5 failed'}
-   'failed:6'{throw 'Native public asset guard stage 6 failed'}
-   'failed:7'{throw 'Native public asset guard stage 7 failed'}
-   'failed:8'{throw 'Native public asset guard stage 8 failed'}
-   'failed:9'{throw 'Native public asset guard stage 9 failed'}
-   'failed:10'{throw 'Native public asset guard stage 10 failed'}
-   'failed:11'{throw 'Native public asset guard stage 11 failed'}
-   'failed:12'{throw 'Native public asset guard stage 12 failed'}
-   'failed:13'{throw 'Native public asset guard stage 13 failed'}
-   'failed:14'{throw 'Native public asset guard stage 14 failed'}
-   default{throw 'Reviewed guest native assets unavailable'}
-  }
- }
- $null=$err.GetAwaiter().GetResult()
- $nativeJob.Settle($false);$nativeSettled=$true
-}finally{
- try{if($nativeAssigned -and !$nativeSettled){$nativeJob.Settle($true)}elseif($nativeStarted -and !$nativeAssigned){if(!$nativeProcess.HasExited){$nativeProcess.Kill()};if(!$nativeProcess.WaitForExit(5000)){throw 'Owned native asset worker remains active'}}}finally{$nativeJob.Dispose();$nativeProcess.Dispose();$nativeScriptStream.Dispose()}
-}
-$current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
-foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
-`; }
-
-/** Restore existing native browser/runtime state without copying accounts or Desktop. */
-export const customerWindowsResumeNativeApps=customerWindowsPrivateFilePrelude+windowsGuestApplicationOwnerPrelude+String.raw`
-$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
-$sig=Get-AuthenticodeSignature -LiteralPath $chrome
-if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
-if(@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop).Count -ne 1){throw 'Existing guest Codex installation required'}
-${windowsNativeBrowserBootstrapProgram(false)}
-[Console]::Write('resumed')
 `;
-
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
 function windowsSharedAppBootstrapProgram(development:boolean):string { return customerWindowsPrivateFilePrelude+String.raw`
 ${windowsGuestApplicationOwnerPrelude}
@@ -227,24 +41,7 @@ try{foreach($item in $expected){
  try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
 }}finally{$applicationHash.Dispose()}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
-$chrome=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'
-$chromeInstalled=$false
-if(!(Test-Path -LiteralPath $chrome)){
- $installer=Join-Path $parent ('chrome-'+[guid]::NewGuid().ToString()+'.msi')
- try{
-  Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi' -OutFile $installer -MaximumRedirection 0 -TimeoutSec 240
-  $st=Get-Item -LiteralPath $installer;if($st.Length -lt 1MB -or $st.Length -gt 512MB){throw 'Official Chrome download invalid'}
-  $sig=Get-AuthenticodeSignature -LiteralPath $installer
-  if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified Google publisher required'}
-  $process=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"'+$installer+'"'),'/qn','/norestart') -PassThru -Wait
-  if($process.ExitCode -notin @(0,3010)){throw 'Guest Chrome installation failed'}
-  $chromeInstalled=$true
- }finally{if(Test-Path -LiteralPath $installer){Remove-Item -LiteralPath $installer -Force}}
-}
-$sig=Get-AuthenticodeSignature -LiteralPath $chrome
-if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
-${windowsNativeBrowserBootstrapProgram(development)}
-${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=native-tools:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
+
 
 # Only this exact new guest gets startup composition; no host policies or Screen Sharing.
 $legacyLauncher=Join-Path $parent 'start-local-guest.cmd'
@@ -355,7 +152,7 @@ if($existing.Count -eq 0){
  Start-ScheduledTask -TaskName $taskName
 }
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=desktop-start:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
-[pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
+[pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `; }
 export const customerWindowsSharedAppBootstrap=windowsSharedAppBootstrapProgram(false);
 export const customerWindowsDevelopmentAppBootstrap=()=>windowsSharedAppBootstrapProgram(true);

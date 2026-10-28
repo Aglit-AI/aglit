@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reviewed official Windows Codex public release pins",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "url",
+    "sha256",
+    "bytes",
+    "plugin",
+    "browser",
+    "host",
+    "installManifest",
+    "browserClient"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "plugin": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048
+    },
+    "browser": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "host": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "installManifest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "browserClient": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

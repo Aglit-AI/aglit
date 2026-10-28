@@ -10,7 +10,7 @@ import {CUSTOMER_HOST_CONSOLE_ORIGIN,CUSTOMER_HOST_CONSOLE_SETUP} from '../../ho
 import type {CustomerWindowsDevelopmentApplication} from './customer-windows-guest-runtime';
 import { customerProfilePlatformAdapter } from './customer-profile-platform-adapter';
 import type {CustomerHostVmCloseIntent} from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
-import { bootstrapCustomerHostComputer } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
+import { bootstrapCustomerHostComputer, canOpenCustomerHostProduct } from '../../host-setup-shared/src/contracts/customer-host-platform-adapter';
 import type {CustomerPublicReleaseCheck} from '../../host-setup-shared/src/contracts/customer-public-release-check';
 import { parseComputerSetupInput, computerSetupTermUrl, computerSetupTerms } from '../../host-setup-shared/src/contracts/customer-computer-setup';
 import { createCustomerWindowsRecordStorage } from './customer-windows-record-storage';
@@ -20,9 +20,11 @@ import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
-import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
+import { customerWindowsSetupSaveFailure, customerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveStage } from '../../host-setup-shared/src/contracts/customer-windows-setup-save-failure';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
+import {openCustomerWindowsIsoDownload} from './customer-windows-iso-download';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
 import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
@@ -78,7 +80,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     assertRuntime();if(closingRequests)throw Error('Original Host connection is closing');
     if(deps.active?.()===false)throw Error('Standby cannot change original native setup');
     const window = deps.window();
-    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(allowQualification&&qualificationOperation||isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL()) || isCustomerHostLocalVmSettingsEntry(window.webContents.getURL(),entry)))
       throw new Error('Open local setup to continue');
     return window;
   };
@@ -213,7 +215,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         assertWindow(); return;
       }
       const descriptions = {
-        'prepare-windows': ['Prepare Windows?', 'Open Windows Features so you can enable Hyper-V. Windows may require a restart. Aglit does not restart your computer.'],
+        'prepare-windows': ['Prepare Windows?', setup.vmEngine==='openvmm'?'Open Windows settings, choose More Windows features, and enable Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.':'Open Windows settings, choose More Windows features, and enable Hyper-V for this existing mini computer. Windows may ask for administrator approval and a restart.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
@@ -228,6 +230,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if (result.response !== 1) throw new Error('Setup cancelled');
     },
     installationMedia,
+    downloadWindowsIso:signal=>openCustomerWindowsIsoDownload({window:assertWindow,signal}),
     selectWindowsIso: async () => {
       if (deps.developmentWindowsIso) { assertWindow(); return deps.developmentWindowsIso; }
       const result = await dialog.showOpenDialog(assertWindow(), { title: 'Choose the Windows download for your mini computer',
@@ -306,13 +309,31 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const next = parseCustomerLocalDraft(fields.input);
       if (next.primaryProvider !== 'codex' || next.providers.some(provider => provider !== 'codex'))
         throw new Error('This Windows setup requires its supported Codex connection');
-      const state = await setup.getState();
-      const view = await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId);
-      assertWindow();
-      if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
-      modelAccounts = [view];
-      const current = await choices.readStatus();
-      return setup.saveChoices(next, current?.draft ?? null, async () => { assertWindow(); return choices.save(next); }, current?.requiresSave ?? false);
+      let stage: CustomerWindowsSetupSaveStage = 'state';
+      try {
+        await setup.getState();
+        stage = 'models';
+        // This bound includes the production package/profile and credential
+        // proofs, which launch several bounded native checks. The model HTTP
+        // request keeps its own 15-second limit; do not spend that preparation
+        // time from a 20-second account deadline or skip any ownership check.
+        // The setup picker observes the Host account before opening the VM.
+        // prepareGuest separately rechecks the preserved guest account's catalog.
+        const view = await accounts.codexModels(AbortSignal.timeout(120000));
+        stage = 'owner'; assertWindow();
+        stage = 'selection';
+        if (!view.models.some(model => model.id === next.model)) throw new Error('Choose an available model from your connected account');
+        modelAccounts = [view];
+        stage = 'preferences'; const current = await choices.readStatus();
+        stage = 'apply';
+        return await setup.saveChoices(next, current?.draft ?? null, async () => {
+          stage = 'persist'; assertWindow(); const result = await choices.save(next); stage = 'apply'; return result;
+        }, current?.requiresSave ?? false);
+      } catch (error) {
+        const failure = customerWindowsSetupSaveFailure(stage, error);
+        console.error(JSON.stringify(failure));
+        throw new Error(customerWindowsSetupSaveFailureMessage(failure));
+      }
     }
     if (fields.action === 'check-native-setup') {
       const current = await setup.getState();
@@ -332,13 +353,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{const current=await setup.getState();
         if(current.vm.state==='enrolled'&&await setup.hasCodexLogin(controller.signal))throw Error('Your mini computer keeps its existing Codex login');
-        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal,current.vm.vmId)];return{success:true};}
+        await accounts.signIn(controller.signal);assertWindow();detectedAccounts=await setup.detectAccounts();modelAccounts=[await accounts.codexModels(controller.signal)];return{success:true};}
       finally{window.webContents.removeListener('destroyed',abort);if(continuation===controller)continuation=undefined;}
     }
     if (fields.action === 'detect-accounts') {
       detectedAccounts = await setup.detectAccounts(); modelAccounts = [];
       if (detectedAccounts.some(account => account.provider === 'codex' && account.status === 'available')) {
-        try { const state = await setup.getState(); modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000), state.vm.vmId)]; }
+        try { modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000))]; }
         catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
       }
       assertWindow(); return { success: true };
@@ -485,6 +506,17 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(deps.registerIpc!==false)ipcMain.removeHandler('customer-first-party-setup');if(computerLauncher)ipcMain.removeHandler('customer-host-computers-v1');})().catch(error=>{disposing=undefined;if(!closed)closingRequests=false;throw error;});
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, platformAdapter: platformSetup.adapter, vmControls: setup.vmControls, dispose, handleRequest,
+    async readDirectMediaTransport() {
+      assertRuntime();
+      if (closed || closingRequests || setup.vmEngine !== 'openvmm') return null;
+      const owner = await setup.vmControls.owner();
+      if ((await setup.lifecycle.readState()).state !== 'running') return null;
+      const after = await setup.vmControls.owner();
+      if (JSON.stringify(owner) !== JSON.stringify(after)) throw Error('Original media transport owner changed');
+      assertRuntime();
+      if (closed || closingRequests) return null;
+      return Object.freeze({ kind: 'openvmm-consomme-v1' as const, owner });
+    },
     async invokeQualification(request:unknown){
       const qualification=await deps.qualification?.();
       if(!qualification||qualificationOperation)throw Error('Original idle public qualification required');
@@ -534,7 +566,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } };
     },
     async shutdownComputer() { await setup.vmControls.execute('stop'); },
-    stopOriginalVm: () => setup.cancelAndStop(),
+    stopOriginalVm: (forHostClose = false) => setup.cancelAndStop(forHostClose),
     closeOriginalVm:async(intent:CustomerHostVmCloseIntent)=>{const previous=closingRequests;let saved=false;closingRequests=true;try{await joinOwnedSetup();await setup.closeOriginalVm(intent);saved=true;}finally{if((!saved||intent!=='host-close')&&!previous)closingRequests=false;}},
     verifyPublicRelease:async(data:{selector:CustomerPublicReleaseCheck;requestId:string;buildFingerprint?:string;observe?:true})=>{
       assertRuntime();assertNoQualificationOwner();const state=await setup.getState(),draft=await choices.read();
@@ -560,7 +592,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     },
     openReadyProductUi:async()=>{
     assertRuntime();const state=await platformSetup.adapter.getSetupState(platformSetup.currentId(), new AbortController().signal);
-    if(state.vm.configuration?.state !== 'ready' || state.vm.runtime?.state !== 'ready' || state.vm.nativeValidation?.state !== 'validated')return null;
+    if(!canOpenCustomerHostProduct(state))return null;
     return(await setup.getConnection()).openProductUi();
   } };
 }

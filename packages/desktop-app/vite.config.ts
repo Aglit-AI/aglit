@@ -20,9 +20,36 @@ const { resolveDevRemoteAccessOrigin, shouldUsePackagedDataOwner } =
 const reactPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react'));
 const reactDomPath = fs.realpathSync(path.resolve(__dirname, '../../node_modules/react-dom'));
 const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
+const customerHostSourceRoots = [
+  path.resolve(__dirname, '..'),
+  monorepoNodeModulesPath,
+  // Isolated checkouts can reuse dependencies through a symlink. Vite
+  // resolves asset requests to the real directory before checking access.
+  fs.realpathSync(monorepoNodeModulesPath),
+  ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
+    ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
+    : []),
+];
+
 const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 
 const DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL = 'https://console.aglit.ai/api';
+const sourceHostUi = process.env.AGLIT_SOURCE_HOST_UI === '1';
+
+// The native source snapshot records disk files. React's refresh endpoint is a
+// virtual module with an absolute-looking file ID; resolve the same installed
+// vendor runtime to its real file instead of treating it as authored source.
+function customerHostReactRefreshRuntime(): Plugin {
+  const runtime = path.join(path.dirname(createRequire(path.join(__dirname, 'package.json')).resolve('@vitejs/plugin-react-swc')), 'refresh-runtime.js');
+  return {
+    name: 'aglit-host-react-refresh-file', enforce: 'pre',
+    resolveId(id) { if (id === '/@react-refresh') return runtime; },
+    load(id) {
+      if (id === runtime) return fs.readFileSync(runtime, 'utf8').replace(/__README_URL__/g, 'https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react-swc');
+    },
+  };
+}
+
 
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(
@@ -193,6 +220,7 @@ const localSdkToolExecutionBridge = () => ({
 });
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
+  if (sourceHostUi) return {};
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
   const operatorRoots = process.env.AGLIT_PIPELINE_SOURCE_COMMIT === undefined ? null : operatorConfigurationRoots({sourceRoot:path.resolve(__dirname,'../..'),packagePath:'packages/desktop-app'});
   const envFilePath = path.join(operatorRoots?.operatorRoot ?? path.resolve(__dirname,'../..'), envFileName);
@@ -212,11 +240,15 @@ const loadMonorepoEnv = (mode: string): Record<string, string> => {
 };
 
 export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
-  // Load env file based on mode
+  if (sourceHostUi && command !== 'serve') throw new Error('Original Host source UI is serve-only');
+  // The original Store renderer uses its existing native SDK. Its source server
+  // neither imports operator secrets nor selects a competing runtime/API.
   const monorepoEnv = loadMonorepoEnv(mode);
-  const baseEnv = loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
-  const operatorEnvPlugin = createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
-  const env = { ...baseEnv, ...monorepoEnv, ...process.env };
+  const baseEnv = sourceHostUi ? {} : loadOperatorViteEnvironment({packageRoot:__dirname,mode,loadEnv,prefixes:'',allowEmptyPrefix:true}) ?? loadEnv(mode, __dirname, '');
+  const operatorEnvPlugin = sourceHostUi ? null : createOperatorViteEnvironmentPlugin({packageRoot:__dirname,mode,loadEnv});
+  const env: Record<string, string | undefined> = sourceHostUi
+    ? { NODE_ENV: 'development', AGLIT_SOURCE_HOST_UI: '1', AGLIT_LOCAL_DEV_BUILD: '1' }
+    : { ...baseEnv, ...monorepoEnv, ...process.env };
 
   // Use bundled env vars for production builds. Local dev runtime is served over HTTP,
   // so root-relative asset URLs are correct there; packaged Electron still needs
@@ -287,7 +319,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
   // can add roughly a gigabyte to local-dev memory in this monorepo. Keep HMR
   // lean by default; developers can opt into the overlay explicitly, while the
   // normal modular type-check commands remain the correctness gate.
-  const enableChecker = isEnabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
+  const enableChecker = !sourceHostUi && isEnabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
   const configuredBuildOutDir = String(env.AGLIT_VITE_BUILD_OUT_DIR || '').trim();
   const buildOutDir = configuredBuildOutDir
     ? path.resolve(configuredBuildOutDir)
@@ -329,6 +361,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
 
   return {
     ...worktreeViteConfig,
+    ...(sourceHostUi ? { envDir: false as const, envPrefix: [] } : {}),
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     clearScreen: false, // Don't clear console on rebuild - preserve logs
     // Bundled DEV assets use the production JSX transform while the runtime
@@ -336,7 +369,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),
       ...(command === 'serve'
-        ? [rewriteViteClientHmrForPublicHttpsOrigin(), localSdkToolExecutionBridge()]
+        ? [rewriteViteClientHmrForPublicHttpsOrigin(), ...(sourceHostUi ? [] : [localSdkToolExecutionBridge()])]
         : []),
       // Excalidraw embeds its hosted-app Firebase configuration in the library.
       // Aglit does not use that service; omit its default from browser assets.
@@ -352,6 +385,11 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           return cleaned === code ? null : { code: cleaned, map: null };
         },
       },
+      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), {
+        name: 'aglit-host-source-dependency-roots',
+        // Reuse exactly the ordinary roots even with older installed adapters.
+        configResolved(config) { config.server.fs.allow = customerHostSourceRoots.map(root => root.replace(/\\/g, '/')); config.server.fs.strict = true; },
+      } satisfies Plugin] : []),
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
@@ -376,7 +414,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiBaseUrl),
       'import.meta.env.VITE_API_PORT': JSON.stringify(serverPort),
       'import.meta.env.VITE_PUBLIC_API_BASE_URL': JSON.stringify(publicApiTarget),
-      __AGLIT_SUBDOMAIN_PROXY_PORT__: JSON.stringify(process.env.VITE_SUBDOMAIN_PROXY_PORT || ''),
+      __AGLIT_SUBDOMAIN_PROXY_PORT__: JSON.stringify(sourceHostUi ? '' : process.env.VITE_SUBDOMAIN_PROXY_PORT || ''),
     },
     server: {
       host: desktopHost,
@@ -387,7 +425,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       hmr: {
         overlay: true,
         path: LOCAL_DESKTOP_VITE_HMR_PATH,
-        ...(process.env.AGLIT_SOURCE_HOST_UI === '1'
+        ...(sourceHostUi
           ? { protocol: 'ws' as const, host: '127.0.0.1', clientPort: desktopPort }
           : {}),
       },
@@ -426,18 +464,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
       },
       fs: {
         // Allow serving files from workspace packages (for shared-ui HMR)
-        allow: [
-          path.resolve(__dirname, '..'),
-          monorepoNodeModulesPath,
-          // Isolated checkouts can reuse dependencies through a symlink. Vite
-          // resolves asset requests to the real directory before checking access.
-          fs.realpathSync(monorepoNodeModulesPath),
-          ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
-            ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))]
-            : []),
-        ],
+        allow: customerHostSourceRoots,
       },
-      proxy: {
+      proxy: sourceHostUi ? {} : {
         '/api': {
           target: `http://${loopbackHost}:${serverPort}`,
           changeOrigin: true,
@@ -645,7 +674,6 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
         '@aglit-ai/crypto',
         '@aglit-ai/types',
         '@aglit-ai/public-api-client',
-        'micromark-util-symbol',
       ],
       // Forced pre-bundling is CPU/memory heavy; enable only when explicitly requested.
       force: forceOptimizeDeps,

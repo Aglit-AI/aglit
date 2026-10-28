@@ -1,5 +1,5 @@
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '../api/runtime-api';
-import { mobileNativeRuntimeBridge } from '../api/private-native-runtime';
+import { isPrivateNativeRuntimeView, mobileNativeRuntimeBridge } from '../api/private-native-runtime';
 import { getPublicChatAuthSessionId } from '../config/api';
 import {
   decryptBody as decryptSymmetricBody,
@@ -72,8 +72,9 @@ export async function streamProviderInvocation(
 
   const isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
   const isDesktopContext = runtimeAPI.getContext() === 'desktop';
+  const isNativeRuntime = Boolean(mobileNativeRuntimeBridge()) || isPrivateNativeRuntimeView();
 
-  if (isElectron && isDesktopContext) {
+  if (isElectron && isDesktopContext && !isNativeRuntime) {
     const electronAPI = (window as any).electronAPI;
     if (!electronAPI?.agentSessions?.executeOneShot) {
       throw new Error('Provider invocation IPC is not available');
@@ -139,7 +140,6 @@ export async function streamProviderInvocation(
 
   // REST fallback using SSE
   // Use RuntimeAPI for consistent URL generation across all contexts
-  const url = runtimeAPI.getProviderStreamUrl(agentId);
   const controller = new AbortController();
 
   const abortHandler = () => controller.abort();
@@ -163,7 +163,7 @@ export async function streamProviderInvocation(
     let remoteSessionAesKeyBase64: string | null = null;
     let response: Response;
 
-    if (mobileNativeRuntimeBridge()) {
+    if (isNativeRuntime) {
       response = await runtimeAPI.fetchRaw('POST', '/chats/stream', requestBody, {
         sessionId: body.sessionId,
         headers: { Accept: 'text/event-stream' },
@@ -200,7 +200,7 @@ export async function streamProviderInvocation(
         path: '/chats/stream',
       });
       headers['Accept'] = 'text/event-stream';
-      response = await fetch(url, {
+      response = await fetch(runtimeAPI.getProviderStreamUrl(agentId), {
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),

@@ -33,8 +33,12 @@ app.post('/mac/verify', bodyLimit({ maxSize: 1024, onError: c => c.json({ error:
   return c.json(await mobileSubscriptionStatus(c.env, { id: auth.subject.id, email: actor.email }));
 });
 app.get('/windows/session', async c => {
+  const query = c.req.queries();
+  if (Object.keys(query).some(key => key !== 'plan') || query.plan && query.plan.length !== 1) return c.json({ error: 'invalid_plan' }, 400);
+  const plan = query.plan?.[0] ?? 'monthly';
+  if (plan !== 'monthly' && plan !== 'yearly') return c.json({ error: 'invalid_plan' }, 400);
   const auth = c.get('authContext') as { subject: { id: string } };
-  return c.json(await windowsSubscriptionSession(c.env, auth.subject.id));
+  return c.json(await windowsSubscriptionSession(c.env, auth.subject.id, plan));
 });
 app.post('/windows/verify', bodyLimit({ maxSize: 18000, onError: c => c.json({ error: 'invalid_purchase' }, 400) }), async c => {
   let body: unknown;

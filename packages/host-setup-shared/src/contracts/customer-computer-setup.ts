@@ -36,6 +36,7 @@ export const windowsInstallerMedia = {
   profile: '606624d44113', edition: '3813', language: 'English', locale: 'en-US',
   filename: 'Windows11-26H2-English-x64.iso',
   sha256: 'bd4307df32bc8af33b39ccecb1174aeb345386630f89a2b86c7a4e36b55ea650',
+  bytes: 9047330816,
   minimumBytes: 1024 ** 3, maximumBytes: 16 * 1024 ** 3,
   downloadHosts: ['software.download.prss.microsoft.com', 'software-download.microsoft.com', 'download.microsoft.com'],
 } as const;

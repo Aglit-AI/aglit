@@ -16,6 +16,7 @@ import { nativeTabId, nativeRecord } from '../../../core/browser/codex-browser-e
 import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-console-principal';
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
+import {ensureCustomerWindowsNativePublicAssets} from '../../../core/browser/customer-windows-native-public-assets';
 
 const activeProviders = new Set<CodexComputerProvider>();
 export async function disposeAllCodexComputerProviders(): Promise<void> {
@@ -128,6 +129,11 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         return { content: [{ type: 'text' as const, text: 'Native control stopped.' }], structuredContent: { success: true } };
       }
       await this.authorize(name, context);
+      if(process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1'){
+        const receipt=await ensureCustomerWindowsNativePublicAssets({agentId:context.agentId,sessionId:context.sessionId,signal:context.abortSignal});
+        await service.reconcileCustomerWindowsNativeAssets(context.agentId,context.sessionId,receipt,context.abortSignal);
+        await this.authorize(name,context);
+      }
       if (args.action === 'focus') {
         if (typeof args.stream_id !== 'string' || !args.stream_id.trim() || args.stream_id.length > 240) {
           throw new Error('Invalid native focus stream.');

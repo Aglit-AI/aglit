@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Installed code resources only. This manifest supplies no guest, account, host or execution authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "sourceCommit",
+    "engineSourceCommit",
+    "files"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-windows-openvmm-assets-v1"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "engineSourceCommit": {
+      "const": "284127421030e1cc7c803183662b4287230e5f13"
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "firmware",
+        "diskTool",
+        "proxy",
+        "relay",
+        "sshArchive",
+        "ssh",
+        "sftp",
+        "keygen",
+        "crypto",
+        "notices",
+        "stateTool"
+      ],
+      "properties": {
+        "engine": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openvmm.exe"
+            }
+          },
+          "type": "object"
+        },
+        "firmware": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/MSVM.fd"
+            }
+          },
+          "type": "object"
+        },
+        "diskTool": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openvmm-img.exe"
+            }
+          },
+          "type": "object"
+        },
+        "proxy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/aglit-openvmm-proxy.exe"
+            }
+          },
+          "type": "object"
+        },
+        "relay": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/aglit-openvmm-relay.exe"
+            }
+          },
+          "type": "object"
+        },
+        "sshArchive": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/OpenSSH-Win64.zip"
+            }
+          },
+          "type": "object"
+        },
+        "ssh": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openssh/ssh.exe"
+            }
+          },
+          "type": "object"
+        },
+        "sftp": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openssh/sftp.exe"
+            }
+          },
+          "type": "object"
+        },
+        "keygen": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openssh/ssh-keygen.exe"
+            }
+          },
+          "type": "object"
+        },
+        "crypto": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/openssh/libcrypto.dll"
+            }
+          },
+          "type": "object"
+        },
+        "notices": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/NOTICE.txt"
+            }
+          },
+          "type": "object"
+        },
+        "stateTool": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/asset"
+            }
+          ],
+          "properties": {
+            "path": {
+              "const": "windows-openvmm/vmgstool.exe"
+            }
+          },
+          "type": "object"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 134217728
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

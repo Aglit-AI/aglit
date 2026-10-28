@@ -786,6 +786,13 @@ async function runSharpFallback() {
 }
 
 function main() {
+  // Public Windows Desktop packages use the committed branding inputs. The
+  // sharp fallback only rewrites mobile assets and dirties the frozen checkout.
+  if (process.platform === 'win32' && process.env.AGLIT_GITHUB_RELEASE === '1' &&
+      process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+    console.log('Public Windows Desktop build preserves committed branding assets.');
+    return;
+  }
   const hasMagick = hasCommand('command -v magick', 'ImageMagick (magick)');
   if (!hasMagick) {
     console.warn('⚠️  ImageMagick missing; using sharp fallback for mobile/android icons.');

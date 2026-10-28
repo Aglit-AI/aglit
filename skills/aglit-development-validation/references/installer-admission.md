@@ -133,6 +133,72 @@ Host SDK connection, model reply, browser/terminal/native computer tools, advanc
 stream frames and a cold reopen with the same identity. Record manual installer
 restarts separately from automatic reboot and normal shutdown acceptance.
 
+Qualify fresh registered customer-package setup separately from an already
+enrolled development VM; existing state can hide enrollment and model-selection
+failures. An unsigned local MSIX containing executables can require user-approved
+installation elevation even when the installed main process and VM engine run
+without elevation. Inspect the actual package capabilities, embedded PE manifests
+and running process tokens. A Home guest on a Pro host does not qualify a Home
+host; retain that limitation when no Home host is available.
+
+For a Windows Host stream with no accepted offer, inspect both `hasOffer` and
+`hasAnswer` before diagnosing capture or ICE. A server-created session can outlive
+the viewer's connect deadline. Heartbeats and `ready` flags do not prove an offer,
+decoded frames or input. Include native ownership checks and concurrent startup
+requests in the client deadline budget: repeated full WHP queries can consume it
+before the viewer receives a successful connect response. Identity-only reads
+must still prove the current SID and physical host binding, recheck the private
+runtime after awaits, and retain full platform admission for VM effects. Share
+only an in-flight observation; never cache a settled ownership result.
+
+Static vendor pins must not rely on a mutable latest-download URL. A fresh
+Windows Store setup rejected a newer official Codex download while development
+still worked from its reviewed cache. Carry the exact reviewed public installer
+as a sealed package resource, preserving size, SHA-256, native publisher and MSIX
+identity checks; use the same guest probe/copy/seal path. Qualify this production
+path independently of development-only vendor cache inputs.
+
+For the Windows DVD boot prompt, authenticate and connect the original paused
+blank VM's console before resuming it. Native PowerShell checks can block the
+Electron main thread long enough to miss the key window. Keep bounded first-boot
+input and its native resume/failure observations independent of that thread;
+never replay installer keys into an installed guest or reset its VMGS to retry.
+Require the actual installer screen and disk writes as positive boot evidence.
+
+Microsoft's raw download-link API can reject a request even when its normal
+browser flow works. Use the normal official page and its own browser session;
+do not spoof user agents or replay anti-abuse signals. A successful one-byte range
+probe proves neither the full download nor cache admission: verify the complete
+expected length, SHA-256 and native cache checks. Preserve a verified existing
+public ISO when testing reuse; it is separate from private VM and account state.
+
+Host account catalog reads need the actual Host owner and credential-file checks.
+When adding a shared contract imported by the setup renderer, update the exact
+`browserSourceAllowed` contract list in `packages/host-app/scripts/compile.cjs`.
+TypeScript compilation alone does not exercise this frozen browser input boundary;
+the actual package bundle must admit the new source before installation.
+Look up the owner-bound account index before requiring guest SSH: an absent guest
+account leaves the default Host catalog independent of guest enrollment. Preserve
+live guest proof when resolving guest-scoped credentials, importing or running
+inference. Time the complete setup operation, including work before its catalog
+timeout, and verify that real offered models enable the product's Continue action.
+
+Process disappearance alone does not prove normal shutdown. Hold native process
+handles before closing, observe Host and engine exits independently, then compare
+the original guest SID and TPM endorsement-key hash after reopening. If the Host
+has already exited, a missing engine-exit record is inconclusive; preserve stale
+runtime metadata until native ownership and recovery checks establish its status.
+
+Snapshot commands alone do not qualify repeated sleep/reopen. In pinned OpenVMM
+`284127421030e1cc7c803183662b4287230e5f13`, restore loads snapshot RAM but leaves
+the controller's memory-backing path empty, so a subsequent snapshot save fails;
+explicit backing-memory options also conflict with restore. Its manifest does
+not bind engine/configuration/disk/VMGS generations, and existing hvsock/TCP
+connections must not be assumed to survive. Keep memory suspension unsupported
+until that runtime defect and custody bindings are addressed and repeated
+restore cycles preserve SID/EK, real inference/tools and fresh authenticated
+connections. Never label a shutdown fallback as saved-memory suspension.
+
 Official Windows CI OpenVMM binaries can omit the optional host TPM resolver.
 A matching official OpenHCL IGVM payload can supply the guest TPM without weakening
 host Application Control to compile a replacement. Persist the VMGS as a valid
@@ -161,6 +227,19 @@ than broadly allowing a changed bootstrap command. Keep metadata reads separate
 from live effect admission; repeatedly compiling WHP probes inside provisioning
 metadata reads can exhaust account model-discovery deadlines. Recheck the live
 host and private directory at each native effect, as the existing custody path does.
+
+Classify an owned SSH occurrence before diagnosing its lifetime: finite guest
+programs and the intentionally persistent `ui.ps1` relay have different closure
+requirements. A healthy guest service does not identify which startup step has
+finished. On Windows, an AUMID/COM launch does not automatically persist the
+controller's console-only program traces; do not assume a Host log receipt exists.
+Use current native PID/birth/parent evidence and closed command classifications.
+For a bounded exact-relay diagnosis, distinguish private readiness, channel open,
+actual HTTP bytes and EOF closure. Keep tokens and response bodies private, and
+settle the probe's exact guest children and ProxyCommand child even when SSH has
+already exited. Such a diagnostic does not replace installed model/tool, advancing
+video, input and reconnect acceptance. Record parser anomalies rather than
+declaring an overall protocol pass from HTTP 200 alone.
 
 A persistent OpenVMM VMGS container alone is not TPM identity proof. The evaluated
 prebuilt OpenVMM/OpenHCL path reported `no_persistent_secrets` and ephemeral TPM

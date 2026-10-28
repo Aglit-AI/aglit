@@ -52,7 +52,7 @@ export function discardPublicDesktopPreparationNative(stage:PublicDesktopStageCu
 
 /** Native supervisor only. Re-read the actual public receipt and extract its exact
  * ZIP in the original profile; caller-supplied app paths are never admission. */
-export async function preparePublicDesktopActivationNative(input:PublicDesktopUpdate,profileRoot:string,repositoryExpected:string,signal:AbortSignal,cancelled:Int32Array):Promise<PublicDesktopBuild&{stageCustody:PublicDesktopStageCustody}> {
+export async function preparePublicDesktopActivationNative(input:PublicDesktopUpdate,profileRoot:string,repositoryExpected:string,signal:AbortSignal,cancelled:Int32Array):Promise<PublicDesktopBuild&{stageCustody:PublicDesktopStageCustody;windowsWorker:{manifestSha256:string;path:string;bytes:number;sha256:string}|null}> {
   if(isMainThread)throw Error('Native artifact preparation requires the fixed worker');
   const assertRunning=()=>{if(Atomics.load(cancelled,0)!==0)throw Error('Native preparation cancelled');signal.throwIfAborted();};
   assertRunning();
@@ -128,12 +128,27 @@ export async function preparePublicDesktopActivationNative(input:PublicDesktopUp
     const signature=String.raw`$ErrorActionPreference='Stop';$s=Get-AuthenticodeSignature -LiteralPath $env:AGLIT_PUBLIC_EXECUTABLE;if($env:AGLIT_PUBLIC_UNSIGNED -eq '1'){if($s.Status -notin @('Valid','NotSigned')){throw 'Invalid native signature'}}elseif($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)'){throw 'Aglit Windows publisher required'}`;
     await runNative('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(signature,'utf16le').toString('base64')],signal,15000,{...process.env,AGLIT_PUBLIC_EXECUTABLE:path.join(appPath,'Aglit AI.exe'),AGLIT_PUBLIC_UNSIGNED:receipt.windowsSigningPolicy==='unsigned-user-accepted'?'1':'0'});assertRunning();
   }
-  assertRunning();const info=JSON.parse(fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'),'utf8'));
+  assertRunning();const buildInfoBytes=fs.readFileSync(path.join(appPath,...(platform==='mac'?['Contents','Resources']:['resources']),'app.asar.unpacked','dist-electron','desktop-app','build-info.json'));
+  const info=JSON.parse(buildInfoBytes.toString('utf8'));
   if(info.gitCommit!==receipt.sourceCommit||info.version!==receipt.version||info.dirty!==false||!/^[a-f0-9]{64}$/.test(info.fingerprint))throw Error('Exact public staged build identity required');
+  let windowsWorker:{manifestSha256:string;path:string;bytes:number;sha256:string}|null=null;
+  if(platform==='win'){
+    const rows=Array.isArray(info.files)?info.files.filter((row:{path?:unknown})=>row?.path==='electron/customer-windows-guest-worker.js'):[],row=rows[0];
+    if(rows.length!==1||Object.keys(row).sort().join(',')!=='bytes,path,sha256'||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>64*1024*1024||!(/^[a-f0-9]{64}$/).test(row.sha256))throw Error('Manifested public Windows worker required');
+    const file=path.join(appPath,'resources','app.asar.unpacked','dist-electron','desktop-app',row.path),before=fs.lstatSync(file,{bigint:true});
+    if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size!==BigInt(row.bytes))throw Error('Native public Windows worker required');
+    const held=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+    try{
+      if(identity(fs.fstatSync(held,{bigint:true}))!==identity(before))throw Error('Public Windows worker changed');
+      const bytes=fs.readFileSync(held);
+      if(bytes.length!==row.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==row.sha256||identity(fs.fstatSync(held,{bigint:true}))!==identity(before)||identity(fs.lstatSync(file,{bigint:true}))!==identity(before))throw Error('Public Windows worker changed');
+    }finally{fs.closeSync(held);}
+    windowsWorker={manifestSha256:crypto.createHash('sha256').update(buildInfoBytes).digest('hex'),path:row.path,bytes:row.bytes,sha256:row.sha256};
+  }
   const payloadStat=fs.lstatSync(appPath,{bigint:true}),parentStat=fs.lstatSync(admitted,{bigint:true}),stageStat=fs.lstatSync(directory,{bigint:true});
   if(!payloadStat.isDirectory()||payloadStat.isSymbolicLink()||!parentStat.isDirectory()||parentStat.isSymbolicLink()||!stageStat.isDirectory()||stageStat.isSymbolicLink()||stageIdentity(stageStat)!==originalStageIdentity||stageIdentity(parentStat)!==stageIdentity(originalStageParent)||canonical(fs.realpathSync(appPath))!==canonical(appPath))throw Error('Original prepared public payload required');
   const stageCustody={directory,directoryIdentity:stageIdentity(stageStat),parent:admitted,parentIdentity:stageIdentity(parentStat),payloadRoot:appPath,payloadIdentity:stageIdentity(payloadStat),unpublishedRetirementAllowed:true};returnedStage=stageCustody;
-  const result={appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256,stageCustody};
+  const result={appPath:platform==='win'?path.join(appPath,'Aglit AI.exe'):appPath,sourceCommit:info.gitCommit,version:info.version,fingerprint:info.fingerprint,archiveSha256:asset.sha256,stageCustody,windowsWorker};
   returnedApp=true;return result;
   } finally {
     // The original verified ZIP stays available as the delta baseline. Retire

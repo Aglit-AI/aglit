@@ -2215,19 +2215,37 @@ paths:
       operationId: getWindowsSubscriptionSession
       summary: Create a short-lived Microsoft Store identity ticket for the signed-in account
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: plan
+          required: false
+          schema: { type: string, enum: [monthly, yearly], default: monthly }
       responses:
         '200':
           description: Purchase-key ticket only; publisher verification credentials stay on the server
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: false
-                required: [serviceTicket, publisherUserId, storeId]
-                properties:
-                  serviceTicket: { type: string }
-                  publisherUserId: { type: string }
-                  storeId: { type: string, const: 9PK11WMNKCJX }
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [serviceTicket, publisherUserId, plan, storeId, billingPeriod]
+                    properties:
+                      serviceTicket: { type: string }
+                      publisherUserId: { type: string }
+                      plan: { type: string, enum: [monthly] }
+                      storeId: { type: string, enum: [9PK11WMNKCJX] }
+                      billingPeriod: { type: string, enum: [month] }
+                  - type: object
+                    additionalProperties: false
+                    required: [serviceTicket, publisherUserId, plan, storeId, billingPeriod]
+                    properties:
+                      serviceTicket: { type: string }
+                      publisherUserId: { type: string }
+                      plan: { type: string, enum: [yearly] }
+                      storeId: { type: string, enum: [9NRRSX6GNSL0] }
+                      billingPeriod: { type: string, enum: [year] }
+        '400': { description: Invalid or unknown plan query }
         '401': { description: Authentication required }
         '503': { description: Microsoft Store service unavailable }
   /api/subscriptions/windows/verify:

@@ -28,6 +28,8 @@ def main():
             with file.open("rb") as stream:
                 original[key] = (file.stat().st_size, digest(stream))
     need(original and "Aglit AI.exe" in original and "resources/app.asar" in original, "Actual thin Host payload required")
+    pins = json.loads((pathlib.Path(__file__).resolve().parents[2] / "host-setup-shared/src/contracts/customer-windows-codex-release.json").read_text(encoding="utf-8"))
+    need(original.get("resources/customer-windows-codex.msix") == (pins["bytes"], pins["sha256"]), "Exact bundled official Windows Codex installer required")
     seen, payload, total = set(), {}, 0
     with zipfile.ZipFile(archive) as package:
         entries = package.infolist()
@@ -61,7 +63,7 @@ def main():
         billing = applications[1]
         need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "{"+ns["uap10"]+"}RuntimeBehavior": "packagedClassicApp", "{"+ns["uap10"]+"}TrustLevel": "mediumIL"}, "Exact normal-user Store billing application required")
         visual = billing.find("uap:VisualElements", ns)
-        need(visual is not None and visual.get("AppListEntry") == "none" and visual.get("BackgroundColor") == "transparent", "Hidden native billing application required")
+        need(visual is not None and visual.get("AppListEntry") is None and visual.get("BackgroundColor") == "transparent", "Listed native billing application required")
         need("resources/store-billing/AglitStoreBilling.exe" in original, "Actual native Store billing executable required")
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -75,20 +77,21 @@ def main():
         kernel.LockResource.argtypes = [ctypes.c_void_p]
         kernel.LockResource.restype = ctypes.c_void_p
         kernel.FreeLibrary.argtypes = [ctypes.c_void_p]
-        module = kernel.LoadLibraryExW(str(native / "resources/store-billing/AglitStoreBilling.exe"), None, 2)
-        need(module, "Native billing PE resource required")
-        try:
-            resource = kernel.FindResourceW(module, 1, 24)
-            need(resource, "Native billing execution manifest required")
-            size = kernel.SizeofResource(module, resource)
-            need(0 < size < 65536, "Bounded native billing manifest required")
-            pe_manifest = ET.fromstring(ctypes.string_at(kernel.LockResource(kernel.LoadResource(module, resource)), size))
-            level = pe_manifest.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
-            need(level is not None and level.get("level") == "asInvoker" and level.get("uiAccess") == "false", "Native billing must not request elevation")
-        finally:
-            kernel.FreeLibrary(module)
+        for executable in ("Aglit AI.exe", "resources/store-billing/AglitStoreBilling.exe"):
+            module = kernel.LoadLibraryExW(str(native / executable), None, 2)
+            need(module, "Actual native PE resource required")
+            try:
+                resource = kernel.FindResourceW(module, 1, 24)
+                need(resource, "Native execution manifest required")
+                size = kernel.SizeofResource(module, resource)
+                need(0 < size < 65536, "Bounded native execution manifest required")
+                pe_manifest = ET.fromstring(ctypes.string_at(kernel.LockResource(kernel.LoadResource(module, resource)), size))
+                level = pe_manifest.find(".//{urn:schemas-microsoft-com:asm.v3}requestedExecutionLevel")
+                need(level is not None and level.get("level") == "asInvoker" and level.get("uiAccess") == "false", "Native Host and billing must not request elevation")
+            finally:
+                kernel.FreeLibrary(module)
         capabilities = document.find("p:Capabilities", ns)
-        need(capabilities is not None and len(capabilities) == 2 and sorted((node.tag, node.get("Name")) for node in capabilities) == sorted(("{"+ns["rescap"]+"}Capability", value) for value in ("runFullTrust", "allowElevation")), "Closed native Host capabilities required")
+        need(capabilities is not None and len(capabilities) == 1 and [(node.tag, node.get("Name")) for node in capabilities] == [("{"+ns["rescap"]+"}Capability", "runFullTrust")], "Closed standard-user Host capability required")
         family = document.find("p:Dependencies/p:TargetDeviceFamily", ns)
         need(family is not None and family.get("Name") == "Windows.Desktop" and family.get("MinVersion") == "10.0.22000.0", "Windows 11 desktop package required")
     print(json.dumps({"kind": "aglit-native-windows-store-byte-inspection-v1", "payloadFiles": len(payload), "payloadBytes": sum(row[0] for row in payload.values()), "storeSigned": False, "installed": False}))
