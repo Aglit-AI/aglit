@@ -6,7 +6,7 @@ setup UI, renderer bridge and `CustomerNativeVmControls`. The contract and share
 continuation are available before either platform's migration is complete.
 
 The current native entrypoints are `customer-setup-main.ts` (Mac),
-`customer-windows-setup-main.ts` (Windows), and `dev/main.ts` (source development)
+`customer-windows-setup-main.ts` (Windows), and `dev/existing-mac-store-source.ts` (Mac source development)
 under `packages/host-app`. Their remaining direct setup calls still need to be
 routed through the adapter; the contract is not proof of a completed migration.
 Implement `bootstrapComputer` by calling the existing platform bootstrap, not by

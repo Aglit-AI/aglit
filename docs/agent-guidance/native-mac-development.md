@@ -83,10 +83,10 @@ the combined service launcher; they are rejected there instead of being ignored.
 Windows startup keeps its current native path. Legacy Tart enrollment, custody,
 managed-device recovery, iPhone host bridge and installed-guest maintenance code
 remain compatibility dependencies. This change does not uninstall Tart, delete
-disks, or migrate managed devices. The retired fresh Mac source composition
-(`dev/main.ts`, `computer-context.ts`, vendor bootstrap) is no longer selected by
-the supported Mac package launchers; deleting its shared contracts requires a
-separate reviewed reachability/migration assessment.
+disks, or migrate managed devices. The obsolete fresh Mac source composition (`dev/main.ts`, `computer-context.ts`,
+its Tart guest runtime and bootstrap-source adapter) has been removed. Mac startup
+has no fallback to that composition. Shared employee recovery contracts retain
+their existing callers and ownership boundaries.
 
 Compilation and successful admission do not prove audio. Verify a guest tone
 produces viewer decoded audio with a timed RMS rise and silence recovery, and

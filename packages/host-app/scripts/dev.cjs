@@ -2,7 +2,7 @@
 'use strict';
 
 // Fresh Mac source development leases the original signed native Host VM.
-// Keep the legacy/Windows composition unreachable from ordinary Mac startup.
+// Windows development has its own composition; Mac never selects a Tart fallback.
 if (process.platform === 'darwin') {
   require('./dev-mac-native.cjs').main().catch(error => {
     console.error(error.message);
@@ -12,7 +12,7 @@ if (process.platform === 'darwin') {
 const {randomUUID}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
-if(!['darwin','win32'].includes(process.platform))throw Error('Native Mac or Windows development required');
+if(process.platform!=='win32')throw Error('Windows development required');
 let resources=path.join(output,'resources'),fresh=true,paused=false,accountsOnly=false,profileId,existingVmCpus;
 const args=process.argv.slice(2);
 const openVmmAt=args.indexOf('--openvmm-dev'),openVmm=openVmmAt>=0;if(openVmm)args.splice(openVmmAt,1);if(openVmm&&process.platform!=='win32')throw Error('OpenVMM requires Windows source development');
@@ -83,7 +83,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  if(!compileOnly&&!openVmm&&needsNativeElevation&&await require('./elevate-windows-development.cjs')(output,__filename,process.argv.slice(2)))return;
  require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
- const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:fresh&&process.platform==='darwin'?'true':'false'};
+ const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
  if(process.platform==='win32'){
   const canary=await require('./build-windows-canary-probe.cjs')(esbuild,root,alias);
@@ -94,7 +94,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
   fs.mkdirSync(resources,{recursive:true});
   for(const name of ['customer-windows-unattended.xml','customer-windows-postinstall.cmd'])fs.copyFileSync(path.join(root,'electron',name),path.join(resources,name));
  }
- const nativeCompiler={entryPoints:[path.join(root,process.platform==='win32'?'dev/windows-main.ts':'dev/main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){if(openVmm)for(const filter of [/customer-windows-hyperv-custody$/,/customer-windows-custody$/])build.onResolve({filter},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
+ const nativeCompiler={entryPoints:[path.join(root,'dev/windows-main.ts')],outfile:path.join(output,'main.cjs'),bundle:true,define:sourceUiDefine,loader:{'.ps1':'text','.cs':'text','.py':'text','.sh':'text'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],alias,sourcemap:true,nodePaths:[tooling],...(process.platform==='win32'?{define:{...sourceUiDefine,'process.resourcesPath':JSON.stringify(resources)},plugins:[{name:'unpackaged-native-runtime',setup(build){if(openVmm)for(const filter of [/customer-windows-hyperv-custody$/,/customer-windows-custody$/])build.onResolve({filter},()=>({path:path.join(root,'dev/openvmm-custody.ts')}));build.onResolve({filter:/customer-windows-profile-acl$/},args=>args.importer===path.join(root,'dev/windows-profile-acl.ts')?undefined:{path:path.join(root,'dev/windows-profile-acl.ts')});build.onResolve({filter:/customer-host-runtime$/},()=>({path:path.join(root,'dev/windows-runtime.ts')}));}}]}:{})};
  await esbuild.build(nativeCompiler);
  if(process.platform==='win32'){
   await esbuild.build({...nativeCompiler,entryPoints:[path.join(root,'dev/windows-storage-migration.ts')],outfile:path.join(output,'windows-storage-migration.cjs')});

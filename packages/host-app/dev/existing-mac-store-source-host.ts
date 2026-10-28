@@ -68,7 +68,7 @@ export async function openExistingMacStoreSourceHost(deps:{
    let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===new URL(product.url).origin);}catch{}
    callback({requestHeaders:allowed?{...headers,'x-aglit-local-guest-token':product!.token}:headers});
   });
-  // Same source-renderer policy as dev/main.ts: only public static documents
+  // Source-renderer policy: only public static documents
   // come from Vite; all runtime operations use the closed native SDK bridge.
   session.protocol.handle('https',async request=>{
    const requested=new URL(request.url);
