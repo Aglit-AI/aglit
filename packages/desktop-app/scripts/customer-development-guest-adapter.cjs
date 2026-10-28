@@ -15,8 +15,8 @@ function bytes(file,maximum=64*1024**2){const before=fs.lstatSync(file),fd=fs.op
 async function readBytes(file,maximum=64*1024**2){
  if(!windows)return bytes(file,maximum);
  const before=fs.lstatSync(file),fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{
-  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>Math.min(maximum,32*1024**2)||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase()||stamp(fs.fstatSync(fd))!==stamp(before))throw Error('Native owned Desktop source files required');
-  const b=fs.readFileSync(fd);if(!nativeSnapshots||nativeSnapshotCount>=4096){if(nativeSnapshots)await nativeSnapshots.close();nativeSnapshots=windowsCustody.createWindowsCompilerSnapshotSession();nativeSnapshotCount=0}await nativeSnapshots.admit(file,b);nativeSnapshotCount++;
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<0||before.size>Math.min(maximum,32*1024**2)||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase()||stamp(fs.fstatSync(fd))!==stamp(before))throw Error('Native owned Desktop source files required');
+  const b=fs.readFileSync(fd);if(!nativeSnapshots||nativeSnapshotCount>=4096){if(nativeSnapshots)await nativeSnapshots.close();nativeSnapshots=windowsCustody.createWindowsCompilerSnapshotSession({allowEmpty:true});nativeSnapshotCount=0}await nativeSnapshots.admit(file,b);nativeSnapshotCount++;
   if(b.length!==before.size||stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before))throw Error('Desktop source changed during native capture');return b;
  }finally{fs.closeSync(fd)}
 }
