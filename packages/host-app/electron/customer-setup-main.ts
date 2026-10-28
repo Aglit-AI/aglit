@@ -30,6 +30,7 @@ import { customerProviderCopyState } from './customer-provider-copy-state';
 import { installCustomerGuestLocalOwner } from './customer-guest-local-owner';
 import { readCustomerGuestCompletedConfiguration } from './customer-guest-completed-configuration';
 import { bootstrapCustomerGuestNative } from './customer-guest-native-bootstrap';
+import { resumeCustomerGuestApp } from './customer-mac-guest-provisioning';
 import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
@@ -287,6 +288,17 @@ export function mountCustomerSetup(deps: {
         // The saved first-party setup chooses this fixed guest bootstrap. Genuine
         // OS permission dialogs and all installer/native receipt checks remain.
         assertConsent: assertSavedSetup });
+      await assertSavedSetup();
+      // Native setup may have restarted the guest to activate login or audio.
+      // That clears launchd jobs bootstrapped from our private runtime.plist.
+      // Re-admit and resume the original Desktop before querying its broker;
+      // Completed reconnect already resumes it through native custody without
+      // replaying tool setup.
+      if(initialSetup){
+        bootstrapPhase='Starting your mini computer apps…';
+        await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,
+          sshArgs,destination,assertLive,signal,enrollment.options.guestApiPort);
+      }
       await assertSavedSetup();
       for (const [provider, accountId] of copiedAccounts)
         if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');

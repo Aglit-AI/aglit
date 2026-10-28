@@ -345,6 +345,18 @@ finally: os.close(fd)
   ].join('\n');
 }
 
+/** Resume only the exact installed publisher payload and original launchd
+ * definition. A completed guest is never reinstalled by reconnect. */
+export async function resumeCustomerGuestApp(
+  vmId:string,appArchive:CustomerGuestArtifact,teamId:string,sshArgs:readonly string[],destination:string,
+  assertLive:()=>Promise<void>,signal:AbortSignal,apiPort=49117
+):Promise<void>{
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination))
+    throw new Error('Customer guest requires enrolled private SSH transport');
+  await assertLive();const identity=await customerGuestArchiveIdentity(appArchive.file,appArchive.sha256);
+  await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestExistingAppCommand(vmId,teamId,identity,apiPort,appArchive.nativeBaseline)],assertLive,signal,120000,'install');
+}
+
 export async function installCustomerGuestApp(
   vmId: string,
   appArchive: CustomerGuestArtifact,
