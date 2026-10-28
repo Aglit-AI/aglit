@@ -71,6 +71,10 @@ function prepareReplacement(stateRoot,selected,candidate){
  const old=prepared(selected),parent=identity(process.pid);
  need(verifyManifest(selected.candidate.root,selected.candidate.manifest).manifestSha256===old.manifestSha256);
  verifyManifest(candidate.root,candidate.manifest);
+ // The catalog commit can precede the parent's ready checkpoint. Reopen that
+ // exact worker and close its saved drain normally; it is not an uncommitted
+ // activation and must never receive a replacement activation over this state.
+ if(same(catalog.value.controllerActivation,old))return;
  need(old.previousStateSha256===catalog.sha256&&old.manifestSha256===catalog.value.controllerActivation?.manifestSha256);
  const assertEmpty=emptyCatalog(stateRoot,catalog.value,old);priorParentsClosed(stateRoot,parent);
  const nextManifest=validateManifest(candidate.manifest);need(sha(json(nextManifest))!==old.manifestSha256);

@@ -3055,7 +3055,7 @@ async function updateAglitAppStoreName(token, appId, versionId, buildId) {
   success(`App Store app-information name verified: ${name}`);
 }
 
-async function replaceOlderPendingAppStoreVersion({ token, config, version, build, buildId, observed, readWindow }) {
+async function replaceOlderPendingAppStoreVersion({ token, config, version, build, buildId, observed, readWindow, requiredSubscriptions }) {
   if (String(config.appId) !== '6754395814') throw new Error('Exact Aglit iOS application required');
   const { planSupersession } = require('../../../scripts/deploy/ios-release-supersession.cjs');
   const selected = { version, build: String(build), buildId };
@@ -3081,8 +3081,9 @@ async function replaceOlderPendingAppStoreVersion({ token, config, version, buil
     if (!versions.some(item => item.id === plan.pending.id)) continue;
     if (!/^[A-Za-z0-9-]{1,100}$/.test(submission.id || '')) throw new Error('Exact review submission identity required');
     if (versions.length !== 1 || versions[0].attributes?.platform !== 'IOS' || versions[0].attributes?.versionString !== plan.pending.version) throw new Error('Mixed or changed review submission must be preserved');
-    const items = await ascRequest(token, appendQuery(`/reviewSubmissions/${submission.id}/items`, { include: 'appStoreVersion', 'fields[reviewSubmissionItems]': 'appStoreVersion', 'fields[appStoreVersions]': 'versionString,appStoreState,platform', limit: 200 }));
-    if (items.links?.next || !Array.isArray(items.data) || items.data.length !== 1 || items.data[0].relationships?.appStoreVersion?.data?.id !== plan.pending.id) throw new Error('A submission containing other review items must be preserved');
+    const items = await ascRequest(token, appendQuery(`/reviewSubmissions/${submission.id}/items`, { include: 'appStoreVersion,subscriptionVersion,subscriptionGroupVersion', limit: 200 }));
+    if (items.links?.next) throw new Error('A paginated review submission must be preserved');
+    require('../../../scripts/deploy/apple-subscription-review.cjs').assertReviewItems(items.data, plan.pending.id, requiredSubscriptions);
     matching.push(submission);
   }
   if (matching.length > 1) throw new Error('Multiple active review submissions require reconciliation before replacement');
@@ -3131,12 +3132,15 @@ async function submitAppStoreVersionForReview(params) {
     () => createAppStoreConnectJwt(config), config.appId, version, build
   );
   token = createAppStoreConnectJwt(config);
+  const reviewCompliance = require('../../../scripts/deploy/apple-subscription-review.cjs');
+  const reviewRequest = (route, init) => ascRequest(token, route, init);
+  const requiredSubscriptions = await reviewCompliance.subscriptionReviewPlan(reviewRequest, String(config.appId));
   let replacementVersion;
   if(readWindow){
     const observed=await readWindow();
     if(observed.selected)return {state:observed.state,versionId:observed.versionId,buildId:observed.buildId,exactSelectedBuild:true};
     if (observed.eligible && observed.editableVersionId) replacementVersion = { id: observed.editableVersionId };
-    else if (!observed.eligible) replacementVersion = await replaceOlderPendingAppStoreVersion({token,config,version,build,buildId:processedBuild.id,observed,readWindow});
+    else if (!observed.eligible) replacementVersion = await replaceOlderPendingAppStoreVersion({token,config,version,build,buildId:processedBuild.id,observed,readWindow,requiredSubscriptions});
   }
   const reconciliation = readWindow?{}:await reconcilePendingAppStoreReleases({
     token,
@@ -3194,11 +3198,13 @@ async function submitAppStoreVersionForReview(params) {
   let releaseType;
   if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
+  await reviewCompliance.updateSubscriptionLegalMetadata(reviewRequest, appStoreVersion.id);
   await updateAppReviewNotes(ascRequest, token, appStoreVersion.id);
 
   if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
 
   if (existingTargetSubmission) {
+    await reviewCompliance.includeSubscriptions(reviewRequest, existingTargetSubmission.id, appStoreVersion.id, requiredSubscriptions);
     log('Resuming existing App Store review submission...');
     const resumed = await ascRequest(token, `/reviewSubmissions/${existingTargetSubmission.id}`, {
       method: 'PATCH',
@@ -3256,6 +3262,7 @@ async function submitAppStoreVersionForReview(params) {
     }),
   });
 
+  await reviewCompliance.includeSubscriptions(reviewRequest, submissionId, appStoreVersion.id, requiredSubscriptions);
   log('Submitting App Store review submission...');
   const submitted = await ascRequest(token, `/reviewSubmissions/${submissionId}`, {
     method: 'PATCH',

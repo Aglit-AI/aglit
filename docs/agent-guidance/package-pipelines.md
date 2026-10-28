@@ -14,6 +14,33 @@ For release questions, inspect the authenticated [Pipelines dashboard](https://p
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
+### Committed activation recovery
+
+A `prepared` selection is not necessarily an uncommitted activation: the worker
+can save its activation before the parent checkpoints `ready`. If that exact
+activation also has a saved drain, reopen the selected installed worker, inspect
+its actual owner custody and close through the normal handoff protocol. Admit the
+installed successor only after the receipt, SQL closure and actual child exit.
+Never replace this state using the uncommitted-activation recovery path. After
+restoring a selected worker, automatic adoption must still reconcile the current
+installed candidate; restoring an old worker alone does not finish adoption.
+
+For the original Agle's empty-catalog case, the source-owned
+`packages/pipeline-app/scripts/reconcile-agle-controller.cjs` supports
+`--inspect <selection-sha256> <catalog-sha256>` and the explicitly authorized
+`--close` equivalent. Run it on the original guest with the selected package's
+bundled Node. It verifies the existing device identity, private snapshot hashes,
+installed worker closure, empty catalog/external state and actual drain proof.
+It never activates a worker or admits a command. The worker creates the handoff
+receipt; the helper checkpoints that receipt and waits for actual worker exit.
+Changed snapshots, nonempty work and uncertain closure remain protected.
+
+Controller readiness and deployment automation are separate checks. On October
+28, Agle's controller resumed after this guarded close, but its generalized
+catalog had no repositories and the original deployment LaunchAgent was
+explicitly disabled. Preserve that disabled state until restoration is
+authorized; a cleared controller error does not prove a build or deployment.
+
 ## Pipeline definition
 
 Lists run in order. A list entry is a command stage or a `parallel` object whose user-named branches each contain another ordered list. The following list entry joins every branch. Branches are execution paths, not deployment metadata. IDs identify commands inside their branch path; display names can change independently.

@@ -12,13 +12,13 @@ public typealias Reply = @convention(c) (UnsafePointer<CChar>, UnsafeMutableRawP
     static var unfinished: [UInt64: StoreKit.Transaction] = [:]
     static func requireStoreContext() throws {
         var code: SecCode?, requirement: SecRequirement?
-        // Apple re-signs distributed MAS apps. Keep the team in the signed
-        // entitlements while accepting its documented App Store certificate.
+        // Apple re-signs App Store and TestFlight builds with distinct leaf markers.
+        // Keep the team and app identity in their signed entitlements.
         let text = "anchor apple generic and identifier \"\(bundleID)\" and " +
             "entitlement[\"com.apple.developer.team-identifier\"] = \"\(teamID)\" and " +
             "entitlement[\"com.apple.application-identifier\"] = \"\(teamID).\(bundleID)\" and " +
             "entitlement[\"com.apple.security.app-sandbox\"] exists and " +
-            "(certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[subject.OU] = \"\(teamID)\")"
+            "(certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"\(teamID)\")"
         guard Bundle.main.bundleIdentifier == bundleID,
               SecCodeCopySelf([], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
