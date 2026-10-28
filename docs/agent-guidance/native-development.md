@@ -1,7 +1,7 @@
 # Native application development
 
 Use the root `pnpm dev` entry for the shared local journey: local Public API and
-HTTPS proxy, local Console, and the native application owner. It selects the
+loopback proxy, local Console, and the native application owner. It selects the
 existing tmux composition on interactive macOS sessions, a direct Node supervisor
 when tmux is absent or stdin is noninteractive, and the Windows service supervisor
 on Windows. Use `pnpm dev --headless` to select the Mac Node composition explicitly.
@@ -35,15 +35,16 @@ same prepared workspace, use these existing commands on each platform:
 
 | Purpose | macOS | Windows |
 | --- | --- | --- |
-| Shared services and Console | `pnpm dev` (also selects native Host) | `pnpm dev` (native Host integration still missing) |
+| Shared services and Console | `pnpm dev` (also selects native Host) | `pnpm dev` (registered native development Host) |
 | Print selection without starting services | `pnpm dev --print-command-selection` | `pnpm dev --print-command-selection` |
 | Host source compilation only | `pnpm dev --compile-only` | `pnpm dev:host --compile-only` |
 
-The existing local HTTPS setup must already be available; Windows explicitly
-checks its approved development environment, TLS configuration and loopback
-`console.aglit.app` routing before starting services. Inspect setup failures
-through that existing setup owner. Do not add a second bootstrap to a warm
-source launch. The local Console origin is `https://console.aglit.app/`; the
+Source Host uses `http://localhost:8788/` with the existing local proxy. The
+noninteractive Mac and Windows composition set that fixed loopback origin;
+machine-wide DNS, TLS and privileged port 443 are not prerequisites. Approved
+development settings are reused when present; local KV can start without a
+settings file, while authenticated external services require their actual
+configuration. The
 production presentation origin is `https://console.aglit.ai/`. Verify actual
 request routing inside the native app: a local browser tab or matching page
 appearance does not prove the Host or guest uses local Public API.
@@ -101,26 +102,17 @@ Electron's installed dependency changed consistently with the MCP bundle.
 ## Same-app acceptance on macOS and Windows
 
 Both platforms use the same local Console/Public API contract and the actual
-native application under test. The Windows shared service supervisor currently
-starts the standalone Runtime API, renderer, local Console and Public API; that
-alone does not start or prove the Windows native Host/guest path. Its owner must
-connect the existing native entry to that composition before reporting one-entry
-native parity. Do not silently substitute the standalone API for guest Desktop.
+native application under test. The Windows supervisor selects its registered
+native development Host and the Desktop compiler/guest adapter; it no longer
+substitutes a standalone physical Runtime API. See the
+[Windows source owner and acceptance gates](native-windows-development.md).
+A running native source backend does not prove guest-to-host API forwarding,
+renderer HMR, provider work or audio. Verify those separately before handoff.
 
-Windows already has a warm native source adapter in
-`packages/host-app/scripts/windows-store-development.cjs`. It reuses a private,
-checkout-bound `.Dev.<hash>` package registration and native Electron layout,
-then activates a scoped source launch through the existing Windows package
-activation path. It does **not** attach source to an already installed signed
-production Host. Its Host entry still compiles source and the static Console;
-it has no equivalent warm guest-backend watcher established by this inspection.
-The launcher creates a scrubbed helper/migration environment, but the package
-activation request provides no environment handoff and its source descriptor
-admits only `{kind, familyName, args}`. Adding it as a supervisor child alone
-therefore cannot establish checked local service routing or prove one-app integration. Its owner
-must admit the necessary routing through that existing closed source-launch
-contract and reuse the original development profile, package identity and VM.
-Do not weaken package context, native sender, profile or guest custody checks.
+Mac guest development retains reverse SSH forwards for loopback Public API8787
+and renderer5174 through the original enrolled SSH transport. The native Host
+owns those handles and joins them on shutdown. Health establishes reachability
+only; verify an authenticated Public API action from the guest as well.
 
 For each original physical target, record the source revision, selected native
 app/build, account/profile, enrolled guest identity, ABI and local service
@@ -153,8 +145,9 @@ chat inference or audio verification follows from command-selection diagnostics.
 `pnpm dev --headless --app /absolute/Aglit.app` uses the prepared workspace's
 existing Public API `dev-local.js --local`, renderer Vite on 5174, Console Vite
 on 6173, then the genuine signed `start-mac-host.cjs` entry. It requires the
-approved `.env.development`, existing local HTTPS/DNS setup and prepared Node
-dependencies. It installs no dependencies, starts no standalone physical Desktop,
+prepared Node dependencies. It reuses approved `.env.development` when present;
+the isolated local KV entry can start without it. It installs no dependencies,
+starts no standalone physical Desktop,
 and creates no external VM adapter. On a machine with Corepack but no pnpm
 shim, `corepack pnpm dev --headless --app /absolute/Aglit.app` is the same entry.
 

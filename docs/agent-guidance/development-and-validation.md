@@ -53,7 +53,7 @@ compatibility. Changes to that shared closure require the owned backend/native
 JavaScript generation reload above because the persistent publisher bundles it.
 The Electron watcher watches `shared/`, not the entire live-stream UI directory,
 so a visual-only stream edit does not trigger a main/MCP rebuild. This source
-boundary does not supply the missing signed-prebuilt guest reload adapter below.
+boundary uses the Host-enrolled handoff below when launched by native Host.
 
 For native Mac Host development, use the [Host-owned source loop](native-mac-development.md).
 The signed development Host loads its private compiled controller and setup UI;
@@ -62,13 +62,16 @@ relaunch. The Host owns first setup and every VM lifecycle action. No existing
 VM adapter or VM request file is required. Guest Desktop API HMR is a separate
 boundary and must not be inferred from Host renderer reload.
 
-The old Host guest source launcher has been removed. The existing Desktop
-[prebuilt watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js)
-still skips source compilation and watching when `AGLIT_DEV_PREBUILT_ENTRY` is
-set; `rs` then reuses the same bundle. A Desktop-owned initial signed source
-handoff and subsequent backend reload integration remain missing from the
-canonical Host entry. A packaged guest, a syntax-checked adapter, or a Host
-controller reload does not prove this guest edit loop works. Preserve the
+The native launcher owns the Desktop
+[watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js) through its
+guest adapter. It compiles immutable generations, stages them for the original
+enrolled guest and waits for that guest's supervisor readiness before selection.
+Mac source uses the read-only VM share and its one-time signed development
+wrapper; Windows uses its registered native development envelope and protected
+guest control. See [shared source development](native-development.md) and the
+[Windows acceptance gates](native-windows-development.md). These implemented
+boundaries require actual runtime verification. A packaged guest, compilation
+or Host reload does not prove guest HMR or backend replacement. Preserve the
 original signed helpers, account/profile, source admission and generation drain
 guards. Never patch a live `host-builds/<hash>` directory.
 

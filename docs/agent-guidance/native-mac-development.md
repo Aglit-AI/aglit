@@ -42,8 +42,13 @@ verified Host process exits, the launcher reopens the same app and profile
 through LaunchServices with its original source-launcher environment. It does
 not inherit SDK/bootstrap variables mutated inside the prior Host. The Host
 uses its normal save and reconnect lifecycle, preserving its VM. These
-are renderer reload and controller restart, not guest Desktop API HMR. Guest
-Desktop changes still require their own supported development or update path.
+are Host renderer reload and controller restart. The same launcher also owns
+the Desktop compiler and its guest handoff described in the
+[shared source loop](native-development.md#source-handoff-inside-the-same-app).
+The signed guest development wrapper is installed once, reuses the original
+native dependencies and profile, and loads immutable JavaScript through the
+Host's read-only VM share. Renderer HMR and backend generation replacement use
+that existing wrapper; ordinary edits do not reinstall Desktop or recreate VMs.
 Compilation alone does not prove either reload or VM preservation: exercise a
 changed action and inspect the actual running source and native VM identity.
 
