@@ -142,6 +142,44 @@ export async function verifyCustomerMacStoreImageCache(vmDirectory:string,imageD
   }catch(error){await closeVerification(value);throw error}
 }
 
+/** Retire only authenticated acquisition leaves after the caller proves the
+ * native child closed successfully and committed this exact VM configuration.
+ * Interrupted downloads, unknown leaves and every VM/identity/receipt stay put. */
+export async function retireCustomerMacStoreImageSource(options:Readonly<{
+  directory:string;imageDigest:string;assertCommitted:()=>Promise<void>;
+}>):Promise<Readonly<{removedBytes:number;removedFiles:number;retainedFiles:number}>> {
+  const image=customerMacVendorImageForDigest(options.imageDigest),root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  const vmId=path.basename(options.directory);
+  if(!isCustomerMacStoreRuntime()||Object.keys(options).sort().join(',')!=='assertCommitted,directory,imageDigest'||! /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(vmId)||options.directory!==path.join(root,vmId))throw refused();
+  const source=path.join(options.directory,'source');await directory(options.directory);await directory(source);await options.assertCommitted();
+  const identity=(v:fs.BigIntStats)=>[v.dev,v.ino,v.uid,v.gid,v.mode].join(':');
+  const originalVm=identity(await fs.promises.lstat(options.directory,{bigint:true})),originalSource=identity(await fs.promises.lstat(source,{bigint:true}));
+  const live=async()=>{
+    await options.assertCommitted();await directory(options.directory);await directory(source);
+    if(identity(await fs.promises.lstat(options.directory,{bigint:true}))!==originalVm||identity(await fs.promises.lstat(source,{bigint:true}))!==originalSource)throw refused();
+  };
+  const manifest=await verifiedFile(path.join(source,'manifest.json'),image.manifestBytes,image.digest,true);if(!manifest)throw refused();
+  let removedBytes=0,removedFiles=0;
+  try{
+    const bytes=Buffer.alloc(image.manifestBytes),read=await manifest.handle.read(bytes,0,bytes.length,0);
+    if(read.bytesRead!==bytes.length)throw refused();await assertVerifiedFile(manifest);
+    const layers=macStoreVendorLayers(bytes,options.imageDigest);
+    for(const layer of layers){
+      await live();let file:HeldVerifiedFile|undefined;
+      try{file=await verifiedFile(path.join(source,layer.digest.slice(7)+'.blob'),layer.size,layer.digest.slice(7),true)}
+      catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')continue;throw error}
+      if(!file)throw refused();
+      try{
+        await live();await assertVerifiedFile(manifest);await assertVerifiedFile(file);
+        await fs.promises.unlink(file.file);removedBytes+=layer.size;removedFiles++;
+      }finally{await file.handle.close()}
+    }
+    await live();await assertVerifiedFile(manifest);
+    const remaining=await fs.promises.readdir(source);
+    return Object.freeze({removedBytes,removedFiles,retainedFiles:remaining.filter(leaf=>leaf!=='manifest.json').length});
+  }finally{await manifest.handle.close()}
+}
+
 /** The fixed public OCI reference is the existing product image authority. No
  * employee cache, external path, registry override or caller-selected URL enters
  * this sandbox acquisition path. The token exists only for anonymous public pull. */

@@ -12,7 +12,7 @@ import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.sc
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {isAdmittedCustomerMacStoreRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification} from './customer-mac-store-image';
+import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification,retireCustomerMacStoreImageSource} from './customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from './customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from './local-mac-guest';
 const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
@@ -98,6 +98,25 @@ export class CustomerMacStoreConsumer {
     if(!version)throw Error('Mini computer macOS compatibility check failed');
     if(Number(version[1])<image.minHostMajor)throw Error('This macOS image requires macOS 26 or later on your Mac');
   }
+  private async retireImageSource(record:Readonly<MacStoreGuestRecord>,owner:Readonly<CustomerLocalOsPrincipal>){
+    const expected=JSON.stringify(record);
+    const committed=async()=>{
+      await this.scope(record,owner);
+      if(this.children.size||this.vm||!record.configurationSha256||JSON.stringify(await this.readCurrent())!==expected)throw denied();
+      const complete=completedCustomerMacStoreImage(this.deps.admission,record.nativeVmId,record.imageDigest);
+      if(!complete||complete.configurationSha256!==record.configurationSha256)throw denied();
+      this.configuration(record);
+    };
+    try{
+      await committed();this.deps.progress({vmId:record.vmId,phase:'Clearing completed setup downloads…'});
+      const result=await retireCustomerMacStoreImageSource({directory:this.directory(record),imageDigest:record.imageDigest,assertCommitted:committed});
+      console.info('Completed macOS setup download cleanup',{vmId:record.nativeVmId,...result});
+      if(result.retainedFiles)console.warn('Unrecognized or interrupted setup downloads were preserved; mini computer setup will continue');
+    }catch{
+      // Source retirement is maintenance, never a reason to fail a committed VM.
+      console.warn('Some macOS setup downloads were retained because cleanup could not be completed; mini computer setup will continue');
+    }
+  }
   async create(resources?:ComputerSetupResources):Promise<{vmId:string;restoreId:string}>{
     if(this.busy||this.closed)throw denied();if(resources)throw Error('App Store mini computer resource changes require native restart support');
     if(this.cancellation.signal.aborted){if(this.children.size)throw denied();this.cancellation=new AbortController()}
@@ -123,7 +142,7 @@ export class CustomerMacStoreConsumer {
           if(fs.existsSync(attempt)){
             if(!fs.existsSync(closed))throw Error('The original image import remains uncertain; your files are preserved');
             const completed=completedCustomerMacStoreImage(this.deps.admission,next.nativeVmId,next.imageDigest);
-            if(completed)next.configurationSha256=completed.configurationSha256
+            if(completed){next.configurationSha256=completed.configurationSha256;await this.save(next)}
             else await recoverCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertIdle:async()=>{await live();if(this.vm)throw denied()},onOwnedChild:this.owned});
           }
           if(!next.configurationSha256){
@@ -137,6 +156,7 @@ export class CustomerMacStoreConsumer {
             }finally{await releaseCustomerMacStoreImageVerification(verification)}
           }
         }
+        await this.retireImageSource(next,owner);
         const configuration=this.configuration(next);
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
