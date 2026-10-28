@@ -23,11 +23,11 @@ function sourceFile(root,name,limit){
  }finally{fs.closeSync(fd);}
 }
 function closed(input,keys){return !!input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).sort().join(',')===keys.slice().sort().join(',');}
-async function createHostSourceTransport({output,id,validateHostPid,onStarted,onRestartRequested}){
- if(typeof output!=='string'||!path.isAbsolute(output)||path.resolve(output)!==output||typeof uid!=='number'||typeof id!=='string'||
+async function createHostSourceTransport({output,id,validateHostPid,onStarted,onRestartRequested,hostSource=true}){
+ if(typeof hostSource!=='boolean'||(hostSource&&(typeof output!=='string'||!path.isAbsolute(output)||path.resolve(output)!==output||typeof uid!=='number'))||typeof id!=='string'||
   !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||
   [validateHostPid,onStarted,onRestartRequested].some(value=>typeof value!=='function'))throw Error('An owned Host source transport session is required');
- privateDirectory(output);
+ if(hostSource)privateDirectory(output);
  const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
  const desktopWaiters=new Map();let desktopSnapshot,desktopRevision=0;
  const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});promise.catch(()=>{});return{promise,resolve,reject}};
@@ -66,7 +66,7 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
   files=Object.freeze(next);readyHash=nextHash;readyStamp=observation.stamp;cached=undefined;
   try{const result=envelope();invalidated=false;return result;}catch(error){({files,readyHash,readyStamp,cached}=previous);throw error;}
  };
- snapshot();
+ if(hostSource)snapshot();
  const reject=(response,status,message)=>{if(response.destroyed||response.writableEnded)return;response.writeHead(status,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'});response.end(message+'\n');};
  const server=http.createServer({maxHeaderSize:8192},async(request,response)=>{
   try{
@@ -80,7 +80,7 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
     if(request.headers['if-none-match']===desktopSnapshot.etag){response.writeHead(304,headers);response.end();return;}
     response.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8','Content-Length':desktopSnapshot.body.length});response.end(desktopSnapshot.body);return;
    }
-   if(request.method==='GET'&&request.url==='/source'){
+   if(hostSource&&request.method==='GET'&&request.url==='/source'){
     if(Object.hasOwn(request.headers,'transfer-encoding')||Number(request.headers['content-length']||0)!==0)return reject(response,400,'Source reads do not accept a request body');
     const selected=snapshot();
     const headers={'Cache-Control':'no-store','ETag':selected.etag,'X-Content-Type-Options':'nosniff'};
@@ -111,8 +111,7 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
  let watcher;
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',()=>{server.removeListener('error',reject);resolve()});});
-  watcher=fs.watch(output,(_event,name)=>{if(String(name)==='ready.json')invalidated=true;});
-  watcher.on('error',()=>{invalidated=true;});
+  if(hostSource){watcher=fs.watch(output,(_event,name)=>{if(String(name)==='ready.json')invalidated=true;});watcher.on('error',()=>{invalidated=true;});}
  }catch(error){server.close();throw error;}
  const port=server.address().port;
  let closing;
@@ -129,6 +128,6 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
   },
   waitForDesktopGeneration(generationId){const pending=desktopWaiters.get(generationId);if(!pending)return Promise.reject(Error('The original Desktop source generation is unavailable'));return pending.ready.promise;},
   cancelDesktopGeneration,
-  requestStop(){if(closedTransport)return;stopping=true;cached=undefined;cancelDesktopGeneration();},close(){if(closing)return closing;closedTransport=true;cancelDesktopGeneration();watcher.close();closing=new Promise(resolve=>{server.close(()=>resolve());server.closeAllConnections?.();});return closing;}};
+  requestStop(){if(closedTransport)return;stopping=true;cached=undefined;cancelDesktopGeneration();},close(){if(closing)return closing;closedTransport=true;cancelDesktopGeneration();watcher?.close();closing=new Promise(resolve=>{server.close(()=>resolve());server.closeAllConnections?.();});return closing;}};
 }
 module.exports={createHostSourceTransport,sourceNames};
