@@ -14,6 +14,7 @@ import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../..
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
 import {stageStreamedCustomerGuestRepair} from './customer-guest-streamed-repair';
+import {parseCustomerGuestAppInstallStep,type CustomerGuestAppInstallStep} from '../../host-setup-shared/src/contracts/customer-guest-app-install-failure';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -90,17 +91,22 @@ export async function runCustomerGuestCommand(
   await new Promise<void>((resolve, reject) => {
     const child = spawn(executable, [...args], { stdio: ['ignore','ignore','pipe'], signal });
     const stderrHash = createHash('sha256');
-    let noSpace=false,stderrTail='';
+    let noSpace=false,stderrTail='',installLines='';let installStep:CustomerGuestAppInstallStep|undefined;
     child.stderr!.on('data', bytes => {stderrHash.update(bytes);const text=stderrTail+bytes.toString();
-      noSpace ||= text.includes('No space left on device');stderrTail=text.slice(-64);});
+      noSpace ||= text.includes('No space left on device');stderrTail=text.slice(-64);
+      installLines+=bytes.toString();if(installLines.length>4096)installLines='';let end:number;
+      while((end=installLines.indexOf('\n'))>=0){const line=installLines.slice(0,end);installLines=installLines.slice(end+1);try{const value=JSON.parse(line);
+        if(Object.keys(value).sort().join(',')==='kind,status,step'&&value.kind==='aglit-customer-guest-install-failed-v1'&&Number.isInteger(value.status)&&value.status>0&&value.status<=255)installStep=parseCustomerGuestAppInstallStep(value.step);
+      }catch{}}
+    });
     const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('close', (code, childSignal) => {
       clearTimeout(timer);
       code === 0 ? resolve() : reject(Object.assign(new Error((phase === 'prepare-install' && code === 73 || phase === 'install' && noSpace)
-        ? 'Mini computer disk space is insufficient for installation' : phase === 'command'
+        ? 'Mini computer disk space is insufficient for installation' : phase==='install'&&installStep ? 'Customer guest app install failed: '+installStep : phase === 'command'
         ? 'Customer guest command failed' : `Customer guest command failed: ${phase}`),{
-        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex')},
+        guestCommandFailure:{phase,status:code,signal:childSignal,stderrSha256:stderrHash.digest('hex'),...(installStep?{installStep}:{})},
       }));
     });
   });
@@ -255,7 +261,7 @@ if idle:
   return '/usr/bin/python3 -I -c '+shellQuote(program)+' '+shellQuote(JSON.stringify(owner))+' '+(idle?'1':'0');
 }
 
-export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline, repair?:CustomerGuestInitialRepair, streamed?:Readonly<CustomerGuestArchiveIdentity>): string {
+export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline, repair?:CustomerGuestInitialRepair, streamed?:Readonly<CustomerGuestArchiveIdentity>,verifyOnly=false): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
@@ -263,31 +269,37 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;
-  if(repair&&(!baseline||repair.owner.vmId!==vmId||!admittedCustomerGuestBaseline(repair.originalBaseline))||streamed&&!repair)throw Error('Admitted initial guest repair required');
+  if(repair&&(!baseline||repair.owner.vmId!==vmId||!admittedCustomerGuestBaseline(repair.originalBaseline))||streamed&&!repair||verifyOnly&&!streamed)throw Error('Admitted initial guest repair required');
   const streamReceipt=streamed&&repair?JSON.stringify({kind:'aglit-initial-desktop-repair-stream-v1',owner:repair.owner,targetSha256:archiveSha256}):undefined;
+  const phase=(step:CustomerGuestAppInstallStep)=>'install_phase='+step;
+  const failureReport='printf '+shellQuote('{"kind":"aglit-customer-guest-install-failed-v1","step":"%s","status":%s}\n')+' "$install_phase" "$result" >&2';
   return [
-    'set -eu',
+    'set -eu',phase('environment'),
+    'trap '+shellQuote('result=$?; trap - EXIT; if test "$result" != 0; then '+failureReport+'; fi; exit "$result"')+' EXIT',
     'umask 077',
     'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"',
     'test -z "${AGLIT_MANAGED_DEVICE_ID-}${AGLIT_REMOTE_ACCESS_DEVICE_ID-}${AGLIT_DEPLOY_GENERATION_ID-}"',
     'case "${AGLIT_MANAGED_DEVICE-0}:${AGLIT_MANAGED_RUNTIME-0}" in 0:0|false:false|:) ;; *) exit 1;; esac',
     'root="$HOME/Library/Application Support/Aglit Customer Guest"',
     'test ! -L "$root"',
-    'mkdir -p "$root"',
+    ...(verifyOnly?['test -d "$root"']:['mkdir -p "$root"']),
     'test "$(stat -f %u "$root")" = "$(id -u)"',
-    'chmod 700 "$root"',
+    ...(!verifyOnly?['chmod 700 "$root"']:[]),
     'profile="$root/profile"',
     'test ! -L "$profile"',
-    'if test -e "$profile"; then test -d "$profile"; test "$(stat -f %u "$profile")" = "$(id -u)"; else mkdir -m 700 "$profile"; fi',
-    'chmod 700 "$profile"',
+    ...(verifyOnly?['test -d "$profile"']:['if test -e "$profile"; then test -d "$profile"; test "$(stat -f %u "$profile")" = "$(id -u)"; else mkdir -m 700 "$profile"; fi','chmod 700 "$profile"']),
     'archive="$root/incoming.zip"',
     ...(!streamed?['test ! -L "$archive"','test "$(shasum -a 256 "$archive" | cut -d " " -f 1)" = ' + shellQuote(archiveSha256)]:[]),
     ...(repair?['stage="$root/initial-desktop-repair-'+archiveSha256+'"',...(streamed?['test -d "$stage"; test ! -L "$stage"; test "$(stat -f %u "$stage")" = "$(id -u)"; test "$(stat -f %Lp "$stage")" = 700']:['test ! -e "$stage"; test ! -L "$stage"','mkdir -m 700 "$stage"'])]:['stage="$(mktemp -d "$root/install.XXXXXX")"']),
+    phase('stream-receipt'),
     ...(streamed?['/usr/bin/python3 -I -c '+shellQuote('import os,sys,stat,json; p=sys.argv[1]; fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and s.st_nlink==1 and s.st_mode&0o777==0o600 and 0<s.st_size<=4096; b=os.read(fd,4097); assert len(b)==s.st_size and json.loads(b)==json.loads(sys.argv[2]); a=os.fstat(fd); n=os.lstat(p); assert (s.st_dev,s.st_ino,s.st_mtime_ns,s.st_ctime_ns,s.st_size)==(a.st_dev,a.st_ino,a.st_mtime_ns,a.st_ctime_ns,a.st_size)==(n.st_dev,n.st_ino,n.st_mtime_ns,n.st_ctime_ns,n.st_size); os.close(fd)')+' "$stage/stream-receipt.json" '+shellQuote(streamReceipt!)]:[]),
-    'complete=0',
+    ...(verifyOnly?['test ! -e "$stage/repair-receipt.json"; test ! -L "$stage/repair-receipt.json"']:[]),
+    ...(!verifyOnly?[
+    'complete=0; candidate_verified=0',
     'app_replaced=0; previous_stopped=0',
     'finish_install() {',
     '  result=$?; trap - EXIT; set +e',
+    '  if test "$result" != 0; then '+failureReport+'; fi',
     '  if test "$complete" = 0; then',
     '    if test "$app_replaced" = 1; then',
     '      launchctl bootout "gui/$uid/' + label + '" >/dev/null 2>&1',
@@ -295,19 +307,22 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '      if test -d "$stage/previous.app"; then mv "$stage/previous.app" "$installed" || exit 1; fi',
     '      if test -f "$stage/previous.plist"; then cp -p "$stage/previous.plist" "$plist" || exit 1; else rm -f "$plist" || exit 1; fi',
     '    fi',
-    '    if test "$previous_stopped" = 1; then launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
+    '    if test "$previous_stopped" = 1; then launchctl bootstrap "gui/$uid" "$plist" || result=1; fi',
     '  fi',
-    ...(repair ? ['  if test "$complete" = 0; then rm -rf "$stage" || exit 1; fi'+(streamed?'':'; rm -f "$archive" || exit 1')] : ['  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1']),
+    ...(repair ? ['  if test "$complete" = 0; then '+(streamed?'if test "$candidate_verified" = 1 && test "$app_replaced" = 0; then rm -f "$stage/repair-receipt.json" "$stage/previous.plist" || exit 1; else rm -rf "$stage" || exit 1; fi':'rm -rf "$stage" || exit 1')+'; fi'+(streamed?'':'; rm -f "$archive" || exit 1')] : ['  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1']),
     '  exit "$result"',
     '}',
-    'trap finish_install EXIT',
+    'trap finish_install EXIT',phase('stage-receipt'),
     ...(repair?['/usr/bin/python3 -I -c '+shellQuote('import os,sys; fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600); os.write(fd,sys.argv[2].encode()); os.fsync(fd); os.close(fd)')+' "$stage/repair-receipt.json" '+shellQuote(JSON.stringify({kind:'aglit-initial-desktop-repair-backup-v1',owner:repair.owner,originalSha256:repair.originalBaseline.sha256,targetSha256:archiveSha256}))]:[]),
     ...(!streamed?['/usr/bin/ditto -x -k "$archive" "$stage"']:[]),
+    ]:[]),
     'test ! -e "$stage/previous.app"; test ! -L "$stage/previous.app"',
     'test ! -e "$stage/previous.plist"; test ! -L "$stage/previous.plist"',
-    'bundle="$stage/Aglit AI.app"',
+    'bundle="$stage/Aglit AI.app"',phase('target-hashes'),
     ...(streamed?Object.entries({'Contents/_CodeSignature/CodeResources':streamed.resourcesSha256,'Contents/Resources/app.asar':streamed.asarSha256,['Contents/MacOS/'+streamed.executable]:streamed.executableSha256}).map(([relative,digest])=>'test ! -L "$bundle/"'+shellQuote(relative)+'; test "$(/usr/bin/shasum -a 256 "$bundle/"'+shellQuote(relative)+' | /usr/bin/cut -d " " -f 1)" = '+shellQuote(digest)):[]),
+    phase('target-publisher'),
     '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
+    phase('target-baseline'),
     'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$bundle/Contents/Info.plist")" = ai.aglit.desktop',
     ...(baseline ? [
       'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$bundle/Contents/Info.plist")" = ' + shellQuote(baseline.version),
@@ -328,14 +343,18 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     ] : []),
     'executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Contents/Info.plist")"',
     'case "$executable" in ""|*/*|*..*) exit 1;; esac',
+    ...(verifyOnly?['exit 0']:['candidate_verified=1']),
     'installed="$root/Aglit AI.app"',
     'plist="$root/runtime.plist"',
     'test ! -L "$installed"; test ! -L "$plist"',
     'uid="$(id -u)"',
+    phase('backup-runtime'),
     'if test -e "$plist"; then cp -p "$plist" "$stage/previous.plist"; fi',
-    ...(repair ? [
+    ...(repair ? [phase('original-attestation'),
       customerGuestExistingAppCommand(vmId,teamId,repair.originalIdentity,apiPort,repair.originalBaseline,false),
+      phase('idle-work'),
       'repair_pids="$('+customerGuestRepairGuard(repair.owner,true)+')"',
+      phase('stop-original'),
       'if launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then',
       '  repair_owner_pid="$(launchctl print "gui/$uid/'+label+'" | /usr/bin/awk '+shellQuote('$1=="pid" && $2=="=" {print $3; exit}')+')"',
       '  if test -n "$repair_owner_pid"; then',
@@ -344,9 +363,11 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
       '  fi',
       '  previous_stopped=1; launchctl bootout "gui/$uid/'+label+'"',
       'fi',
-      'repair_wait=0; while :; do repair_alive=0; for repair_pid in $repair_pids; do if kill -0 "$repair_pid" 2>/dev/null; then repair_alive=1; fi; done; if test "$repair_alive" = 0; then break; fi; repair_wait=$((repair_wait+1)); test "$repair_wait" -le 30; /bin/sleep 1; done',
+      phase('wait-original'),
+      '/usr/bin/python3 -I -c '+shellQuote('import os,sys,time; values=sys.argv[1].split(); assert all(p.isdigit() and int(p)>1 for p in values); pids=[int(p) for p in values]; end=time.monotonic()+30\ndef alive(p):\n try: os.kill(p,0); return True\n except ProcessLookupError: return False\nwhile any(alive(p) for p in pids):\n if time.monotonic()>=end: sys.exit(1)\n time.sleep(0.1)')+' "$repair_pids"',
+      phase('stopped-attestation'),
       customerGuestExistingAppCommand(vmId,teamId,repair.originalIdentity,apiPort,repair.originalBaseline,false),
-      customerGuestRepairGuard(repair.owner,true)+' >/dev/null',
+      phase('stopped-idle'),customerGuestRepairGuard(repair.owner,true)+' >/dev/null',
     ] : []),
     'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
     '  test -d "$installed"',
@@ -361,9 +382,11 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '  complete=1',
     '  exit 0',
     'fi',
+    phase('replace-app'),
     'if test -e "$installed"; then mv "$installed" "$stage/previous.app"; fi',
     'app_replaced=1',
     'mv "$bundle" "$installed"',
+    phase('write-runtime'),
     'rm -f "$plist"',
     '/usr/bin/plutil -create xml1 "$plist"',
     '/usr/bin/plutil -insert Label -string ' + shellQuote(label) + ' "$plist"',
@@ -378,6 +401,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert RunAtLoad -bool YES "$plist"',
     '/usr/bin/plutil -insert KeepAlive -bool YES "$plist"',
     '/usr/bin/plutil -insert Umask -integer 63 "$plist"',
+    phase('start-runtime'),
     'launchctl bootstrap "gui/$uid" "$plist"',
     'launchctl print "gui/$uid/' + label + '" >/dev/null',
     'complete=1',
@@ -552,7 +576,10 @@ with os.scandir(profile) as entries:
   const repair={originalIdentity,originalBaseline,owner};
   const preflight=customerGuestExistingAppCommand(vmId,teamId,originalIdentity,apiPort,originalBaseline,false)+'\n'+customerGuestRepairGuard(owner,true)+' >/dev/null';
   await runCustomerGuestCommand('ssh',[...sshArgs,destination,preflight],assertLive,signal,120000,'prepare-install');
-  await stageStreamedCustomerGuestRepair({archive:nextArtifact.file,sha256:nextArtifact.sha256,owner,sshArgs,destination,preflight,assertLive,signal});
+  let staged=false;
+  try{await runCustomerGuestCommand('ssh',[...sshArgs,destination,customerGuestInstallCommand(vmId,teamId,nextArtifact.sha256,apiPort,nextBaseline,repair,nextIdentity,true)],assertLive,signal,120000,'prepare-install');staged=true;}
+  catch(error){if(signal.aborted)throw error;await assertLive();}
+  if(!staged)await stageStreamedCustomerGuestRepair({archive:nextArtifact.file,sha256:nextArtifact.sha256,owner,sshArgs,destination,preflight,assertLive,signal});
   const command=customerGuestInstallCommand(vmId,teamId,nextArtifact.sha256,apiPort,nextBaseline,repair,nextIdentity);
   await runCustomerGuestCommand('ssh',[...sshArgs,destination,command],assertLive,signal,120000,'install');
 }

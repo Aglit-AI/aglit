@@ -1,3 +1,4 @@
+import {customerGuestAppInstallSteps,customerGuestAppInstallStepMessage} from '../contracts/customer-guest-app-install-failure';
 import { parseCustomerWindowsSetupSaveFailureMessage, type CustomerWindowsSetupSaveFailure, type CustomerWindowsSetupSaveStage } from '../contracts/customer-windows-setup-save-failure';
 type WindowsSaveFailureCode = `SETUP_WINDOWS_SAVE_${Uppercase<CustomerWindowsSetupSaveStage>}_${Uppercase<CustomerWindowsSetupSaveFailure['errorClass']>}_${CustomerWindowsSetupSaveFailure['nativeCode']}`;
 const publicMessages = {
@@ -54,6 +55,8 @@ export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMe
 /** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
 export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
   const message = failure instanceof Error && typeof failure.message === 'string' ? failure.message : '';
+  const installStep=customerGuestAppInstallSteps.find(step=>message==='Customer guest app install failed: '+step||message.endsWith(': Customer guest app install failed: '+step));
+  if(installStep)return{code:'SETUP_GUEST_INSTALLATION_FAILED',message:customerGuestAppInstallStepMessage(installStep)};
   const windowsSave = parseCustomerWindowsSetupSaveFailureMessage(message);
   if (windowsSave) {
     const messages = {
