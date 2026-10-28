@@ -1,8 +1,8 @@
 'use strict';
-// Inventory free space before and during work without enforcing a disk minimum.
-// Invalid configuration or unavailable guest/original-host inventory still fails.
+// Machine free space is checked before claiming work and throughout its writes.
+// Retention can defer safely; low capacity must keep work queued, never bypass it.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const BUILD_HEADROOM_BYTES = 0;
+const BUILD_HEADROOM_BYTES = 10_000_000_000;
 const RUNNING_RESERVE_BYTES = BUILD_HEADROOM_BYTES;
 function existingAncestor(target) {
   if (!path.isAbsolute(target)) throw Error('Absolute Pipeline storage path required');
@@ -11,10 +11,11 @@ function existingAncestor(target) {
     catch (error) { if (error.code !== 'ENOENT' || current === path.dirname(current)) throw error; }
   }
 }
-function inspectGuest(config, { statfs = fs.statfsSync } = {}) {
+function inspectGuest(config, { minimum = BUILD_HEADROOM_BYTES, statfs = fs.statfsSync } = {}) {
   const configured = config.minimumBuildFreeBytes ?? 0;
   if (!Number.isSafeInteger(configured) || configured < 0) throw Error('Invalid Pipeline disk floor');
-  const requiredBytes = BUILD_HEADROOM_BYTES;
+  if (!Number.isSafeInteger(minimum) || minimum < RUNNING_RESERVE_BYTES) throw Error('Invalid running disk reserve');
+  const requiredBytes = Math.max(minimum, configured);
   const roots = [config.releasePipelineDirectory || path.join(os.homedir(), 'Projects/aglit-ai-release-pipeline'),
     config.artifactDirectory || config.buildDirectory || path.join(config.stateDirectory, 'artifacts')];
   const volumes = roots.map(root => {
@@ -69,7 +70,7 @@ function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, 
   };
   const timer = schedule(check, intervalMs);
   timer.unref?.();
-  try { closeHost = require('./pipeline-original-host-capacity.cjs').watch(config, trip, RUNNING_RESERVE_BYTES); }
+  try { closeHost = require('./pipeline-original-host-capacity.cjs').watch(config, trip, Math.max(RUNNING_RESERVE_BYTES, config.minimumBuildFreeBytes ?? 0)); }
   catch (error) { cancel(timer); throw error; }
   return Object.assign(() => { cancel(timer); return closeHost(); },{ready:closeHost.ready||Promise.resolve()});
 }
