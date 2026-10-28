@@ -12,7 +12,7 @@ import bootstrapSchema from '../../../scripts/vm/mac/customer-vendor-consumer.sc
 import {parseFactoryJson,validateCustomerMacFactorySourceValue} from './customer-mac-factory-contract';
 import {parseCustomerLocalOsPrincipal,sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
 import {isAdmittedCustomerMacStoreRuntime,assertCustomerMacStoreImageCapacity,CustomerMacStoreVm,completedCustomerMacStoreImage,importCustomerMacStoreImage,recoverCustomerMacStoreImage,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
-import {acquireCustomerMacStoreImage,verifiedCustomerMacStoreImageBytes} from './customer-mac-store-image';
+import {acquireCustomerMacStoreImage,verifyCustomerMacStoreImageCache,releaseCustomerMacStoreImageVerification} from './customer-mac-store-image';
 import {customerMacVendorImage,customerMacVendorLegacyImage,customerMacVendorImageForDigest,parseCustomerVendorProvenance,type CustomerMacVendorProvenance} from './customer-mac-vendor-contract';
 import type {LocalMacGuestOptions} from './local-mac-guest';
 const execute=promisify(execFile),namespace='customer-mac-store-guest-v1';
@@ -127,12 +127,14 @@ export class CustomerMacStoreConsumer {
             else await recoverCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertIdle:async()=>{await live();if(this.vm)throw denied()},onOwnedChild:this.owned});
           }
           if(!next.configurationSha256){
-            const preparedCompressedBytes=await verifiedCustomerMacStoreImageBytes(this.directory(next),next.imageDigest);
-            await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes,signal:this.signal(),onOwnedChild:this.owned});
-            next.state='downloading';await this.save(next);
-            await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,
-              progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
-              importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+            const verification=await verifyCustomerMacStoreImageCache(this.directory(next),next.imageDigest);
+            try{
+              await assertCustomerMacStoreImageCapacity(this.deps.admission,next.nativeVmId,{mode:'image',imageDigest:next.imageDigest,preparedCompressedBytes:verification.bytes,signal:this.signal(),onOwnedChild:this.owned});
+              next.state='downloading';await this.save(next);
+              await acquireCustomerMacStoreImage({directory:this.directory(next),imageDigest:next.imageDigest,verification,signal:this.signal(),assertLive:live,
+                progress:(downloadedBytes,phase)=>this.deps.progress({vmId:next.vmId,phase:`${phase==='verify'?'Checking macOS':'Downloading macOS'}… (${Math.min(100,Math.max(0,Math.floor(downloadedBytes/customerMacVendorImageForDigest(next.imageDigest).compressedBytes*100)))}%)`,downloadedBytes}),
+                importImage:async()=>{next.state='importing';await this.save(next);this.deps.progress({vmId:next.vmId,phase:'Preparing macOS…'});const identity=await importCustomerMacStoreImage(this.deps.admission,next.nativeVmId,{imageDigest:next.imageDigest,signal:this.signal(),assertLive:live,onOwnedChild:this.owned});next.configurationSha256=identity.configurationSha256;await this.save(next)}});
+            }finally{await releaseCustomerMacStoreImageVerification(verification)}
           }
         }
         const configuration=this.configuration(next);
