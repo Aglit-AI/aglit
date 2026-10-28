@@ -49,9 +49,9 @@ function read(file:string,maximum:number){
   return fs.readFileSync(file);
 }
 function manifestPath(relative:string){
-  if(typeof relative!=='string'||relative.length>240||!(relative.startsWith('desktop-app/')||/^types\/schema\/[^/]+\.json$/.test(relative))||relative.split('/').some(part=>
+  if(typeof relative!=='string'||relative.length>240||!(relative.startsWith('desktop-app/')||relative.startsWith('types/schema/'))||relative.split('/').some(part=>
     !part||part==='.'||part==='..'||/[\\:\x00-\x1f<>"|?*]/.test(part)||/[. ]$/.test(part)||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part))||
-    !/\.(?:js|cjs|mjs|json|map|html|css|svg|png|webp|jpe?g|gif|ico|woff2?|ttf|txt|wasm)$/i.test(relative))throw Error('A source-only Windows generation is required');
+    !(relative.startsWith('types/schema/')?/\.(?:json|yaml|yml|md)$/.test(relative):/\.(?:js|cjs|mjs|json|map|html|css|svg|png|webp|jpe?g|gif|ico|woff2?|ttf|txt|wasm)$/i.test(relative)))throw Error('A source-only Windows generation is required');
   return relative;
 }
 
