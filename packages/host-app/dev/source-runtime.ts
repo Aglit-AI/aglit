@@ -69,7 +69,8 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  phase='stage-workspace';const workspace=path.join(root,'workspace');directory(workspace);
  const write=(file,bytes)=>{let dir=workspace;for(const segment of path.relative(workspace,path.dirname(file)).split('/').filter(Boolean)){dir=path.join(dir,segment);directory(dir)}
   if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1)throw Error();if(fs.readFileSync(file).equals(bytes))return;}
-  const temp=file+'.'+crypto.randomUUID();fs.writeFileSync(temp,bytes,{flag:'wx',mode:384});fs.renameSync(temp,file);};
+  const temp=file+'.'+crypto.randomUUID(),fd=fs.openSync(temp,'wx',384);
+  try{try{fs.writeFileSync(fd,bytes)}finally{fs.closeSync(fd)}fs.renameSync(temp,file)}finally{if(fs.existsSync(temp))fs.unlinkSync(temp)};};
  // Payload and worker admission are complete. Retire each temporary input after
  // its atomic copy so staging does not retain two full uncompressed trees.
  for(const row of manifest.files){const input=path.join(unpacked,row.path);write(path.join(workspace,row.path),fs.readFileSync(input));fs.unlinkSync(input);}
