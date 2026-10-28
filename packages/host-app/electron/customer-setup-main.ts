@@ -42,7 +42,7 @@ import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, ty
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['desktop-preview', 'open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -426,6 +426,10 @@ export function mountCustomerSetup(deps: {
       await assertScope(scope);
     };
     await assertOwner();
+    if (fields.action === 'desktop-preview') {
+      if (!(custody instanceof CustomerMacStoreCustody)) return null;
+      const preview=await custody.desktopPreview(); await assertOwner(); return preview;
+    }
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
     if (fields.action === 'read-vm-control') { await assertOwner(); return vmControls.state(); }
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {

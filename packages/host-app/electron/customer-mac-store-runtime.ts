@@ -1,4 +1,5 @@
 import {customerMacVendorImageForDigest} from './customer-mac-vendor-contract';
+import {parseCustomerSetupPreview,type CustomerSetupPreview} from '../../host-setup-shared/src/contracts/customer-setup-preview';
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFile,spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
@@ -215,6 +216,7 @@ export class CustomerMacStoreVm {
   private readonly child:ChildProcessWithoutNullStreams;
   private readonly nonce=randomBytes(32).toString('hex');
   private phase='starting';
+  private preview?:{resolve:(value:CustomerSetupPreview)=>void;reject:(error:Error)=>void};
   private readonly identity:Readonly<MacStoreVmIdentity>;
   private readonly admission:Readonly<AdmittedMacStoreRuntime>;
   private readonly directory:string;
@@ -239,7 +241,7 @@ export class CustomerMacStoreVm {
     this.closed=new Promise<void>((resolve,reject)=>{
       child.once('error',()=>{clearTimeout(timer);rejectReady(denied());reject(denied())});
       child.once('close',(code,signal)=>{
-        closed=true;clearTimeout(timer);buffer.fill(0);
+        closed=true;clearTimeout(timer);buffer.fill(0);this.preview?.reject(denied());
         if(!invalid&&code===0&&signal===null&&stderrBytes===0&&['suspended','stopped'].includes(this.phase)){activeVmIds.delete(this.identity.vmId);resolve()}
         else {rejectReady(denied());reject(denied())}
       });
@@ -249,11 +251,16 @@ export class CustomerMacStoreVm {
     void this.ready.catch(()=>{});void this.closed.catch(()=>{});
     child.stdout.on('data',(chunk:Buffer)=>{
       try {
-        if(invalid||closed||buffer.length+chunk.length>8192)throw denied();
+        if(invalid||closed||buffer.length+chunk.length>1408192)throw denied();
         const previous=buffer;buffer=Buffer.concat([previous,chunk]);previous.fill(0);
         for(let end;(end=buffer.indexOf(10))>=0;) {
-          if(++eventCount>32)throw denied();
           const packet=Buffer.from(buffer.subarray(0,end)),remaining=Buffer.from(buffer.subarray(end+1));buffer.fill(0);buffer=remaining;
+          const decoded=JSON.parse(packet.toString('utf8'));
+          if(decoded&&typeof decoded==='object'&&(decoded as {kind?:unknown}).kind==='aglit-mac-store-preview-v1'){
+            try{const frame=parseCustomerSetupPreview(decoded);if(frame.pid!==this.pid)throw denied();this.preview?.resolve(frame)}finally{packet.fill(0)}
+            continue;
+          }
+          if(packet.length>8192||++eventCount>32)throw denied();
           let value:ReturnType<typeof parseMacStoreEngineEvent>;
           try {value=parseMacStoreEngineEvent(parseFactoryJson(packet.toString('utf8')))} finally {packet.fill(0)}
           const failure=value.phase==='failed'||value.phase==='refused';
@@ -262,7 +269,7 @@ export class CustomerMacStoreVm {
           if(value.phase==='running'){clearTimeout(timer);resolveReady()}
           if(failure)rejectReady(denied());
         }
-      } catch {invalid=true;rejectReady(denied())}
+      } catch {invalid=true;rejectReady(denied());this.preview?.reject(denied())}
     });
     child.stderr.on('data',(chunk:Buffer)=>{invalid=true;stderrBytes+=chunk.length;chunk.fill(0);rejectReady(denied())});
     child.stdin.on('error',()=>rejectReady(denied()));
@@ -314,7 +321,14 @@ export class CustomerMacStoreVm {
     try {await Promise.race([this.closed,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(denied()),120000)})])}
     finally {clearTimeout(timer)}
   }
-  private control(action:'suspend'):void {
+  async desktopPreview():Promise<CustomerSetupPreview|null>{
+    if(this.phase!=='running'||this.preview)return null;
+    await this.assertLive();let timer:ReturnType<typeof setTimeout>|undefined;
+    try{return await new Promise<CustomerSetupPreview>((resolve,reject)=>{
+      this.preview={resolve,reject};timer=setTimeout(()=>reject(denied()),5000);this.control('preview');
+    })}finally{clearTimeout(timer);this.preview=undefined}
+  }
+  private control(action:'suspend'|'preview'):void {
     if(this.child.exitCode!==null||this.child.signalCode!==null||this.child.stdin.destroyed)throw denied();
     this.child.stdin.write(JSON.stringify({kind:'aglit-mac-store-engine-control-v1',nonce:this.nonce,action})+'\n');
   }

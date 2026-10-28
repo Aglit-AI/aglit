@@ -293,3 +293,7 @@ particular, Joe's explicit recovery hold remains an operator prerequisite; this
 source support is no permission to act on that host. A new VBox guest still needs
 its own genuine administrative replacement binding, and restored employee data
 never counts as a fresh-customer acceptance result.
+
+### Host setup desktop preview
+
+Native Mac setup shows a read-only VM desktop preview immediately below the setup description, including the paused state. The signed VM engine captures only its own retained `VZVirtualMachineView` window through ScreenCaptureKit’s current-process API (macOS 14.4 or later). No physical-host screen, guest password, capture URL or image file is exposed. The renderer requests at most one bounded frame per second while visible; closing setup stops polling. Before a VM display is available, show a waiting state. Preview availability never determines setup success or changes guest permissions.

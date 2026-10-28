@@ -78,6 +78,13 @@ export class CustomerMacStoreConsumer {
     const owner=await this.scope(undefined,undefined,!bind||cleanup),value=await this.deps.storage.get<unknown>(namespace,'current');if(bind)this.originalJson=value==null?null:JSON.stringify(value);
     if(value==null)return;const record=parseMacStoreGuestRecord(value);if(!sameLocalOsIdentity(record.owner,owner))throw denied();return record;
   }
+  async desktopPreview(){
+    const record=await this.current();
+    if(!record||!this.vm||this.vmRecord?.nativeVmId!==record.nativeVmId)return null;
+    await this.scope(record);await this.vm.assertLive();
+    const result=await this.vm.desktopPreview();
+    await this.scope(record);await this.vm.assertLive();return result;
+  }
   async current():Promise<Readonly<MacStoreGuestRecord>|undefined>{return this.readCurrent()}
   private async save(record:MacStoreGuestRecord,cleanup=false){
     const validated=parseMacStoreGuestRecord(record);await this.scope(validated,undefined,cleanup);

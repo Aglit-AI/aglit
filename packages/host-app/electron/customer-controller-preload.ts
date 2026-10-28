@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     },
   }),
   customerSetup: Object.freeze({
+    ...(process.platform === 'darwin' ? {getDesktopPreview: () => request('desktop-preview')} : {}),
     getVmControlState: () => request('read-vm-control'),
     startVm: () => request('start-vm'),
     restartVm: () => request('restart-vm'),
