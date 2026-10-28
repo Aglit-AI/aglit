@@ -55,6 +55,8 @@ process.on('message',message=>{void(async()=>{
   path.join(root,'packages/desktop-app/index.html'),path.join(root,'packages/desktop-app/postcss.config.cjs'),
   path.join(root,'packages/desktop-app/tailwind.config.cjs'),...configDependencies]);
  for(const item of server.moduleGraph.idToModuleMap.values())if(item.file)names.add(item.file);
+ // CSS/PostCSS content dependencies can be file-only graph entries.
+ for(const file of server.moduleGraph.fileToModulesMap.keys())names.add(file);
  const files=[];for(const file of names){
   if(typeof file!=='string'||file.includes('\0'))continue;
   const relative=path.relative(root,file).split(path.sep).join('/');
