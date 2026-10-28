@@ -13,6 +13,7 @@ import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journ
 import type { NativeCustomerGuestBaseline as CustomerGuestBaseline } from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import {customerGuestArchiveIdentity,type CustomerGuestArchiveIdentity} from './customer-guest-archive-identity';
+import {stageStreamedCustomerGuestRepair} from './customer-guest-streamed-repair';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -262,7 +263,8 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;
-  if(repair&&(!baseline||repair.owner.vmId!==vmId||!admittedCustomerGuestBaseline(repair.originalBaseline)))throw Error('Admitted initial guest repair required');
+  if(repair&&(!baseline||repair.owner.vmId!==vmId||!admittedCustomerGuestBaseline(repair.originalBaseline))||streamed&&!repair)throw Error('Admitted initial guest repair required');
+  const streamReceipt=streamed&&repair?JSON.stringify({kind:'aglit-initial-desktop-repair-stream-v1',owner:repair.owner,targetSha256:archiveSha256}):undefined;
   return [
     'set -eu',
     'umask 077',
@@ -279,9 +281,9 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'if test -e "$profile"; then test -d "$profile"; test "$(stat -f %u "$profile")" = "$(id -u)"; else mkdir -m 700 "$profile"; fi',
     'chmod 700 "$profile"',
     'archive="$root/incoming.zip"',
-    'test ! -L "$archive"',
-    'test "$(shasum -a 256 "$archive" | cut -d " " -f 1)" = ' + shellQuote(archiveSha256),
-    ...(repair?['stage="$root/initial-desktop-repair-'+archiveSha256+'"','test ! -e "$stage"; test ! -L "$stage"','mkdir -m 700 "$stage"']:['stage="$(mktemp -d "$root/install.XXXXXX")"']),
+    ...(!streamed?['test ! -L "$archive"','test "$(shasum -a 256 "$archive" | cut -d " " -f 1)" = ' + shellQuote(archiveSha256)]:[]),
+    ...(repair?['stage="$root/initial-desktop-repair-'+archiveSha256+'"',...(streamed?['test -d "$stage"; test ! -L "$stage"; test "$(stat -f %u "$stage")" = "$(id -u)"; test "$(stat -f %Lp "$stage")" = 700']:['test ! -e "$stage"; test ! -L "$stage"','mkdir -m 700 "$stage"'])]:['stage="$(mktemp -d "$root/install.XXXXXX")"']),
+    ...(streamed?['/usr/bin/python3 -I -c '+shellQuote('import os,sys,stat,json; p=sys.argv[1]; fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and s.st_nlink==1 and s.st_mode&0o777==0o600 and 0<s.st_size<=4096; b=os.read(fd,4097); assert len(b)==s.st_size and json.loads(b)==json.loads(sys.argv[2]); a=os.fstat(fd); n=os.lstat(p); assert (s.st_dev,s.st_ino,s.st_mtime_ns,s.st_ctime_ns,s.st_size)==(a.st_dev,a.st_ino,a.st_mtime_ns,a.st_ctime_ns,a.st_size)==(n.st_dev,n.st_ino,n.st_mtime_ns,n.st_ctime_ns,n.st_size); os.close(fd)')+' "$stage/stream-receipt.json" '+shellQuote(streamReceipt!)]:[]),
     'complete=0',
     'app_replaced=0; previous_stopped=0',
     'finish_install() {',
@@ -295,15 +297,16 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '    fi',
     '    if test "$previous_stopped" = 1; then launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
     '  fi',
-    ...(repair ? ['  if test "$complete" = 0; then rm -rf "$stage" || exit 1; fi; rm -f "$archive" || exit 1'] : ['  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1']),
+    ...(repair ? ['  if test "$complete" = 0; then rm -rf "$stage" || exit 1; fi'+(streamed?'':'; rm -f "$archive" || exit 1')] : ['  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1']),
     '  exit "$result"',
     '}',
     'trap finish_install EXIT',
     ...(repair?['/usr/bin/python3 -I -c '+shellQuote('import os,sys; fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600); os.write(fd,sys.argv[2].encode()); os.fsync(fd); os.close(fd)')+' "$stage/repair-receipt.json" '+shellQuote(JSON.stringify({kind:'aglit-initial-desktop-repair-backup-v1',owner:repair.owner,originalSha256:repair.originalBaseline.sha256,targetSha256:archiveSha256}))]:[]),
-    '/usr/bin/ditto -x -k "$archive" "$stage"',
+    ...(!streamed?['/usr/bin/ditto -x -k "$archive" "$stage"']:[]),
     'test ! -e "$stage/previous.app"; test ! -L "$stage/previous.app"',
     'test ! -e "$stage/previous.plist"; test ! -L "$stage/previous.plist"',
     'bundle="$stage/Aglit AI.app"',
+    ...(streamed?Object.entries({'Contents/_CodeSignature/CodeResources':streamed.resourcesSha256,'Contents/Resources/app.asar':streamed.asarSha256,['Contents/MacOS/'+streamed.executable]:streamed.executableSha256}).map(([relative,digest])=>'test ! -L "$bundle/"'+shellQuote(relative)+'; test "$(/usr/bin/shasum -a 256 "$bundle/"'+shellQuote(relative)+' | /usr/bin/cut -d " " -f 1)" = '+shellQuote(digest)):[]),
     '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
     'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$bundle/Contents/Info.plist")" = ai.aglit.desktop',
     ...(baseline ? [
@@ -547,10 +550,11 @@ with os.scandir(profile) as entries:
   }
   const originalIdentity=await customerGuestArchiveIdentity(enrollment.artifact.file,enrollment.artifact.sha256);
   const repair={originalIdentity,originalBaseline,owner};
-  const command=customerGuestInstallCommand(vmId,teamId,nextArtifact.sha256,apiPort,nextBaseline,repair);
-  await runCustomerGuestCommand('ssh',[...sshArgs,destination,
-    customerGuestExistingAppCommand(vmId,teamId,originalIdentity,apiPort,originalBaseline,false)+'\n'+customerGuestRepairGuard(owner,true)+' >/dev/null'],assertLive,signal,120000,'prepare-install');
-  await transferCustomerGuestApp(nextArtifact,nextIdentity,command,sshArgs,destination,assertLive,signal);
+  const preflight=customerGuestExistingAppCommand(vmId,teamId,originalIdentity,apiPort,originalBaseline,false)+'\n'+customerGuestRepairGuard(owner,true)+' >/dev/null';
+  await runCustomerGuestCommand('ssh',[...sshArgs,destination,preflight],assertLive,signal,120000,'prepare-install');
+  await stageStreamedCustomerGuestRepair({archive:nextArtifact.file,sha256:nextArtifact.sha256,owner,sshArgs,destination,preflight,assertLive,signal});
+  const command=customerGuestInstallCommand(vmId,teamId,nextArtifact.sha256,apiPort,nextBaseline,repair,nextIdentity);
+  await runCustomerGuestCommand('ssh',[...sshArgs,destination,command],assertLive,signal,120000,'install');
 }
 
 async function transferCustomerGuestApp(appArchive:CustomerGuestArtifact,identity:Readonly<CustomerGuestArchiveIdentity>,command:string,sshArgs:readonly string[],destination:string,assertLive:()=>Promise<void>,signal:AbortSignal):Promise<void>{

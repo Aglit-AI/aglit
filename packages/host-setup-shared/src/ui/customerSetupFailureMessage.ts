@@ -82,7 +82,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_GUEST_MICROPHONE_UNAVAILABLE', ['The BlackHole microphone cable is installed but its recording and playback endpoints are unavailable. Restart your mini computer, then retry setup.', 'The microphone cable is still unavailable after restarting your mini computer. Retry setup after checking its audio devices.', 'Mini computer microphone setup restart did not complete']],
     ['SETUP_GUEST_PREREQUISITES_FAILED', ['Guest native prerequisite installation failed; review the VM vendor installer and retry']],
     ['SETUP_GUEST_POWER_SETUP_FAILED', ['Customer guest command failed: keepawake']],
-    ['SETUP_GUEST_INSTALLATION_FAILED', ['Customer guest command failed: prepare-install','Customer guest command failed: install','Guest app transfer failed']],
+    ['SETUP_GUEST_INSTALLATION_FAILED', ['Customer guest command failed: prepare-install','Customer guest command failed: install','Guest app transfer failed','Original admitted incremental guest repair unavailable']],
     ['SETUP_GUEST_STORAGE_REQUIRED', ['Mini computer disk space is insufficient for installation']],
     ['SETUP_GUEST_DISK_PREPARATION_FAILED', ['Mini computer disk expansion failed; original setup is preserved']],
     ['SETUP_GUEST_BROWSER_SETUP_FAILED', ['Guest browser setup verification failed']],
