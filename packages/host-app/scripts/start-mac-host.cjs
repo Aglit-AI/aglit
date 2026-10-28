@@ -38,11 +38,10 @@ async function main(args=process.argv.slice(2)){
  native('/usr/bin/git',['-C',root,'diff','--quiet',entry.sourceCommit,'--','packages/host-app/native','packages/host-app/resources','packages/host-app/src/main.ts','packages/host-app/src/mac-development-bootstrap.ts','scripts/deploy/build-mac-store-runtime.cjs','scripts/vm/mac/customer-vendor-bootstrap.swift','scripts/vm/mac/customer-vendor-bootstrap-native.swift']);
  const profile=path.join(app,'Contents/embedded.provisionprofile');
  const decoded=execFileSync('/usr/bin/security',['cms','-D','-i',profile],{stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:2*1024*1024});
- const admission=JSON.parse(execFileSync('/usr/bin/python3',['-c','import sys,plistlib,json,datetime;p=plistlib.loads(sys.stdin.buffer.read());print(json.dumps({"team":p.get("TeamIdentifier"),"devices":p.get("ProvisionedDevices",[]),"groups":p.get("Entitlements",{}).get("com.apple.security.application-groups",[]),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp()}))'],{input:decoded,stdio:['pipe','pipe','pipe'],timeout:30000,maxBuffer:65536}));
+ const admission=JSON.parse(execFileSync('/usr/bin/python3',['-c','import sys,plistlib,json,datetime;p=plistlib.loads(sys.stdin.buffer.read());print(json.dumps({"team":p.get("TeamIdentifier"),"devices":p.get("ProvisionedDevices",[]),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp()}))'],{input:decoded,stdio:['pipe','pipe','pipe'],timeout:30000,maxBuffer:65536}));
  // macOS validates the actual device binding at launch; a claimed hardware
  // UUID is not provisioning authority and is not a substitute for launch.
  if(JSON.stringify(admission.team)!==JSON.stringify(['JXF6MR68Q8'])||!admission.devices.length||admission.expires*1000<=Date.now())throw Error('An existing valid development provisioning profile is required');
- if(!Array.isArray(admission.groups)||!admission.groups.includes('JXF6MR68Q8.ai.aglit.desktop.store'))throw Error('The development profile is missing Aglit Host’s shared app group. Regenerate the existing profile for the current App ID, preserving its devices and certificate.');
  const {randomUUID}=require('node:crypto'),{compileHostSource}=require('./watch-mac-host.cjs');
  const base=path.join(root,'packages/host-app/.dev/live-host-sessions');
  fs.mkdirSync(base,{recursive:true,mode:0o700});const bs=fs.lstatSync(base);if(bs.isSymbolicLink()||bs.uid!==process.getuid()||(bs.mode&0o077)||fs.realpathSync(base)!==base)throw Error('Private Host source directory required');
