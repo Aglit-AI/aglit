@@ -109,6 +109,26 @@ function createControllerSupervisor({stateRoot,selectionFile,workerExecPath=proc
    // Process absence itself never proves underlying execution closed.
    next=await open(selected.candidate,selected.handoff||undefined,binding);
   }
+  if(replacement&&JSON.stringify(replacement.manifest)!==JSON.stringify(selected.candidate.manifest)){
+   const status=await next.peer.call('activationStatus',[binding]);
+   if(JSON.stringify(status.binding)===JSON.stringify(binding)){
+    const drain=await next.peer.call('inspectControllerDrain');
+    if(drain.drainId){
+     // Older selected workers cannot activate while drained. They can still
+     // inspect and close their exact committed catalog without admitting work.
+     // The ordinary handoff protocol retains and reattaches all known owners.
+     if(!drain.ready||drain.operationInFlight||!Array.isArray(drain.owners))throw Error('Committed prepared controller drain is waiting for verified owner custody');
+     const receipt=await next.peer.call('closeControllerForHandoff');
+     if(receipt?.version!==1||receipt.drainId!==drain.drainId||!/^[a-f0-9]{64}$/.test(receipt.stateSha256||'')||!Number.isFinite(Date.parse(receipt.closedAt)))throw Error('Committed prepared controller handoff receipt unavailable');
+     await persist({version:1,phase:'closed',candidate:selected.candidate,handoff:receipt});
+     await next.peer.call('shutdown');await next.exit;next.peer.close();await next.custody?.close();resident=undefined;
+     await retention.close();retainedOwners=false;phase='idle';
+     const successor=await open(replacement,receipt);
+     const revision=await activateConfirmed(replacement,successor,receipt);
+     active=successor;phase='active';return revision;
+    }
+   }
+  }
   const revision=await activateConfirmed(selected.candidate,next,selected.handoff||undefined,binding);
   active=next;phase='active';return revision;
  }
