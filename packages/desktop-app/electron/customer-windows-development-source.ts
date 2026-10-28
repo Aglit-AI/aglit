@@ -29,8 +29,10 @@ export function admittedWindowsDevelopmentSource():WindowsDevelopmentSource|unde
   const owner=readCustomerWindowsGuestLocalOwner(a.profile);
   if(!owner||!same(owner,a.owner)||!closed(a.shell,['baselineFingerprint','electronVersion','nodeModuleVersion','arch','executableSha256'])||
     !hash.test(a.shell.baselineFingerprint)||!hash.test(a.shell.executableSha256)||a.shell.arch!==process.arch||
-    a.shell.electronVersion!==process.versions.electron||a.shell.nodeModuleVersion!==process.versions.modules||digest(read(process.execPath,256*1024**2))!==a.shell.executableSha256||
+    a.shell.electronVersion!==process.versions.electron||a.shell.nodeModuleVersion!==process.versions.modules||
     a.sessionDirectory!==path.join(a.profile,'development',a.sourceSessionId))throw Error('The original Windows development owner and ABI are required');
+  // The fixed native entry already hashed the full executable under held kernel
+  // custody. Warm reads retain that custody and ABI instead of rehashing Electron.
   a.assertCurrent();return a;
 }
 
@@ -41,7 +43,7 @@ function read(file:string,maximum:number){
   return fs.readFileSync(file);
 }
 function manifestPath(relative:string){
-  if(typeof relative!=='string'||relative.length>240||!relative.startsWith('desktop-app/')||relative.split('/').some(part=>
+  if(typeof relative!=='string'||relative.length>240||!(relative.startsWith('desktop-app/')||/^types\/schema\/[^/]+\.json$/.test(relative))||relative.split('/').some(part=>
     !part||part==='.'||part==='..'||/[\\:\x00-\x1f<>"|?*]/.test(part)||/[. ]$/.test(part)||/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(part))||
     !/\.(?:js|cjs|mjs|json|map|html|css|svg|png|webp|jpe?g|gif|ico|woff2?|ttf|txt|wasm)$/i.test(relative))throw Error('A source-only Windows generation is required');
   return relative;

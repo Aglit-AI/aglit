@@ -7,6 +7,7 @@ $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadLine()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $allowed=@($sid.Value,'S-1-5-18','S-1-5-32-544')
+if($r.privateFiles){$allowed=@($sid.Value,'S-1-5-18')}
 function Prove([string]$p,[bool]$directory) {
  $i=Get-Item -LiteralPath $p -Force
  if($i.PSIsContainer -ne $directory -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical runtime path required'}
