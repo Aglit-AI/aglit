@@ -41,10 +41,12 @@ function sourceBinding(lock, patch) {
   // context must retain the reviewed patch and the same single resedit edge.
   const peerHeaders = [...text.matchAll(/^  app-builder-lib@26\.15\.3\([^\r\n]*\):\r?$/gm)]
     .map(row => row[0].replace(/\r$/, ''));
+  const peerHeaderSet = new Set(peerHeaders);
   need(snapshots.length > 0 && snapshots.length <= 64 && peerHeaders.length === snapshots.length &&
-    new Set(peerHeaders).size === peerHeaders.length);
+    peerHeaderSet.size === peerHeaders.length &&
+    snapshots.every(row => peerHeaderSet.has(row[0].split(/\r?\n/, 1)[0])));
   for (const row of snapshots) {
-    const edges = [...row[1].matchAll(/^      resedit: [^\r\n]*$/gm)];
+    const edges = [...row[1].matchAll(/^      resedit:[^\r\n]*$/gm)];
     need(edges.length === 1 && edges[0][0] === '      resedit: 1.7.2');
   }
   need([...text.matchAll(/^  resedit@1\.7\.2:\r?\n    dependencies:\r?\n      pe-library: 0\.4\.1\r?$/gm)].length === 1);
