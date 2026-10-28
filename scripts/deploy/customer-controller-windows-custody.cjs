@@ -172,11 +172,11 @@ function admitWindowsCompilerSnapshot(file,bytes){need(arguments.length===2&&Buf
 // One owned compiler child reuses only the C# implementation, never file proofs.
 // Every request repeats the native parent/SID, open-handle ACL/path/hash checks.
 function createWindowsCompilerSnapshotSession(options){
- const allowEmpty=options?.allowEmpty===true;
- need((arguments.length===0||arguments.length===1&&options&&Object.keys(options).join(',')==='allowEmpty'&&typeof options.allowEmpty==='boolean')&&process.platform==='win32'&&process.arch==='x64');
+ const allowEmpty=options?.allowEmpty===true,maxFileBytes=options?.maxFileBytes??33554432;
+ need((arguments.length===0||arguments.length===1&&options&&Object.keys(options).every(key=>['allowEmpty','maxFileBytes'].includes(key))&&(options.allowEmpty===undefined||typeof options.allowEmpty==='boolean'))&&[33554432,134217728].includes(maxFileBytes)&&process.platform==='win32'&&process.arch==='x64');
  const replaceOnce=(value,from,to)=>{need(value.split(from).length===2);return value.replace(from,()=>to);};
  let worker=replaceOnce(script,"$r=[Console]::In.ReadToEnd()|ConvertFrom-Json",`$r=$line|ConvertFrom-Json
-if($r.id -isnot [int] -or $r.id -ne $sequence -or $sequence -gt 8192 -or $r.operation -cne 'file' -or $r.private -cne $false -or $r.maximum -gt 33554432){throw 'Closed compiler request required'}
+if($r.id -isnot [int] -or $r.id -ne $sequence -or $sequence -gt 8192 -or $r.operation -cne 'file' -or $r.private -cne $false -or $r.maximum -gt ${maxFileBytes}){throw 'Closed compiler request required'}
 $sequence++`);
  worker=replaceOnce(worker,"'file,maximum,operation,pid,private'","'file,id,maximum,operation,pid,private'");
  const parentStart=script.indexOf('$self=Get-CimInstance Win32_Process'),parentEnd=script.indexOf("$stage='native-compiler'");need(parentStart>0&&parentEnd>parentStart);
@@ -216,11 +216,11 @@ if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
  child.stdin.write(Buffer.from(worker,'utf8').toString('base64')+'\n');
  function closedResponse(value){closed(value,['id','proof']);need(Number.isSafeInteger(value.id)&&value.id>0&&value.id<=8192);}
  const admit=(file,bytes)=>{
-  need(!closing&&Buffer.isBuffer(bytes)&&bytes.length>=(allowEmpty?0:1)&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));
+  need(!closing&&Buffer.isBuffer(bytes)&&bytes.length>=(allowEmpty?0:1)&&bytes.length<=maxFileBytes);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));
   const expected=hash(bytes),length=bytes.length;
   const result=chain.then(async()=>{
    if(failure||exit)throw failure??unavailable();const id=++sequence;need(id<=8192);
-   const request=JSON.stringify({file,maximum:33554432,operation:'file',pid:process.pid,private:false,id});need(Buffer.byteLength(request)<=8192);
+   const request=JSON.stringify({file,maximum:maxFileBytes,operation:'file',pid:process.pid,private:false,id});need(Buffer.byteLength(request)<=8192);
    const proof=await new Promise((resolve,reject)=>{pending={id,resolve,reject,timer:setTimeout(()=>{fail();child.kill();},30000)};child.stdin.write(request+'\n');});
    fileProof(proof,false);need(proof.bytes===length&&proof.sha256===expected&&hash(bytes)===expected);return Object.freeze(proof);
   });
