@@ -2186,9 +2186,15 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [t]);
 
   const readNativeSubscription = useCallback(async () => {
+    if (isCustomerHostGuestView()) {
+      // Original-VM SDK authorization does not authenticate an Aglit account.
+      // Use the same account-scoped public client as Host sign-in and purchase verification.
+      if (!user?.id) throw new Error('Sign in to check your subscription.');
+      return settingsPublicApiClient.invoke('/subscriptions/access', {}, { signal: AbortSignal.timeout(15000) });
+    }
     const result = await typedApi.call<{ subscription: import('@aglit-ai/types').PublicApiSchema.components['schemas']['SubscriptionAccessStatus'] }>({ method: 'GET', path: '/subscriptions/status', skipCache: true });
     return result.subscription;
-  }, []);
+  }, [user?.id]);
   const handleOpenExternalUrl = useCallback(async (url: string) => {
     try {
       await typedApi.post('/system/open-external', { url });
