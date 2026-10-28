@@ -86,7 +86,7 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  phase='stage-signature';cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier \"ai.aglit.desktop.screen-capture-helper\" and anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"',helper]);
  phase='stage-permissions';cp.execFileSync('/usr/bin/python3',[path.join(workspace,'scripts/deploy/managed-macos-tcc.py'),'--customer-guest-bootstrap'],{stdio:['ignore','ignore','pipe']});
  process.stdout.write('staged');
-}catch{process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
+}catch(error){const detail=String(error?.stderr||'');if(error?.code==='ENOSPC'||detail.includes('No space left on device'))phase='stage-storage-full';else if(error?.code==='ENOBUFS')phase='stage-output-limit';process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
 `;
 
 /** Development starts the repository's real watcher/supervisor in the enrolled

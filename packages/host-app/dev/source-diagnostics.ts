@@ -5,7 +5,7 @@ const phases = ['request','native-admission','guest-inspection','public-runtime-
   'host-services','capture-consent','guest-runtime-start','source-launcher','host-window','lease','cleanup'] as const;
 type Phase = typeof phases[number];
 const guestPhases = ['stage-input','stage-owner','stage-manifest','stage-directory','stage-archive','stage-list','stage-unpack',
-  'stage-payload','stage-worker','stage-workspace','stage-fleet','stage-native','stage-signature','stage-permissions','source',
+  'stage-payload','stage-worker','stage-workspace','stage-storage-full','stage-output-limit','stage-fleet','stage-native','stage-signature','stage-permissions','source',
   'dependencies','prepare-electron','first-login-assistant','browser-first-launch','stage-electron-signature','start'] as const;
 type GuestPhase = typeof guestPhases[number];
 type Observation = {phase:Phase;guestPhase?:GuestPhase;launcherStatus?:'inspection-unavailable'|'unloaded'|'exited'};
