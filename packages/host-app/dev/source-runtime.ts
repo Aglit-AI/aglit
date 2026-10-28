@@ -12,6 +12,7 @@ import type {SourceDevelopmentDiagnostics} from './source-diagnostics';
 
 const stageSource = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
+process.stderr.write(JSON.stringify({kind:'aglit-development-source-progress-v1',phase:'stage-input'})+'\n');
 let input='';process.stdin.on('data',b=>{input+=b;if(input.length>64*1024**2)process.exit(1)});
 process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  const data=JSON.parse(input),home=os.homedir(),uid=process.getuid(),profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');
