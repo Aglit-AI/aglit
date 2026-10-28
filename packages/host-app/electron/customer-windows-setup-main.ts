@@ -215,7 +215,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         assertWindow(); return;
       }
       const descriptions = {
-        'prepare-windows': ['Prepare Windows?', setup.vmEngine==='openvmm'?'Open Windows settings, choose More Windows features, and enable Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.':'Open Windows settings, choose More Windows features, and enable Hyper-V for this existing mini computer. Windows may ask for administrator approval and a restart.'],
+        'prepare-windows': ['Prepare Windows?', setup.vmEngine==='openvmm'?'Open Windows settings, choose More Windows features, and enable Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.':'Restore the Windows features required by this existing mini computer on its original host. Windows may ask for administrator approval and a restart.'],
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
