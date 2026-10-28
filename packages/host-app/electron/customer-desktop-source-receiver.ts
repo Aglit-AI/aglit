@@ -41,13 +41,18 @@ export function startCustomerDesktopSourceReceiver(deps:{
   const generation=parseDevelopmentGeneration(value.generation),guest=await deps.resolveOriginalGuest();if(!guest)return;
   await assertDevelopment();await guest.assertLive();
   const connection={...guest,signal,assertDevelopment};
+  let phase='sharing the Desktop source with the mini computer';
   try{
    const staged=await stageCustomerDesktopDevelopmentGeneration({...connection,generation,initial:value.initial});await notify('desktop-source-staged',generation.generationSha256);
+   phase='starting the mini computer development runtime';
    await deps.startOriginalDevelopmentRuntime(staged,guest,signal);
+   phase='checking the mini computer development runtime';
    const current=await requestCustomerDesktopDevelopmentGeneration({...connection,action:'status'});
+   phase='activating the Desktop source generation';
    if(current.generationSha256!==generation.generationSha256)await requestCustomerDesktopDevelopmentGeneration({...connection,action:'replace',generationSha256:generation.generationSha256});
+   phase='confirming the Desktop source generation is ready';
    await guest.assertLive();await notify('desktop-source-ready',generation.generationSha256);settle(identity(guest.enrollment));revision=value.revision;etag=nextEtag;
-  }catch(error){settle(identity(guest.enrollment),Error('Original Desktop source runtime did not become ready'));if(!signal.aborted){await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
+  }catch(error){const failure=Error('Desktop development stopped while '+phase);settle(identity(guest.enrollment),failure);if(!signal.aborted){console.error(failure.message);await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
  };
  const poll=()=>{if(closed||signal.aborted)return;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!signal.aborted)timer=setTimeout(poll,500)})};
  poll();return{
