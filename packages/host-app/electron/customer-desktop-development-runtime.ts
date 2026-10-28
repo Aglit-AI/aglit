@@ -109,16 +109,17 @@ async function run(){
 run().catch(error=>{const message=typeof error?.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?error.message:'Original Desktop development runtime is unavailable; existing app and profile preserved';process.stderr.write(JSON.stringify({kind:'aglit-desktop-development-runtime-failed-v1',message})+'\n');process.exitCode=1});
 `;
 const zipInspection=String.raw`
-import sys,zipfile,stat,posixpath
+import sys,zipfile,stat,posixpath,os
 root='Aglit AI (Dev).app'
 external={
  root+'/Contents/Resources/app.asar.unpacked/dist-electron':'../../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron',
  root+'/Contents/Resources/app.asar.unpacked/node_modules':'../../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules',
  root+'/Contents/Resources/python-venvs':'../../../../../../../../../Aglit Customer Guest/Aglit AI.app/Contents/Resources/python-venvs'}
 # Derive the three canonical links exactly as the signing layout does.
-workspace='/Users/admin/Library/Application Support/Aglit Host Development/sources/aglit-00000000-0000-4000-8000-000000000000/workspace'
+home=os.path.expanduser('~')
+workspace=home+'/Library/Application Support/Aglit Host Development/sources/aglit-00000000-0000-4000-8000-000000000000/workspace'
 app=workspace+'/packages/desktop-app/.cache/dev-electron-dist/'+root
-base='/Users/admin/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources'
+base=home+'/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources'
 for key in list(external):
  suffix=key.split('/Contents/Resources/',1)[1]
  external[key]=posixpath.relpath(base+'/'+suffix,posixpath.dirname(app+'/Contents/Resources/'+suffix))
@@ -185,7 +186,7 @@ export async function ensureCustomerDesktopDevelopmentRuntime(staged:Staged,gues
  signal.throwIfAborted();await guest.assertLive();
  const capability=getMacDevelopmentSourceCapability(),e=guest.enrollment;
  if(!capability||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(guest.sourceSessionId)||!/^admin@(10\.|192\.168\.)[0-9.]+$/.test(guest.destination)||!Number.isSafeInteger(staged.guestUid)||staged.guestUid<1||![staged.generationSha256,staged.initialGenerationSha256].every(value=>/^[a-f0-9]{64}$/.test(value)))throw Error('Signed original guest source runtime required');
- const expected='/Users/admin/Library/Application Support/Aglit Host Development/sources/'+e.options.vmId+'/workspace/packages/desktop-app/dist-dev-electron/host-builds/'+staged.generationSha256+'/desktop-app/electron/main.js';
+ const expected=path.posix.join('/Users',e.options.sshUser,'Library/Application Support/Aglit Host Development/sources',e.options.vmId,'workspace/packages/desktop-app/dist-dev-electron/host-builds',staged.generationSha256,'desktop-app/electron/main.js');
  if(staged.entryPath!==expected)throw Error('Original staged source entry required');
  const binding=JSON.stringify({session:guest.sourceSessionId,owner:e.owner,revision:e.revision,options:e.options,ssh:guest.sshArgs,destination:guest.destination,guestUid:staged.guestUid,initial:staged.initialGenerationSha256}),key=e.options.vmId+'\0'+guest.sourceSessionId;
  const previous=sessions.get(key);if(previous){if(previous.binding!==binding)throw Error('Original source runtime binding changed');const handle=await previous.promise;await handle.assertReady();return handle;}
