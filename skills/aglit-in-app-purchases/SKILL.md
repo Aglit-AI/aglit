@@ -13,6 +13,8 @@ Resolve the affected app, bundle, platform and existing store products first. Re
 - Aglit Mac Store: `SharedSubscriptionSettings.tsx`, Host's existing StoreKit bridge and the canonical account entitlement. Direct-download Mac must not expose an unavailable StoreKit purchase path. Preserve local VM access and the single cross-platform Aglit account entitlement.
 - Astra, Faith, Verso, Disco and Macho: canonical repository `/Users/allen/Projects/personas`, shared `packages/base/src/PersonaAccessGate.tsx` and `billing.ts`, per-app `release/subscription.json`. Read its `docs/paid-access.md`: US$4.99 permanent unlock OR an eligible one-week trial then US$1.99/month, free download. Products and verified ownership remain per app. Gizmo is excluded.
 
+- Aglit Buddies: canonical repository `/Users/allen/Projects/avatar` (the active branch is currently `codex/avatar-poc`), app `6827839825`, bundle `ai.aglit.avatar`. `src/purchase.html`/`purchase.js` own its dedicated unpaid window; `src/purchases.cjs` and the signed StoreKit bridge own verified access. Products are `ai.aglit.avatar.monthly` (US$1.99/month, eligible seven-day store trial) and `ai.aglit.avatar.lifetime` (US$4.99 once). Preserve its original Brian build/signing custody and source-bound upload journal; read `docs/pipeline.md` and `docs/store-upload.md` in that repository before packaging or upload.
+
 Do not hard-code a localized checkout price or invent trial eligibility. Store catalog and verified entitlement determine the offer. Never grant access from local flags, an unverified receipt, client-decoded JWS, pending payment or cancellation. Finish transactions only after the owning verification boundary accepts them. Keep existing immutable account binding and schema validation.
 
 ## Purchase screen
@@ -36,6 +38,8 @@ For 2.1(b)/3.1.2(c)/5.6 rejections, record the exact rejected version/build and 
 Use bounded source compilation and actual product checks under repository policy; do not introduce automated runners. Exercise unpaid launch → close → reopen without paid access, store error/loading, eligible/ineligible trial, cancellation/pending, verified purchase, restore/relaunch, wrong-account rejection, expiry/refund and permanent ownership surviving subscription expiry where applicable. Distinguish browser fixtures from native StoreKit/sandbox proof.
 
 Follow existing package Pipelines and authorization boundaries for builds, uploads and review/publication. This skill grants no permission to start a manual release, replace an unrelated queued submission, change pricing or make a real purchase. Report source changes, saved live metadata, product submission, uploaded/selected binary, native evidence and public availability separately. If native build/evidence or account access is unavailable, name the exact remaining gate; do not resubmit the same incomplete binary.
+
+Observed failure, October 28, 2026: Macho’s source listing already contained the paid-access/EULA paragraph while its live App Store description and Notes still said no purchase was required. Verify saved live fields after reload; repository text alone does not establish metadata delivery.
 
 Observed failure, October 28, 2026: Aglit iOS 1.3.15618 (403) was rejected after its submission included only the app version. Its description lacked EULA/subscription disclosures and its unpaid gate had no exit; Persona's shared gate also hid Close until payment. Use this case to check the actual flow, not to infer the current status of every sibling app.
 
