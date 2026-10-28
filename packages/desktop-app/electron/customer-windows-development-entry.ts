@@ -41,8 +41,10 @@ export async function startWindowsCustomerDevelopmentEntry(){
     const session=JSON.parse(bytes(sessionFile,8192).toString('utf8'));
     if(!closed(session,['kind','sourceSessionId','owner','shell'])||session.kind!=='aglit-windows-desktop-source-session-v1'||session.sourceSessionId!==sessionId||!equal(session.owner,owner)||!equal(session.shell,shell))throw Error('The native Host source session is required');
     process.env.NODE_ENV='development';process.env.AGLIT_RUNTIME_MODE='development';
-    process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_ELECTRON_USER_DATA_PATH=profile;
-    process.env.AGLIT_DEV_USER_DATA_PATH=profile;process.env.AGLIT_DEV_ELECTRON_USER_DATA_PATH=profile;
+    const electronProfile=process.env.AGLIT_SUPERVISED_GENERATION==='1'?process.env.AGLIT_ELECTRON_USER_DATA_PATH:profile;
+    if(!electronProfile||process.env.AGLIT_SUPERVISED_GENERATION==='1'&&(path.dirname(electronProfile).toLowerCase()!==path.join(profile,'deploy','electron-profiles').toLowerCase()||!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/.test(path.basename(electronProfile))||path.basename(electronProfile).includes('..')))throw Error('The original supervised Windows Electron profile is required');
+    process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_ELECTRON_USER_DATA_PATH=electronProfile;
+    process.env.AGLIT_DEV_USER_DATA_PATH=profile;process.env.AGLIT_DEV_ELECTRON_USER_DATA_PATH=electronProfile;
     process.env.AGLIT_REMOTE_ACCESS_ENABLED='0';process.env.AGLIT_REMOTE_TUNNELS_ENABLED='0';process.env.AGLIT_TUNNEL_PROVIDER='disabled';
     const registry=createWindowsDevelopmentGenerationRegistry();
     const admission:WindowsDevelopmentSource=Object.freeze({kind:'aglit-native-windows-customer-development-v1',sourceSessionId:sessionId,owner,profile,sessionDirectory:directory,shell,shellSha256:sha(shellBytes),generationSha256:generation,...registry.methods,

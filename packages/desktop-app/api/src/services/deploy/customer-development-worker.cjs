@@ -25,6 +25,7 @@ function originalSharedRoot(entryPath){
 // Local source builds have their own explicit manifest. They never impersonate
 // a signed/public baseline. The native guest owner and session gates still run.
 function holdDevelopmentCustomerWorker(entryPath){
+ if(process.platform==='win32')return require('../../../../electron/customer-windows-development-source').holdWindowsDevelopmentCustomerWorker(entryPath);
  if(process.env.NODE_ENV!=='development'||process.env.AGLIT_LOCAL_GUEST!=='1'||process.platform!=='darwin'||
     !path.isAbsolute(entryPath)||path.basename(entryPath)!=='main.js'||path.basename(path.dirname(entryPath))!=='electron')
   throw Error('Original development guest entry required');

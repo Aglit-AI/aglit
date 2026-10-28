@@ -34,6 +34,7 @@ import { runtimeReleasePublicKey } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
 const { loadHeldCustomerGuestWorker } = require('./customer-guest-worker-loader.cjs');
 const { holdDevelopmentCustomerWorker } = require('./customer-development-worker.cjs');
+import {windowsDevelopmentGenerationForEntry,type RetainedWindowsDevelopmentGeneration} from '../../../../electron/customer-windows-development-source';
 const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
@@ -2368,6 +2369,7 @@ export class RuntimeGenerationSupervisor {
   private readonly statePath: string;
   private readonly storageManager: FileStorageManager;
   private readonly children = new Map<string, ChildProcess>();
+  private windowsDevelopmentRetirements=new Set<Promise<void>>();
   private readonly server: http.Server;
   private mainServer: http.Server | null = null;
   // Keep the retired controller's own-property layout for preserving service adoption.
@@ -3537,6 +3539,7 @@ export class RuntimeGenerationSupervisor {
       }
     }
     await new Promise<void>(resolve => this.server.close(() => resolve()));
+    await Promise.allSettled([...(this.windowsDevelopmentRetirements??[])]);
   }
 
   private async loadState(): Promise<void> {
@@ -4072,6 +4075,8 @@ export class RuntimeGenerationSupervisor {
           productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
         );
     const externalEntry = productionRuntime?.root || developmentEntryPath;
+    const windowsSource = process.platform==='win32'&&developmentEntryPath&&process.env.AGLIT_LOCAL_GUEST==='1'
+      ? windowsDevelopmentGenerationForEntry(developmentEntryPath) : undefined;
     const args = externalEntry
       ? [executablePath, externalEntry]
       : process.argv.filter(
@@ -4086,6 +4091,7 @@ export class RuntimeGenerationSupervisor {
     // Keep candidate parity with the currently stable managed generation until the heavy
     // application bootstrap is split from the stream host.
     args.push('--js-flags=--max-old-space-size=4096');
+    if(windowsSource)args.push('--aglit-windows-source-session='+windowsSource.admission.sourceSessionId,'--aglit-development-generation='+windowsSource.generation);
     const managedRuntime = !developmentEntryPath && isManagedRuntimeSupervisor();
     const managedDeviceId = getManagedRemoteAccessDeviceId();
     const managedDeviceName = getManagedRemoteAccessDeviceName();
@@ -4112,8 +4118,10 @@ export class RuntimeGenerationSupervisor {
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    let windowsSourceLease:RetainedWindowsDevelopmentGeneration|undefined;
     let child: ChildProcess;
     try {
+      if(windowsSource)windowsSourceLease=await windowsSource.admission.prepareGeneration(windowsSource.generation);
       runtimeCustody?.assertCurrent();
       if (this.isClosing || this.ordinaryQuitReserved() || this.liveRuntimeGenerationCount() >= 2) {
         throw Object.assign(new Error('Runtime generation admission changed during launch preparation'), {
@@ -4223,7 +4231,16 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    } finally { runtimeCustody?.close(); }
+    } catch(error){await windowsSourceLease?.close();throw error;}
+    finally { runtimeCustody?.close(); }
+    if(windowsSourceLease){
+      const retained=windowsSourceLease;
+      // 'close' joins this original ChildProcess and its stdio. Keep source
+      // custody if ordinary scoped Windows helper cleanup cannot prove closure.
+      const retirement=new Promise<void>(resolve=>child.once('close',()=>resolve())).then(()=>reapRetiredGenerationElectronHelpers(id)).then(()=>retained.close());
+      const retirements=this.windowsDevelopmentRetirements??=new Set();retirements.add(retirement);
+      void retirement.catch(()=>console.warn('[DeploySupervisor] Windows development source retirement is unconfirmed.')).finally(()=>retirements.delete(retirement));
+    }
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, {
       flags: 'a',
     });
@@ -5435,12 +5452,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
     const signedSource = (process as any)[Symbol.for('aglit.signed-customer-development-v1')];
     let resolvedEntry: string;
-    if (signedSource) {
-      // The sealed guest entry admits only a private original-owner receipt
-      // pointing at the fixed readonly VM share. Preserve its lexical path so
-      // the next signed Electron child can perform that same admission.
+    if (signedSource || process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1') {
+      // The native entry admits the original owner's fixed Mac share or private
+      // Windows generation. Preserve its lexical path for the next native child.
       const held = holdDevelopmentCustomerWorker(entryPath);
-      try { signedSource.assertCurrent(); held.assertCurrent(); resolvedEntry = entryPath; }
+      try { signedSource?.assertCurrent(); held.assertCurrent(); resolvedEntry = entryPath; }
       finally { held.close(); }
     } else resolvedEntry = await fs.promises.realpath(entryPath);
     const relative = path.relative(await fs.promises.realpath(buildRoot), resolvedEntry);

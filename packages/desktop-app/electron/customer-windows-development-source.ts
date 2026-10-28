@@ -161,3 +161,12 @@ export function holdWindowsDevelopmentCustomerWorker(entryPath:string):WindowsDe
   const admission=admittedWindowsDevelopmentSource();if(!admission)throw Error('The native Windows development entry is required');
   return admission.holdWorker(entryPath);
 }
+
+/** Fixed native selectors retain the lexical, original Windows generation. */
+export function windowsDevelopmentGenerationForEntry(entryPath:string){
+  const admission=admittedWindowsDevelopmentSource();
+  if(!admission||typeof entryPath!=='string'||!path.isAbsolute(entryPath))throw Error('The admitted Windows source entry is required');
+  const generation=path.basename(path.dirname(path.dirname(path.dirname(entryPath))));
+  if(!hash.test(generation)||entryPath.toLowerCase()!==path.join(admission.sessionDirectory,'generations',generation,'desktop-app','electron','main.js').toLowerCase())throw Error('The original Windows source generation is required');
+  return {admission,generation};
+}

@@ -16,6 +16,8 @@ import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-
 import { startCustomerMacGuestService } from './customer-mac-guest-service.native';
 import { startCustomerWindowsGuestService } from './customer-windows-guest-service.native';
 import { admittedCustomerDevelopmentSource, startCustomerDevelopmentControl } from './customer-development-control';
+import {admittedWindowsDevelopmentSource} from './customer-windows-development-source';
+import {startWindowsCustomerDevelopmentControl} from './customer-windows-development-control';
 import {
   buildDesktopDisplayMediaSelection,
   createDisplayMediaReply,
@@ -209,9 +211,11 @@ app
         })()
       : undefined;
 
-    const sourceAdmission = admittedCustomerDevelopmentSource();
-    const developmentEntryPath = sourceAdmission
-      ? path.join(path.dirname(sourceAdmission.entryPath), 'main.js')
+    const windowsSourceAdmission=process.platform==='win32'?admittedWindowsDevelopmentSource():undefined;
+    const sourceAdmission = process.platform==='darwin'?admittedCustomerDevelopmentSource():undefined;
+    const nativeSourceAdmission=windowsSourceAdmission??sourceAdmission;
+    const developmentEntryPath = nativeSourceAdmission
+      ? path.join(path.dirname(nativeSourceAdmission.entryPath), 'main.js')
       : !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
         ? path.join(__dirname, 'main.js')
         : undefined;
@@ -238,7 +242,8 @@ app
         : {}),
       ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
     });
-    let sourceControl: Awaited<ReturnType<typeof startCustomerDevelopmentControl>> | undefined;
+    let sourceControl: {close():Promise<void>} | undefined;
+    const windowsControllerSource=windowsSourceAdmission?.takeInitialGeneration();
     if (developmentEntryPath) {
       let shuttingDown = false;
       const shutdown = async () => {
@@ -247,6 +252,7 @@ app
         try {
           await sourceControl?.close();
           await supervisor!.close();
+          await windowsControllerSource?.close();
         } finally {
           app.exit(0);
         }
@@ -261,6 +267,16 @@ app
     await supervisor.start();
     if (sourceAdmission) {
       sourceControl = await startCustomerDevelopmentControl(sourceAdmission, entry => supervisor!.replaceDevelopmentGeneration(entry));
+    }else if(windowsSourceAdmission){
+      sourceControl=await startWindowsCustomerDevelopmentControl(async candidate=>{
+        try{candidate.assertCurrent();await supervisor!.replaceDevelopmentGeneration(candidate.entryPath);}
+        finally{
+          // Each spawned Windows child owns an additional registry lease until
+          // its real close and scoped helper cleanup join. Releasing this
+          // request lease cannot drop an active or ambiguously failed child.
+          await candidate.close();
+        }
+      });
     }
     if (developmentEntryPath && process.send) {
       let controllerHandoffInFlight = false;
