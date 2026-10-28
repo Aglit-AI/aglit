@@ -147,7 +147,9 @@ process.stdin.on('end',async()=>{let phase='source';try{
  if(!loaded){
   if(data.provider!=='codex'&&!fs.existsSync(oauthDirectory))run(node,[path.join(source,'scripts/dev/stage-oauth-proxy.mjs'),oauthDirectory],source);
   notify('dependencies');
-  run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
+  // Hoisted linking expands a filtered workspace install to root development
+  // dependencies. Keep this guest's graph isolated to the Desktop closure.
+  run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--node-linker=isolated','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],source);
   run(node,['-e','require(require.resolve("electron/install"))'],packageDir);
  }
  phase='prepare-electron';
