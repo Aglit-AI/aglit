@@ -138,12 +138,12 @@ export async function ensureCustomerMacStoreDiskSpace(deps:Dependencies):Promise
   try{
    if(before.bytes<minimumBytes){await idle();result=await command(deps,'/usr/sbin/diskutil',['image','--plist','resize','--size','80GB',c.disk]);canClose=true;await plist(deps,(result as Result).stdout)}
    await idle();const after=await capacity(deps,c.disk);await idle();afterBytes=after.bytes;afterDiskIdentity=identity(privateFile(c.disk));
-   if(afterBytes<minimumBytes||before.bytes<minimumBytes&&afterBytes!==minimumBytes||afterDiskIdentity!==c.binding.diskIdentity)throw unavailable();passed=true;
+   if(afterBytes<minimumBytes||(before.bytes<minimumBytes?afterBytes!==minimumBytes:afterBytes!==before.bytes)||afterDiskIdentity!==c.binding.diskIdentity)throw unavailable();passed=true;
   }catch(error){
    const failure=error instanceof Error?Object.getOwnPropertyDescriptor(error,'diskSpaceOutcome')?.value:undefined;
    if(failure){result=failure;canClose=true;}
    // A utility that has not actually closed cannot produce a closure witness.
-   if(error instanceof Error&&error.message.includes('cleanup is unconfirmed'))throw error;
+   if(error instanceof Error&&error.message.includes('cleanup is unconfirmed')){canClose=false;throw error;}
    throw error;
   }finally{
    if(canClose&&result.childClosed===true)write(c.closed,{kind:'aglit-mac-store-disk-space-closed-v1',intentSha256,...result,stdout:undefined,afterBytes,afterDiskIdentity,passed});
