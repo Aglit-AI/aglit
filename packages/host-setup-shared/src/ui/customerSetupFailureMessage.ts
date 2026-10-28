@@ -71,7 +71,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
     ['SETUP_MACOS_PREPARATION_INTERRUPTED', ['macOS image preparation was stopped. Retry setup to resume.']],
     ['SETUP_STORAGE_REQUIRED', ['More Mac storage is needed to download and prepare this mini computer', 'More Mac storage is needed to continue setup','Mac disk space is insufficient for installation']],
     ['SETUP_STORAGE_CHECK_FAILED', ['Mini computer storage check failed']],
-    ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete', 'Guest API did not become healthy', 'Guest health timed out']],
+    ['SETUP_GUEST_STARTUP_FAILED', ['Mini computer guest startup did not complete', 'Private native mini computer bootstrap did not complete', 'Guest API did not become healthy', 'Guest health timed out']],
     ['SETUP_GUEST_ISOLATION_CHECK_FAILED', ['Guest is not an isolated, remote-disabled local guest', 'Guest remote publishing is enabled', 'Guest has a remote access device identity', 'Guest inherited managed device identity']],
     ['SETUP_GUEST_PREREQUISITES_FAILED', ['Guest native prerequisite installation failed; review the VM vendor installer and retry']],
     ['SETUP_GUEST_POWER_SETUP_FAILED', ['Customer guest command failed: keepawake']],

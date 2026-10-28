@@ -92,9 +92,28 @@ const startupFailureCodes = Object.freeze({
   'customer-storage-admission': 'HOST_STARTUP_CUSTOMER_STORAGE_ADMISSION',
   'native-update-owner': 'HOST_STARTUP_NATIVE_UPDATE_OWNER',
 });
-function publicStartupFailureCode(): string {
+type StartupFailureCode = (typeof startupFailureCodes)[keyof typeof startupFailureCodes] | 'HOST_STARTUP_UNKNOWN';
+function publicStartupFailureCode(): StartupFailureCode {
   return Object.hasOwn(startupFailureCodes,startupPhase) ? startupFailureCodes[startupPhase as keyof typeof startupFailureCodes] : 'HOST_STARTUP_UNKNOWN';
 }
+const startupFailureMessages: Record<StartupFailureCode,string> = {
+  HOST_STARTUP_PACKAGE_ADMISSION: 'Aglit couldn’t verify its installation. Install the latest official Aglit app, then try again.',
+  HOST_STARTUP_PRIVATE_PROFILE: 'Aglit couldn’t open its saved setup. Reopen Aglit and try again. Contact support if this continues.',
+  HOST_STARTUP_NATIVE_READY: 'Aglit couldn’t start its system components. Reopen Aglit and try again.',
+  HOST_STARTUP_MANAGED_ENROLLMENT: 'Aglit couldn’t verify this mini computer’s enrollment. Its saved setup is preserved. Contact support to reconnect it.',
+  HOST_STARTUP_WINDOWS_ORIGINAL_VM_INSPECTION: 'Aglit couldn’t check your existing mini computer. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_GUEST_AUTHORIZATION: 'Aglit couldn’t verify access to your mini computer. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_EXISTING_VM_CONSENT: 'Aglit couldn’t confirm access to your existing mini computer. Reopen setup to continue.',
+  HOST_STARTUP_CONSOLE_PRESENTATION: 'Aglit couldn’t open its setup window. Reopen Aglit and try again.',
+  HOST_STARTUP_WINDOWS_NATIVE_HOST_IDENTITY: 'Aglit couldn’t verify this PC. Reopen Aglit and try again.',
+  HOST_STARTUP_LOCAL_OS_OWNER: 'Aglit couldn’t verify your computer account. Reopen Aglit from your signed-in account.',
+  HOST_STARTUP_NATIVE_SDK_MOUNT: 'Aglit couldn’t connect its local controls. Reopen Aglit and try again.',
+  HOST_STARTUP_GUEST_CONNECTION: 'Aglit couldn’t connect to your mini computer. Reopen Aglit to reconnect. Your mini computer is preserved.',
+  HOST_STARTUP_CUSTOMER_STORAGE_PREPARATION: 'Aglit couldn’t prepare its saved setup. Reopen Aglit and try again. Existing data is preserved.',
+  HOST_STARTUP_CUSTOMER_STORAGE_ADMISSION: 'Aglit couldn’t verify its saved setup. Existing data is preserved. Contact support to recover setup.',
+  HOST_STARTUP_NATIVE_UPDATE_OWNER: 'Aglit couldn’t verify its app update. Reopen Aglit and try again.',
+  HOST_STARTUP_UNKNOWN: 'Aglit couldn’t open setup. Reopen Aglit and try again. Contact support if this continues.',
+};
 
 const retryOccurrence = randomUUID();
 let retrySequence = 0;
@@ -751,4 +770,4 @@ async function startController() {
   }
   catch (error) { await recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(async error => { await recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',(startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.')+'\n\nError code: '+publicStartupFailureCode()); app.exit(1); });
+void startController().catch(async error => { await recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',startupFailureMessages[publicStartupFailureCode()]); app.exit(1); });

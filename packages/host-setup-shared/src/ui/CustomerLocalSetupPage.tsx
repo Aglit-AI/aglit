@@ -24,7 +24,6 @@ function SetupFailureAlert({ failure, recovery, className = 'text-sm text-red-70
   return <div role="alert" className={className}>
     <p>{failure.message}</p>
     {recovery && <p className="mt-2">{recovery}</p>}
-    <p className="mt-2 select-text text-xs font-normal text-neutral-500">Error code: <code>{failure.code}</code></p>
   </div>;
 }
 
