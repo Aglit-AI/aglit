@@ -637,7 +637,7 @@ export class CodexComputerService {
       if (!runtime.closed && !runtime.activeTurn && runtime.queued === 0) {
         if (runtime.idle) clearTimeout(runtime.idle);
         runtime.idle = setTimeout(() => {
-          if (this.runtimes.get(key) === entry) void this.closeOwned(agentId, sessionId, entry).catch(() => this.terminate(runtime));
+          if (this.runtimes.get(key) === entry) void this.closeOwned(agentId, sessionId, entry).catch(() => {});
         }, 120000);
         runtime.idle.unref();
       }
@@ -743,7 +743,7 @@ export class CodexComputerService {
             runtime.childDidClose && !this.nativeRefreshes.has(key))) this.runtimes.delete(key);
         else if (!runtime.closed) {
           runtime.idle = setTimeout(() => {
-            if (this.runtimes.get(key) === entry) void this.closeOwned(agentId, sessionId, entry).catch(() => this.terminate(runtime));
+            if (this.runtimes.get(key) === entry) void this.closeOwned(agentId, sessionId, entry).catch(() => {});
           // Allow normal reasoning/approval gaps without discarding documented
           // persistent variables and forcing another expensive native startup.
           }, 15 * 60_000);
@@ -780,9 +780,15 @@ export class CodexComputerService {
           if (!(error instanceof NativeRuntimeClosureUnconfirmed)) throw error;
           runtime = error.runtime;
         }
+        if (expected) {
+          // Idle cleanup may have raced a newly admitted action or catalog
+          // read. It never has the explicit Stop authority to cancel either.
+          await runtime.queue.catch(() => {});
+          if (this.runtimes.get(key) !== entry) return;
+        }
         if (runtime.idle) clearTimeout(runtime.idle);
-        // Once this stop owns the barrier, cancel busy input. Only a vendor
-        // migration drains actions; this barrier just joins positive closure.
+        // Explicit Stop cancels busy input once it owns the barrier; idle
+        // cleanup and vendor migration drain before reaching this point.
         await this.closeRuntime(runtime); await this.awaitChildClosure(runtime);
       }
       if (this.runtimes.get(key) === entry) { this.runtimes.delete(key); this.nativeAssetBindings.delete(key); }
