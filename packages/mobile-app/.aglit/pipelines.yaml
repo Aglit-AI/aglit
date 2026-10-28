@@ -3,6 +3,7 @@ name: Mobile
 cache:
   directory: ~/.aglit-ai/pipelines/mobile-app
 inputs:
+  - ../../scripts/deploy/apple-subscription-review.cjs
   - ../../patches
   - ../../scripts/deploy/build-stage.cjs
   - ../../scripts/deploy/clone-controller-app.py
