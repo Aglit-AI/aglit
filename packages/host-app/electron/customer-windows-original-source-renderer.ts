@@ -79,7 +79,9 @@ export async function mountCustomerWindowsOriginalSourceRenderer(deps: {
         return net.fetch(request, { bypassCustomProtocolHandlers: true });
       if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 403 });
       try {
-        const snapshot = await live(), document = request.headers.get('accept')?.includes('text/html');
+        // A source edit may precede this request while an older capture is pending.
+        // Start the pre-fetch epoch after this boundary, just like post-fetch.
+        const snapshot = await live(true), document = request.headers.get('accept')?.includes('text/html');
         if (url.pathname === '/assets/read' || !document && !staticPrefixes.some(prefix => url.pathname.startsWith(prefix)) &&
             !['/@react-refresh', '/favicon.ico', '/favicon.png', '/logo-icon.png'].includes(url.pathname))
           return new Response(null, { status: 403 });
