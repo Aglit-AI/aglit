@@ -27,7 +27,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
 function nativeBootstrapProgram(permissions: boolean) { return customerNativePublicAssetsSource + customerGuestBrowserBootstrapSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
-const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
+const run=(exe,args,input)=>{const r=cp.spawnSync(exe,args,{input,encoding:'utf8',maxBuffer:1024*1024,timeout:exe==='/usr/sbin/system_profiler'?15000:undefined,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0){const error=Error('Native prerequisite command failed');error.nativeCommand=path.basename(exe);error.nativeStatus=r.status;error.timedOut=r.error?.code==='ETIMEDOUT';if(installPhase==='vendor-policy')for(const line of String(r.stderr??'').slice(0,4096).split('\n'))try{const failure=JSON.parse(line);if(Object.keys(failure).sort().join(',')==='controls,kind,nativeErrorCode,phase'&&failure.kind==='aglit-customer-vendor-policy-failed-v1'&&['preflight','enrollment','sudo','native-read','native-authorize','native-set','readback','ax-permission','ax-layout','ax-needs-auth','ax-restore','ax-context','ax-runtime','ax-image','ax-signature','ax-responsibility','ax-db-read','ax-db-write','ax-grant-check','ax-trust','ax-open','ax-pane-pending','ax-scroll','ax-select','ax-action-uncertain','ax-selection-pending','ax-auth-observe','ax-auth-credential','ax-auth-submit','ax-auth-account-mismatch','ax-auth-preferences','ax-auth-format','ax-auth-directory','ax-auth-keychain-metadata','ax-auth-keychain','ax-auth-enrollment'].includes(failure.phase)&&(failure.nativeErrorCode===null||Number.isSafeInteger(failure.nativeErrorCode))&&Array.isArray(failure.controls)&&failure.controls.length<=8&&failure.controls.every(row=>row&&Object.keys(row).sort().join(',')==='label,role,value'&&Object.values(row).every(v=>typeof v==='string'&&v.length<=120&&!/[\x00-\x1f]/.test(v)))){error.vendorPolicyPhase=failure.phase;error.vendorPolicyErrorCode=failure.nativeErrorCode;error.vendorPolicyControls=failure.controls}}catch{}throw error}return r.stdout.trim()};
 let stage,mounted,installPhase='admission',installStep='admission';
 const progress=phase=>{installPhase=phase;process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-progress-v1',phase})+'\n')};
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'])}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
@@ -141,9 +141,17 @@ process.stdin.on('end',()=>{try{
  const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  progress('microphone');installStep='microphone';
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
+ if(microphoneCable.state==='awaiting-administrator'){const error=Error('Guest microphone installer needs approval');error.code='AGLIT_GUEST_MICROPHONE_APPROVAL_REQUIRED';throw error;}
+ // An installed HAL bundle is not an active recording/playback endpoint. A
+ // fresh driver may need one normal guest restart before CoreAudio sees it.
+ const audio=JSON.parse(run('/usr/sbin/system_profiler',['SPAudioDataType','-json','-detailLevel','mini','-timeout','10']));
+ const devices=Array.isArray(audio.SPAudioDataType)?audio.SPAudioDataType.flatMap(group=>Array.isArray(group?._items)?group._items:[]):[];
+ const cables=devices.filter(device=>device?._name==='BlackHole 2ch'&&device.coreaudio_device_transport==='coreaudio_device_type_virtual'&&device.coreaudio_device_input===2&&device.coreaudio_device_output===2);
+ if(cables.length!==1){const error=Error('Guest microphone endpoints unavailable');error.code=microphoneCable.installedByBootstrap&&microphoneCable.restartRequired?'AGLIT_GUEST_MICROPHONE_RESTART_REQUIRED':'AGLIT_GUEST_MICROPHONE_UNAVAILABLE';throw error;}
+ microphoneCable.restartRequired=false;
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
-}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,step:installStep,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');if(error?.code==='AGLIT_GUEST_LOGIN_RESTART_REQUIRED')process.stdout.write('guest-login-restart-required');process.exitCode=1}finally{cleanup()}});
+}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,step:installStep,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');if(error?.code==='AGLIT_GUEST_LOGIN_RESTART_REQUIRED')process.stdout.write('guest-login-restart-required');if(error?.code==='AGLIT_GUEST_MICROPHONE_RESTART_REQUIRED')process.stdout.write('guest-microphone-restart-required');if(error?.code==='AGLIT_GUEST_MICROPHONE_APPROVAL_REQUIRED')process.stdout.write('guest-microphone-approval-required');if(error?.code==='AGLIT_GUEST_MICROPHONE_UNAVAILABLE')process.stdout.write('guest-microphone-unavailable');process.exitCode=1}finally{cleanup()}});
 `; }
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
@@ -164,7 +172,7 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
   enrollment: NativeCustomerGuestEnrollment; privateIp: string;
   assertLive(): Promise<void>; assertConsent(): Promise<void>; signal: AbortSignal;
   progress?(phase: 'vendor-policy' | 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
-}, recoveryAllowed: boolean): Promise<CustomerGuestNativeInstalledReceipt> {
+}, recoveryAllowed: boolean, audioRecoveryAllowed = true): Promise<CustomerGuestNativeInstalledReceipt> {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
@@ -201,7 +209,7 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
               event.kind === 'aglit-guest-prerequisite-failed-v1' &&
               ['admission','vendor-policy','chrome','codex','computer-tools','microphone'].includes(event.phase) &&
               ['admission','vendor-policy','chrome','codex','helper-signature','public-assets','permission-grants','first-login','browser-policy','capture-consent','microphone'].includes(event.step) &&
-              (event.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy'].includes(event.command)) &&
+              (event.command === null || ['python3','bash','sh','codesign','spctl','curl','hdiutil','ditto','xattr','PlistBuddy','system_profiler'].includes(event.command)) &&
               (event.status === null || Number.isInteger(event.status) && event.status >= 0 && event.status <= 255) && typeof event.timedOut === 'boolean') {
             nativeFailure = Object.freeze({phase:event.phase,step:event.step,
               command:event.command,status:event.status,timedOut:event.timedOut});
@@ -212,15 +220,20 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     });
     child.stdin.on('error', () => child.kill());
     child.once('error', () => { reject(new Error('Guest native installation transport unavailable')); });
-    child.once('close', code => { if (code !== 0 || exceeded) reject(Object.assign(new Error(output==='guest-login-restart-required' ? 'Mini computer setup login requires restart' : output==='vendor-update-required'
+    child.once('close', code => { if (code !== 0 || exceeded) reject(Object.assign(new Error(output==='guest-microphone-approval-required' ? 'Approve the BlackHole microphone installer inside your mini computer, then retry setup.' : output==='guest-microphone-unavailable' ? 'The BlackHole microphone cable is installed but its recording and playback endpoints are unavailable. Restart your mini computer, then retry setup.' : output==='guest-microphone-restart-required' ? 'Mini computer microphone setup requires restart' : output==='guest-login-restart-required' ? 'Mini computer setup login requires restart' : output==='vendor-update-required'
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
       : 'Guest native prerequisite installation failed; review the VM vendor installer and retry'),{nativeFailure})); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
       hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
   });
   } catch(error) {
-    if(!(error instanceof Error)||error.message!=='Mini computer setup login requires restart')throw error;
-    if(!recoveryAllowed)throw Error('Mini computer desktop is still locked after setup recovery');
+    if(!(error instanceof Error))throw error;
+    const audioRestart=error.message==='Mini computer microphone setup requires restart';
+    if(!audioRestart&&error.message!=='Mini computer setup login requires restart')throw error;
+    if(audioRestart?!audioRecoveryAllowed:!recoveryAllowed)throw Error(audioRestart
+      ? 'The microphone cable is still unavailable after restarting your mini computer. Retry setup after checking its audio devices.'
+      : 'Mini computer desktop is still locked after setup recovery');
+    if(audioRestart)deps.progress?.('microphone');
     await deps.assertLive();await deps.assertConsent();
     const before=await observeSetupBoot(options,deps.privateIp,deps.signal);
     await runCustomerGuestCommand('/usr/bin/ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${deps.privateIp}`,
@@ -229,9 +242,9 @@ async function bootstrapCustomerGuestNativeAttempt(deps: {
     while(performance.now()<deadline){
       await delay(2000,undefined,{signal:deps.signal});await deps.assertLive();await deps.assertConsent();
       let after:string;try{after=await observeSetupBoot(options,deps.privateIp,deps.signal)}catch{deps.signal.throwIfAborted();continue}
-      if(after!==before)return bootstrapCustomerGuestNativeAttempt(deps,false);
+      if(after!==before)return bootstrapCustomerGuestNativeAttempt(deps,audioRestart?recoveryAllowed:false,audioRestart?false:audioRecoveryAllowed);
     }
-    throw Error('Mini computer setup restart did not complete');
+    throw Error(audioRestart?'Mini computer microphone setup restart did not complete':'Mini computer setup restart did not complete');
   }
   await deps.assertLive();
   return parseCustomerGuestNativeInstalledReceipt(output);
