@@ -13,6 +13,7 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 import productIntro from './product-intro-copy.json';
+import subscriptionCopy from './subscription-copy.json';
 import { ProductIntroduction, productIntroductionButton } from './ProductIntroduction';
 
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
@@ -295,7 +296,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
   </button>;
   if (!embedded && !accountsOnly && !initializing && !busy && !error && state?.vm.state === 'new' && !introDismissed) return <main className="min-h-screen bg-white text-neutral-950">
-    <ProductIntroduction actions={<button type="button" className={productIntroductionButton} onClick={() => setIntroDismissed(true)}>Continue setup</button>} />
+    <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={() => setIntroDismissed(true)}>Continue setup</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.accountTrial} Nothing is charged unless you choose to purchase. Local mini computer use remains available.</p></div>} />
   </main>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
