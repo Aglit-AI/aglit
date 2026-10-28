@@ -468,6 +468,12 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.cpuCount = Int(try number("cpuCount",2,64)); configValue.memorySize = try number("memoryBytes",4_294_967_296,274_877_906_944)
         let graphics = VZMacGraphicsDeviceConfiguration(); graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels:Int(try number("displayWidth",640,4096)),heightInPixels:Int(try number("displayHeight",480,4096)),pixelsPerInch:80)]
         configValue.graphicsDevices = [graphics]; configValue.keyboards = [VZMacKeyboardConfiguration()]; configValue.pointingDevices = [VZMacTrackpadConfiguration()]
+        // Expose a guest speaker for playback and guest-side loopback capture.
+        // A nil sink keeps playback off the physical host. Viewer microphone
+        // audio is delivered through the guest virtual cable, not the host mic.
+        let sound = VZVirtioSoundDeviceConfiguration()
+        sound.streams = [VZVirtioSoundDeviceOutputStreamConfiguration()]
+        configValue.audioDevices = [sound]
         let storage = VZVirtioBlockDeviceConfiguration(attachment:try VZDiskImageStorageDeviceAttachment(url:URL(fileURLWithPath:disk.path),readOnly:false)); configValue.storageDevices = [storage]
         let network = VZVirtioNetworkDeviceConfiguration(); network.macAddress = address; network.attachment = VZNATNetworkDeviceAttachment(); configValue.networkDevices = [network]
         // The pinned public Tart-layout image's guest agent checks this public
