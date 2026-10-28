@@ -143,6 +143,10 @@ The collector recognizes it only inside the selected checkout's exact `packages/
 directory when that frozen commit's package manifest names the same dependency.
 The reviewed plan retains its link bytes, inode/times and frozen manifest hash.
 External, changed, unknown and otherwise unverified links remain protected.
+The target may also be a partially materialized, canonical owned directory on
+the same volume whose `package.json` is absent. Require the same exact relative
+workspace route and frozen package identity; remove only the generated link and
+preserve the source directory and its contents.
 
 ### Exact legacy TestFlight dependency cohort
 

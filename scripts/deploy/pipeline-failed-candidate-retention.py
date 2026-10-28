@@ -1054,6 +1054,29 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
         if not entry.is_symlink():
             return False
         name = entry.parent.name + "/" + entry.name if entry.parent.name.startswith("@") else entry.name
+        # Sparse installs may materialize a package directory (for example its
+        # node_modules) without its committed package.json. Removing this exact
+        # generated link never removes the preserved workspace target.
+        link = os.readlink(entry)
+        sparse_target = Path(os.path.abspath(entry.parent / link))
+        if (not Path(link).is_absolute() and sparse_target.parent == source/'packages'
+                and not os.path.lexists(sparse_target/'package.json')):
+            directory(sparse_target.parent)
+            if os.path.lexists(sparse_target):
+                directory(sparse_target)
+                target_stamp = sparse_target.lstat()
+                require(target_stamp.st_dev == source.stat().st_dev and target_stamp.st_uid == os.getuid()
+                        and not target_stamp.st_mode & 0o022 and not target_stamp.st_flags,
+                        'manual-sparse-workspace-target-protected')
+            frozen = guards.git(source, 'show', sha+':'+str((sparse_target/'package.json').relative_to(source)),
+                                timeout=10, check=False)
+            if frozen.returncode or json.loads(frozen.stdout).get('name') != name or os.readlink(entry) != link:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({'path':str(entry),'link':link,'dev':st.st_dev,
+                                           'ino':st.st_ino,'mtimeNs':st.st_mtime_ns,'ctimeNs':st.st_ctime_ns,
+                                           'packageSha256':hashlib.sha256(frozen.stdout.encode()).hexdigest()})
+            return True
         try:
             target = entry.resolve(strict=True)
             if workspace_projects.get(target) == name:
@@ -1080,25 +1103,7 @@ def manual_inspect(repo, state, source, sha, source_identity=manual_source_ident
                                            "packageSha256": hashlib.sha256(raw).hexdigest()})
             return True
         except FileNotFoundError:
-            # Filtered sparse installs can retain links to committed workspace
-            # packages that were never materialized. Only recognize a relative
-            # link into this checkout's exact packages directory, using the
-            # original frozen package identity; never follow an external link.
-            link = os.readlink(entry)
-            target = Path(os.path.abspath(entry.parent / link))
-            if Path(link).is_absolute() or target.parent != source / "packages" or os.path.lexists(target):
-                return False
-            directory(target.parent)
-            frozen = guards.git(source, "show", sha + ":" + str((target / "package.json").relative_to(source)),
-                                timeout=10, check=False)
-            if frozen.returncode or json.loads(frozen.stdout).get("name") != name or os.readlink(entry) != link:
-                return False
-            st = entry.lstat()
-            sparse_workspace_links.append({"path": str(entry), "link": link, "dev": st.st_dev,
-                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
-                                           "ctimeNs": st.st_ctime_ns,
-                                           "packageSha256": hashlib.sha256(frozen.stdout.encode()).hexdigest()})
-            return True
+            return False
     def original_capture_backup(entry):
         if not entry.name.startswith('.ignored_'): return False
         if capture:
