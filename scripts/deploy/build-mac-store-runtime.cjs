@@ -115,7 +115,7 @@ async function build(options){
     const swiftEntries=imageCatalog.customerMacVendorImages.map(image=>'VendorImage('+['digest','manifestBytes','compressedBytes','diskBytes','diskFileBytes','layerCount','configLayerBytes','diskFormat','minHostMajor'].map(key=>key+':'+JSON.stringify(image[key])).join(',')+')');
     write(swiftCatalog,Buffer.from('let compiledVendorImages: [VendorImage] = ['+swiftEntries.join(',')+']\n'));
     execFileSync('/usr/bin/xcrun',['swiftc','-parse-as-library','-swift-version','5','-target','arm64-apple-macos14.0','-O',
-      '-framework','AppKit','-framework','Virtualization','-framework','Security','-framework','ScreenCaptureKit',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
+      '-framework','AppKit','-framework','Virtualization','-framework','Security',path.join(host,'native/mac-store-vm-engine.swift'),swiftCatalog,'-o',path.join(output,'store-vm-engine')],{stdio:'inherit'});
     require(path.join(host,'scripts/build-mac-store-billing.cjs')).build({output:path.join(output,'store-billing-mac'),nodeHeaders,arch:'arm64'});
     const engine=parser.macStoreEngineCodePrefix(read(path.join(output,'store-vm-engine'),8*1024**2));
     const descriptor=parser.parseMacStoreEnginePackage({kind:'aglit-mac-store-engine-package-v1',sourceCommit,version,bundleIdentifier:'ai.aglit.desktop.store',teamIdentifier:'JXF6MR68Q8',codePrefixBytes:engine.bytes,codePrefixSha256:engine.sha256});

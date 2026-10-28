@@ -4,7 +4,6 @@ import { parseComputerSetupResources, type ComputerSetupResources } from '../con
 import { CustomerSetupNameInput, CustomerSetupModelSelect, CustomerSetupProviderButton, customerSetupButtonLayout, customerProviderLabels as providerLabels } from './CustomerSetupFields';
 import { CustomerProgressRing } from './CustomerProgressRing';
 import { CustomerSetupStateHeader } from './CustomerSetupStateHeader';
-import { CustomerSetupDesktopPreview } from './CustomerSetupDesktopPreview';
 import { CustomerVmControls } from './CustomerVmControls';
 import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
@@ -309,7 +308,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {backNavigation}
       <CustomerSetupStateHeader title={reconnecting ? 'Connection paused' : 'Setup paused'} titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
         description={<><SetupFailureAlert failure={error ?? customerSetupFailureDetails(new Error(state?.vm.runtime?.error ?? ''))} className="text-sm leading-6 text-neutral-600" /><p className="mt-6 text-sm leading-6 text-neutral-500">Your mini computer and saved settings are preserved.</p></>} />
-      <CustomerSetupDesktopPreview key={state?.vm.vmId} bridge={bridge} vmId={state?.vm.vmId} />
       {(!draftComplete || requiresConfigurationSave) && !reconnecting
         ? <button className={primaryButton} onClick={() => setSelectedStep(2)}>Review AI account</button>
         : <button className={primaryButton} disabled={!bridge}
@@ -322,7 +320,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <CustomerSetupStateHeader active titleClassName="text-[28px] font-semibold tracking-[-0.035em]" className="space-y-6 text-center"
         title={!state ? 'Opening Aglit…' : reconnecting ? 'Connecting to your mini computer' : step === 0 ? 'Setting up your mini computer' : 'Getting your mini computer ready'}
         description={progressLabel} descriptionRole="status" descriptionClassName="text-sm leading-6 text-neutral-500" />
-      <CustomerSetupDesktopPreview key={state?.vm.vmId} bridge={bridge} vmId={state?.vm.vmId} />
       {state && <button className={button} disabled={!bridge || stopping}
         onClick={() => void stop()}>{stopping ? 'Stopping…' : reconnecting ? 'Stop' : 'Cancel setup'}</button>}
     </div>
@@ -340,7 +337,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
         titleClassName="text-[28px] font-semibold leading-tight tracking-[-0.035em]"
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
-      {!embedded && !accountsOnly && <CustomerSetupDesktopPreview key={state?.vm.vmId} bridge={bridge} vmId={state?.vm.vmId} />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}

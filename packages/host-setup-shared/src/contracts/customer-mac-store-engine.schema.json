@@ -50,10 +50,7 @@
           "pattern": "^[a-f0-9]{64}$"
         },
         "action": {
-          "enum": [
-            "suspend",
-            "preview"
-          ]
+          "const": "suspend"
         }
       }
     },
@@ -779,37 +776,6 @@
           }
         }
       ]
-    },
-    "preview": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "pid",
-        "image"
-      ],
-      "properties": {
-        "kind": {
-          "const": "aglit-mac-store-preview-v1"
-        },
-        "pid": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 2147483647
-        },
-        "image": {
-          "anyOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "string",
-              "maxLength": 1400000,
-              "pattern": "^data:image/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$"
-            }
-          ]
-        }
-      }
     }
   }
 }

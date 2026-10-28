@@ -4,7 +4,6 @@ import CryptoKit
 import Darwin
 import Foundation
 import Security
-import ScreenCaptureKit
 import Virtualization
 
 enum EngineFailure: String, Error {
@@ -437,7 +436,7 @@ func importVendorImage(_ request: [String:String]) throws {
 
 final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var vm: VZVirtualMachine?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
-    var displayWindow: NSWindow?; var previewInFlight = false
+    var displayWindow: NSWindow?
     var listener: Int32 = -1; var listenerStamp: stat?; var listenerSource: DispatchSourceRead?; var signals: [DispatchSourceSignal] = []
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
     func launch(_ request: [String:String]) throws {
@@ -606,35 +605,6 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         var current = stat(); try require(lstat(directory + "/agent.sock",&current) == 0 && current.st_dev == saved.st_dev && current.st_ino == saved.st_ino && current.st_mode & S_IFMT == S_IFSOCK && current.st_uid == getuid() && unlink(directory + "/agent.sock") == 0,.custody)
         listenerStamp = nil
     }
-    // Capture only this helper's exact VM window. currentProcess excludes
-    // physical-host desktop content and never requests screen-recording access.
-    func preview() {
-        guard !previewInFlight else { return }
-        previewInFlight = true
-        func finish(_ image: String?) {
-            DispatchQueue.main.async {
-                self.previewInFlight = false
-                let value: [String:Any] = ["kind":"aglit-mac-store-preview-v1", "pid":getpid(), "image":image as Any? ?? NSNull()]
-                if let data = try? JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) {
-                    FileHandle.standardOutput.write(data + Data([10]))
-                }
-            }
-        }
-        guard #available(macOS 14.4, *), !suspending, let window = displayWindow else { finish(nil); return }
-        let number = CGWindowID(window.windowNumber)
-        SCShareableContent.getCurrentProcessShareableContent { content, error in
-            guard error == nil, let source = content?.windows.first(where: { $0.windowID == number && $0.owningApplication?.processID == getpid() }) else { finish(nil); return }
-            let configuration = SCStreamConfiguration()
-            configuration.width = 960; configuration.height = 720
-            configuration.showsCursor = false; configuration.scalesToFit = true
-            let filter = SCContentFilter(desktopIndependentWindow:source)
-            SCScreenshotManager.captureImage(contentFilter:filter,configuration:configuration) { image, error in
-                guard error == nil, let image,
-                      let png = NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]), png.count <= 1_000_000 else { finish(nil); return }
-                finish("data:image/png;base64," + png.base64EncodedString())
-            }
-        }
-    }
     func observeControl() {
         FileHandle.standardInput.readabilityHandler = { file in
             let bytes = file.availableData
@@ -646,9 +616,9 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
                     let packet = self.control.prefix(upTo:end); self.control.removeSubrange(...end)
                     do {
                         let value = try frame(Data(packet),keys:["kind","nonce","action"])
-                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce && ["suspend","preview"].contains(value["action"]!))
+                        try require(value["kind"] == "aglit-mac-store-engine-control-v1" && value["nonce"] == self.nonce && value["action"] == "suspend")
                         try parentContext(); try require(getppid() == self.parent,.context)
-                        if value["action"] == "preview" { self.preview() } else { self.suspend() }
+                        self.suspend()
                     } catch { emit("refused",error as? EngineFailure ?? .input) }
                 }
             }

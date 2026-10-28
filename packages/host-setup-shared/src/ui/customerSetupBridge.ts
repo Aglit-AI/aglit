@@ -51,7 +51,6 @@ import type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalProvider
 export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetection, CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 
 export type CustomerLocalSetupBridge = {
-  getDesktopPreview?(): Promise<import('../contracts/customer-setup-preview').CustomerSetupPreview | null>;
   getVmControlState?(): Promise<CustomerHostVmControlState>;
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;

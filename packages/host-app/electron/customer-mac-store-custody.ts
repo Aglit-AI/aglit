@@ -83,7 +83,6 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   }
   async create(resources?:ComputerSetupResources){this.live();if(this.creating)throw denied();this.creating=true;this.progress=undefined;
     try{return await this.consumer.create(resources)}finally{this.creating=false}}
-  async desktopPreview(){this.live();return this.consumer.desktopPreview()}
   async current():ReturnType<CustomerMacGuestCustody['current']>{
     this.live();const record=await this.consumer.current();if(!record)return{state:'new',setupMethod:'vendor',imageDigest:customerMacVendorImage.digest};
     return{state:this.creating?'creating':record.state==='enrolled'?'enrolled':'setup',vmId:record.vmId,setupMethod:'vendor',imageDigest:record.imageDigest,
