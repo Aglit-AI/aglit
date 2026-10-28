@@ -5,6 +5,7 @@ import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchas
 import type { PublicApiSchema } from '@aglit-ai/types';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { MobileSubscriptionPage } from './MobileSubscriptionPage';
+import { MobileSubscriptionWelcome } from './MobileSubscriptionWelcome';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
@@ -29,10 +30,14 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(true);
+  const dismissedRef = useRef(true);
+  const purchaseIntent = useRef(0);
+  const closePlans = () => { purchaseIntent.current++; dismissedRef.current = true; setDismissed(true); setError(''); };
+  const openPlans = () => { dismissedRef.current = false; setDismissed(false); setError(''); };
   useEffect(() => {
     if (dismissed || status?.entitled) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { setDismissed(true); return true; });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { closePlans(); return true; });
     return () => back.remove();
   }, [dismissed, status?.entitled]);
   const [introEligible, setIntroEligible] = useState(false);
@@ -99,13 +104,13 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
         finally { if (mounted.current) setBusy(false); }
       })();
     },
-    onPurchaseError: failure => { if (mounted.current) { setBusy(false); if (failure.code !== 'user-cancelled') setError(failure.message); } },
-    onError: () => { if (mounted.current) setError('Unable to reach the store. Please try again.'); },
+    onPurchaseError: failure => { if (mounted.current) { setBusy(false); if (!dismissedRef.current) setError(failure.code === 'user-cancelled' ? '' : failure.message); } },
+    onError: () => { if (mounted.current && !dismissedRef.current) setError('Unable to reach the store. Please try again.'); },
   });
   useEffect(() => {
-    if (iap.connected && !status?.entitled) void iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' })
-      .catch(() => { if (mounted.current) setError('Subscription pricing is unavailable. Please try again.'); });
-  }, [iap.connected, iap.fetchProducts, status?.entitled]);
+    if (iap.connected && !status?.entitled && !dismissed) void iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' })
+      .catch(() => { if (mounted.current && !dismissedRef.current) setError('Subscription pricing is unavailable. Please try again.'); });
+  }, [iap.connected, iap.fetchProducts, status?.entitled, dismissed]);
   const product = iap.subscriptions.find(item => item.id === PRODUCT_ID);
   const androidTrialOffer = product?.platform === 'android'
     ? product.subscriptionOffers.find(offer => {
@@ -135,28 +140,35 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
     return () => { cancelled = true; };
   }, [product]);
   const trial = Platform.OS === 'ios' ? introEligible : hasAndroidTrial;
-  const regularPrice = androidPhases?.[androidPhases.length - 1]?.formattedPrice ?? product?.displayPrice;
+  const androidRecurringPhase = androidPhases?.[androidPhases.length - 1];
+  const regularPrice = product?.platform === 'ios'
+    ? product.subscriptionPeriodUnitIOS === 'month' && Number(product.subscriptionPeriodNumberIOS) === 1
+      ? product.displayPrice?.trim() || undefined : undefined
+    : androidRecurringPhase?.billingPeriod === 'P1M' && androidRecurringPhase.recurrenceMode === 1
+      ? androidRecurringPhase.formattedPrice?.trim() || undefined : undefined;
   const subscribe = async () => {
     if (busy) return;
     if (!iap.connected) { setError('Connecting to the store. Please try again.'); return; }
-    if (!status || !product) return;
+    if (!status || !product || !regularPrice) return;
     if (Platform.OS === 'android' && !androidOffer?.offerTokenAndroid) { setError('This subscription is unavailable in Google Play.'); return; }
+    const intent = purchaseIntent.current;
     setBusy(true); setError('');
     try {
       const current = await refresh();
       if (!mounted.current) return;
+      if (dismissedRef.current || intent !== purchaseIntent.current) { setBusy(false); return; }
       if (current.entitled) { setBusy(false); return; }
       await iap.requestPurchase({ type: 'subs', request: {
         apple: { sku: PRODUCT_ID, appAccountToken: current.appleAccountToken, andDangerouslyFinishTransactionAutomatically: false },
         google: { skus: [PRODUCT_ID], obfuscatedAccountId: current.googleAccountId,
           subscriptionOffers: [{ sku: PRODUCT_ID, offerToken: androidOffer?.offerTokenAndroid ?? '' }] },
       } });
-    } catch { if (mounted.current) { setBusy(false); setError('Unable to start purchase. Please try again.'); } }
+    } catch { if (mounted.current) { setBusy(false); if (!dismissedRef.current) setError('Unable to start purchase. Please try again.'); } }
   };
   const retry = async () => {
     await refresh().catch(() => {});
     if (mounted.current && iap.connected) await iap.fetchProducts({ skus: [PRODUCT_ID], type: 'subs' })
-      .catch(() => { if (mounted.current) setError('Subscription pricing is unavailable. Please try again.'); });
+      .catch(() => { if (mounted.current && !dismissedRef.current) setError('Subscription pricing is unavailable. Please try again.'); });
   };
   const restore = async () => {
     setBusy(true); setError('');
@@ -171,9 +183,13 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
     finally { if (mounted.current) setBusy(false); }
   };
   if (status?.entitled) return <>{children}</>;
+  if (dismissed) return <><StatusBar style="dark" /><MobileSubscriptionWelcome accountEmail={accountEmail}
+    checking={checking} busy={busy} canRestore={iap.connected} error={error}
+    onViewPlans={openPlans} onRestore={() => void restore()}
+    onCheckAccess={() => void refresh().catch(() => {})} onSwitchAccounts={onSignOut} /></>;
   return <><StatusBar style="dark" /><MobileSubscriptionPage accountEmail={accountEmail}
-    dismissed={dismissed} onClose={() => setDismissed(true)} onOpen={() => setDismissed(false)}
+    onClose={closePlans}
     checking={checking} busy={busy} requiresSignIn={requiresSignIn} canRestore={iap.connected} error={error}
-    price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
-    onSubscribe={() => void (status && product ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /></>;
+    productTitle={product?.title} price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
+    onSubscribe={() => void (status && product && regularPrice ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /></>;
 }
