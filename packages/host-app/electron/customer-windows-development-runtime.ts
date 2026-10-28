@@ -50,6 +50,16 @@ process.stdin.on('end',()=>{void(async()=>{
  await call('promote',{appPath:active.appPath,generationId,phase:'activate',completion:'serving',expectedActiveGenerationId:before.activeGenerationId});
  const after=await call('inventory');
  if(after.supervisorPid!==before.supervisorPid||after.activeGenerationId!==generationId||!after.generations.some(g=>g.id===generationId&&g.live&&g.gitCommit===r.sourceCommit))throw Error('Requested development runtime selection is unconfirmed');
- process.stdout.write(JSON.stringify({generationId,sourceCommit:r.sourceCommit,supervisorPid:after.supervisorPid}));
+ // Only a positively selected generation consumed this request's archive.
+ // Unknown activation outcomes retain their input for original-owner recovery.
+ let incomingArchiveRetained=true;
+ try{
+  const expected=path.join(profile,'deploy','development-incoming',r.requestId+'.runtime.gz'),stat=fs.lstatSync(r.archive);
+  if(path.resolve(r.archive)===expected&&fs.realpathSync(r.archive)===expected&&stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1&&crypto.createHash('sha256').update(fs.readFileSync(r.archive)).digest('hex')===r.archiveSha256){
+   const current=fs.lstatSync(r.archive);
+   if(current.dev===stat.dev&&current.ino===stat.ino&&current.size===stat.size&&current.mtimeMs===stat.mtimeMs&&current.ctimeMs===stat.ctimeMs){fs.unlinkSync(r.archive);incomingArchiveRetained=false;}
+  }
+ }catch{/* Preserve an unconfirmed cleanup without reinterpreting activation. */}
+ process.stdout.write(JSON.stringify({generationId,sourceCommit:r.sourceCommit,supervisorPid:after.supervisorPid,incomingArchiveRetained}));
 })().catch(()=>{process.stderr.write('Development runtime failed; original supervisor retains the authoritative outcome');process.exitCode=1})});
 `;
