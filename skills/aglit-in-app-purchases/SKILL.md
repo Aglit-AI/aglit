@@ -27,6 +27,10 @@ Explain which features require payment before the purchase action. Provide an ob
 
 An icon-only exit is appropriate: use the standard back symbol to return through a navigation hierarchy and the standard close symbol to dismiss a modal/settings dialog. Give it the matching accessible name, a usable hit area and keyboard support; do not require a long visible text label. Match the actual destination, following [Apple's toolbar navigation guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars).
 
+For purchase-flow design review, read the pinned [RevenueCat paywall-design skill](../revenuecat-paywall-design/SKILL.md) with its [Aglit scope and provenance](../revenuecat-paywall-design/UPSTREAM.md). Use general design and disallowed-practice guidance as secondary references; our custom StoreKit/expo-iap flows do not use its RevenueCat dashboard, CLI or SDK operations. Check claims against Apple's current [In-App Purchase guidance](https://developer.apple.com/design/human-interface-guidelines/apple-in-app-purchase), [subscription presentation guidance](https://developer.apple.com/app-store/subscriptions/#clearly-describing-subscriptions) and the actual rejection.
+
+Review the full welcome → explicit View plans → purchase page → Back → same welcome journey. The requested welcome is a distinct product/account/help surface, not the same sales page with its price cards hidden. Do not follow dismissal/cancellation with another offer or automatically reopen checkout. Return Mac settings to the actual existing Host home with available local-computer functionality. This is the requested product design; do not describe one specific welcome layout as a universal Apple requirement or claim compliance from an exit control or source preview alone.
+
 ## Apple metadata and submission
 
 Inspect every configured localization, not just the primary English listing. Include a functional Standard EULA link in each App Description unless an authorized custom EULA is actually configured, and a functional privacy URL in each applicable Privacy Policy field. Preserve other localized copy and reviewer access instructions.
