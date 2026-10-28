@@ -3,10 +3,11 @@ import customerGuestPermissionProgram from '../../../scripts/deploy/managed-maco
 import customerGuestVendorPolicyProgram from '../../../scripts/deploy/managed-macos-customer-vendor-policy.py';
 import { customerGuestBrowserBootstrapSource } from './customer-guest-browser-bootstrap';
 import { spawn } from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import { isIP } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
-import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
+import { customerGuestSshOptions, runCustomerGuestCommand, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 import { customerMacCodexRelease, customerNativePublicAssetsSource } from '../../host-setup-shared/src/contracts/customer-native-public-assets';
@@ -111,6 +112,7 @@ process.stdin.on('end',()=>{try{
  const managedPermissions=path.join(stage,'managed-permissions.py');fs.writeFileSync(managedPermissions,${JSON.stringify(customerGuestPermissionProgram)},{flag:'wx',mode:384});
  const vendorPolicy=path.join(stage,'vendor-policy.py');fs.writeFileSync(vendorPolicy,${JSON.stringify(customerGuestVendorPolicyProgram)},{flag:'wx',mode:384});
  const policy=JSON.parse(run('/usr/bin/python3',[vendorPolicy],JSON.stringify({...expected,...(nativeBaseline===undefined?{}:{nativeBaseline})})));
+ if(Object.keys(policy).sort().join(',')==='kind,state'&&policy.kind==='aglit-customer-vendor-policy-resume-v1'&&policy.state==='restart-required'){const error=Error('Guest setup login requires restart');error.code='AGLIT_GUEST_LOGIN_RESTART_REQUIRED';throw error;}
  if(policy.kind!=='aglit-customer-vendor-policy-v1'||policy.assessmentsEnabled!==true||policy.identifiedDevelopersEnabled!==true||policy.notarizedDevelopersEnabled!==true)throw Error('Guest vendor policy unavailable');
  progress('chrome');installStep='chrome';
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
@@ -141,7 +143,7 @@ process.stdin.on('end',()=>{try{
  const microphoneCable=JSON.parse(run('/bin/sh',['-c',${JSON.stringify(blackHoleGuestInstallCommand('interactive'))}]));
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap},microphoneCable}));
-}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,step:installStep,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
+}catch(error){const reasons=['Vendor download changed','Invalid vendor version','Vendor destination appeared during installation','Reviewed official vendor installer required'];process.stderr.write(JSON.stringify({kind:'aglit-guest-prerequisite-failed-v1',phase:installPhase,step:installStep,command:error?.nativeCommand??null,status:error?.nativeStatus??null,timedOut:error?.timedOut===true,reason:reasons.includes(error?.message)?error.message:null,nativeCode:['ENOENT','EEXIST','EACCES','ENOSPC'].includes(error?.code)?error.code:null,browserPhase:error?.browserPhase??null,browserPolicyPhase:error?.browserPolicyPhase??null,browserPolicyReason:error?.browserPolicyReason??null,vendorPolicyPhase:error?.vendorPolicyPhase??null,vendorPolicyErrorCode:error?.vendorPolicyErrorCode??null,vendorPolicyControls:error?.vendorPolicyControls??[]})+'\n');if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');if(error?.code==='AGLIT_GUEST_LOGIN_RESTART_REQUIRED')process.stdout.write('guest-login-restart-required');process.exitCode=1}finally{cleanup()}});
 `; }
 export const customerGuestNativeBootstrapProgram = nativeBootstrapProgram(true);
 // Source setup installs and verifies its native helper before the same permission bootstrap.
@@ -158,11 +160,11 @@ export const customerGuestNativeBootstrapLaunchProgram=compressedNativeBootstrap
 export const customerGuestDevelopmentNativeBootstrapLaunchProgram=compressedNativeBootstrap(customerGuestDevelopmentNativeBootstrapProgram);
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
-export async function bootstrapCustomerGuestNative(deps: {
+async function bootstrapCustomerGuestNativeAttempt(deps: {
   enrollment: NativeCustomerGuestEnrollment; privateIp: string;
   assertLive(): Promise<void>; assertConsent(): Promise<void>; signal: AbortSignal;
   progress?(phase: 'vendor-policy' | 'chrome' | 'codex' | 'computer-tools' | 'microphone'): void;
-}): Promise<CustomerGuestNativeInstalledReceipt> {
+}, recoveryAllowed: boolean): Promise<CustomerGuestNativeInstalledReceipt> {
   if (isIP(deps.privateIp) !== 4 || !/^(10\.|192\.168\.)/.test(deps.privateIp))
     throw new Error('Enrolled private VM address required');
   const options = validateLocalMacGuestOptions(deps.enrollment.options);
@@ -177,7 +179,8 @@ export async function bootstrapCustomerGuestNative(deps: {
   await deps.assertLive(); await deps.assertConsent(); await deps.assertLive();
   if (deps.signal.aborted) throw new Error('Guest native installation cancelled');
   const node = '"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
-  const output = await new Promise<string>((resolve, reject) => {
+  let output: string;
+  try { output = await new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options, 'bootstrap'),
       `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(customerGuestNativeBootstrapLaunchProgram)],
       { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
@@ -209,14 +212,45 @@ export async function bootstrapCustomerGuestNative(deps: {
     });
     child.stdin.on('error', () => child.kill());
     child.once('error', () => { reject(new Error('Guest native installation transport unavailable')); });
-    child.once('close', code => { if (code !== 0 || exceeded) reject(Object.assign(new Error(output==='vendor-update-required'
+    child.once('close', code => { if (code !== 0 || exceeded) reject(Object.assign(new Error(output==='guest-login-restart-required' ? 'Mini computer setup login requires restart' : output==='vendor-update-required'
       ? 'The official AI app download changed. Update Aglit before continuing setup.'
       : 'Guest native prerequisite installation failed; review the VM vendor installer and retry'),{nativeFailure})); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
       hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision,nativeBaseline}));
   });
+  } catch(error) {
+    if(!(error instanceof Error)||error.message!=='Mini computer setup login requires restart')throw error;
+    if(!recoveryAllowed)throw Error('Mini computer desktop is still locked after setup recovery');
+    await deps.assertLive();await deps.assertConsent();
+    const before=await observeSetupBoot(options,deps.privateIp,deps.signal);
+    await runCustomerGuestCommand('/usr/bin/ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${deps.privateIp}`,
+      'sudo -n /sbin/shutdown -r now'],deps.assertLive,deps.signal,15000);
+    const deadline=performance.now()+120000;
+    while(performance.now()<deadline){
+      await delay(2000,undefined,{signal:deps.signal});await deps.assertLive();await deps.assertConsent();
+      let after:string;try{after=await observeSetupBoot(options,deps.privateIp,deps.signal)}catch{deps.signal.throwIfAborted();continue}
+      if(after!==before)return bootstrapCustomerGuestNativeAttempt(deps,false);
+    }
+    throw Error('Mini computer setup restart did not complete');
+  }
   await deps.assertLive();
   return parseCustomerGuestNativeInstalledReceipt(output);
+}
+
+export function bootstrapCustomerGuestNative(deps:Parameters<typeof bootstrapCustomerGuestNativeAttempt>[0]):Promise<CustomerGuestNativeInstalledReceipt>{
+  return bootstrapCustomerGuestNativeAttempt(deps,true);
+}
+
+async function observeSetupBoot(options:ReturnType<typeof validateLocalMacGuestOptions>,ip:string,signal:AbortSignal):Promise<string>{
+  return new Promise((resolve,reject)=>{
+    const child=spawn('/usr/bin/ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${ip}`,
+      '/usr/sbin/sysctl -n kern.boottime'],{stdio:['ignore','pipe','ignore'],signal});
+    let output='';const timer=setTimeout(()=>child.kill('SIGKILL'),8000);
+    child.stdout.on('data',bytes=>{output+=bytes;if(output.length>256)child.kill('SIGKILL')});
+    child.once('error',error=>{clearTimeout(timer);reject(error)});
+    child.once('close',code=>{clearTimeout(timer);const match=/^\{ sec = ([0-9]+), usec = [0-9]+ \}/.exec(output);
+      code===0&&output.length<=256&&match?resolve(match[1]):reject(Error('Original mini computer boot unavailable'))});
+  });
 }
 
 export function parseCustomerGuestNativeInstalledReceipt(output: string): CustomerGuestNativeInstalledReceipt {
