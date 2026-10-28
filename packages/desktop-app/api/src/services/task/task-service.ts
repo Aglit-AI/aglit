@@ -237,6 +237,7 @@ type CachedBundledTaskDefinitions = {
 };
 
 type ChatSessionTaskMetadataUpdate = {
+  renameChatTask?: boolean;
   title?: string | null;
   latestUpdate?: string | null;
   requestedByEmail?: string | null;
@@ -2059,7 +2060,9 @@ export class TaskService {
       currentName.toLowerCase().startsWith('chat with ');
     const isGenericChatTaskDescription =
       !currentDescription || currentDescription.toLowerCase() === 'chat session task';
-    const nextName = title && isGenericChatTaskName ? title : task.name;
+    const nextName = title && (isGenericChatTaskName ||
+      updates.renameChatTask === true &&
+      (task.source === 'chat-session' || task.source === 'aide-chat-request')) ? title : task.name;
     const nextDescription =
       latestUpdate && isGenericChatTaskDescription ? latestUpdate : task.description;
     const nextRequestedByEmail =

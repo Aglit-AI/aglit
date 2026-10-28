@@ -267,6 +267,8 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  /** Persistent session-scoped cover. Takes precedence over automatic tool previews. */
+  coverImageAssetUri?: string | null;
   /** Canonical stand-up designation; an explicit user star choice takes precedence. */
   defaultStarred?: boolean;
   /** Explicit session reasoning choice; null resets inheritance to the current agent default. */
@@ -702,6 +704,7 @@ export interface ToolExecutionRecord {
  * Sanitized session context for remote list views - strips sensitive paths and profile info
  */
 export interface SanitizedSessionContext {
+  coverImageAssetUri?: string | null;
   providerSettings?: ProviderModelSettings;
   hasPendingApproval?: boolean;
   hasError?: boolean;

@@ -12,6 +12,7 @@
  * Usage: npx tsx --watch api/dev-server.ts
  */
 
+import { configureSourceDevelopmentSdkOperator } from './source-development-sdk-operator';
 import 'reflect-metadata';
 import http from 'http';
 import path from 'path';
@@ -29,6 +30,13 @@ import {
 import { PathManager } from './src/utils/path-manager';
 import { clearApiCache, clearApiCacheForPaths, clearApiCacheForProviderDirs, isSharedDelegationContractPath } from './hmr-cache';
 import { installHotSwappableHttpHandler } from './hmr-http-handler';
+
+// Source services import the same script assets as the bundled API.
+for (const extension of ['.py', '.ps1', '.sh']) {
+  require.extensions[extension] = (module, filename) => {
+    module.exports = fs.readFileSync(filename, 'utf8');
+  };
+}
 
 const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Default to 0.0.0.0 in dev to avoid IPv4/IPv6 issues.
@@ -49,6 +57,7 @@ process.env.AGLIT_API_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_API_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
 process.env.AGLIT_SDK_IPC_DIR = apiIpcDir;
 process.env.AGLIT_SDK_IPC_CONFIG_PATH = apiIpcConfigPath;
+configureSourceDevelopmentSdkOperator(userDataPath, apiIpcConfigPath);
 // Set dev app ID for XPC service name
 if (process.platform === 'darwin') {
   process.env.ELECTRON_APP_ID = 'ai.aglit.desktop.dev';

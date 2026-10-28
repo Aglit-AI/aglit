@@ -16,7 +16,21 @@ $defs:
             resolvedToolId: p1_system
       title:
         type: string
-        description: Short descriptive task title for the session.
+        description: >-
+          Short descriptive title for the session. Also updates the name of an automatically
+          generated chat task; existing workspace task names are preserved.
+      cover_image:
+        type: [string, 'null']
+        minLength: 1
+        maxLength: 2048
+        pattern: '^/session-assets/'
+        description: >-
+          Optional persistent cover for this chat in Recent chats. Use the exact image
+          /session-assets/<agent>/<session>/... URI from this chat, such as a useful
+          screenshot, finished artifact, or an image generated for the topic. Choose a
+          recognizable image that works as a square thumbnail. It stays fixed as tools
+          run. Omit to keep the current cover; pass null to restore automatic previews.
+          Keep the existing title when only changing the cover.
       createTask:
         type: boolean
         default: false
@@ -39,6 +53,9 @@ $defs:
       title:
         type: string
         description: The applied task title.
+      coverImageAssetUri:
+        type: [string, 'null']
+        description: The saved session-scoped cover, or null for automatic previews.
       createTask:
         type: boolean
         description: Whether this call explicitly requested tracked task creation.
