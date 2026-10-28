@@ -5,7 +5,6 @@
 // the only VM/runtime owner; this process never starts physical Desktop.
 const {spawn, spawnSync}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net');
-const dns=require('node:dns').promises;
 const root=path.resolve(__dirname,'../..');
 const children=new Set();
 let host,stopping=false;
@@ -64,12 +63,12 @@ function start(service){
 async function main(){
  if(process.platform!=='darwin')throw Error('Mac native shared stack required');
  if(process.env.AGLIT_DEV_WITH_MOBILE==='1')throw Error('Mobile composition requires the existing interactive tmux entry; this supervisor owns only the native Mac shared stack');
- if(!fs.existsSync(path.join(root,'.env.development')))throw Error('Provision the approved .env.development first');
- const loaded=require('dotenv').parse(fs.readFileSync(path.join(root,'.env.development')));
+ const envPath=path.join(root,'.env.development');
+ const loaded=fs.existsSync(envPath)?require('dotenv').parse(fs.readFileSync(envPath)):{};
  for(const [key,value]of Object.entries(loaded))if(process.env[key]===undefined)process.env[key]=value;
- if(!require('./local-aglit-dev-certs').resolveLocalDevTlsCerts())throw Error('Local HTTPS setup is missing; use the existing dev:setup-aglit-dev workflow');
- const addresses=await dns.lookup('console.aglit.app',{all:true});
- if(!addresses.length||addresses.some(item=>item.address!=='127.0.0.1')||!await connect(443))throw Error('Existing local HTTPS routing for console.aglit.app:443 is required');
+ for(const [key,value]of Object.entries({AGLIT_LOCAL_APP_HOSTNAME:'localhost',AGLIT_LOCAL_APP_PUBLIC_ORIGIN:'http://localhost:8788'})){
+  if(process.env[key]&&process.env[key]!==value)throw Error(`Native source development requires ${key}=${value}`);process.env[key]=value;
+ }
  for(const [name,value]of Object.entries({VITE_DESKTOP_APP_PORT:'5174',AGLIT_LOCAL_DESKTOP_VITE_PORT:'5174',AGLIT_LOCAL_APP_VITE_PORT:'6173',AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT:'8788',AGLIT_LOCAL_PUBLIC_API_PORT:'8787',AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT:'8789',AGLIT_LOCAL_PUBLIC_API_INSPECTOR_PORT:'9229',AGLIT_LOCAL_SUBDOMAIN_INSPECTOR_PORT:'9230'})){
   if(process.env[name]&&process.env[name]!==value)throw Error(`Shared native stack requires ${name}=${value}`);process.env[name]=value;
  }
@@ -98,6 +97,6 @@ async function main(){
  }
  if(stopping)return;
  if(process.env.AGLIT_DEV_WITH_ELECTRON!=='0')host=start({name:'Native Aglit Host',cwd:'.',args:[path.join(root,'packages/host-app/scripts/start-mac-host.cjs')]});
- console.info('[dev] Local services are ready at https://console.aglit.app/; native Host source admission and guest readiness are reported by Host.');
+ console.info('[dev] Local services are ready at http://localhost:8788/; native Host source admission and guest readiness are reported by Host.');
 }
 if(require.main===module)main().catch(error=>{console.error(`[dev] ${error.message}`);void stop(1)});
