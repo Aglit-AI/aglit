@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Development-only: serve the real dist-app inside Linux. API requests retain
+// Development-only: serve the shared console renderer inside Linux. API requests retain
 // normal production authentication through the same fixed proxy as Vite dev.
 const http = require('node:http');
 const https = require('node:https');

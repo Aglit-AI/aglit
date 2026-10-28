@@ -5,9 +5,11 @@ The existing mobile computer now has an optional iOS guest adapter, asynchronous
 file tools and Linux command execution. Its existing Browser icon opens the
 owned phone-loopback forward to guest port 8000. The real app compiled, bundled
 and development-signed on the original VM with a local SDK26 compatibility
-fallback. The development copy was installed on the original physical iPhone.
-The complete Browser-icon journey remains an acceptance gate; source changes
-and the separate evaluation app do not establish that journey.
+fallback. On the original physical iPhone, the existing Lucas computer's Browser
+icon opened the actual shared Aglit console at `http://127.0.0.1:18976/`.
+The console currently displays **This employee is unavailable**; authenticated
+API/employee sessions and inference remain unverified. This establishes local
+frontend serving and navigation, rather than a complete on-phone Aglit backend.
 
 `scripts/mobile/prepare-linux-preview.py` stages a separate development-signed
 copy of the real app with a pinned evaluation core and firmware. It refuses
@@ -37,13 +39,19 @@ For each new `RCT_EXTERN_METHOD`, verify its matching Swift `@objc` selector in
 the compiled app and exercise the actual phone call. A declaration can compile
 while its implementation is missing, leaving the JavaScript promise pending.
 
-The preview frontend is the actual `packages/web-app` build, served inside the
-guest by `scripts/mobile/linux-preview-server.cjs`. Build it with
-`VITE_PUBLIC_API_BASE_URL=/__aglit-prod/api` and
-`VITE_PUBLIC_CHAT_BASE_URL=/__aglit-prod`. This fixed-origin development proxy
-uses the remote production backend and retains its authentication. It is not
-an on-phone Public API implementation. The server rejects foreign Host headers;
-API WebSockets/HMR and a full authenticated journey are not qualified.
+Build the actual shared `packages/desktop-app` console renderer with
+`node scripts/mobile/build-linux-console-preview.mjs /absolute/new-output`.
+The `packages/web-app` root bundle renders the marketing page and is not the
+console acceptance target. The helper builds only the browser entry, disables
+the checker, and injects routing configuration with `authReady: false`, without
+user/device IDs or tokens. It does not package Electron. The helper copies the
+available public application icons alongside the compiled console assets.
+
+`scripts/mobile/linux-preview-server.cjs` serves those files inside the guest.
+Its fixed `/__aglit-prod` proxy uses the remote production backend and retains
+authentication; it is not an on-phone Public API implementation. The server
+rejects foreign Host headers. API WebSockets/HMR and a full authenticated journey
+are not qualified.
 Provision a fresh development image with
 `scripts/mobile/install-linux-preview.sh agent.py linux-preview-server.cjs dist-app`
 inside the guest. It requires the existing `mobile` user, Python 3 and
@@ -96,6 +104,24 @@ flow, not root execution of every terminal command.
 
 ## What the physical iPhone established
 
+The real `ai.aglit.mobile` development build, using native source `4702c64624`,
+was installed in place on the original iPhone 14 Pro (iOS 26.5.2), preserving its
+account, existing Lucas registry entry and guest disk. Actual product checks:
+
+- **This Phone → Lucas → Open computer → Browser** opened the local console.
+  A fresh tab and minimizing/reopening through the existing Browser icon were
+  exercised, with the final default URL inspected as `http://127.0.0.1:18976/`.
+- The existing Terminal executed Bash as uid **1000**, with Node **24.22.1**.
+  It installed a hash-verified console bundle into the same guest web project;
+  the guest web server returned HTTP 200 for the actual console HTML/assets.
+- The local page rendered the real console header, employee selector, chat,
+  tasks and account controls. Its employee connection remained unavailable;
+  no successful authentication, remote employee operation or inference is claimed.
+- Cold startup took minutes in the current development image. These checks
+  do not establish a release memory/performance budget.
+- Original-resolution phone screenshots were captured and inspected in the
+  originating task. Temporary transfer listeners and USB forwards were stopped.
+
 An isolated evaluation app ran Debian 12 ARM64 using UTM SE 5.0.8's interpreter
 core on an iPhone 14 Pro with iOS 26.5.2. One virtual CPU and 768 MiB guest RAM:
 
@@ -112,12 +138,13 @@ core on an iPhone 14 Pro with iOS 26.5.2. One virtual CPU and 768 MiB guest RAM:
   development channel on this phone: uid 1000 execution, Node child_process, cwd
   return, file read/list/write, stale-save rejection, unknown-field rejection with
   no created file, and cancellation of a running process group. The iOS adapter
-  now uses virtio transport, but its installed-app acceptance is still pending.
-- The actual built Aglit web frontend also returned HTTP 200 inside this guest.
-  Its fixed-origin proxy uses the remote production API; full authentication,
-  API WebSockets and the existing mobile Browser icon remain unverified.
+  now uses virtio transport; real-app Terminal execution is established above,
+  while connected cancellation/editor qualification remains open.
+- A built frontend also returned HTTP 200 in the evaluation guest. The actual
+  console rendering and existing Browser-icon evidence come from the real-app
+  checks above, rather than that earlier HTTP-only check.
 - The full Aglit Public API and complete agent turn have not been qualified inside
-  this guest. The installed production Aglit app was preserved.
+  this guest. The real app was upgraded in place for development, preserving data.
 
 Current workerd exposed a QEMU TCTI bug: reversed strict/inclusive vector
 comparisons mishandle equality. `CMLT` applied to two zero lanes produced all ones.

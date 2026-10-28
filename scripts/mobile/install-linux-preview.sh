@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run inside the disposable Linux development image, never on the phone host.
-# Inputs: owned agent.py, linux-preview-server.cjs, actual built dist-app folder.
+# Inputs: owned agent.py, linux-preview-server.cjs, actual built console folder.
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'Image provisioning requires guest root' >&2; exit 1; }
 [ "$#" = 3 ] || { echo 'Usage: install-linux-preview.sh agent.py server.cjs dist-app' >&2; exit 1; }
