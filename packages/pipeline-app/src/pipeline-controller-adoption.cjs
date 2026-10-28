@@ -13,16 +13,15 @@ function createAutomaticControllerAdoption({supervisor,initialCandidate,installe
    if(qualification!=='serving'){status={phase:qualification==='retired'?'parent-retired':'parent-unqualified'};return;}
   }
   const initial=supervisor.inspect();
-  if(!initial.ready&&['idle','activating','interrupted'].includes(initial.phase)){
+  if(initial.ready||['idle','activating','interrupted'].includes(initial.phase)){
    try{
     const candidate=await initialCandidate();
-    if(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection()){
+    if(!initial.ready&&(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection())){
      await supervisor.restore(candidate);
-     // Restoring the exact selected worker recovers its original custody. Then
-     // hand it off normally if the installed Desktop contains a newer worker.
-     await supervisor.adopt(candidate);
     }
-    else await supervisor.adopt(candidate);
+    // Reconcile even when restoration left the older worker ready, or a prior
+    // handoff deferred for live owners. An unchanged candidate is a no-op.
+    await supervisor.adopt(candidate);
     lastError='';
    }catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
   }
