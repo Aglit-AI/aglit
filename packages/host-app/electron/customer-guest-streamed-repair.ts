@@ -50,6 +50,19 @@ export async function stageStreamedCustomerGuestRepair(deps:{
   const fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),initial=fs.fstatSync(fd);
   const unchanged=()=>{const after=fs.fstatSync(fd),named=fs.lstatSync(archive);
     if(initial.dev!==after.dev||initial.ino!==after.ino||initial.size!==after.size||initial.mtimeMs!==after.mtimeMs||initial.ctimeMs!==after.ctimeMs||initial.uid!==after.uid||initial.mode!==after.mode||after.nlink!==1||named.dev!==after.dev||named.ino!==after.ino)throw unavailable();};
+  const stream=(start:number,end:number)=>{
+    unchanged();
+    // Destroying a ReadStream closes its descriptor even with autoClose:false.
+    // Each reader therefore owns a separate checked descriptor; the admission
+    // descriptor remains held for ZIP inventory and all later identity checks.
+    const reader=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const current=fs.fstatSync(reader);
+      if(current.dev!==initial.dev||current.ino!==initial.ino||current.size!==initial.size||current.mtimeMs!==initial.mtimeMs||
+        current.ctimeMs!==initial.ctimeMs||current.uid!==initial.uid||current.mode!==initial.mode||current.nlink!==1)throw unavailable();
+      return fs.createReadStream(archive,{fd:reader,autoClose:true,start,end});
+    }catch(error){fs.closeSync(reader);throw error;}
+  };
   const command=(program:string)=>preflight+'\n/usr/bin/python3 -I -c '+quote(program);
   const request=async(program:string,input:Buffer,maximum:number)=>new Promise<Buffer>((resolve,reject)=>{
     const child=spawn('/usr/bin/ssh',[...sshArgs,destination,command(program)],{stdio:['pipe','pipe','ignore'],signal});
@@ -61,7 +74,7 @@ export async function stageStreamedCustomerGuestRepair(deps:{
   });
   const chunks=async function*(member:Member){
     if(member.size===0){unchanged();return;}
-    const source=fs.createReadStream(archive,{fd,autoClose:false,start:member.data,end:member.data+member.compressed-1});
+    const source=stream(member.data,member.data+member.compressed-1);
     const decoded=member.method===8?source.pipe(createInflateRaw()):source;
     const fail=(error:Error)=>decoded.destroy(error);if(decoded!==source)source.on('error',fail);
     let produced=0;
@@ -72,7 +85,7 @@ export async function stageStreamedCustomerGuestRepair(deps:{
   try{
     if(!initial.isFile()||initial.size<1||initial.size>16*1024**3||initial.nlink!==1||![0,process.getuid?.()].includes(initial.uid)||initial.mode&0o022||!/^[a-f0-9]{64}$/.test(sha256))throw unavailable();
     const archiveHash=createHash('sha256');
-    for await(const b of fs.createReadStream(archive,{fd,autoClose:false,start:0,end:initial.size-1})){signal.throwIfAborted();archiveHash.update(b);}
+    for await(const b of stream(0,initial.size-1)){signal.throwIfAborted();archiveHash.update(b);}
     unchanged();if(archiveHash.digest('hex')!==sha256)throw unavailable();
     const members=inventory(fd,initial.size).filter(m=>m.name!=='Aglit AI.app');
     const names=members.filter(m=>!m.directory).map(m=>m.name.slice('Aglit AI.app/'.length));
