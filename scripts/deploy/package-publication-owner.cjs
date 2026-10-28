@@ -213,14 +213,17 @@ async function authorize(authorityFile,inputFile,action='package-publication-aut
 }
 function authorizePackagePublication(authorityFile,inputFile,action='package-publication-authorize'){
  const flag=Object.keys(writeActions).find(key=>writeActions[key]===action);need(flag,'package-publication-arguments-denied');
- const deadline=performance.now()+180000;let contention;
+ // Windows includes native custody and ancestry rechecks in this same budget.
+ const nativeTimeout=process.platform==='win32'?300000:120000;
+ const deadline=performance.now()+Math.max(180000,nativeTimeout);let contention;
  for(;;){
  const remaining=deadline-performance.now();if(contention&&remaining<=0)throw contention;
  try{
-  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.min(120000,remaining)):120000;
+  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.min(nativeTimeout,remaining)):nativeTimeout;
   const raw=execFileSync(process.execPath,[__filename,flag,authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:4096,windowsHide:true});
   const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
  }catch(error){
+  if(error.code==='ETIMEDOUT')throw Error('native-publication-authorization-timeout');
   // Only explicit contention of the short latest gate is retried. Ownership,
   // credentials, unknown transport outcomes and source failures remain closed.
   if(action!=='package-publication-latest-acquire'||error.status!==1||error.signal||String(error.stderr).trim()!=='package-publication-coordinator-http-423'||performance.now()>=deadline)throw error;
