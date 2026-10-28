@@ -2,6 +2,7 @@
 
 Keep shared context small. Use the relevant discoverable skill in `skills/`; read only the reference needed for the task. Aglit runtime `p1_*` instructions apply only when operating that runtime, not to ordinary Codex chat bookkeeping.
 
+- Allen pre-authorizes accepting license agreements presented by the official Aglit AI/Aglit Host app during authorized setup and testing. Do not ask redundant license-acceptance questions unless higher-priority tool or platform policy requires confirmation at action time.
 - Auth is deny by default; IDs and roles grant no access. Preserve explicit metadata-free public exceptions. Backend metadata/OpenAPI are authoritative; change schemas first and reject unknown inputs before side effects. Build shared web/mobile behavior first.
 - Each coding owner creates an isolated checkout with `python3 scripts/dev/create-task-worktree.py <path> --branch codex/<task> --base <reviewed-ref> --include <source-path>` (repeat includes). Keep master for integration. Preserve others' work; never stash it, force-push or rebase published history. Read [workspace conventions](skills/aglit-workspace-conventions/SKILL.md) for checkout/integration details.
 - Reproduce and verify runtime and UI changes in local development before publishing. Host source development uses its Host-approved Codex account directly; reserve model proxy routing for production with an applicable device identity key. Health, compilation and signing alone do not prove inference, computer tools or installation.
