@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { inflateRawSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { guestProgram } from './customer-guest-configuration';
@@ -47,8 +46,8 @@ async function rpc(deps:Connection,source:string,data:object,timeout=45000):Prom
 }
 
 function publishSharedGeneration(deps:Connection,g:any){
-  const nativeId=deps.enrollment.options.vmId.slice(6),vmDirectory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',nativeId);
-  if(deps.enrollment.options.sshIdentityFile!==path.join(vmDirectory,'identity'))throw Error('Original native VM storage required');
+  const nativeId=deps.enrollment.options.vmId.slice(6),identity=deps.enrollment.options.sshIdentityFile,vmDirectory=path.dirname(identity);
+  if(!path.isAbsolute(identity)||path.basename(identity)!=='identity'||path.basename(vmDirectory)!==nativeId||path.basename(path.dirname(vmDirectory))!=='store-native-vms')throw Error('Original native VM storage required');
   const checkDir=(p:string,create=false)=>{if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original shared source required')};
   checkDir(vmDirectory);const bootstrap=path.join(vmDirectory,'bootstrap');checkDir(bootstrap);
   let base=bootstrap;for(const name of ['desktop-development',deps.sourceSessionId,'generations']){base=path.join(base,name);checkDir(base,true)}
