@@ -52,7 +52,8 @@ process.on('message',message=>{void(async()=>{
  }
  if(!closed(message,'id,type')||message.type!=='snapshot'||!Number.isSafeInteger(message.id)||message.id<1||!server||stopping)throw Error();
  const names=new Set([path.join(root,'package.json'),path.join(root,'packages/desktop-app/package.json'),
-  path.join(root,'packages/desktop-app/index.html'),...configDependencies]);
+  path.join(root,'packages/desktop-app/index.html'),path.join(root,'packages/desktop-app/postcss.config.cjs'),
+  path.join(root,'packages/desktop-app/tailwind.config.cjs'),...configDependencies]);
  for(const item of server.moduleGraph.idToModuleMap.values())if(item.file)names.add(item.file);
  const files=[];for(const file of names){
   if(typeof file!=='string'||file.includes('\0'))continue;

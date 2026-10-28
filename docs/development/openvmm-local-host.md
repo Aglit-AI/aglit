@@ -525,3 +525,8 @@ exactly the ordinary roots with strict serving enabled. A separate
 `remark-footnotes.js` 500 came from excluding `micromark-util-symbol` from
 optimization, leaving imports of unexported private subpaths. Bundle it normally.
 Neither failure is inferred from the splash timer.
+
+The native producer runs from private custody, so PostCSS explicitly resolves
+its Tailwind config and content paths resolve relative to that config. A 200
+CSS module can otherwise omit utility classes. Include both CSS config files
+in the admitted source snapshot; request success alone is not visible HMR proof.
