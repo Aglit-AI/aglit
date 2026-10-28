@@ -436,6 +436,7 @@ func importVendorImage(_ request: [String:String]) throws {
 
 final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
     var vm: VZVirtualMachine?; var held: [Held] = []; var directory = ""; var nonce = ""; var suspending = false
+    var display: VZVirtualMachineView?
     var listener: Int32 = -1; var listenerStamp: stat?; var listenerSource: DispatchSourceRead?; var signals: [DispatchSourceSignal] = []
     var configurationDigest = ""; var vmId = ""; var control = Data(); var parent: pid_t = 0; var parentTimer: Timer?
     func launch(_ request: [String:String]) throws {
@@ -495,6 +496,11 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.directorySharingDevices = [share]
         try configValue.validate(); for file in held { try file.stable() }
         let machineValue = VZVirtualMachine(configuration:configValue); machineValue.delegate = self; vm = machineValue
+        // Retain a display consumer even without a host window. Configuring a
+        // graphics device alone leaves this headless guest without a display.
+        let displayValue = VZVirtualMachineView(frame:NSRect(x:0,y:0,width:CGFloat(try number("displayWidth",640,4096)),height:CGFloat(try number("displayHeight",480,4096))))
+        displayValue.automaticallyReconfiguresDisplay = false
+        displayValue.virtualMachine = machineValue; display = displayValue
         let running = {
             // The customer app owns presentation. This helper runs the VM headlessly.
             emit("running")
