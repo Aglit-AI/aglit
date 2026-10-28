@@ -38,7 +38,7 @@ function prepare({owner,input,terminalStage,read,children,completionSha256,githu
   const git=args=>execFileSync('git',['--no-optional-locks','-C',input.sourceRoot,...args],{timeout:15000,maxBuffer:2097152,stdio:['ignore','pipe','ignore'],env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'}});
   const head=git(['rev-parse','HEAD']).toString('utf8').trim();need(/^[a-f0-9]{40}$/.test(head));git(['merge-base','--is-ancestor',terminalStage.sourceRevision,head]);
   const rows=Object.entries(terminalStage.tooling);need(rows.length>0&&rows.length<=64);
-  for(const [name,sha]of rows){need(/^[A-Za-z0-9-]+\.(?:cjs|json|ps1|py|md)$/.test(name)&&/^[a-f0-9]{64}$/.test(sha));need(files.hash(git(['show',terminalStage.sourceRevision+':scripts/deploy/'+name]))===sha);}
+  for(const [name,sha]of rows){need(/^[A-Za-z0-9-]+\.(?:cjs|(?:schema\.)?json|ps1|py|md)$/.test(name)&&/^[a-f0-9]{64}$/.test(sha));need(files.hash(git(['show',terminalStage.sourceRevision+':scripts/deploy/'+name]))===sha);}
  }
 
  // The exact reviewed wrapper creates an unnamed, non-inheritable job with
