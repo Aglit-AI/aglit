@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PublicApiSchema } from '@aglit-ai/types';
 import type { createDesktopPublicApiClient } from '../../lib/publicApiClient';
 import type { MacStoreBillingRequest, MacStoreBillingResult } from '../../../../host-setup-shared/src/contracts/mac-store-billing';
-import { WINDOWS_STORE_ANNUAL_PRODUCT, type WindowsStoreBillingRequest, type WindowsStoreBillingResult } from '../../../../host-setup-shared/src/contracts/windows-store-billing';
+import { WINDOWS_STORE_PRODUCTS, type WindowsStorePlan, type WindowsStoreBillingRequest, type WindowsStoreBillingResult } from '../../../../host-setup-shared/src/contracts/windows-store-billing';
 import subscriptionCopy from '../../../../host-setup-shared/src/ui/subscription-copy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
@@ -15,7 +15,8 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
   const native = (window as unknown as { electronAPI?: { windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
   const mac = native?.macStoreBilling, bridge = mac ?? native?.windowsStoreBilling;
   const [status, setStatus] = useState<Status | null>(null);
-  const [catalog, setCatalog] = useState<{ price: string; trialAvailable: boolean; billingPeriod: 'month' | 'year' } | null>(null);
+  const [plan, setPlan] = useState<WindowsStorePlan>('monthly');
+  const [catalog, setCatalog] = useState<{ price: string; trialAvailable: boolean; billingPeriod: 'month' | 'year'; plan: WindowsStorePlan } | null>(null);
   const [checking, setChecking] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,13 +49,14 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
     if (!bridge) return;
     const generation = scope.current; setCatalogBusy(true);
     try {
-      const result = await bridge.request({ action: 'catalog' });
+      const result = mac ? await mac.request({ action: 'catalog' }) : await native!.windowsStoreBilling!.request({ action: 'catalog', plan });
       const windowsResult = result as WindowsStoreBillingResult;
-      if (!mac && (windowsResult.storeId !== WINDOWS_STORE_ANNUAL_PRODUCT.storeId || windowsResult.billingPeriod !== WINDOWS_STORE_ANNUAL_PRODUCT.billingPeriod)) throw new Error('Annual subscription unavailable in Microsoft Store');
-      if (generation === scope.current && typeof result.price === 'string') setCatalog({ price: result.price, trialAvailable: result.trialAvailable === true, billingPeriod: mac ? 'month' : 'year' });
+      const expected = WINDOWS_STORE_PRODUCTS[plan];
+      if (!mac && (windowsResult.plan !== plan || windowsResult.storeId !== expected.storeId || windowsResult.billingPeriod !== expected.billingPeriod)) throw new Error('Selected subscription unavailable in Microsoft Store');
+      if (generation === scope.current && typeof result.price === 'string') setCatalog({ price: result.price, trialAvailable: result.trialAvailable === true, billingPeriod: mac ? 'month' : expected.billingPeriod, plan: mac ? 'monthly' : plan });
     } catch { if (generation === scope.current) setCatalog(null); }
     finally { if (generation === scope.current) setCatalogBusy(false); }
-  }, [bridge, mac]);
+  }, [bridge, mac, plan]);
   useEffect(() => {
     const generation = ++scope.current;
     setStatus(null); setCatalog(null); setError(''); setBusy(false);
@@ -101,9 +103,13 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
         const next = await refresh(); live();
         if (!next.entitled) setError('No active subscription was found for this account.');
       } else {
-        const session = await client.invoke('/subscriptions/windows/session', {}, { signal: AbortSignal.timeout(15000) }); live();
-        if (action === 'purchase' && (session.storeId !== WINDOWS_STORE_ANNUAL_PRODUCT.storeId || session.billingPeriod !== WINDOWS_STORE_ANNUAL_PRODUCT.billingPeriod)) throw new Error('Annual subscription service is unavailable. Try again later.');
-        const result = await native!.windowsStoreBilling!.request({ action, serviceTicket: session.serviceTicket, publisherUserId: session.publisherUserId }); live();
+        if (action === 'purchase' && (!catalog || catalog.plan !== plan)) throw new Error('Selected subscription pricing is unavailable. Try again.');
+        const session = await client.invoke('/subscriptions/windows/session', { plan }, { signal: AbortSignal.timeout(15000) }); live();
+        const expected = WINDOWS_STORE_PRODUCTS[plan];
+        if (action === 'purchase' && (session.plan !== plan || session.storeId !== expected.storeId || session.billingPeriod !== expected.billingPeriod)) throw new Error('Selected subscription service is unavailable. Try again later.');
+        const credentials = { serviceTicket: session.serviceTicket, publisherUserId: session.publisherUserId };
+        const result = action === 'purchase' ? await native!.windowsStoreBilling!.request({ action: 'purchase', plan, ...credentials })
+          : await native!.windowsStoreBilling!.request({ action: 'restore', ...credentials }); live();
         if (result.cancelled) return;
         if (!result.storeKey) throw new Error('Purchase details are unavailable. Try Restore purchases.');
         const next = await client.invoke('/subscriptions/windows/verify', { storeKey: result.storeKey }, { signal: AbortSignal.timeout(60000) }); live();
@@ -130,8 +136,13 @@ export function SharedSubscriptionSettings({ userId, client, nativeStatus, openE
       {status.hasSubscription && status.store ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Managed through {storeNames[status.store]}. You can use it on all your devices.</p> : null}
       {status.trialActive && status.trialExpiresAt ? <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Account trial ends {new Date(status.trialExpiresAt).toLocaleDateString()}.</p> : null}
     </div> : bridge ? <div className="space-y-3">
+      {!mac ? <fieldset className="flex flex-wrap gap-4" disabled={busy || checking || catalogBusy}>
+        <legend className="mb-2 text-xs font-medium">Billing period</legend>
+        <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'monthly'} onChange={() => { setCatalog(null); setPlan('monthly'); }} />Monthly</label>
+        <label className="flex items-center gap-2"><input type="radio" name="windows-subscription-plan" checked={plan === 'yearly'} onChange={() => { setCatalog(null); setPlan('yearly'); }} />Yearly</label>
+      </fieldset> : null}
       {catalog ? <><p className="text-lg font-medium">{catalog.price} per {billingPeriod}</p><p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">{catalog.trialAvailable ? '1 month free, then ' + catalog.price + ' per ' + billingPeriod + '. ' : ''}Renews {billingPeriod === 'year' ? 'annually' : 'monthly'} unless cancelled. Cancel in your {mac ? 'App Store' : 'Microsoft account'} subscription settings before renewal to avoid the next charge.</p></> : <p className="text-xs text-neutral-600 dark:text-neutral-400">Subscription pricing is currently unavailable in {mac ? 'App Store' : 'Microsoft Store'}. You can still restore an existing purchase.</p>}
-      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : mac ? 'Subscribe monthly' : 'Subscribe annually'}</button>
+      <button className={button + ' bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'} disabled={busy || catalogBusy || !status || !catalog} onClick={() => void transact('purchase')}>{busy ? 'Connecting…' : catalog?.trialAvailable ? 'Start free trial' : mac || plan === 'monthly' ? 'Subscribe monthly' : 'Subscribe annually'}</button>
     </div> : <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">Subscribe in the Aglit iOS or Android app. Your subscription will also work here when you sign in with the same account.</p>}
     {error ? <p role="alert" className="text-xs leading-5">{error}</p> : null}
     {userId ? <div className="flex flex-wrap gap-2">

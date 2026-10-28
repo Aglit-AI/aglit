@@ -752,6 +752,9 @@ const routeSpecOverrides: RouteSpecOverrides = {
   '/subscriptions/cancel': {
     buildJsonBody: input => input as PublicApiSubscriptionMutationInput,
   },
+  '/subscriptions/windows/session': {
+    buildQuery: input => ({ plan: input.plan }),
+  },
 };
 
 const buildDefaultRoutePath = <Path extends PublicApiRoutePath>(

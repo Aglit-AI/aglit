@@ -369,12 +369,21 @@ export interface GeneratedPublicApiRoutes {
     output: unknown;
   };
   '/subscriptions/windows/session': {
-    input: {};
+    input: {
+  "plan"?: "monthly" | "yearly";
+};
     output: {
   "serviceTicket": string;
   "publisherUserId": string;
-  "storeId": string;
-  "billingPeriod": string;
+  "plan": "monthly";
+  "storeId": "9PK11WMNKCJX";
+  "billingPeriod": "month";
+} | {
+  "serviceTicket": string;
+  "publisherUserId": string;
+  "plan": "yearly";
+  "storeId": "9NRRSX6GNSL0";
+  "billingPeriod": "year";
 };
   };
   '/subscriptions/windows/verify': {
