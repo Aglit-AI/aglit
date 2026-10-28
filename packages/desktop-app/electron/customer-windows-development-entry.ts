@@ -52,6 +52,21 @@ export async function startWindowsCustomerDevelopmentEntry(){
       assertCurrent(){nativeHeld.assertCurrent();sessionHeld.assertCurrent();const current=readCustomerWindowsGuestLocalOwner(profile);if(!current||!equal(current,owner))throw Error('The original Windows development owner changed');}});
     Object.defineProperty(process,Symbol.for('aglit.native-windows-customer-development-v1'),{value:admission,writable:false,configurable:false});
     source=await admission.prepareGeneration(generation);registry.setInitialGeneration(source);
+    // Source origin settings are installed only after the original guest can
+    // actually reach both physical-host development services through its relay.
+    for(const port of [8787,5174]){
+      const response=await fetch('http://127.0.0.1:'+port+(port===8787?'/health':'/@vite/client'),{redirect:'error',signal:AbortSignal.timeout(20000)});
+      if(!response.ok)throw Error('The original development source forward is unavailable');
+      const reader=response.body?.getReader();if(!reader)throw Error('The development service returned no body');
+      const chunks:Buffer[]=[];let total=0;
+      try{while(true){const result=await reader.read();if(result.done)break;if((total+=result.value.length)>2*1024**2)throw Error('The development service response exceeds its bound');chunks.push(Buffer.from(result.value));}}
+      finally{await reader.cancel();}
+      const text=Buffer.concat(chunks).toString('utf8');
+      if(port===8787?JSON.parse(text).status!=='healthy':!text.includes('createHotContext'))throw Error('The original source development service was not verified');
+    }
+    process.env.AGLIT_PUBLIC_API_URL='http://127.0.0.1:8787';process.env.AGLIT_PUBLIC_API_BASE_URL='http://127.0.0.1:8787';
+    process.env.VITE_DEV_SERVER_URL='http://127.0.0.1:5174';
+    if(process.env.AGLIT_SUPERVISED_GENERATION!=='1')Object.assign(process.env,{SERVER_HOST:'127.0.0.1',SERVER_PORT:'49117',REMOTE_ACCESS_SERVER_PORT:'49118',REMOTE_CHAT_PORT:'49119',REMOTE_WEBHOOK_PORT:'49120'});
     // Keep both original native resources and source handles for the process's
     // lifetime. The controller owns later generation handles through drain.
     const originalResources=path.join(path.dirname(profile),'application','resources','app.asar.unpacked');
