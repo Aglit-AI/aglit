@@ -19,7 +19,7 @@ import {customerSourceLeaseLauncher} from './source-lease-launcher';
 import {openExistingMacStoreSourceHost} from './existing-mac-store-source-host';
 import {SourceDevelopmentDiagnostics} from './source-diagnostics';
 
-type Request = { kind: string; developmentProfileId: string; nativeVmId: string; configurationSha256: string;
+type Request = ({profile:'base';developmentProfileId?:never}|{profile?:'development';developmentProfileId:string}) & { kind: string; nativeVmId: string; configurationSha256: string;
   physicalHostUuid: string; guestUuid: string; guestIp: string; enginePid: number; enrollmentRevision: string;
   accountId: string; model: string; leaseMinutes: number };
 const unavailable = () => Error('Original enrolled MAS development guest unavailable');
@@ -94,7 +94,8 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
   const sourceLeaseDeadline=Date.now()+request.leaseMinutes*60000;
   const signal=AbortSignal.any([caller,AbortSignal.timeout(request.leaseMinutes*60000)]);
   const base = path.join(os.homedir(),'Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host');
-  const profile = path.join(base,'Development Profiles',request.developmentProfileId), vm = path.join(base,'store-native-vms',request.nativeVmId);
+  // Select the original namespace; never move records or rebind their owner.
+  const profile = request.profile==='base'?base:path.join(base,'Development Profiles',request.developmentProfileId), vm = path.join(base,'store-native-vms',request.nativeVmId);
   directory(profile); directory(vm); directory(path.join(profile,'controller-setup-v1'));
   const recordFile = path.join(profile,'controller-setup-v1/customer-mac-store-guest-v1.json');
   const records = json(recordFile), record = records.current;

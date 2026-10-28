@@ -2,9 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "developmentProfileId", "nativeVmId", "configurationSha256", "physicalHostUuid", "guestUuid", "guestIp", "enginePid", "enrollmentRevision", "accountId", "model", "leaseMinutes"],
+  "required": ["kind", "nativeVmId", "configurationSha256", "physicalHostUuid", "guestUuid", "guestIp", "enginePid", "enrollmentRevision", "accountId", "model", "leaseMinutes"],
+  "anyOf": [
+    {"required": ["profile"], "properties": {"profile": {"const": "base"}}, "not": {"required": ["developmentProfileId"]}},
+    {"required": ["developmentProfileId"], "not": {"required": ["profile"], "properties": {"profile": {"const": "base"}}}}
+  ],
   "properties": {
     "kind": {"const": "aglit-existing-mac-store-source-development-v1"},
+    "profile": {"enum": ["base", "development"]},
     "developmentProfileId": {"type": "string", "format": "uuid", "pattern": "^[a-f0-9-]{36}$"},
     "nativeVmId": {"type": "string", "format": "uuid", "pattern": "^[a-f0-9-]{36}$"},
     "configurationSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},

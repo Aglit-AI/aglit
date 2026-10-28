@@ -5,7 +5,8 @@ and Desktop `pnpm dev` use the existing MAS source adapter. They never invoke th
 fresh Tart setup, install a hypervisor, create a VM, or sign an app.
 
 The original signed sandboxed Host must already own a running, enrolled VM in
-`~/Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host/Development Profiles/<developmentProfileId>`.
+`~/Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host`,
+or its `Development Profiles/<developmentProfileId>` child.
 Provider sign-in, model selection, enrollment and account-copy receipts must be
 complete. The request must identify that exact profile, engine, VM configuration,
 physical host and guest identity. IDs do not grant admission; the adapter checks
@@ -23,9 +24,13 @@ a locked guest cannot complete the native Settings prerequisite. This keeps the
 guest awake without changing its password or screen-lock policy.
 
 Keep a canonical, owned 0600 request outside the checkout, matching
-`packages/host-app/dev/existing-mac-store-source.schema.json`. Do not copy or
-migrate a base sandbox profile to make it match. A base-profile installation
-cannot use this adapter.
+`packages/host-app/dev/existing-mac-store-source.schema.json`. For the original
+base profile, set `"profile": "base"` and omit `developmentProfileId`. For an
+isolated development profile, supply its `developmentProfileId`; optional
+`"profile": "development"` makes that choice explicit. The schema rejects mixed
+selectors. Both paths retain the same signed development engine, original
+owner/host binding, VM, SSH, account and completed-configuration admission.
+Do not copy or migrate records between them.
 
 From the original physical Mac and an isolated checkout with its existing Host
 Electron/esbuild tooling and the source dependency closure prepared:
@@ -63,11 +68,11 @@ original native VM. The supported signed packaging/resource procedure is
 [local sandboxed Mac guest development](../../packages/host-app/dev/README-packaged-mac-store-guest.md).
 It uses the existing Keychain identities, provisioning profile and normal native
 signing. This launcher supplies no unsigned first-setup adapter. Complete setup
-in the original intended Development Profile before requesting a source lease.
-Existing base-profile VMs remain in place; no profile migration is implemented.
-Completing sign-in in a base profile alone does not satisfy the Development
-Profile contract. Source development for that existing VM still needs a separately
-reviewed base-profile adapter or migration; this patch provides neither.
+in the VM's original profile before requesting a source lease. Existing
+base-profile VMs remain in place and can use the explicit base selector after
+the same full admission; sign-in alone does not establish readiness. An optional
+isolated Development Profile creates its own fresh enrollment and VM through
+Host setup. Neither path migrates an existing profile or VM.
 
 Explicit web-only development (`pnpm dev:web`) retains the existing web stack.
 Explicit mobile/combined stacks retain Metro and the existing service launcher;
