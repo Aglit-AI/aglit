@@ -7,6 +7,8 @@ description: Implement or repair Aglit and Persona in-app purchases, subscriptio
 
 Resolve the affected app, bundle, platform and existing store products first. Read the live catalog and selected build before changing a submission. A saved product, uploaded binary, submitted product and approved release are different states.
 
+P00000: Never use the user's personal name in a package name, bundle identifier, application ID or product name. Use the existing company identities: Aglit mobile `ai.aglit.mobile`, Mac Store `ai.aglit.desktop.store`, Personas `ai.aglit.<persona>` and Buddies `ai.aglit.avatar`. Verify the actual signed binary and Apple's registered bundle ID, not only source configuration. Historical personal-namespace archives are not release inputs. An existing Apple-issued signing-certificate name or authenticated account address is not an application identity; do not rename credentials or registered products to conceal a mismatch.
+
 ## Source and product ownership
 
 - Aglit iOS/Android: `packages/mobile-app/components/MobileSubscriptionGate.tsx` owns purchase/restore and server verification; `MobileSubscriptionPage.tsx` owns presentation. Shared copy is `packages/host-setup-shared/src/ui/subscription-copy.json`. Read [billing architecture and configured products](../../docs/mobile-store-billing.md) for current identity, trials and server boundaries.
@@ -30,6 +32,8 @@ Inspect every configured localization, not just the primary English listing. Inc
 Before replacing an existing review, confirm each exact product belongs to the app, has required localization, price/availability, and a real App Review screenshot showing its purchase screen with completed asset processing. Do not upload a web fixture or fabricated image as native purchase proof. Apple's first IAP/subscription must accompany a new binary; an app-version-only review submission omits the products. Include the exact required subscription, subscription-group and non-consumable **versions** in the same review submission, then read back its items and state. Read current Apple API documentation before changing its versioned relationship model.
 
 Aglit's reusable admission/metadata helpers are `scripts/deploy/apple-subscription-review.cjs`; the mobile submission entry is `packages/mobile-app/scripts/deploy-ios.js`. Personas uses `scripts/release/apple-purchases.rb` with each app's journaled `release/apple_review.rb`. Preserve mutation journals, upload fences and configured release policy. Missing product metadata must stop replacement before cancellation; ambiguous writes require readback, not blind replay.
+
+When a release entry imports an external helper, register that helper in the package Pipeline inputs so the frozen release source contains it. The mobile Pipeline must include `../../scripts/deploy/apple-subscription-review.cjs`; compilation in the full checkout does not prove the frozen runner received this admission guard.
 
 For 2.1(b)/3.1.2(c)/5.6 rejections, record the exact rejected version/build and message. Correct both source and store metadata. Capture a screen recording of the corrected native build showing dismissal/reopening, purchase options, duration/price, restoration and policy links. Attach the recording to App Review Information and reference it in concise Notes; reply to the reviewer only when explicitly authorized. Do not claim a screenshot, recording or native purchase is verified before inspecting it.
 
