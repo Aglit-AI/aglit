@@ -262,19 +262,19 @@ import remains in the independent first-run flow. Fleet enrollment, live viewer
 compatibility and Windows managed adoption remain rollout/acceptance gates;
 source implementation alone does not establish migration success.
 
-Existing managed Windows Hyper-V guests have separate native administrator
+Existing managed legacy Windows guests have separate native administrator
 enrollment. `packages/host-app/scripts/managed/enroll-windows-hyperv.ps1` takes the exact reviewed
 registry file/hash, registered device ID and existing local runtime user. It
 requires the registry's physical-host DNS to resolve to this computer, selects
-only the original named Hyper-V VM, and binds its native GUID and this physical
-computer's hardware identity. It grants no Hyper-V or guest access and carries
+only the original named legacy VM, and binds its native GUID and this physical
+computer's hardware identity. It grants no VM or guest access and carries
 no password. It refuses to replace an existing enrollment.
 
 The protected record is stored at `%ProgramData%\Aglit AI Host Controller\managed\host-vm-enrollment.json`.
 SYSTEM and Administrators retain write access; the selected existing runtime
 SID receives read access to this new record only. The host adapter checks that
 protection, host/user binding and live original VM before opening its native
-Hyper-V viewer. Users still need their existing Hyper-V viewing permissions. Native inventory and
+legacy viewer. Users still need their existing viewing permissions. Native inventory and
 viewing require an existing Hyper-V Administrators membership or an elevated
 administrator session; a filtered administrator token alone is insufficient.
 The adapter diagnoses this before querying the VM and never changes membership.
@@ -285,7 +285,7 @@ Unavailable enrollment must block adoption instead of creating a replacement VM.
 ```mermaid
 flowchart LR
   Registry[Reviewed registry bytes] --> Admin[Native administrator enrollment]
-  Host[Original physical host and Hyper-V VM] --> Admin
+  Host[Original physical host and legacy VM] --> Admin
   Admin --> Record[Protected host and VM binding]
   Record --> Read[Read-only native controller admission]
   Read --> Viewer[Original running VM viewer]
@@ -376,7 +376,7 @@ Windows source development now activates a distinct per-checkout Windows develop
 
 Existing source records are migrated once from their original unpackaged encryption context into the canonical OS-private record encoding. Migration validates the original user/host and closed record, retains encrypted backups, preserves VM/account identity, and refuses unreadable ciphertext. Customer records do not require encryption availability; administrative encryption adapters remain unchanged. A damaged profile is preserved rather than adopted or reset.
 
-The current Hyper-V controller still requires an elevated native token; separating VM operations into a narrow on-demand helper is pending implementation and qualification. Windows Hyper-V development requests administrator approval through the native Windows launcher. The shell stays hidden; approve Windows UAC when prompted. `--compile-only` never requests elevation. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --bounded --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path reconnects to the installed guest API and compiles this checkout’s local console frontend, including canonical chat and audit routes. It does not rebuild or reinstall the guest Desktop package. Source reconnects must not fall through to the mutable public console site. Each bounded run stops its own VM on normal exit.
+Fresh Windows mini computers use OpenVMM. The Host and its Windows development package run with the signed-in user's normal token; the Host does not request elevation for VM lifecycle or transport. Windows may separately request administrator approval and a restart when its required virtualization feature is missing. Existing legacy VM recovery retains its original permissions and never creates a replacement VM. `--compile-only` does not register or activate a package. To reconnect an existing development mini computer through the real setup renderer and its installed Desktop, use `pnpm --dir packages/host-app run dev --bounded --resume-mini-computer --duration-ms 180000`, optionally with `--aglit-mini-computer=<owned-profile-id>`. This path reconnects to the installed guest API and compiles this checkout’s local console frontend, including canonical chat and audit routes. It does not rebuild or reinstall the guest Desktop package. Source reconnects must not fall through to the mutable public console site. Each bounded run stops its own VM on normal exit.
 
 
 For a short desktop-video diagnosis without a model run, use `--inspect-desktop-ui` with a bounded resume of at least ten minutes. It observes advancing frames for up to 90 seconds after connection and captures the real Host UI and closed WebRTC stages. It does not install Desktop or change accounts.
