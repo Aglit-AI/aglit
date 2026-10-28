@@ -11,7 +11,7 @@ export type OriginalDesktopSourceGuest=Readonly<{
 /** The sealed, signed development bootstrap supplies capability; arguments and env grant none. */
 export function startCustomerDesktopSourceReceiver(deps:{
  signal:AbortSignal;resolveOriginalGuest():Promise<OriginalDesktopSourceGuest|undefined>;
- startOriginalDevelopmentRuntime(staged:{generationSha256:string;guestUid:number;entryPath:string},guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<void>;
+ startOriginalDevelopmentRuntime(staged:{generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string},guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<void>;
 }):{close():Promise<void>}|undefined {
  const capability=getMacDevelopmentSourceCapability();if(!capability)return;
  const cancellation=new AbortController(),signal=AbortSignal.any([deps.signal,cancellation.signal]);
