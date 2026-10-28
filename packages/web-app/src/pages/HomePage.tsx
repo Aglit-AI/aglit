@@ -29,6 +29,7 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
+import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
@@ -2479,13 +2480,12 @@ function MarketingHomePage() {
           <div className="home-reference-copy animate-fade-in-up">
             <div className="home-reference-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div>
             <h1>
-              Give your agent
+              {productIntro.titleLead}
               <br />
-              <span>a mini computer</span>
+              <span>{productIntro.titleEnd}</span>
             </h1>
             <p>
-              Give your agent its own browser, files, and apps, with clear boundaries and an outcome. Watch the
-              work happen live—then review the proof.
+              {productIntro.description}
             </p>
             <div className="home-reference-cta">
               <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
@@ -2630,11 +2630,9 @@ function MarketingHomePage() {
               MINI COMPUTER SUPPORT <span>006</span>
             </div>
             <small>AN AI COMPUTER OF ITS OWN</small>
-            <h2>A mini computer for Mac and Windows.</h2>
+            <h2>{productIntro.platformTitle}</h2>
             <p>
-              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 Pro PC
-              with an Intel or AMD processor.
-              Your AI can use its browser, files, and apps while you keep working on your own computer.
+              {productIntro.platformDescription}
             </p>
           </div>
           <div className="home-platforms-deck" aria-label="Supported computers">
