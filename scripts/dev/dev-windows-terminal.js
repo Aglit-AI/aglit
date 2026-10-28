@@ -292,9 +292,8 @@ async function main() {
   }
   const appData = process.env.APPDATA || path.join(require('os').homedir(), 'AppData', 'Roaming');
   isolateWindowsDevEnvironment(process.env, appData);
-  if (!fs.existsSync(path.join(root, '.env.development'))) {
-    throw new Error('Provision the approved .env.development before starting development.');
-  }
+  // Local isolated KV may start without credential files; authorization still
+  // requires its normal seeded account and provider configuration.
   // Source Console uses the same unprivileged loopback composition on both platforms.
   process.env.AGLIT_LOCAL_APP_HOSTNAME='localhost';
   process.env.AGLIT_LOCAL_APP_PUBLIC_PROTOCOL='http';
