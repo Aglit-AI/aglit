@@ -37,7 +37,18 @@ function sourceBinding(lock, patch) {
   need([...text.matchAll(/^  app-builder-lib@26\.15\.3: 6ff6f0592f33c88de6bbf162e0cb8405dde1640965e0c51cb673aa7e97117db5\r?$/gm)].length === 1);
   const snapshot = /^  app-builder-lib@26\.15\.3\(patch_hash=6ff6f0592f33c88de6bbf162e0cb8405dde1640965e0c51cb673aa7e97117db5\)[^\r\n]*:\r?\n((?:    [^\r\n]*\r?\n|\r?\n)*)/gm;
   const snapshots = [...text.matchAll(snapshot)];
-  need(snapshots.length === 1 && /^      resedit: 1\.7\.2\r?$/m.test(snapshots[0][1]));
+  // pnpm creates separate snapshots for peer dependency contexts. Every
+  // context must retain the reviewed patch and the same single resedit edge.
+  const peerHeaders = [...text.matchAll(/^  app-builder-lib@26\.15\.3\([^\r\n]*\):\r?$/gm)]
+    .map(row => row[0].replace(/\r$/, ''));
+  const peerHeaderSet = new Set(peerHeaders);
+  need(snapshots.length > 0 && snapshots.length <= 64 && peerHeaders.length === snapshots.length &&
+    peerHeaderSet.size === peerHeaders.length &&
+    snapshots.every(row => peerHeaderSet.has(row[0].split(/\r?\n/, 1)[0])));
+  for (const row of snapshots) {
+    const edges = [...row[1].matchAll(/^      resedit:[^\r\n]*$/gm)];
+    need(edges.length === 1 && edges[0][0] === '      resedit: 1.7.2');
+  }
   need([...text.matchAll(/^  resedit@1\.7\.2:\r?\n    dependencies:\r?\n      pe-library: 0\.4\.1\r?$/gm)].length === 1);
   need(/^  electron@43\.4\.1:\r?$/m.test(text));
 }
