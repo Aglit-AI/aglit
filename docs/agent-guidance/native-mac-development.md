@@ -57,6 +57,15 @@ and re-sign the native Host. Guest source compilation uses the existing content
 cache in `host-source-build.cjs`. Changes to native Host/engine code still
 require the normal signed build; a source viewer cannot replace native custody.
 
+Select dependency installs by directory with `--filter '{./packages/desktop-app}...'`
+from the repository root. The root and Desktop package share the name
+`@aglit-ai/desktop-app`; selecting that name also admits the root's mobile/build
+dependencies. Confirm the selected project paths before downloading. Measure the
+guest's actual Data APFS free space independently of physical-host free space or
+the disk image's file size. A failed source install can retain both pnpm's content
+store and registry metadata caches under the adapter's private runtime directory;
+use the owning native cache commands after its installer has stopped.
+
 `run-host` is an unpackaged source viewer using the existing controller/SDK and
 authenticated guest connection. The signed MAS Host remains the sole VM
 lifecycle owner. After admission, the adapter may stop the enrolled guest's public
