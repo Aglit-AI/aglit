@@ -1,3 +1,4 @@
+import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import type { CustomerHostVmCloseIntent } from '../../host-setup-shared/src/contracts/customer-host-vm-lifecycle';
 import { customerMacGuestAwakeCommand } from './customer-mac-guest-awake';
 import { spawn } from 'node:child_process';
@@ -180,7 +181,73 @@ function customerGuestRuntimeEnvironment(apiPort:number):Record<string,string> {
     AGLIT_DEPLOY_GENERATION_ID:'',AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT:''};
 }
 
-export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline): string {
+type CustomerGuestRepairOwner = Readonly<{installationId:string;hostBinding:string;vmId:string;enrollmentRevision:string}>;
+type CustomerGuestInitialRepair = Readonly<{originalIdentity:Readonly<CustomerGuestArchiveIdentity>;originalBaseline:CustomerGuestBaseline;owner:CustomerGuestRepairOwner}>;
+
+/** No SDK authorization is manufactured here. This fixed native read checks the
+ * original private owner and, before replacement, absence of configured work. */
+function customerGuestRepairGuard(owner:CustomerGuestRepairOwner,idle:boolean):string {
+  const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  if(!owner||Object.keys(owner).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,vmId'||
+    ![owner.installationId,owner.vmId,owner.enrollmentRevision].every(value=>uuid.test(value))||!/^customer-mac:[a-f0-9]{64}$/.test(owner.hostBinding))throw Error('Original unconfigured guest owner required');
+  const program=String.raw`import os,sys,json,stat,sqlite3
+expected=json.loads(sys.argv[1]);idle=sys.argv[2]=='1';uid=os.getuid()
+root=os.path.join(os.path.expanduser('~'),'Library/Application Support/Aglit Customer Guest/profile')
+def stamp(s): return (s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+def directory(p,private=False):
+ s=os.lstat(p)
+ if not stat.S_ISDIR(s.st_mode) or stat.S_ISLNK(s.st_mode) or s.st_uid!=uid or s.st_mode&(0o077 if private else 0o022) or os.path.realpath(p)!=p: raise RuntimeError('Original private guest profile required')
+for d in [os.path.dirname(root),root]: directory(d,True)
+def read(relative,maximum):
+ p=os.path.join(root,relative);parent=os.path.dirname(p)
+ while parent!=root: directory(parent);parent=os.path.dirname(parent)
+ fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+ try:
+  s=os.fstat(fd)
+  if not stat.S_ISREG(s.st_mode) or s.st_uid!=uid or s.st_nlink!=1 or s.st_mode&0o077 or not 0<s.st_size<=maximum or os.path.realpath(p)!=p: raise RuntimeError('Original private guest record required')
+  b=os.read(fd,maximum+1)
+  if len(b)!=s.st_size or stamp(s)!=stamp(os.fstat(fd)) or stamp(s)!=stamp(os.lstat(p)): raise RuntimeError('Original guest record changed')
+  return b
+ finally: os.close(fd)
+owner=json.loads(read('native-local-owner.json',4096))
+if owner!={'kind':'customer-local-guest-owner-v1',**expected,'guestUid':uid}: raise RuntimeError('Original unconfigured guest owner required')
+if idle:
+ dbfile=os.path.join(root,'storage-v2.sqlite');st=os.lstat(dbfile)
+ if not stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode) or st.st_uid!=uid or st.st_nlink!=1 or st.st_mode&0o022 or os.path.realpath(dbfile)!=dbfile: raise RuntimeError('Original guest database required')
+ for suffix in ['-wal','-shm']:
+  try:
+   side=os.lstat(dbfile+suffix)
+   if not stat.S_ISREG(side.st_mode) or stat.S_ISLNK(side.st_mode) or side.st_uid!=uid or side.st_nlink!=1 or side.st_mode&0o022: raise RuntimeError('Original guest database sidecar required')
+  except FileNotFoundError: pass
+ db=sqlite3.connect('file:'+dbfile+'?mode=ro',uri=True,timeout=1)
+ try:
+  db.execute('BEGIN')
+  if db.execute('SELECT 1 FROM storage_entries WHERE namespace=? AND key=? AND deleted=0 LIMIT 1',('customer-local-guest-configuration-v1','agent')).fetchone(): raise RuntimeError('Configured guest app cannot be replaced during setup')
+ finally: db.close()
+ if (st.st_dev,st.st_ino,st.st_uid,st.st_mode,st.st_nlink)!=(lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_mode,s.st_nlink))(os.lstat(dbfile)): raise RuntimeError('Original guest database changed')
+ state=json.loads(read('deploy/runtime-generations.json',4*1024*1024))
+ generations=state.get('generations');pins=state.get('sessionPins')
+ if state.get('activeGenerationId','unknown') is not None or not isinstance(generations,dict) or len(generations)>128 or pins!={} or state.get('lastPromotedGeneration') is not None: raise RuntimeError('Original idle guest runtime required')
+ pids=[]
+ for key,g in generations.items():
+  if not isinstance(g,dict) or g.get('id')!=key or g.get('status') not in ['starting','failed','stopped'] or g.get('connectedWebRtcPeerSessionIds',[])!=[]: raise RuntimeError('Guest runtime work must finish before repair')
+  pid=g.get('pid')
+  if pid is not None:
+   if type(pid) is not int or pid<=1: raise RuntimeError('Original guest process identity required')
+   pids.append(pid)
+ jobs=os.path.join(root,'runtime/active-provider-invocations')
+ try:
+  directory(os.path.dirname(jobs));directory(jobs)
+  with os.scandir(jobs) as entries:
+   if next(entries,None) is not None: raise RuntimeError('Guest provider work must finish before repair')
+ except FileNotFoundError: pass
+ if json.loads(read('native-local-owner.json',4096))!=owner: raise RuntimeError('Original guest owner changed')
+ print(' '.join(str(pid) for pid in pids))
+`;
+  return '/usr/bin/python3 -I -c '+shellQuote(program)+' '+shellQuote(JSON.stringify(owner))+' '+(idle?'1':'0');
+}
+
+export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline, repair?:CustomerGuestInitialRepair): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
@@ -188,6 +255,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;
+  if(repair&&(!baseline||repair.owner.vmId!==vmId||!admittedCustomerGuestBaseline(repair.originalBaseline)))throw Error('Admitted initial guest repair required');
   return [
     'set -eu',
     'umask 077',
@@ -206,7 +274,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'archive="$root/incoming.zip"',
     'test ! -L "$archive"',
     'test "$(shasum -a 256 "$archive" | cut -d " " -f 1)" = ' + shellQuote(archiveSha256),
-    'stage="$(mktemp -d "$root/install.XXXXXX")"',
+    ...(repair?['stage="$root/initial-desktop-repair-'+archiveSha256+'"','test ! -e "$stage"; test ! -L "$stage"','mkdir -m 700 "$stage"']:['stage="$(mktemp -d "$root/install.XXXXXX")"']),
     'complete=0',
     'app_replaced=0; previous_stopped=0',
     'finish_install() {',
@@ -220,10 +288,11 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '    fi',
     '    if test "$previous_stopped" = 1; then launchctl bootstrap "gui/$uid" "$plist" || exit 1; fi',
     '  fi',
-    '  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1',
+    ...(repair ? ['  if test "$complete" = 0; then rm -rf "$stage" || exit 1; fi; rm -f "$archive" || exit 1'] : ['  rm -rf "$stage" || exit 1; rm -f "$archive" || exit 1']),
     '  exit "$result"',
     '}',
     'trap finish_install EXIT',
+    ...(repair?['/usr/bin/python3 -I -c '+shellQuote('import os,sys; fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600); os.write(fd,sys.argv[2].encode()); os.fsync(fd); os.close(fd)')+' "$stage/repair-receipt.json" '+shellQuote(JSON.stringify({kind:'aglit-initial-desktop-repair-backup-v1',owner:repair.owner,originalSha256:repair.originalBaseline.sha256,targetSha256:archiveSha256}))]:[]),
     '/usr/bin/ditto -x -k "$archive" "$stage"',
     'test ! -e "$stage/previous.app"; test ! -L "$stage/previous.app"',
     'test ! -e "$stage/previous.plist"; test ! -L "$stage/previous.plist"',
@@ -254,6 +323,14 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'test ! -L "$installed"; test ! -L "$plist"',
     'uid="$(id -u)"',
     'if test -e "$plist"; then cp -p "$plist" "$stage/previous.plist"; fi',
+    ...(repair ? [
+      customerGuestExistingAppCommand(vmId,teamId,repair.originalIdentity,apiPort,repair.originalBaseline,false),
+      'repair_pids="$('+customerGuestRepairGuard(repair.owner,true)+')"',
+      'if launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then previous_stopped=1; launchctl bootout "gui/$uid/'+label+'"; fi',
+      'for repair_pid in $repair_pids; do repair_wait=0; while kill -0 "$repair_pid" 2>/dev/null; do repair_wait=$((repair_wait+1)); test "$repair_wait" -le 30; /bin/sleep 1; done; done',
+      customerGuestExistingAppCommand(vmId,teamId,repair.originalIdentity,apiPort,repair.originalBaseline,false),
+      customerGuestRepairGuard(repair.owner,true)+' >/dev/null',
+    ] : []),
     'if launchctl print "gui/$uid/' + label + '" >/dev/null 2>&1; then',
     '  test -d "$installed"',
     '  test "$(/usr/libexec/PlistBuddy -c "Print :Label" "$plist")" = ' + shellQuote(label),
@@ -292,7 +369,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
 
 /** Reconnect verifies the exact admitted payload without another guest archive
  * or app copy. Version/build-info claims alone never admit an installed app. */
-export function customerGuestExistingAppCommand(vmId:string,teamId:string,identity:Readonly<CustomerGuestArchiveIdentity>,apiPort=49117,nativeBaseline?:CustomerGuestBaseline):string {
+export function customerGuestExistingAppCommand(vmId:string,teamId:string,identity:Readonly<CustomerGuestArchiveIdentity>,apiPort=49117,nativeBaseline?:CustomerGuestBaseline,resume=true):string {
   if(!name.test(vmId)||!/^[A-Z0-9]{10}$/.test(teamId)||
     !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,127}$/.test(identity.executable)||identity.executable.includes('..')||
     ![identity.executableSha256,identity.asarSha256,identity.resourcesSha256].every(value=>/^[a-f0-9]{64}$/.test(value))||
@@ -340,8 +417,7 @@ finally: os.close(fd)
     'test -f "$plist"; test ! -L "$plist"',
     '/usr/bin/python3 -I -c '+shellQuote(verifyPlist)+' "$plist" '+shellQuote(spec),
     'uid="$(id -u)"',
-    'if ! launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootstrap "gui/$uid" "$plist"; fi',
-    'launchctl print "gui/$uid/'+label+'" >/dev/null',
+    ...(resume?['if ! launchctl print "gui/$uid/'+label+'" >/dev/null 2>&1; then launchctl bootstrap "gui/$uid" "$plist"; fi','launchctl print "gui/$uid/'+label+'" >/dev/null']:[]),
   ].join('\n');
 }
 
@@ -381,6 +457,44 @@ export async function installCustomerGuestApp(
     // preserve their original runtime, data and account state.
     if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
   }
+  await transferCustomerGuestApp(appArchive,identity,command,sshArgs,destination,assertLive,signal);
+}
+
+/** Native custody only. The caller durably records the admitted old/next
+ * artifacts and refuses a local completion receipt before and after this call. */
+export async function repairUnconfiguredCustomerGuestApp(deps:{
+  enrollment:Readonly<NativeCustomerGuestEnrollment>;nextArtifact:CustomerGuestArtifact;
+  sshArgs:readonly string[];destination:string;assertLive():Promise<void>;signal:AbortSignal;
+}):Promise<void>{
+  const {enrollment,nextArtifact,sshArgs,destination,assertLive,signal}=deps;
+  const {vmId,guestApiPort:apiPort}=enrollment.options,teamId=enrollment.publisherTeamId;
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination)||!enrollment.artifact.nativeBaseline||!nextArtifact.nativeBaseline)
+    throw Error('Original admitted guest repair transport required');
+  const originalBaseline=admittedCustomerGuestBaseline(enrollment.artifact.nativeBaseline),nextBaseline=admittedCustomerGuestBaseline(nextArtifact.nativeBaseline);
+  if(originalBaseline.publisherTeamId!==teamId||nextBaseline.publisherTeamId!==teamId||nextBaseline.sha256!==nextArtifact.sha256||originalBaseline.sha256!==enrollment.artifact.sha256||nextBaseline.sourceCommit===originalBaseline.sourceCommit)
+    throw Error('Distinct admitted guest repair baseline required');
+  const owner={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId,enrollmentRevision:enrollment.revision};
+  await assertLive();
+  const nextIdentity=await customerGuestArchiveIdentity(nextArtifact.file,nextArtifact.sha256);
+  // A previous successful transaction can precede the Host's record commit.
+  // Verify and resume those exact new bytes; never replace them a second time.
+  try{
+    await runCustomerGuestCommand('ssh',[...sshArgs,destination,
+      customerGuestRepairGuard(owner,false)+'\n'+customerGuestExistingAppCommand(vmId,teamId,nextIdentity,apiPort,nextBaseline)],assertLive,signal,120000,'install');
+    return;
+  }catch(error){
+    if(signal.aborted)throw error;
+    await assertLive();
+  }
+  const originalIdentity=await customerGuestArchiveIdentity(enrollment.artifact.file,enrollment.artifact.sha256);
+  const repair={originalIdentity,originalBaseline,owner};
+  const command=customerGuestInstallCommand(vmId,teamId,nextArtifact.sha256,apiPort,nextBaseline,repair);
+  await runCustomerGuestCommand('ssh',[...sshArgs,destination,
+    customerGuestExistingAppCommand(vmId,teamId,originalIdentity,apiPort,originalBaseline,false)+'\n'+customerGuestRepairGuard(owner,true)+' >/dev/null'],assertLive,signal,120000,'prepare-install');
+  await transferCustomerGuestApp(nextArtifact,nextIdentity,command,sshArgs,destination,assertLive,signal);
+}
+
+async function transferCustomerGuestApp(appArchive:CustomerGuestArtifact,identity:Readonly<CustomerGuestArchiveIdentity>,command:string,sshArgs:readonly string[],destination:string,assertLive:()=>Promise<void>,signal:AbortSignal):Promise<void>{
   await runCustomerGuestCommand('ssh', [...sshArgs, destination, customerMacGuestAwakeCommand], assertLive, signal, 120000, 'keepawake');
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {
