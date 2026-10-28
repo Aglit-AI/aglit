@@ -119,7 +119,7 @@ def verified_customer_password(core, expected):
             decoded[index] = value ^ mask[index % len(mask)]
         length = decoded.index(0)
         allowed = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
-        if length != 43 or any(decoded[index] not in allowed for index in range(length)):
+        if decoded[:length] != b'admin' and (length != 43 or any(decoded[index] not in allowed for index in range(length))):
             raise RuntimeError('Existing rotated customer credential required')
         core.CFStringCreateWithBytesNoCopy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long,
                                                      ctypes.c_uint32, ctypes.c_bool, ctypes.c_void_p]

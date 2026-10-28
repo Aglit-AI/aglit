@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {execFile,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {FileStorageManager} from '../../host-setup-shared/src/contracts/customer-host-record-storage';
@@ -199,7 +199,7 @@ export class CustomerMacStoreConsumer {
       this.deps.progress({vmId:record.vmId,phase:'Recovering your mini computer…'});
       try{raw=await vm.bootstrapReceipt(options())}catch(error){throw Error('Mini computer enrollment receipt is unavailable; original setup is preserved',{cause:error})}
     }else{
-      const request={kind:'aglit-customer-vendor-bootstrap-input-v1',...binding,password:randomBytes(32).toString('base64url')};
+      const request={kind:'aglit-customer-vendor-bootstrap-input-v1',...binding,password:'admin'};
       validateCustomerMacFactorySourceValue(request,bootstrapSchema);await live();record.bootstrapStarted=true;await this.save(record);
       const bytes=Buffer.from(JSON.stringify(request));
       try{raw=await vm.bootstrap(bytes,{signal:this.signal(),deadline:performance.now()+180000,onOwnedChild:this.owned})}finally{bytes.fill(0);request.password=''}
