@@ -23,8 +23,8 @@ const worker = customerNativePublicAssetsSource + String.raw`
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',value=>{input+=value;if(input.length>16384)process.exit(1)});
 process.stdin.on('end',()=>{try{
  const result=prepareCustomerNativePublicAssets(JSON.parse(input));
- if(result.prepared!==true||typeof result.pluginVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(result.pluginVersion)||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();
- process.stdout.write(JSON.stringify({state:'prepared',pluginVersion:result.pluginVersion}));
+ if(result.prepared!==true||typeof result.pluginVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(result.pluginVersion)||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified'||typeof result.configurationSha256!=='string'||!/^[a-f0-9]{64}$/.test(result.configurationSha256))throw Error();
+ process.stdout.write(JSON.stringify({state:'prepared',pluginVersion:result.pluginVersion,configurationSha256:result.configurationSha256}));
 }catch{process.stdout.write(JSON.stringify({state:'failed',stage:customerNativePublicAssetsStage,guard:customerNativePublicAssetsGuard}));process.exitCode=1}});
 `;
 /** Source and hash are compiled together; neither tool input nor a receipt can
@@ -212,12 +212,13 @@ try{
 `;
 
 export type CustomerWindowsNativeAssetsReceipt = Readonly<{
-  kind:'aglit-customer-windows-native-assets-receipt-v3';operationId:string;agentId:string;sessionId:string;
+  kind:'aglit-customer-windows-native-assets-receipt-v4';operationId:string;agentId:string;sessionId:string;
   ownerSha256:string;workerSha256:string;launchHelperSha256:string;initialInstallerSha256:string;
   vendor?:Readonly<{version:string;pluginVersion:string;packageFullName:string;manifestSha256:string;componentsSha256:string}>;
   initialInstall:'not-needed'|'requested'|'registered'|'existing-registration';
   state:'prepared'|'unsupported'|'failed';toolVerification:'not-performed';nativeRuntimeHandoff:'unverified'|'live-verified';
   recordedAt:string;stage?:number;guard?:number;nativeApp?:NativeAppConnection;
+  configurationSha256?:string;
 }>;
 type NativeAppConnection=Readonly<{state:'live'|'unavailable';initialConnection:'live'|'not-live';initialApp:'present'|'absent';activationRequested:boolean;interactiveSession:number;packageFullName:string}>;
 export class CustomerWindowsNativeAssetMigrationError extends Error {
@@ -279,14 +280,15 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     const operationId=path.win32.basename(directory),receiptPath=path.win32.join(directory,'receipt.json');
     let nativeApp:NativeAppConnection|undefined;
     let nativeConnectionVerified=false;
+    let configurationSha256:string|undefined;
     let registered:Vendor|undefined,initialInstall:CustomerWindowsNativeAssetsReceipt['initialInstall']='not-needed';
     const record=(state:CustomerWindowsNativeAssetsReceipt['state'],facts:{stage?:number;guard?:number}={})=>{
-      const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v3',operationId,
+      const value:CustomerWindowsNativeAssetsReceipt=Object.freeze({kind:'aglit-customer-windows-native-assets-receipt-v4',operationId,
         agentId:scope.agentId,sessionId:scope.sessionId,ownerSha256,workerSha256:customerWindowsNativePublicAssetWorkerSha256,
         launchHelperSha256:customerWindowsNativeAppLaunchSha256,initialInstallerSha256:customerWindowsInitialCodexInstallSha256,initialInstall,
         ...(registered?{vendor:Object.freeze({version:registered.version,pluginVersion:registered.pluginVersion,packageFullName:registered.packageFullName,manifestSha256:registered.manifestSha256,componentsSha256:digest(JSON.stringify(registered.files))})}:{}),
         state,toolVerification:'not-performed',nativeRuntimeHandoff:nativeConnectionVerified?'live-verified':'unverified',
-        recordedAt:new Date().toISOString(),...(nativeApp?{nativeApp}:{}),...facts});
+        recordedAt:new Date().toISOString(),...(nativeApp?{nativeApp}:{}),...(configurationSha256?{configurationSha256}:{}),...facts});
       custody.writeNew(receiptPath,Buffer.from(JSON.stringify(value)));return value;
     };
     const vendor=async():Promise<Vendor|'missing'|null>=>{
@@ -354,7 +356,8 @@ async function ensureOriginalScope(scope:{agentId:string;sessionId:string;signal
     if(output&&Object.keys(output).sort().join(',')==='guard,stage,state'&&output.state==='failed'&&Number.isSafeInteger(output.stage)&&output.stage>=0&&output.stage<=20&&
       Number.isSafeInteger(output.guard)&&output.guard>=-1&&output.guard<customerNativePublicAssetsGuardCount)
       throw new CustomerWindowsNativeAssetMigrationError([3,10,12,13].includes(output.stage)?'compatibility-required':'worker-failed',record('failed',{stage:output.stage,guard:output.guard}));
-    if(!output||Object.keys(output).sort().join(',')!=='pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==before.pluginVersion)throw Error('Closed native asset preparation required');
+    if(!output||Object.keys(output).sort().join(',')!=='configurationSha256,pluginVersion,state'||output.state!=='prepared'||output.pluginVersion!==before.pluginVersion||typeof output.configurationSha256!=='string'||!/^[a-f0-9]{64}$/.test(output.configurationSha256))throw Error('Closed native asset preparation required');
+    configurationSha256=output.configurationSha256;
     if(nativeNode().size!==nodeBytes||await nodeHash()!==nodeSha256)throw Error('Bundled Node changed');
     if(digest(custody.read(file,1024*1024))!==customerWindowsNativePublicAssetWorkerSha256)throw Error('Compiled native worker changed');
     if(digest(custody.read(launchFile,256*1024))!==customerWindowsNativeAppLaunchSha256)throw Error('Compiled native launch source changed');

@@ -353,7 +353,10 @@ function prepareCustomerNativePublicAssets(input) {
  protectWindows(Array.from(privatePaths).filter(file=>fs.existsSync(file)));verifyVendor();
  for(const [relative,hash] of Object.entries(expected))if(digest(bytes(path.join(hostRoot,relative)))!==hash)fail();
  if(!JSON.parse(bytes(manifestPath)).allowed_origins.includes('chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/')||JSON.parse(bytes(manifestPath)).path!==host)fail();
- return {prepared:true,pluginVersion:reviewed.plugin,credentialFilesCreated:false,nativeRuntimeHandoff:'unverified'};
+ const configurationSha256=windows?digest(Buffer.from(JSON.stringify([
+  digest(bytes(path.join(cacheParent,reviewed.plugin,'.mcp.json'))),digest(bytes(hostConfigPath))]))):undefined;
+ return {prepared:true,pluginVersion:reviewed.plugin,credentialFilesCreated:false,nativeRuntimeHandoff:'unverified',
+  ...(windows?{configurationSha256}:{})};
 }
 `).replace(/\bfail\(\)/g,()=> 'fail('+(nativeAssetGuardCount++)+')');
 export const customerNativePublicAssetsGuardCount=nativeAssetGuardCount;

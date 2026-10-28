@@ -130,7 +130,8 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       }
       await this.authorize(name, context);
       if(process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1'){
-        await ensureCustomerWindowsNativePublicAssets({agentId:context.agentId,sessionId:context.sessionId,signal:context.abortSignal});
+        const receipt=await ensureCustomerWindowsNativePublicAssets({agentId:context.agentId,sessionId:context.sessionId,signal:context.abortSignal});
+        await service.reconcileCustomerWindowsNativeAssets(context.agentId,context.sessionId,receipt,context.abortSignal);
         await this.authorize(name,context);
       }
       if (args.action === 'focus') {
