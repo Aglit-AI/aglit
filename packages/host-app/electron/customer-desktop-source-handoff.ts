@@ -1,5 +1,9 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { inflateRawSync } from 'node:zlib';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { guestProgram } from './customer-guest-configuration';
 const { parseDevelopmentGeneration } = require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
@@ -43,19 +47,37 @@ async function rpc(deps:Connection,source:string,data:object,timeout=45000):Prom
   });
 }
 
+function publishSharedGeneration(deps:Connection,g:any){
+  const nativeId=deps.enrollment.options.vmId.slice(6),vmDirectory=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms',nativeId);
+  if(deps.enrollment.options.sshIdentityFile!==path.join(vmDirectory,'identity'))throw Error('Original native VM storage required');
+  const checkDir=(p:string,create=false)=>{if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original shared source required')};
+  checkDir(vmDirectory);const bootstrap=path.join(vmDirectory,'bootstrap');checkDir(bootstrap);
+  let base=bootstrap;for(const name of ['desktop-development',deps.sourceSessionId,'generations']){base=path.join(base,name);checkDir(base,true)}
+  const target=path.join(base,g.generationSha256),manifest=Buffer.from(JSON.stringify(g.manifest)),expected=new Map<string,any>(g.files.map((row:any)=>[row.path,row]));
+  const verify=()=>{checkDir(target);const names=new Set(['generation.json',...expected.keys()]);const walk=(dir:string)=>{checkDir(dir);for(const name of fs.readdirSync(dir)){const file=path.join(dir,name),relative=path.relative(target,file),st=fs.lstatSync(file);if(st.isDirectory())walk(file);else{if(!names.delete(relative)||!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Immutable shared generation changed');const bytes=fs.readFileSync(file);if(relative==='generation.json'?!bytes.equals(manifest):bytes.length!==expected.get(relative).bytes||createHash('sha256').update(bytes).digest('hex')!==expected.get(relative).sha256)throw Error('Shared generation hash changed')}}};walk(target);if(names.size)throw Error('Incomplete shared generation')};
+  if(fs.existsSync(target)){verify();return}
+  const incoming=target+'.incoming-'+randomUUID();checkDir(incoming,true);try{for(const row of g.files){let dir=incoming;for(const part of row.path.split('/').slice(0,-1)){dir=path.join(dir,part);checkDir(dir,true)}const bytes=inflateRawSync(Buffer.from(row.base64,'base64'),{maxOutputLength:Math.max(1,row.bytes)}),file=path.join(incoming,row.path);const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}fs.writeFileSync(path.join(incoming,'generation.json'),manifest,{flag:'wx',mode:0o600});fs.renameSync(incoming,target);verify()}catch(error){fs.rmSync(incoming,{recursive:true,force:true});throw error}
+}
+
 export async function stageCustomerDesktopDevelopmentGeneration(deps:Connection & {generation:unknown;initial:boolean}):Promise<{generationSha256:string;guestUid:number;entryPath:string}>{
-  const generation=parseDevelopmentGeneration(deps.generation),owner=binding(deps);
-  const result=await rpc(deps,prelude+`const parseDevelopmentGeneration=${parseDevelopmentGeneration.toString()};`+String.raw`
-const g=parseDevelopmentGeneration(data.generation),hash=g.generationSha256;
+  const generation=parseDevelopmentGeneration(deps.generation),owner=binding(deps);deps.signal.throwIfAborted();await deps.assertDevelopment();await deps.assertLive();publishSharedGeneration(deps,generation);
+  const result=await rpc(deps,prelude+String.raw`
+const g=data.generation,hash=g.generationSha256;if(sha(JSON.stringify(g.manifest))!==hash)throw Error('Original shared source manifest changed');
 for(const p of [base,path.join(base,'sources'),path.join(base,'sources',b.vmId),workspace,path.join(workspace,'packages'),path.join(workspace,'packages/desktop-app'),path.join(workspace,'packages/desktop-app/dist-dev-electron'),path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds'),path.join(base,'runtime'),path.join(base,'runtime',b.vmId),runtime])directory(p,true);
 const target=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',hash),admission={kind:'aglit-desktop-source-admission-v1',...b,guestUid:uid,generationSha256:hash,sourceCommit:g.manifest.sourceCommit,sourceSha256:g.manifest.sourceSha256};
 const admissionBytes=Buffer.from(JSON.stringify(admission)),manifestBytes=Buffer.from(JSON.stringify(g.manifest));
-function verify(){directory(target);const permitted=new Set(['admission.json','generation.json',...g.files.map(row=>row.path)]);function walk(dir){directory(dir);for(const name of fs.readdirSync(dir)){const p=path.join(dir,name),st=fs.lstatSync(p),relative=path.relative(target,p);if(st.isDirectory())walk(p);else if(!st.isFile()||st.isSymbolicLink()||!permitted.delete(relative))throw Error('Unexpected Desktop generation file')}}walk(target);if(permitted.size)throw Error('Incomplete Desktop generation');if(!read(path.join(target,'admission.json')).equals(admissionBytes)||!read(path.join(target,'generation.json'),1024*1024).equals(manifestBytes))throw Error('Original immutable Desktop generation changed');for(const row of g.files){const bytes=read(path.join(target,row.path),64*1024**2);if(bytes.length!==row.bytes||sha(bytes)!==row.sha256)throw Error('Desktop source generation changed')}}
-if(fs.existsSync(target))verify();else{
-const incoming=target+'.incoming-'+crypto.randomUUID();directory(incoming,true);try{for(const row of g.files){const p=path.join(incoming,row.path);let dir=incoming;for(const part of row.path.split('/').slice(0,-1)){dir=path.join(dir,part);directory(dir,true)}const bytes=zlib.inflateRawSync(Buffer.from(row.base64,'base64'),{maxOutputLength:Math.max(1,row.bytes)});write(p,bytes)}write(path.join(incoming,'generation.json'),manifestBytes);write(path.join(incoming,'admission.json'),admissionBytes);fs.renameSync(incoming,target);verify()}catch(error){fs.rmSync(incoming,{recursive:true,force:true});throw error}}
+const mount=require('node:child_process').execFileSync('/sbin/mount',[],{encoding:'utf8',timeout:5000,maxBuffer:65536});
+if(!mount.split('\n').some(line=>/^\/dev\/disk[0-9]+ on \/Volumes\/My Shared Files \(AppleVirtIOFS,/.test(line)))throw Error('Original readonly VM share is unavailable');
+const sharedBase=path.join('/Volumes/My Shared Files/aglit-bootstrap/desktop-development',b.sourceSessionId,'generations',hash);
+if(fs.realpathSync(sharedBase)!==sharedBase)throw Error('Original shared source alias changed');
+const sharedRead=(relative,max)=>{const p=path.join(sharedBase,relative),st=fs.lstatSync(p),fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||(st.mode&0o022)||st.size>max||fs.realpathSync(p)!==p||stamp(st)!==stamp(fs.fstatSync(fd)))throw Error('Original shared source changed');const bytes=fs.readFileSync(fd);if(bytes.length!==st.size||stamp(st)!==stamp(fs.fstatSync(fd))||stamp(st)!==stamp(fs.lstatSync(p)))throw Error('Shared source changed during admission');return bytes}finally{fs.closeSync(fd)}};
+if(!sharedRead('generation.json',1024*1024).equals(manifestBytes))throw Error('Shared generation manifest changed');for(const row of g.files){const bytes=sharedRead(row.path,64*1024**2);if(bytes.length!==row.bytes||sha(bytes)!==row.sha256)throw Error('Shared generation bytes changed')}
+const linkNames=['desktop-app',...(g.files.some(row=>row.path.startsWith('types/schema/'))?['types']:[])];
+function verify(){directory(target);const expected=['admission.json','generation.json',...linkNames].sort();if(fs.readdirSync(target).sort().join('\0')!==expected.join('\0')||!read(path.join(target,'admission.json')).equals(admissionBytes)||!read(path.join(target,'generation.json'),1024*1024).equals(manifestBytes))throw Error('Original linked generation changed');for(const name of linkNames){const p=path.join(target,name),st=fs.lstatSync(p);if(!st.isSymbolicLink()||st.uid!==uid||fs.readlinkSync(p)!==path.join(sharedBase,name)||fs.realpathSync(p)!==path.join(sharedBase,name))throw Error('Original mounted source link changed')}}
+if(fs.existsSync(target))verify();else{const incoming=target+'.incoming-'+crypto.randomUUID();directory(incoming,true);try{for(const name of linkNames)fs.symlinkSync(path.join(sharedBase,name),path.join(incoming,name));write(path.join(incoming,'generation.json'),manifestBytes);write(path.join(incoming,'admission.json'),admissionBytes);fs.renameSync(incoming,target);verify()}catch(error){fs.rmSync(incoming,{recursive:true,force:true});throw error}}
 const sessionFile=path.join(runtime,'session.json'),session={kind:'aglit-desktop-development-session-v1',...b,guestUid:uid,initialGenerationSha256:hash};
 if(fs.existsSync(sessionFile)){const saved=JSON.parse(read(sessionFile));if(Object.keys(saved).sort().join(',')!==Object.keys(session).sort().join(',')||Object.keys(session).some(k=>k!=='initialGenerationSha256'&&saved[k]!==session[k])||!/^[a-f0-9]{64}$/.test(saved.initialGenerationSha256))throw Error('Original development session changed')}else{if(!data.initial)throw Error('Initial development session required');write(sessionFile,Buffer.from(JSON.stringify(session)))}
-process.stdout.write(JSON.stringify({generationSha256:hash,guestUid:uid,entryPath:path.join(target,'desktop-app/electron/main.js')}));`+end,{binding:owner,generation,initial:deps.initial});
+process.stdout.write(JSON.stringify({generationSha256:hash,guestUid:uid,entryPath:path.join(target,'desktop-app/electron/main.js')}));`+end,{binding:owner,generation:{generationSha256:generation.generationSha256,manifest:generation.manifest,files:generation.manifest.files},initial:deps.initial});
   if(result?.generationSha256!==generation.generationSha256||!Number.isSafeInteger(result.guestUid)||result.guestUid<1||typeof result.entryPath!=='string')throw Error('Original Desktop staging receipt is unavailable');return result;
 }
 
