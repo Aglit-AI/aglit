@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {admittedWindowsDevelopmentSource,holdWindowsDevelopmentGeneration} from './customer-windows-development-source';
+import {admittedWindowsDevelopmentSource,type RetainedWindowsDevelopmentGeneration} from './customer-windows-development-source';
 
 // The pipe DACL is created natively before listening. Node's default named-pipe
 // permissions and a loopback TCP listener are not substitutes for this boundary.
@@ -40,11 +40,11 @@ try{
  }
 }finally{$pipe.Dispose()}
 `;
-type Generation=Awaited<ReturnType<typeof holdWindowsDevelopmentGeneration>>;
+type Generation=RetainedWindowsDevelopmentGeneration;
 const closed=(v:any,keys:string[])=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 
-/** On success replace adopts the candidate's native custody until that exact
- * generation drains. On failure this control owner closes the candidate. */
+/** replace adopts custody on invocation. It releases a rejected candidate only
+ * after its owned children have joined; ambiguous outcomes retain custody. */
 export async function startWindowsCustomerDevelopmentControl(replace:(candidate:Generation)=>Promise<void>){
   const admission=admittedWindowsDevelopmentSource();if(!admission)throw Error('The native Windows development entry is required');
   const identity=createHash('sha256').update(admission.owner.vmId+'\0'+admission.sourceSessionId+'\0'+admission.owner.guestSid).digest('hex').slice(0,24);
@@ -71,7 +71,7 @@ export async function startWindowsCustomerDevelopmentControl(replace:(candidate:
     let error:string|undefined;
     if(request.action==='replace'){
       let candidate:Generation|undefined;
-      try{candidate=await holdWindowsDevelopmentGeneration(request.generationSha256);admission.assertCurrent();await replace(candidate);candidate=undefined;selected=request.generationSha256;}
+      try{candidate=await admission.prepareGeneration(request.generationSha256);admission.assertCurrent();const adopted=candidate;candidate=undefined;await replace(adopted);selected=request.generationSha256;}
       catch{await candidate?.close();error='The updated development runtime did not become ready';}
     }
     admission.assertCurrent();if(!closing)child.stdin.write(JSON.stringify({kind:'aglit-development-generation-result-v1',id:request.id,state:error?'failed':'ready',generationSha256:selected,...(error?{error}:{})})+'\n');

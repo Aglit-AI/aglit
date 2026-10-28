@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readCustomerWindowsGuestLocalOwner} from '../api/src/services/user/customer-windows-guest-local-owner';
-import {holdWindowsDevelopmentGeneration,type WindowsDevelopmentShell,type WindowsDevelopmentSource} from './customer-windows-development-source';
+import {createWindowsDevelopmentGenerationRegistry,type RetainedWindowsDevelopmentGeneration,type WindowsDevelopmentShell,type WindowsDevelopmentSource} from './customer-windows-development-source';
 const {holdPrivateFiles}=require('../api/src/services/deploy/runtime-release-windows-custody.cjs');
 const hash=/^[a-f0-9]{64}$/;
 const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
@@ -30,7 +30,7 @@ export async function startWindowsCustomerDevelopmentEntry(){
   if(total>2*1024**3||!nativeNames.has(path.basename(process.execPath).toLowerCase())||!nativeNames.has('resources/app/index.cjs')||nativeNames.has('resources/app.asar')||
     __filename.toLowerCase()!==path.join(shellRoot,'resources','app','index.cjs').toLowerCase())throw Error('The pinned native executable and fixed source entry are required');
   const nativeHeld=await holdPrivateFiles(shellRoot,[shellFile,...native.files.map((r:any)=>path.join(shellRoot,...r.path.split('/')))],profile);
-  let sessionHeld:any,source:Awaited<ReturnType<typeof holdWindowsDevelopmentGeneration>>|undefined;
+  let sessionHeld:any,source:RetainedWindowsDevelopmentGeneration|undefined;
   try{
     nativeHeld.assertCurrent();if(!bytes(shellFile,2*1024**2).equals(shellBytes))throw Error('The native shell descriptor changed');
     for(const row of native.files){const b=bytes(path.join(shellRoot,...row.path.split('/')),512*1024**2);if(b.length!==row.bytes||sha(b)!==row.sha256)throw Error('The admitted native shell changed');}
@@ -43,11 +43,12 @@ export async function startWindowsCustomerDevelopmentEntry(){
     process.env.NODE_ENV='development';process.env.AGLIT_RUNTIME_MODE='development';
     process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_ELECTRON_USER_DATA_PATH=profile;
     process.env.AGLIT_REMOTE_ACCESS_ENABLED='0';process.env.AGLIT_REMOTE_TUNNELS_ENABLED='0';process.env.AGLIT_TUNNEL_PROVIDER='disabled';
-    const admission:WindowsDevelopmentSource=Object.freeze({kind:'aglit-native-windows-customer-development-v1',sourceSessionId:sessionId,owner,profile,sessionDirectory:directory,shell,shellSha256:sha(shellBytes),generationSha256:generation,
+    const registry=createWindowsDevelopmentGenerationRegistry();
+    const admission:WindowsDevelopmentSource=Object.freeze({kind:'aglit-native-windows-customer-development-v1',sourceSessionId:sessionId,owner,profile,sessionDirectory:directory,shell,shellSha256:sha(shellBytes),generationSha256:generation,...registry.methods,
       entryPath:path.join(directory,'generations',generation,'desktop-app','electron','main.js'),
       assertCurrent(){nativeHeld.assertCurrent();sessionHeld.assertCurrent();const current=readCustomerWindowsGuestLocalOwner(profile);if(!current||!equal(current,owner))throw Error('The original Windows development owner changed');}});
     Object.defineProperty(process,Symbol.for('aglit.native-windows-customer-development-v1'),{value:admission,writable:false,configurable:false});
-    source=await holdWindowsDevelopmentGeneration(generation);
+    source=await admission.prepareGeneration(generation);registry.setInitialGeneration(source);
     // Keep both original native resources and source handles for the process's
     // lifetime. The controller owns later generation handles through drain.
     const originalResources=path.join(path.dirname(profile),'application','resources','app.asar.unpacked');

@@ -11,9 +11,14 @@ const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const closed=(v:any,keys:string[])=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 const same=(a:any,b:any)=>JSON.stringify(a,Object.keys(a).sort())===JSON.stringify(b,Object.keys(b).sort());
 export type WindowsDevelopmentShell=Readonly<{baselineFingerprint:string;electronVersion:string;nodeModuleVersion:string;arch:'x64';executableSha256:string}>;
+export type WindowsDevelopmentWorker=Readonly<{root:string;source:string;sourceSha256:string;files:readonly Readonly<Row>[];assertCurrent():void;close():void}>;
+export type RetainedWindowsDevelopmentGeneration=Readonly<{root:string;entryPath:string;sourceCommit:string;sourceSha256:string;assertCurrent():void;close():Promise<void>}>;
 export type WindowsDevelopmentSource=Readonly<{
   kind:'aglit-native-windows-customer-development-v1';sourceSessionId:string;owner:Readonly<CustomerWindowsGuestLocalOwner>;
   profile:string;sessionDirectory:string;shell:WindowsDevelopmentShell;shellSha256:string;generationSha256:string;entryPath:string;assertCurrent():void;
+  prepareGeneration(hash:string):Promise<RetainedWindowsDevelopmentGeneration>;
+  takeInitialGeneration():RetainedWindowsDevelopmentGeneration;
+  holdWorker(entryPath:string):WindowsDevelopmentWorker;
 }>;
 
 /** The admitted native Dev shell installs this immutable capability. An argv or
@@ -24,7 +29,8 @@ export function admittedWindowsDevelopmentSource():WindowsDevelopmentSource|unde
   const a=descriptor.value as WindowsDevelopmentSource;
   if(process.platform!=='win32'||process.arch!=='x64'||process.env.AGLIT_LOCAL_GUEST!=='1'||process.env.NODE_ENV!=='development'||
     descriptor.writable||descriptor.configurable||!Object.isFrozen(a)||a.kind!=='aglit-native-windows-customer-development-v1'||
-    !uuid.test(a.sourceSessionId)||!hash.test(a.generationSha256)||!hash.test(a.shellSha256)||!Object.isFrozen(a.owner)||!Object.isFrozen(a.shell)||typeof a.assertCurrent!=='function')
+    !uuid.test(a.sourceSessionId)||!hash.test(a.generationSha256)||!hash.test(a.shellSha256)||!Object.isFrozen(a.owner)||!Object.isFrozen(a.shell)||
+    !['assertCurrent','prepareGeneration','takeInitialGeneration','holdWorker'].every(key=>typeof (a as any)[key]==='function'))
     throw Error('The original native Windows development entry is required');
   const owner=readCustomerWindowsGuestLocalOwner(a.profile);
   if(!owner||!same(owner,a.owner)||!closed(a.shell,['baselineFingerprint','electronVersion','nodeModuleVersion','arch','executableSha256'])||
@@ -91,7 +97,65 @@ export async function holdWindowsDevelopmentGeneration(generationSha256:string){
     }}
     if(expected.size)throw Error('The admitted Windows source closure is incomplete');
     held.assertCurrent();admission.assertCurrent();
+    const worker=manifest.files.find((row:Row)=>row.path==='desktop-app/electron/customer-windows-guest-worker.js') as Row|undefined;
+    if(!worker)throw Error('The admitted Windows customer worker is required');
     return {root,entryPath:path.join(root,'desktop-app','electron','main.js'),sourceCommit:manifest.sourceCommit as string,sourceSha256:manifest.sourceSha256 as string,
+      worker:Object.freeze({path:'electron/customer-windows-guest-worker.js',bytes:worker.bytes,sha256:worker.sha256}),
       assertCurrent(){held.assertCurrent();admission.assertCurrent();},close:()=>held.close()};
   }catch(error){await held.close();throw error;}
+}
+
+/** Created only by the fixed native entry. Its Map stays in that entry's closure;
+ * separately bundled controllers reach it through immutable capability methods. */
+export function createWindowsDevelopmentGenerationRegistry(){
+  type Held=Awaited<ReturnType<typeof holdWindowsDevelopmentGeneration>>;
+  type Record={held:Held;controllers:number;workers:number;closing:boolean;closure?:Promise<void>};
+  const records=new Map<string,Record>();
+  const preparing=new Map<string,Promise<RetainedWindowsDevelopmentGeneration>>();
+  let initial:RetainedWindowsDevelopmentGeneration|undefined,initialTaken=false;
+  const assert=(record:Record)=>{if(record.closing||records.get(record.held.entryPath.toLowerCase())!==record)throw Error('The original Windows source custody ended');record.held.assertCurrent();};
+  const retire=async(record:Record)=>{
+    if(record.controllers||record.workers)return;
+    if(record.closure){await record.closure;return;}
+    record.closing=true;
+    record.closure=(async()=>{await record.held.close();if(records.get(record.held.entryPath.toLowerCase())!==record)throw Error('Windows source registry changed during closure');records.delete(record.held.entryPath.toLowerCase());})();
+    await record.closure;
+  };
+  const lease=(record:Record):RetainedWindowsDevelopmentGeneration=>{
+    assert(record);record.controllers++;let released=false;
+    return Object.freeze({root:record.held.root,entryPath:record.held.entryPath,sourceCommit:record.held.sourceCommit,sourceSha256:record.held.sourceSha256,
+      assertCurrent(){if(released)throw Error('The Windows source lease ended');assert(record);},
+      async close(){if(released){await record.closure;return;}released=true;record.controllers--;await retire(record);}});
+  };
+  const methods=Object.freeze({
+    async prepareGeneration(generation:string):Promise<RetainedWindowsDevelopmentGeneration>{
+      if(!hash.test(generation))throw Error('A closed Windows source selection is required');
+      const admission=admittedWindowsDevelopmentSource();if(!admission)throw Error('The native source owner is required');
+      const entry=path.join(admission.sessionDirectory,'generations',generation,'desktop-app','electron','main.js').toLowerCase();
+      const existing=records.get(entry);if(existing)return lease(existing);
+      // Serial native staging is intentional: one active/draining/candidate set,
+      // no eviction of a live controller or model worker to make room.
+      if(preparing.size||records.size>=3)throw Error('The Windows source generations must finish draining');
+      const operation=(async()=>{const held=await holdWindowsDevelopmentGeneration(generation);try{
+        if(records.has(entry))throw Error('The Windows source selection changed');
+        const record:Record={held,controllers:0,workers:0,closing:false};records.set(entry,record);return lease(record);
+      }catch(error){await held.close();throw error;}})();
+      preparing.set(entry,operation);try{return await operation;}finally{preparing.delete(entry);}
+    },
+    takeInitialGeneration(){if(initialTaken||!initial)throw Error('The initial Windows source lease was already adopted');initialTaken=true;return initial;},
+    holdWorker(entryPath:string):WindowsDevelopmentWorker{
+      const admission=admittedWindowsDevelopmentSource();if(!admission||typeof entryPath!=='string'||!path.isAbsolute(entryPath))throw Error('The original Windows source worker is required');
+      const record=records.get(entryPath.toLowerCase());if(!record)throw Error('The Windows source generation has no native custody');assert(record);
+      record.workers++;let released=false;
+      return Object.freeze({root:path.join(record.held.root,'desktop-app'),source:record.held.sourceCommit,sourceSha256:record.held.sourceSha256,files:Object.freeze([record.held.worker]),
+        assertCurrent(){if(released)throw Error('The Windows worker lease ended');assert(record);},
+        close(){if(released)return;released=true;record.workers--;void retire(record).catch(()=>console.warn('[WindowsDevelopment] Native source custody closure was not confirmed.'));}});
+    },
+  });
+  return Object.freeze({methods,setInitialGeneration(value:RetainedWindowsDevelopmentGeneration){if(initial||initialTaken)throw Error('The initial Windows source lease is already retained');initial=value;}});
+}
+
+export function holdWindowsDevelopmentCustomerWorker(entryPath:string):WindowsDevelopmentWorker{
+  const admission=admittedWindowsDevelopmentSource();if(!admission)throw Error('The native Windows development entry is required');
+  return admission.holdWorker(entryPath);
 }
