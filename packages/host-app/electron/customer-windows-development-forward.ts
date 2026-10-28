@@ -65,21 +65,46 @@ try{
 }finally{if($child){if(!$child.HasExited){$child.Kill();if(!$child.WaitForExit(5000)){throw 'Owned development forward remains open'}};$child.Dispose()}}
 `;
 
-type Scope={relay:ChildProcess;owner:Readonly<CustomerWindowsGuestLocalOwner>;sourceSessionId:string;nodeSha256:string;signal:AbortSignal;assertLive():Promise<void>|void};
+type Scope={relay:ChildProcess;owner:Readonly<CustomerWindowsGuestLocalOwner>;sourceSessionId:string;nodeSha256:string;signal:AbortSignal;assertLive():Promise<void>|void;assertLease():void};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const closed=(v:any,keys:string)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===keys;
 
+const ownerFields=['enrollmentRevision','guestHardwareId','guestSid','hostBinding','installationId','kind','vmId'] as const;
+const ownedDevelopmentRelays=new Map<ChildProcess,{owner:Readonly<CustomerWindowsGuestLocalOwner>;sourceSessionId:string;close():Promise<void>}>();
+const closurePending=()=>Object.assign(Error('The original development relay has not finished closing'),{code:'AGLIT_SOURCE_FORWARD_CLOSURE_UNCONFIRMED'});
+export function assertWindowsDevelopmentForwardsClosed(){if(ownedDevelopmentRelays.size)throw Error('An original development relay has not finished closing');}
+function ownDevelopmentRelay(relay:ChildProcess,owner:Readonly<CustomerWindowsGuestLocalOwner>,sourceSessionId:string){
+  const stopAtExit=()=>{relay.stdin?.end();};process.once('exit',stopAtExit);
+  const exit=new Promise<void>(resolve=>{
+    const closed=()=>{ownedDevelopmentRelays.delete(relay);process.removeListener('exit',stopAtExit);resolve();};
+    relay.once('close',closed);
+    // A relay may have closed while its native caller was returning it. A PID
+    // exit alone does not establish closure of its remaining standard streams.
+    if((relay.exitCode!==null||relay.signalCode!==null)&&relay.stdio.every(stream=>!stream||(stream as any).destroyed))closed();
+  });
+  const owned={owner:Object.freeze({...owner}),sourceSessionId,async close(){relay.stdin?.end();let timer:ReturnType<typeof setTimeout>|undefined;
+    try{await Promise.race([exit,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(closurePending()),30000);})]);}
+    finally{if(timer)clearTimeout(timer);}
+  }};
+  if(!ownedDevelopmentRelays.has(relay)&&!((relay.exitCode!==null||relay.signalCode!==null)&&relay.stdio.every(stream=>!stream||(stream as any).destroyed)))ownedDevelopmentRelays.set(relay,owned);return owned;
+}
+
+export async function closeWindowsCustomerDevelopmentForwards(owner:Readonly<CustomerWindowsGuestLocalOwner>,sourceSessionId:string){
+  if(!closed(owner,'enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId')||!uuid.test(sourceSessionId))throw Error('The original development forward owner is required');
+  await Promise.all([...ownedDevelopmentRelays.values()].filter(record=>record.sourceSessionId===sourceSessionId&&ownerFields.every(key=>record.owner[key]===owner[key])).map(record=>record.close()));
+}
+
 export async function startWindowsCustomerDevelopmentForward(deps:Scope){
-  await deps.assertLive();if(!uuid.test(deps.sourceSessionId)||!/^[a-f0-9]{64}$/.test(deps.nodeSha256)||!deps.relay.stdin||!deps.relay.stdout||deps.signal.aborted||deps.relay.exitCode!==null||deps.relay.signalCode!==null)throw Error('The original development relay is required');
+  const ownership=ownDevelopmentRelay(deps.relay,deps.owner,deps.sourceSessionId);
+  try{
+  if(!uuid.test(deps.sourceSessionId)||!/^[a-f0-9]{64}$/.test(deps.nodeSha256)||!deps.relay.stdin||!deps.relay.stdout||deps.signal.aborted||typeof deps.assertLease!=='function'||deps.relay.exitCode!==null||deps.relay.signalCode!==null)throw Error('The original development relay is required');
   const relay=deps.relay,input=relay.stdin!,output=relay.stdout!,channels=new Map<string,net.Socket>(),proofs=new Map<string,{port:number;resolve(v:any):void;reject(e:Error):void}>();
   let pending='',closing=false,queued=0,ready=false,renewal:string|undefined;const retired=new Set<string>();
   let frameTail=Promise.resolve(),frameCount=0,renewOperation:Promise<void>|undefined;
   const remember=(id:string)=>{retired.add(id);if(retired.size>128)retired.delete(retired.values().next().value!);};
-  const exit=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>relay.once('close',(code,signal)=>resolve({code,signal})));
-  const stopAtExit=()=>relay.kill();process.once('exit',stopAtExit);
-  let resolveReady!:()=>void,rejectReady!:(e:Error)=>void;const started=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
+  let resolveReady!:()=>void,rejectReady!:(e:Error)=>void;const started=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});void started.catch(()=>{});
   let closeOperation:Promise<void>|undefined;
-  const close=()=>closeOperation??=(async()=>{closing=true;clearInterval(renewTimer);for(const s of channels.values())s.destroy();channels.clear();const error=Error('The original development forward closed');rejectReady(error);for(const p of proofs.values())p.reject(error);proofs.clear();input.end();const timer=setTimeout(()=>relay.kill(),10000);try{const result=await exit;await Promise.allSettled([frameTail,...(renewOperation?[renewOperation]:[])]);if(result.code!==0||result.signal)throw Error('Original development relay closure is unconfirmed');}finally{clearTimeout(timer);deps.signal.removeEventListener('abort',abort);process.removeListener('exit',stopAtExit);}})();
+  const close=()=>closeOperation??=(async()=>{closing=true;clearInterval(renewTimer);output.resume();for(const s of channels.values())s.destroy();channels.clear();const error=Error('The original development forward closed');rejectReady(error);for(const p of proofs.values())p.reject(error);proofs.clear();try{await ownership.close();await Promise.allSettled([frameTail,...(renewOperation?[renewOperation]:[])]);}finally{deps.signal.removeEventListener('abort',abort);}})();
   const fail=()=>{void close().catch(()=>{});};const abort=()=>fail();deps.signal.addEventListener('abort',abort,{once:true});
   const send=(v:any)=>{if(closing)return;const line=JSON.stringify(v)+'\n';queued+=Buffer.byteLength(line);if(queued>8*1024**2){fail();return;}if(!input.write(line,()=>{queued-=Buffer.byteLength(line)}))for(const s of channels.values())s.pause();};
   input.on('error',fail);input.on('drain',()=>{for(const s of channels.values())if(!(s as any).remotePaused)s.resume()});relay.once('error',fail);relay.once('exit',()=>{if(!closing)fail()});
@@ -93,19 +118,21 @@ export async function startWindowsCustomerDevelopmentForward(deps:Scope){
       if(![8787,5174].includes(v.port)||channels.has(v.channel)||channels.size>=32)throw Error();
       const s=new net.Socket({allowHalfOpen:true});channels.set(v.channel,s);(s as any).remotePaused=false;
       s.setNoDelay(true);s.on('connect',()=>send({kind:'opened',channel:v.channel}));s.on('data',b=>{for(let at=0;at<b.length;at+=32768)send({kind:'data',channel:v.channel,data:b.subarray(at,at+32768).toString('base64')})});s.on('end',()=>send({kind:'end',channel:v.channel}));s.on('error',()=>s.destroy());s.on('close',()=>{channels.delete(v.channel);remember(v.channel);send({kind:'close',channel:v.channel})});s.on('drain',()=>send({kind:'resume',channel:v.channel}));
-      await deps.assertLive();if(channels.get(v.channel)===s&&!s.destroyed&&!closing)s.connect({host:'127.0.0.1',port:v.port});return;
+      deps.assertLease();if(deps.signal.aborted||relay.exitCode!==null||relay.signalCode!==null)throw Error();if(channels.get(v.channel)===s&&!s.destroyed&&!closing)s.connect({host:'127.0.0.1',port:v.port});return;
     }
     const s=channels.get(v.channel);if(!s){if(retired.has(v.channel)||['close','end','pause','resume'].includes(v.kind))return;throw Error();}
     if(v.kind==='data'){if(typeof v.data!=='string'||v.data.length>43692||!/^[A-Za-z0-9+/]+={0,2}$/.test(v.data))throw Error();const b=Buffer.from(v.data,'base64');if(b.length>32768||b.toString('base64')!==v.data||s.writableLength+b.length>1024**2)throw Error();if(!s.write(b))send({kind:'pause',channel:v.channel});return;}
     if(v.kind==='pause'){(s as any).remotePaused=true;s.pause();}else if(v.kind==='resume'){(s as any).remotePaused=false;if(!input.writableNeedDrain)s.resume();}else if(v.kind==='end')s.end();else if(v.kind==='close')s.destroy();else throw Error();
   };
-  output.setEncoding('utf8');output.on('data',chunk=>{pending+=chunk;let at:number;while((at=pending.indexOf('\n'))>=0){if(at>65536||++frameCount>128){fail();return;}const line=pending.slice(0,at);pending=pending.slice(at+1);if(frameCount>=64)output.pause();frameTail=frameTail.then(async()=>{if(!closing)await frame(JSON.parse(line));}).catch(fail).finally(()=>{frameCount--;if(frameCount<32&&!closing)output.resume();});}if(pending.length>65536)fail();});
+  output.setEncoding('utf8');output.on('data',chunk=>{if(closing)return;pending+=chunk;let at:number;while((at=pending.indexOf('\n'))>=0){if(at>65536||++frameCount>128){fail();return;}const line=pending.slice(0,at);pending=pending.slice(at+1);if(frameCount>=64)output.pause();frameTail=frameTail.then(async()=>{if(!closing)await frame(JSON.parse(line));}).catch(fail).finally(()=>{frameCount--;if(frameCount<32&&!closing)output.resume();});}if(pending.length>65536)fail();});
   const renewTimer=setInterval(()=>{renewOperation=(async()=>{if(!ready||closing)return;if(renewal)throw Error();await deps.assertLive();if(closing)return;renewal=randomUUID();send({kind:'renew-lease',channel:renewal});})().catch(fail);},300000);renewTimer.unref();
-  send({nodeSha256:deps.nodeSha256,owner:deps.owner,sourceSessionId:deps.sourceSessionId});
   const timeout=setTimeout(fail,60000);
   try{
+    await deps.assertLive();deps.assertLease();if(deps.signal.aborted)throw Error('The original development source was canceled');
+    send({nodeSha256:deps.nodeSha256,owner:deps.owner,sourceSessionId:deps.sourceSessionId});
     await started;
     const results=await Promise.all([8787,5174].map(port=>new Promise<any>((resolve,reject)=>{const channel=randomUUID();proofs.set(channel,{port,resolve,reject});send({kind:'probe',channel,port});})));
     await deps.assertLive();return {proof:Object.freeze(results),async assertCurrent(){if(closing||!ready||relay.exitCode!==null||relay.signalCode!==null||deps.signal.aborted)throw Error('The original development forward ended');await deps.assertLive();if(closing||relay.exitCode!==null||relay.signalCode!==null)throw Error('The original development forward ended');},close};
   }catch(error){await close();throw error;}finally{clearTimeout(timeout);}
+  }catch(error){if((error as any)?.code==='AGLIT_SOURCE_FORWARD_CLOSURE_UNCONFIRMED')throw error;await ownership.close();throw error;}
 }
