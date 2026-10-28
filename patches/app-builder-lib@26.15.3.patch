@@ -23,7 +23,17 @@ diff --git a/out/node-module-collector/pnpmNodeModulesCollector.js b/out/node-mo
 diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
 --- a/out/targets/nsis/NsisTarget.js
 +++ b/out/targets/nsis/NsisTarget.js
-@@ -348,12 +348,21 @@
+@@ -80,6 +80,9 @@
+         const archiveOptions = {
+             withoutDir: true,
+             compression: packager.compression,
++            // Backport electron-builder #9989: Nsis7z cannot decode auto-selected
++            // ARM64/BCJ2 filters. Keep the installer payload independently decodable.
++            installTimeDecodable: true,
+             excluded: preCompressedFileExtensions == null ? null : preCompressedFileExtensions.map(it => `*${it}`),
+         };
+         const timer = (0, timer_1.time)(`nsis package, ${builder_util_1.Arch[arch]}`);
+@@ -348,12 +351,21 @@
          // to support parallel builds, the uninstaller path must be unique to each target and arch combination
          const uninstallerPath = path.join(this.outDir, `${path.basename(installerPath, "exe")}__uninstaller.exe`);
          const isWin = process.platform === "win32";
@@ -47,7 +57,7 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
              try {
                  await nsisUtil_1.UninstallerReader.exec(installerPath, uninstallerPath);
              }
-@@ -371,7 +380,7 @@
+@@ -371,7 +383,7 @@
          }
          else {
              const wineVm = new WineVm_1.WineVmManager((_a = packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.wine);
@@ -56,3 +66,31 @@ diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
          }
          await packager.signIf(uninstallerPath);
          delete defines.BUILD_UNINSTALLER;
+diff --git a/out/targets/archive.js b/out/targets/archive.js
+--- a/out/targets/archive.js
++++ b/out/targets/archive.js
+@@ -86,6 +86,12 @@
+         }
+         const sevenZFilter = process.env.ELECTRON_BUILDER_7Z_FILTER;
+-        if (sevenZFilter) {
++        if (options.installTimeDecodable) {
++            // The fixed NSIS decoder accepts single-stream BCJ or plain Copy.
++            // An environment override must not reintroduce an unreadable filter.
++            if (!storeOnly) {
++                args.push("-mf=BCJ");
++            }
++        } else if (sevenZFilter) {
+             if (!ALLOWED_7Z_FILTERS.has(sevenZFilter.toUpperCase())) {
+                 throw new Error(`ELECTRON_BUILDER_7Z_FILTER must be one of: ${[...ALLOWED_7Z_FILTERS].join(", ")}`);
+             }
+diff --git a/out/targets/archive.d.ts b/out/targets/archive.d.ts
+--- a/out/targets/archive.d.ts
++++ b/out/targets/archive.d.ts
+@@ -21,5 +21,7 @@
+      * @default false
+      */
+     preserveSymlinks?: boolean;
++    /** Restrict NSIS payloads to filters supported by its install-time decoder. */
++    installTimeDecodable?: boolean;
+ }
+ export declare function compute7zCompressArgs(format: string, options?: ArchiveOptions): string[];
