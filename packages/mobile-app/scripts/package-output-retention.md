@@ -13,6 +13,16 @@ alone grants no authority: canonical owned directories, held lease-record identi
 original native owner occurrence, ancestry and unchanged wrapper source remain
 mandatory. Repeated checks bind the same root and native lease directory.
 
+Before iOS output admission, the same normal build also retries at most one
+instrumented upload-scratch capsule whose original altool upload has a verified
+successful terminal result. This reuses `ios-upload-scratch.cjs`'s original
+admission lock, device/volume identity, native-reference checks, held payload
+hashes and durable per-member intent. It allocates no new upload or scratch
+directory. Failed uploads, legacy temp directories, live owners and changed or
+unknown custody stay protected. A deferral preserves the build's independent
+capacity and output admission checks. Report actual free-byte observations
+separately; a maintenance invocation does not establish recovered capacity.
+
 Admission preserves the canonical 10,000,000,000-byte free-space reserve plus a
 1,000,000,000-byte minimum allowance for new output. Each platform has a conservative
 24 GiB logical output budget and fewer than 64 live or unknown output slots.
@@ -183,3 +193,15 @@ observation does. Recorded successful closed command groups are verified through
 the original sealed snapshot, without probing unrelated reused numeric PGIDs.
 Immediate original archive capture still requires actual command-group absence.
 These observations only affect bounded accounting, never deletion authority.
+
+Normal PackageCD also retries instrumented successful upload scratch before
+allocating dispatch. It holds the real runner and configured package SQLite
+lanes, refuses unresolved ownership, and invokes the original heavy maintenance
+mode. A strict private cursor rotates up to eight capsules within the existing
+45-second inventory/cleanup budget. Native closure, device identity, held hashes
+and original per-member deletion intent still decide every unlink. Failed,
+legacy, active and unknown scratch stay protected. The existing outer watch loop
+can revisit this phase below the build floor; status publication stays read-only.
+Deferred or stopped collection uses a separate one-minute retry throttle; it
+does not consume the hourly successful-maintenance cadence. Small scheduling
+records neither prove native closure nor grant retirement authority.

@@ -11,6 +11,7 @@ inputs:
   - ../../scripts/deploy/ios-app-store-publication.cjs
   - ../../scripts/deploy/ios-compiled-resources.cjs
   - ../../scripts/deploy/ios-release-window.cjs
+  - ../../scripts/deploy/ios-upload-scratch.cjs
   - ../../scripts/deploy/managed-macos-unlock-keychains.py
   - ../../scripts/deploy/mobile-release-version.cjs
   - ../../scripts/deploy/native-package-manager.cjs

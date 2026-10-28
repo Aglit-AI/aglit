@@ -112,4 +112,6 @@ async function runCapacityStatus({ config, publish, watch = false, shouldStop = 
     lock.close();
   }
 }
-module.exports = { runCapacityStatus, readCapacityOwnership };
+// The mutating maintenance phase uses this same singleton lease separately;
+// runCapacityStatus itself remains a read-only fallback.
+module.exports = { runCapacityStatus, readCapacityOwnership, acquireRunnerLock: acquireStatusLock };
