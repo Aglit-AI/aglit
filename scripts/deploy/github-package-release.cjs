@@ -633,7 +633,7 @@ async function writeAdmittedPublication(admitted,inputPath,authorityPath){
     const uploadBudget=publicationBudget(held.assets);
     need(fs.readFileSync(path.join(directory,`github-release-${platform}.json`),'utf8')===JSON.stringify(receipt)+'\n'&&fs.readFileSync(path.join(directory,platform==='mac'?'latest-mac.yml':'latest.yml'),'utf8')===updater(receipt),'native-publication-metadata');
     writerPhase='source-check';sourceAdmission(packageName,version,source);publicRepository(repo);admitted.assertUnchanged();held.assertUnchanged();
-    writerPhase='draft-read';const final=publishedAt(repo,version),alreadyPublished=Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
+    writerPhase='draft-read';const final=publishedAt(repo,version),alreadyPublished=!resumed&&Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
     nativeWriteAdmission=()=>{
       const callerPhase=writerPhase;
       admitted.assertUnchanged();held.assertUnchanged();
