@@ -167,7 +167,9 @@ async function recordStartupFailure(error: unknown, retry = false) {
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
  * Static setup HTML is deliberately public and carries no identity or user metadata. */
 async function startController() {
-  if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
+  // Signed source acquisition is asynchronous and can finish after Electron is
+  // ready. Only its sealed native capability admits that development timing.
+  if (!app.isPackaged || app.isReady() && !getMacDevelopmentSourceCapability() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
   const nativeWindowAction=customerHostWindowArguments(process.argv);
