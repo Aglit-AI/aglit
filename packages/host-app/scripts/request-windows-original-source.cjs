@@ -98,6 +98,13 @@ async function main(){
   request={kind:'aglit-windows-original-source-request-v1',action:'start',requestId,sourceRoot:args[1],sourceCommit:args[2]};
  else if(args.length===2&&args[0]==='stop'&&uuid(args[1]))request={kind:'aglit-windows-original-source-request-v1',action:'stop',requestId,leaseId:args[1]};
  else throw Error('Usage: request-windows-original-source.cjs start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>');
+ if(request.action==='start'){
+  // Usability preflight only. Native checkout/owner/hash admission still owns
+  // every source request; this never executes a generator or package manager.
+  const generated=['desktop-api-types.ts','public-api-types.ts','runtime-api-types.ts','docs-examples.ts','tool-builder-input.ts','tool-ids.ts','tool-schemas.ts'];
+  const missing=generated.filter(name=>!fs.existsSync(path.win32.join(request.sourceRoot,'packages/types/src/generated',name)));
+  if(missing.length){const error=Error('Shared renderer inputs need generation');error.code='AGLIT_SOURCE_GENERATED_INPUTS_REQUIRED';error.missing=missing;throw error;}
+ }
  const systemRoot=process.env.SystemRoot;if(!local(systemRoot))throw Error('Native Windows system directory required');
  const env={SystemRoot:systemRoot,windir:systemRoot,PATH:path.win32.join(systemRoot,'System32'),ComSpec:path.win32.join(systemRoot,'System32','cmd.exe')};
  const selected=await new Promise((resolve,reject)=>{
@@ -129,4 +136,7 @@ async function main(){
  // Queued is not acceptance. Preserve the private request/receipt for diagnosis.
  process.stdout.write(JSON.stringify({kind:'aglit-windows-original-source-pending-v1',requestId,status:'response-pending',backendReload:'unavailable'})+'\n');process.exitCode=2;
 }
-main().catch(()=>{process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>\n');process.exitCode=1;});
+main().catch(error=>{
+ if(error?.code==='AGLIT_SOURCE_GENERATED_INPUTS_REQUIRED')process.stderr.write('Missing generated renderer inputs: '+error.missing.join(', ')+'. Run the existing types interface generators in the source checkout before starting the lease.\n');
+ else process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>\n');process.exitCode=1;
+});

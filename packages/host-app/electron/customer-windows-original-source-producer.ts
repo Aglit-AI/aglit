@@ -40,11 +40,13 @@ process.on('message',message=>{void(async()=>{
   const configured=loaded.config;
   server=await vite.createServer({...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
    clearScreen:false,logLevel:'silent',plugins:[onlySource,...(configured.plugins||[])],server:{...configured.server,proxy:{},host:'127.0.0.1',port,strictPort:true,open:false,allowedHosts:['127.0.0.1'],
-   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{strict:true}}});
+   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{...configured.server?.fs,strict:true}}});
   await server.listen();
   // Finish the ordinary entry's cold transforms/optimized inputs before the
   // first admitted graph capture. This starts no backend or guest generation.
-  await server.warmupRequest('/src/main.tsx');await server.waitForRequestsIdle();
+  // Unlike warmupRequest, transformRequest propagates import failures instead
+  // of announcing a ready renderer after a failed cold entry transform.
+  await server.transformRequest('/src/main.tsx');await server.waitForRequestsIdle();
   const address=server.httpServer?.address();if(!address||typeof address==='string'||address.address!=='127.0.0.1'||address.port!==port)throw Error();
   send({type:'ready',pid:process.pid,origin:'http://127.0.0.1:'+port});return;
  }

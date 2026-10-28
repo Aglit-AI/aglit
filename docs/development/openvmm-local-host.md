@@ -499,3 +499,22 @@ acceptance. Configured reconnect failures now retain a private bounded stage and
 closed native failure classification; no credentials or raw stderr are persisted.
 Installed reconnect, renderer edit/edit/revert, visible reply and Store submission
 remain separate release gates.
+
+### Source checkout generated inputs
+
+The original Store renderer uses the source checkout's shared types barrel.
+Before starting its lease, run the existing generators in that checkout:
+
+```
+node scripts/sync/sync-api-types.js
+node scripts/sync/sync-public-api-types.js
+node scripts/sync/sync-runtime-api.js
+```
+
+The source request now rejects missing generated renderer inputs before native
+activation. In the installed 5.0.15936 diagnosis, the owned Vite server returned
+HTTP 500 for the types barrel because `generated/runtime-api-types` was absent;
+the missing file itself returned 200 after generation. A splash timeout alone
+does not identify a module failure. Inspect bounded asset status/pending evidence
+before restarting a source lease. The producer preserves configured Vite `fs`
+fields while enforcing `strict: true`, and entry transforms propagate failures.
