@@ -1,103 +1,51 @@
-# Native Mac source development
+# Native Mac development
 
-On Apple silicon, root `pnpm dev`, `pnpm dev:desktop-only`, Host `pnpm dev`,
-and Desktop `pnpm dev` use the existing MAS source adapter. They never invoke the legacy
-fresh Tart setup, install a hypervisor, create a VM, or sign an app.
+`pnpm dev`, Host `pnpm dev`, and Desktop's Mac entry start the actual signed
+Apple Development Host. That Host creates, enrolls, starts, stops and resumes
+its own VMs through the normal setup UI. An existing VM, copied enrollment,
+manual SSH identity or VM request JSON is not a development prerequisite.
+The removed existing-VM source viewer is not a fallback.
 
-The original signed sandboxed Host must already own a running, enrolled VM in
-`~/Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Customer Host`,
-or its `Development Profiles/<developmentProfileId>` child.
-Provider sign-in, model selection, enrollment and account-copy receipts must be
-complete. The request must identify that exact profile, engine, VM configuration,
-physical host and guest identity. IDs do not grant admission; the adapter checks
-the records, signed engine, held disk and existing guest SSH custody again.
-
-During first setup, signing in and saving the provider/model choices authorizes
-their session handoff to the enrolled VM. Host proceeds automatically without a
-second account-connection confirmation. Existing owner, enrollment and durable
-handoff checks still apply; reconnect never overwrites a guest-owned session.
-
-Before the first Desktop archive download, Host verifies the original enrolled
-guest over its pinned SSH connection and installs the existing guest keep-awake
-agent. Downloads must not leave the guest idle until app installation starts:
-a locked guest cannot complete the native Settings prerequisite. This keeps the
-guest awake without changing its password or screen-lock policy.
-
-Keep a canonical, owned 0600 request outside the checkout, matching
-`packages/host-app/dev/existing-mac-store-source.schema.json`. For the original
-base profile, set `"profile": "base"` and omit `developmentProfileId`. For an
-isolated development profile, supply its `developmentProfileId`; optional
-`"profile": "development"` makes that choice explicit. The schema rejects mixed
-selectors. Both paths retain the same signed development engine, original
-owner/host binding, VM, SSH, account and completed-configuration admission.
-Do not copy or migrate records between them.
-
-From the original physical Mac and an isolated checkout with its existing Host
-Electron/esbuild tooling and the source dependency closure prepared:
+Build the native development shell once through the existing Mac Store
+signing workflow, using the original developer Keychain and matching Mac
+provisioning profile. Point `AGLIT_MAC_STORE_DEVELOPMENT_APP` at that app, or
+install it as `~/Applications/Aglit Host Local Dev.app`. Native changes and
+changes to the signed source loader require a new shell. Ordinary JavaScript
+edits do not require repackaging or signing.
 
 ```sh
-pnpm dev --request /absolute/private/native-source-request.json --mode inspect
-pnpm dev --request /absolute/private/native-source-request.json
-```
-
-The default mode is `run-host`. `run` starts only the bounded guest source lease;
-`inspect` checks admission without starting a source runtime. The optional
-`AGLIT_MAC_STORE_SOURCE_REQUEST` supplies the request path for plain `pnpm dev`.
-Unknown options are rejected before compilation or guest operations.
-
-Compile only the two adapter/preload entrypoints, without starting a VM or source
-runtime:
-
-```sh
+pnpm dev
+pnpm dev --app /absolute/Aglit.app
 pnpm dev --compile-only
 ```
 
-This reuses prepared checkout dependencies; it does not install them or rebuild
-and re-sign the native Host. Guest source compilation uses the existing content
-cache in `host-source-build.cjs`. Changes to native Host/engine code still
-require the normal signed build; a source viewer cannot replace native custody.
+The launcher compiles the real Host controller, preload and setup renderer into
+a private source session inside the Host's sandbox container. A fixed selector
+allows only an actual signed Apple Development Host to load those owned,
+hash-checked source outputs. Distribution apps reject source mode. The signed
+native engine, installed package resources, account/profile and all native
+custody checks remain unchanged.
+
+Esbuild watches imported source. Renderer changes reload the existing setup
+page; controller/preload changes request normal Host relaunch. The Host uses
+its normal shutdown/save and reconnect lifecycle, preserving its VM. These
+are renderer reload and controller restart, not guest Desktop API HMR. Guest
+Desktop changes still require their own supported development or update path.
+Compilation alone does not prove either reload or VM preservation: exercise a
+changed action and inspect the actual running source and native VM identity.
+
+`--profile-id UUID` selects an isolated development profile through the Host's
+existing setup flow. Leave it unset to use the original base profile. Neither
+option clones or migrates another employee's VM. Ctrl-C requests the source
+Host's normal shutdown; it never deletes a VM or terminates another Host.
 
 Select dependency installs by directory with `--filter '{./packages/desktop-app}...'`
-from the repository root. The root and Desktop package share the name
-`@aglit-ai/desktop-app`; selecting that name also admits the root's mobile/build
-dependencies. Confirm the selected project paths before downloading. Measure the
-guest's actual Data APFS free space independently of physical-host free space or
-the disk image's file size. A failed source install can retain both pnpm's content
-store and registry metadata caches under the adapter's private runtime directory;
-use the owning native cache commands after its installer has stopped.
+from the repository root. The root and Desktop package share a name; a name
+filter also admits the root mobile/build graph. Measure actual guest Data APFS
+free space separately from host free space and disk image file size. Inspect
+and retire failed owned package caches through their native producer commands.
 
-`run-host` is an unpackaged source viewer using the existing controller/SDK and
-authenticated guest connection. The signed MAS Host remains the sole VM
-lifecycle owner. After admission, the adapter may stop the enrolled guest's public
-runtime to lease its ports; closing the source viewer ends that lease. Do not use
-it during another owner's active guest work.
-
-For first setup, use the genuinely signed sandboxed development Host and its
-original native VM. The supported signed packaging/resource procedure is
-[local sandboxed Mac guest development](../../packages/host-app/dev/README-packaged-mac-store-guest.md).
-It uses the existing Keychain identities, provisioning profile and normal native
-signing. This launcher supplies no unsigned first-setup adapter. Complete setup
-in the VM's original profile before requesting a source lease. Existing
-base-profile VMs remain in place and can use the explicit base selector after
-the same full admission; sign-in alone does not establish readiness. An optional
-isolated Development Profile creates its own fresh enrollment and VM through
-Host setup. Neither path migrates an existing profile or VM.
-
-Explicit web-only development (`pnpm dev:web`) retains the existing web stack.
-Explicit mobile/combined stacks retain Metro and the existing service launcher;
-set `AGLIT_MAC_STORE_SOURCE_REQUEST` when that stack also launches Desktop.
-Their Mac VM preflight is disabled and Desktop uses the same native adapter.
-Native `--request`, `--mode` and `--compile-only` flags use `dev:host` rather than
-the combined service launcher; they are rejected there instead of being ignored.
-Windows startup keeps its current native path. Legacy Tart enrollment, custody,
-managed-device recovery, iPhone host bridge and installed-guest maintenance code
-remain compatibility dependencies. This change does not uninstall Tart, delete
-disks, or migrate managed devices. The obsolete fresh Mac source composition (`dev/main.ts`, `computer-context.ts`,
-its Tart guest runtime and bootstrap-source adapter) has been removed. Mac startup
-has no fallback to that composition. Shared employee recovery contracts retain
-their existing callers and ownership boundaries.
-
-Compilation and successful admission do not prove audio. Verify a guest tone
-produces viewer decoded audio with a timed RMS rise and silence recovery, and
-microphone mute/unmute changes a guest recording through the exact recognized
-non-default BlackHole output and paired input.
+Verify audio with independent evidence: a timed guest tone must raise decoded
+viewer audio and recover to silence; microphone mute/unmute must change a guest
+recording through the exact installed BlackHole output/input pair. Signing,
+device enumeration and connection status alone do not establish success.

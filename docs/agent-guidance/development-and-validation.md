@@ -46,19 +46,12 @@ API into a replacement JavaScript generation, through the [existing Electron wat
 existing watcher requests that lifecycle. These are existing source-development
 entries, not a command to replace an installed customer runtime or its account.
 
-In Host-enrolled **source-launcher mode**, the
-[Host guest source launcher](../../packages/host-app/dev/source-runtime.ts) launches
-`run-dev-electron.js` with
-`AGLIT_DEV_SIGNED_CUSTOMER_CONTAINER=1`, a pinned `AGLIT_DEV_PREBUILT_ENTRY`, the
-existing `Aglit Customer Guest/profile`, and `AGLIT_DEV_AUTO_RESTART=0`. Its Host
-already owns Vite and the guest UI forward. The [prebuilt watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js) skips source
-compilation and file watching; `rs` reuses that same entry, so it does not load
-edited API/tool source. Its Vite-served renderer supports HMR, but a guest-local JavaScript
-generation/reload adapter is still needed for that signed prebuilt backend. It
-must preserve the signed container/helper bytes, original account/profile,
-source admission and generation drain guards. Do not patch an admitted
-`host-builds/<hash>` directory, overwrite its launcher, or rebuild Host as a
-substitute. This adapter gap does not change final native release acceptance.
+For native Mac Host development, use the [Host-owned source loop](native-mac-development.md).
+The signed development Host loads its private compiled controller and setup UI;
+renderer edits reload the setup page and controller edits use normal Host
+relaunch. The Host owns first setup and every VM lifecycle action. No existing
+VM adapter or VM request file is required. Guest Desktop API HMR is a separate
+boundary and must not be inferred from Host renderer reload.
 
 The separate [local packaged guest producer](../../packages/host-app/dev/local-packaged-customer-guest.cjs)
 builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the

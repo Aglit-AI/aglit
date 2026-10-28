@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 
-// Fresh Mac source development leases the original signed native Host VM.
+// Mac development starts the actual signed Host, which owns VM setup and lifecycle.
 // Windows development has its own composition; Mac never selects a Tart fallback.
 if (process.platform === 'darwin') {
-  require('./dev-mac-native.cjs').main().catch(error => {
+  require('./start-mac-host.cjs').main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

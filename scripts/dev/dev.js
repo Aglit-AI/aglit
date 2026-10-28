@@ -11,7 +11,7 @@ function selectDevCommands({ platform = process.platform, args = [] } = {}) {
     return {
       command: process.execPath,
       args: [
-        path.join('packages', 'host-app', 'scripts', 'dev-mac-native.cjs'),
+        path.join('packages', 'host-app', 'scripts', 'start-mac-host.cjs'),
         ...args.filter(argument => !argument.startsWith('--preset=') && argument !== '--print-command-selection' && argument !== '--'),
       ],
     };
@@ -73,12 +73,12 @@ function main() {
   // overrides that could enable simulator startup in an older child launcher.
   process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
   // Combined/mobile stacks retain their existing services, but Desktop now
-  // enters through the native source adapter and never needs the Tart preflight.
+  // starts the Host app and never needs a separate VM preflight.
   if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
   const selection = selectDevCommands({ args: process.argv.slice(2) });
   if (process.platform === 'darwin' && selection.command === 'bash' &&
-      process.argv.some(value => ['--request', '--mode', '--compile-only'].includes(value))) {
-    throw Error('Use dev:host for native request/mode/compile options; combined stacks use AGLIT_MAC_STORE_SOURCE_REQUEST.');
+      process.argv.some(value => ['--app', '--profile-id', '--compile-only'].includes(value))) {
+    throw Error('Use dev:host for native app/profile/compile options; combined stacks use AGLIT_MAC_STORE_DEVELOPMENT_APP.');
   }
   if (process.argv.includes('--print-command-selection')) {
     process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
