@@ -1,3 +1,4 @@
+import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
@@ -97,7 +98,7 @@ function publicStartupFailureCode(): string {
 
 const retryOccurrence = randomUUID();
 let retrySequence = 0;
-function recordStartupFailure(error: unknown, retry = false) {
+async function recordStartupFailure(error: unknown, retry = false) {
   if (!retry) { if (startupFailureRecorded) return; startupFailureRecorded = true; }
   const failure = error as { name?: unknown; code?: unknown; message?: unknown; sshExitCode?: unknown; sshSignal?: unknown; sshTermination?: unknown; sshStderrCategory?: unknown; sshNetworkFailure?: unknown } | null;
   const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
@@ -126,6 +127,7 @@ function recordStartupFailure(error: unknown, retry = false) {
     // LaunchServices may discard stderr. Persist only this closed, bounded
     // classification after the exact native private profile is admitted.
     const profile=app.getPath('userData');
+    if(process.platform==='win32'){await recordCustomerWindowsReconnectFailure(profile,'startup',error);return;}
     if(process.platform!=='darwin'||profile!==path.join(app.getPath('appData'),customerHostNamespace().profileName)||!isPrivateCustomerProfile(profile))return;
     const original=fs.lstatSync(profile,{bigint:true}),target=path.join(profile,retry?'customer-host-viewer-retries-v1.jsonl':'customer-host-startup-failures-v1.jsonl');
     const fd=fs.openSync(target,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_CREAT|fs.constants.O_NOFOLLOW,0o600);
@@ -740,6 +742,6 @@ async function startController() {
       status:value=>{const item=Menu.getApplicationMenu()?.getMenuItemById('host-public-update-status');if(item)item.label=value.phase==='applying'?'Updates: Installing '+value.version:value.phase==='pending'?'Update pending: '+value.version+' (waiting until idle)':value.phase==='unsupported'||value.phase==='ready'?'Update downloaded: '+value.version+' (native apply unavailable)':value.phase==='current'?'Updates: Up to date':value.phase==='downloading'?'Updates: Downloading '+value.version:value.phase==='checking'?'Updates: Checking':'Updates: Unavailable';},
     });
   }
-  catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
+  catch (error) { await recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(error => { recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',(startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.')+'\n\nError code: '+publicStartupFailureCode()); app.exit(1); });
+void startController().catch(async error => { await recordStartupFailure(error); if(!process.argv.some(x=>x.startsWith('--aglit-public-release-check')||x.startsWith('--aglit-managed-windows-employee-restore')||x.startsWith('--aglit-managed-windows-employee-prepare')))dialog.showErrorBox('Aglit setup unavailable',(startupPhase==='private-profile'?'Aglit could not open its setup data. Please contact support if this continues.':'The installed controller or its verified guest baseline could not be opened.')+'\n\nError code: '+publicStartupFailureCode()); app.exit(1); });

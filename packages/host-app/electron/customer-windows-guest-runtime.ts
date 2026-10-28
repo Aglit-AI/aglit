@@ -4,6 +4,8 @@ import {customerWindowsGuestUiRenewal} from './customer-windows-guest-ui-renewal
 import {customerWindowsDevelopmentSoftwareRetirement} from './customer-windows-development-software-retirement';
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-identity';
+import {customerWindowsHostTransport,customerWindowsHostTransportFile,customerWindowsHostTransportPlan} from './customer-windows-host-transport';
+import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
 import {customerWindowsDiskHeadroom} from './customer-windows-disk-headroom';
 import {customerWindowsDevelopmentArchiveRetirement} from './customer-windows-development-archive-retirement';
 import {customerWindowsDevelopmentObserver} from './customer-windows-development-observer';
@@ -485,9 +487,8 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
  private async readChatIdentity(){
   const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled chat identity required');
   await this.assertEnrolledVm(v.vmId);
-  const node=this.applicationSource().baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
-  if(!node)throw Error('Pinned native chat identity runtime required');
-  const value=JSON.parse(await this.run(customerWindowsGuestChatIdentity,{owner:v.enrollment,nodeSha256:node.sha256},undefined,20000));
+  await this.ensureHostTransport(v);
+  const value=JSON.parse(await this.run(customerWindowsGuestChatIdentity,{owner:v.enrollment,nodeSha256:customerWindowsHostTransport.sha256},undefined,20000));
   if(!value||Object.keys(value).join(',')!=='deviceId'||! /^[a-f0-9]{16}$/.test(value.deviceId))throw Error('Original native chat identity unavailable');
   await this.assertEnrolledVm(v.vmId);
   const enrollmentSha256=createHash('sha256').update(JSON.stringify(v.enrollment)).digest('hex');
@@ -495,6 +496,24 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   // original physical-host/VM/SID custody and the held live relay, never the ID.
   const deviceFingerprint=createHash('sha256').update('aglit-customer-native-chat-v1\0'+enrollmentSha256).digest('hex');
   return Object.freeze({...value,deviceFingerprint,vmId:v.enrollment.vmId,hostBinding:v.enrollment.hostBinding,enrollmentSha256}) as Readonly<import('../../host-setup-shared/src/contracts/customer-host-bridge-audit').CustomerHostBridgeIdentity>;
+ }
+
+ private async ensureHostTransport(v:SecretRecord){
+  if(!v.enrollment)throw Error('Original transport enrollment required');
+  await this.assertEnrolledVm(v.vmId);
+  const inspect=async()=>{
+   const value=JSON.parse(await this.runRecord(v,customerWindowsHostTransportPlan,{owner:v.enrollment,...customerWindowsHostTransport},undefined,30000));
+   if(!value||Object.keys(value).sort().join(',')!=='path,present'||typeof value.present!=='boolean'||typeof value.path!=='string'||
+      !path.win32.isAbsolute(value.path)||!value.path.endsWith('\\Aglit Customer Guest\\host-transport-v1\\node.exe'))throw Error('Closed Host transport plan required');
+   return value as {path:string;present:boolean};
+  };
+  const plan=await inspect();
+  if(!plan.present){
+   const source=await customerWindowsHostTransportFile();
+   await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',source.file,plan.path],undefined,120000));
+   await source.verify();if(!(await inspect()).present)throw Error('Admitted Host transport copy unavailable');
+  }
+  await this.assertEnrolledVm(v.vmId);
  }
 
  /** Resume only this existing protected installation; never prepare credentials again. */
@@ -883,12 +902,14 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
     await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),hostReadStartedAt,hostReadCompletedAt:Date.now()};
    },
    openProductUi:async()=>{
+    let reconnectPhase='enrollment';
+    try{
     await this.assertEnrolledVm(v.vmId);
-    const baseline=this.applicationSource().baseline;
-    const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
-    if(!node)throw new Error('Admitted guest UI runtime unavailable');
+    reconnectPhase='transport';
+    await this.ensureHostTransport(v);
+    reconnectPhase='relay';
     const lease=await this.password(v,file=>openCustomerWindowsGuestUiLease({custody:this.deps.custody,owner:enrollment,
-     nodeSha256:node.sha256,user:v.user,passwordFile:file,
+     nodeSha256:customerWindowsHostTransport.sha256,user:v.user,passwordFile:file,
      // The authenticated native process is permanently bound to the original
      // scope and SDK audience. Per-request checks must not spawn guestcontrol
      // processes for assets/streams; teardown and expiry revoke this lease.
@@ -906,11 +927,14 @@ try{if(!$child.Start()){throw 'Original native observation child required'};$chi
     if(this.deps.developmentApplication&&process.env.NODE_ENV==='development'){try{const paths=await this.location();diagnostic=fs.openSync(path.win32.join(paths.root,'development-ui-transport-'+Date.now()+'.json'),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL,0o600);let last=0;observer=value=>{if(diagnostic===undefined||Date.now()-last<500)return;last=Date.now();try{fs.ftruncateSync(diagnostic,0);fs.writeSync(diagnostic,JSON.stringify({kind:'aglit-development-ui-transport-v1',...value}),0,'utf8');}catch{}};}catch{}}
     const closeDiagnostic=()=>{if(diagnostic!==undefined){try{fs.closeSync(diagnostic);}catch{}diagnostic=undefined;}};
     try{
+     reconnectPhase='identity';
      const nativeIdentity=await this.readChatIdentity();
      await lease.assertLive();
+     reconnectPhase='proxy';
      const connection=await openCustomerWindowsGuestUi(lease,observer);connection.onInvalidated(closeDiagnostic);
      return {...connection,nativeIdentity};
     }catch(error){closeDiagnostic();await lease.close();throw error;}
+    }catch(error){try{await recordCustomerWindowsReconnectFailure((await this.location()).root,reconnectPhase,error);}catch{}throw error;}
    },
    configureModelWorker:(selection:{provider:'codex'|'grok'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),

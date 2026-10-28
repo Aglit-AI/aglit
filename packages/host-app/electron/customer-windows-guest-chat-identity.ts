@@ -11,7 +11,7 @@ $root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Cu
 $markerFile=Join-Path $profile 'native-local-owner.json';[AglitPrivateGuestFile]::Verify($markerFile,$sid,$false)
 $marker=Get-Content -LiteralPath $markerFile -Raw|ConvertFrom-Json
 foreach($key in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($marker.$key -cne $r.owner.$key){throw 'Original chat enrollment changed'}}
-$node=Join-Path $root 'application\resources\app.asar.unpacked\dist-electron\runtime\node.exe';[AglitPrivateGuestFile]::Verify($node,$sid,$true)
+$node=Join-Path $root 'host-transport-v1\node.exe';[AglitPrivateGuestFile]::Verify($node,$sid,$true)
 if($r.nodeSha256 -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Pinned chat identity runtime required'}
 $code='const c=require("node:crypto"),os=require("node:os");process.stdout.write(JSON.stringify({deviceId:c.createHash("sha256").update([os.hostname(),os.platform(),os.arch()].join(":")).digest("hex").slice(0,16)}))'
 $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$node;$start.Arguments='-e "eval(Buffer.from('''+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($code))+''',''base64'').toString())"'

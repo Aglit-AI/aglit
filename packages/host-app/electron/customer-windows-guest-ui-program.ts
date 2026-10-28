@@ -1,5 +1,5 @@
 import { customerWindowsGuestUiRelay } from './customer-windows-guest-ui-relay';
-import windowsGuestPowerSettings from '../../../scripts/deploy/windows-guest-power-settings.ps1';
+import {customerWindowsGuestStdin} from './customer-windows-guest-stdin';
 
 // No credential or enrollment value is compiled into command-line arguments.
 // First stdin line is a closed private scope. Read one byte at a time so no
@@ -8,8 +8,9 @@ const guestUiSource = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $child=$null;$token=$null;$readySent=$false;$publicApplicationCustody=$false;$resource=0
 try {
- $nativeStdin=[Console]::OpenStandardInput();$bytes=New-Object 'Collections.Generic.List[byte]'
- while($true){$b=$nativeStdin.ReadByte();if($b -lt 0){throw 'Private guest UI scope unavailable'};if($b -eq 10){break};$bytes.Add([byte]$b);if($bytes.Count -gt 8192){throw 'Private guest UI scope unavailable'}}
+ ${customerWindowsGuestStdin}
+ $bytes=New-Object 'Collections.Generic.List[byte]';$one=New-Object byte[] 1
+ while($true){$n=$nativeStdin.ReadAsync($one,0,1).GetAwaiter().GetResult();if($n -ne 1){throw 'Private guest UI scope unavailable'};$b=$one[0];if($b -eq 10){break};$bytes.Add($b);if($bytes.Count -gt 8192){throw 'Private guest UI scope unavailable'}}
  $scope=[Text.UTF8Encoding]::new($false,$true).GetString($bytes.ToArray())|ConvertFrom-Json
  if((@($scope.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'nodeSha256,owner' -or $scope.nodeSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Closed guest UI scope required'}
  $r=$scope.owner
@@ -43,16 +44,13 @@ try {
  $owner=Get-Content -LiteralPath $ownerFile -Raw|ConvertFrom-Json
  if((@($owner.PSObject.Properties.Name|Sort-Object)-join ',') -cne (@($r.PSObject.Properties.Name|Sort-Object)-join ',')){throw 'Original guest UI enrollment changed'}
  foreach($name in $r.PSObject.Properties.Name){if($owner.$name -cne $r.$name){throw 'Original guest UI enrollment changed'}}
- ${windowsGuestPowerSettings}
  $resource=3;$sdkFile=Join-Path $profile 'ipc\sdk-ipc.json';[void](PrivateItem (Join-Path $profile 'ipc') $true);$resource=4;$sdkItem=PrivateItem $sdkFile $false
  if($sdkItem.Length -gt 16384){throw 'Original guest UI authorization unavailable'}
  $sdk=Get-Content -LiteralPath $sdkFile -Raw|ConvertFrom-Json
  # httpBaseUrl is optional in the native SDK contract and can identify a generation.
  # The relay ignores it: its destination remains the fixed local listener 49117.
  if($sdk.token -isnot [string] -or $sdk.token -cnotmatch '^[A-Za-z0-9._~-]{16,8190}$'){throw 'Original guest UI authorization unavailable'}
- $resource=5;$publicApplicationCustody=$true;$application=Join-Path $root 'application';[void](PrivateItem $application $true)
- $at=$application
- foreach($part in @('resources','app.asar.unpacked','dist-electron','runtime')){$resource++;$at=Join-Path $at $part;[void](PrivateItem $at $true)}
+ $resource=5;$at=Join-Path $root 'host-transport-v1';[void](PrivateItem $at $true)
  $resource=10;$node=Join-Path $at 'node.exe';[void](PrivateItem $node $false)
  if((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne $scope.nodeSha256){throw 'Admitted guest Node bytes required'}
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$node

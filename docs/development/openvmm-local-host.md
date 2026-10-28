@@ -480,3 +480,22 @@ still require the exact activation selector and nonce, and both native executabl
 retain normal-user manifests. Package inspection requires the listed entry rather
 than accepting a hidden/headless registration. Store acceptance and installed
 subscription activation remain separate checks.
+
+### Reconnect transport ownership (5.0.101 candidate)
+
+Host reconnect and chat identity use the independently pinned
+`windows-host-transport/node.exe` resource, copied once into the original guest's
+private `host-transport-v1` directory. They no longer select Desktop's original
+baseline or executable. Missing-only migration verifies the original enrollment,
+private parent, executable bytes and native file custody; conflicting existing
+bytes fail closed and are preserved. Desktop owns its installation and tools.
+Reconnect no longer repeats guest power-policy preparation.
+
+The finite SSH packet and UI header use one asynchronous inherited-pipe stream.
+A read-only original-guest round trip completed and closed cleanly on October 28
+at 00:21 UTC. The maximum small-packet invocation measured 8,106 bytes against
+the existing 8,191-byte limit. This is transport diagnosis, not installed reconnect
+acceptance. Configured reconnect failures now retain a private bounded stage and
+closed native failure classification; no credentials or raw stderr are persisted.
+Installed reconnect, renderer edit/edit/revert, visible reply and Store submission
+remain separate release gates.

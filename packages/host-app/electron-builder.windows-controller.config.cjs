@@ -39,7 +39,7 @@ if(managed&&process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL!==undefined)throw Err
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 const releaseVersion=process.env.AGLIT_PACKAGE_RELEASE_VERSION||require('./package.json').version;
 if(!/^\d+\.\d+\.\d+$/.test(releaseVersion)||releaseVersion.split('.').some(part=>Number(part)>65535)||entry.version!==releaseVersion||controller.manifest.version!==entry.version)throw Error('Controller release source/version differ');
-if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST,process.env.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,process.env.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
+if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST,process.env.AGLIT_CUSTOMER_WINDOWS_OPENVMM_ASSETS,process.env.AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX,process.env.AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
 const baselinePath=managed?null:input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=managed?null:read(baselinePath,3*1024**2);
 const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
 if(!managed&&baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
@@ -124,8 +124,18 @@ if(!managed){
 // The signed public installer is ~1GB. Keep it outside in-memory resource
 // tuples and stream native held-file hashes for admission and copied-byte checks.
 const codexResource=managed?null:require('../../scripts/deploy/customer-windows-codex-resource.cjs').admit({root:repo,source:entry.sourceCommit,file:input('AGLIT_CUSTOMER_WINDOWS_CODEX_MSIX')});
-const publicResources=[[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
-const resourceLimit=name=>name.startsWith('windows-openvmm/')?128*1024**2:4*1024**2;
+const transportResources=[];
+if(!managed){
+ const pinName='packages/host-setup-shared/src/contracts/customer-windows-host-transport.json';
+ const pinBytes=read(path.join(repo,pinName),16384),frozen=require('node:child_process').execFileSync('git',['-C',repo,'show',entry.sourceCommit+':'+pinName],{windowsHide:true,maxBuffer:16384});
+ if(!pinBytes.equals(frozen))throw Error('Frozen Host transport contract required');
+ const pin=JSON.parse(pinBytes).node;
+ const file=input('AGLIT_CUSTOMER_WINDOWS_TRANSPORT_NODE'),bytes=read(file,128*1024**2);
+ if(bytes.length!==pin.bytes||hash(bytes)!==pin.sha256)throw Error('Frozen Host transport bytes required');
+ transportResources.push(['windows-host-transport/node.exe',file,bytes]);pinnedVendorResourceBytes.set('windows-host-transport/node.exe',bytes);
+}
+const publicResources=[...transportResources,[controller.manifest.windowsProfileAcl.path,controller.profileAclFile,controller.profileAclBytes],...openVmmResources,...billingResources,...updateResources,...managedResources,['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const resourceLimit=name=>(name.startsWith('windows-openvmm/')||name.startsWith('windows-host-transport/'))?128*1024**2:4*1024**2;
 const verifyInputs=()=>{controller.verify();codexResource?.verify();for(const [name,file,bytes] of publicResources)if(!read(file,resourceLimit(name)).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const preparedElevateHelpers=new Map();
 const verifyElevateHelper=(root,expected)=>{const file=path.join(root,'elevate.exe'),bytes=read(file,4*1024**2);
@@ -151,6 +161,7 @@ const verifyCopied=root=>{if(codexResource)codexResource.verify(path.join(root,c
   const nativeRoot=path.join(root,'windows-openvmm'),actual=fs.readdirSync(nativeRoot).flatMap(name=>name==='openssh'?fs.readdirSync(path.join(nativeRoot,name)).map(child=>name+'/'+child):[name]).sort();
   if(actual.join(',')!==expected.join(','))throw Error('Closed native OpenVMM resources required');
  }
+ if(!managed&&fs.readdirSync(path.join(root,'windows-host-transport')).join(',')!=='node.exe')throw Error('Closed Host transport resources required');
  if(storeMode&&fs.readdirSync(path.join(root,'store-billing')).join(',')!=='AglitStoreBilling.exe')throw Error('Closed native Store billing resources required');
  const nativeRoot=path.join(root,'host-update');if(fs.readdirSync(nativeRoot).sort().join(',')!==updateNames.slice().sort().join(','))throw Error('Closed native update installer resources required');
  if(!managed&&fs.readdirSync(path.join(root,'managed-windows')).join(',')!=='aglit-codex-signed-proxy.js')throw Error('Closed managed public signer resources required');
