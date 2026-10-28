@@ -1,9 +1,9 @@
 import type {
   CloudflareRealtimeManagedDeviceTransportRequest,
   CloudflareRealtimeOrchestrationResponse,
-} from '../src/components/chat/live-stream/cloudflareRealtimeSessionApi';
+} from '../shared/remote-media/cloudflareRealtimeSessionApi';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
-import type { CloudflareRealtimeDisconnectDiagnostic } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
+import type { CloudflareRealtimeDisconnectDiagnostic } from '../shared/remote-media/cloudflareRealtimeProtocol';
 
 export type PersistentDesktopPublisherStatus = {
   state: 'booted' | 'publishing' | 'ready' | 'reconnecting' | 'failed' | 'closed';
