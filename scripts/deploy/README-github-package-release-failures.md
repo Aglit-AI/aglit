@@ -177,3 +177,35 @@ Apple notarization/Gatekeeper assessment, while retaining the exact archive hash
 Developer ID team, hardened runtime, clean source, native helper provenance and
 ordinary identity/active-work guards. The public shared-archive validator remains
 strict by default. `--managed-release-signed-mac-vm` remains a compatible alias.
+
+## Original Windows partial-draft continuation
+
+An existing partial draft is never an ordinary retry. For an original Windows
+Desktop canary with a fully closed failed publication, the normal deploy entry
+accepts the paired `--resume-authority <original publication-authority.json>` and
+`--resume-release-id <original numeric release id>` options in addition to the
+unchanged source, version, release directory and signing policy arguments.
+
+The Windows recovery custody parent retains the original evidence, configured
+credentials, helper source and native selectors. It proves exact PID/birth
+closure, the cleaned original stage and its verification result, and the original
+reviewed tooling separately from the retained package source. The draft must
+have been created during that captured writer's lifetime and remain private,
+without a public tag. Two identical reads must show only an ordered, fully
+uploaded prefix of the original five files, with exact asset IDs, sizes and
+SHA-256 digests. Unknown assets, starter uploads or changed evidence stop recovery.
+
+Only this proof can settle the original held reservation. A fresh normal owner
+then records a bound `publication-resume-proof.json` before claiming its own
+reservation; the writer validates that proof and its original authority hash.
+It rechecks the remote prefix before each write, skips only those exact existing
+assets and uploads the missing suffix without replacing anything. Original
+source admission, current-source policy, native custody, latest ownership,
+publication/readback and pointer verification still apply. This continuation
+neither rebuilds an artifact nor retroactively creates source admission.
+
+A native writer failure now leaves `publication-writer-failure.json` beside its
+input. It contains only the admitted binding, a fixed writer phase/asset role and
+the existing closed diagnostic fields. The original owner reads it only after
+positive native closure; no raw messages, tool output, commands or credentials
+are retained. Missing diagnostics never authorize retry or release ownership.

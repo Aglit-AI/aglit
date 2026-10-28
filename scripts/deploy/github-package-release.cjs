@@ -429,7 +429,7 @@ function parse(argv) {
   need(['desktop-app','host-app'].includes(packageName), 'package');
   while (argv.length) {
     const key = argv.shift();
-    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel'].includes(key) && !Object.hasOwn(options,key), 'option');
+    need(['--platform','--release-dir','--source','--version','--mode','--windows-signing-policy','--channel','--resume-authority','--resume-release-id'].includes(key) && !Object.hasOwn(options,key), 'option');
     const value = argv.shift();need(value && !value.startsWith('--'), 'option-value');options[key] = value;
   }
   const platform = options['--platform'];repository(packageName,platform);
@@ -445,6 +445,8 @@ async function stage(packageName, platform, options) {
   need(!command('git',['status','--porcelain','--untracked-files=no']).trim(), 'clean-source-required');
   sourceAdmission(packageName,version,source);
   const channel = releaseChannel(options['--channel']);
+  const resuming=Object.hasOwn(options,'--resume-authority')||Object.hasOwn(options,'--resume-release-id');
+  if(resuming)need(platform==='win'&&packageName==='desktop-app'&&channel==='canary'&&path.isAbsolute(options['--resume-authority']??'')&&/^[1-9][0-9]{0,15}$/.test(options['--resume-release-id']??'')&&Number.isSafeInteger(Number(options['--resume-release-id'])),'package-publication-resume-options');
   const repo = repository(packageName,platform,channel);publicRepository(repo);
   need(typeof directory === 'string' && path.isAbsolute(directory) && fs.realpathSync(directory) === directory, 'absolute-release-directory-required');
   const builtReceipt=receiptFiles.read(path.join(root,'.deploy-state',packageName+'-package.json'));
@@ -474,6 +476,14 @@ async function stage(packageName, platform, options) {
   const input={kind:'aglit-native-package-publication-v1',operationId:operation.id,package:packageName,channel,platform,source,version,
     receiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n')),sourceRoot:root,directory:stageRoot,
     stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt,...(policyAdmission?{sourceAdmission:policyAdmission.reference}:{})};
+  if(resuming){
+    const authority=receiptFiles.read(options['--resume-authority']);need(authority,'package-publication-resume-authority');
+    const previous=JSON.parse(authority.bytes).binding;need(previous?.packageName===packageName&&previous.platform===platform&&previous.channel===channel&&previous.source===source&&previous.version===version&&previous.receiptSha256===input.receiptSha256,'package-publication-resume-binding');
+    const proof=await require('./package-publication-owner.cjs').prepareWindowsDraft(options['--resume-authority'],true,Number(options['--resume-release-id']));
+    receiptFiles.unchanged(options['--resume-authority'],authority);
+    need(proof.binding.packageName===packageName&&proof.binding.platform===platform&&proof.binding.channel===channel&&proof.binding.source===source&&proof.binding.version===version&&proof.binding.receiptSha256===input.receiptSha256,'package-publication-resume-binding');
+    input.resume={authority:{file:options['--resume-authority'],sha256:authority.sha256},releaseId:proof.incompleteDraft.releaseId,snapshotSha256:proof.incompleteDraft.snapshotSha256};
+  }
   policyAdmission?.assertUnchanged();
   if(policyAdmission)sourcePolicy.publication(root,packageName,platform,source,receipt,policyAdmission.reference).assertUnchanged();
   const inputPath=path.join(workspace,'publication-input.json');receiptFiles.exclusive(inputPath,JSON.stringify(input)+'\n');
@@ -489,9 +499,9 @@ async function stage(packageName, platform, options) {
 }
 function parsePublicationInput(input){
   const rule=nativePublicationSchema;
-  need(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length>=rule.required.length&&Object.keys(input).length<=rule.required.length+1&&rule.required.every(k=>Object.hasOwn(input,k))&&
+  need(input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length>=rule.required.length&&Object.keys(input).length<=Object.keys(rule.properties).length&&rule.required.every(k=>Object.hasOwn(input,k))&&
     Object.entries(input).every(([k,v])=>k==='receipt'||k==='sourceAdmission'&&Object.hasOwn(rule.properties,k)&&fields(v,require('./package-source-admission.schema.json').$defs.reference)||Object.hasOwn(rule.properties,k)&&fields(v,rule.properties[k])),'native-publication-input');
-  parseReceipt(input.receipt);return input;
+  parseReceipt(input.receipt);if(input.resume)need(input.platform==='win'&&input.package==='desktop-app'&&input.channel==='canary','package-publication-resume-scope');return input;
 }
 function readPublicationInput(file,{parent}={}){
   const original=receiptFiles.read(file);need(original,'native-publication-input');
@@ -601,62 +611,94 @@ async function writeNativePublication(inputPath,authorityPath){
 async function writeAdmittedPublication(admitted,inputPath,authorityPath){
   const {input,stage}=admitted,receipt=parseReceipt(input.receipt);
   const {package:packageName,platform,source,version,directory,channel}=input,repo=repository(packageName,platform,channel),names=releaseAssetNames(version,platform,packageName);
-  let held,authorized=false;
+  let held,authorized=false,writerPhase='admission',assetRole=null;
   const previousAdmission=nativeWriteAdmission;
   try{
     held=await receiptFiles.holdAssets(directory,names,2*1024**3);
+    const roles=platform==='win'?['installer','blockmap','archive','updater','receipt']:['installer','archive','blockmap','updater','receipt'];
+    const resumed=input.resume?require('./package-publication-owner.cjs').readWindowsDraftResume(input,authorityPath):null;
+    let prefix=resumed?.assets??[],resuming=Boolean(resumed);
+    const normalized=a=>({id:a.id,name:a.name,size:a.size,state:a.state,digest:a.digest,createdAt:a.created_at,updatedAt:a.updated_at});
+    function checkPrefix(count){
+      const release=api('repos/'+repo+'/releases/'+input.resume.releaseId),assets=api('repos/'+repo+'/releases/'+input.resume.releaseId+'/assets?per_page=10');
+      need(release.id===resumed.releaseId&&release.tag_name===resumed.tag&&release.draft===true&&release.prerelease===false&&release.published_at===null&&release.created_at===resumed.createdAt&&Array.isArray(release.assets)&&Array.isArray(assets)&&assets.length===count&&release.assets.length===count&&count<=names.length,'package-publication-resume-draft-changed');
+      const key=a=>JSON.stringify(normalized(a));need(new Set(assets.map(a=>a.id)).size===count&&JSON.stringify(assets.map(key).sort())===JSON.stringify(release.assets.map(key).sort()),'package-publication-resume-assets-changed');
+      assets.sort((a,b)=>names.indexOf(a.name)-names.indexOf(b.name));
+      const rows=assets.map((asset,index)=>{const expected=held.assets[index],at=Date.parse(asset.created_at),updated=Date.parse(asset.updated_at);need(expected&&asset.name===names[index]&&Number.isSafeInteger(asset.id)&&asset.id>0&&asset.state==='uploaded'&&asset.size===expected.size&&asset.digest==='sha256:'+expected.sha256&&Number.isFinite(at)&&at>=Date.parse(resumed.createdAt)&&updated>=at&&updated<=Date.now()&&(!prefix[index]||JSON.stringify(normalized(asset))===JSON.stringify(prefix[index])),'package-publication-resume-assets-changed');return normalized(asset);});
+      const tag=spawnSync('gh',['api','--include','repos/'+repo+'/git/ref/tags/'+resumed.tag],{encoding:'utf8',timeout:20000,maxBuffer:65536,stdio:'pipe'});need(!tag.error&&tag.status===1&&/^HTTP\/\S+\s+404\b/m.test(tag.stdout),'package-publication-resume-tag-changed');
+      return rows;
+    }
+    if(resuming){const first=checkPrefix(prefix.length),second=checkPrefix(prefix.length);need(JSON.stringify(first)===JSON.stringify(second),'package-publication-resume-draft-changed');prefix=first;}
     need(JSON.stringify(held.assets)===JSON.stringify(stage.assets),'native-publication-assets');
     const uploadBudget=publicationBudget(held.assets);
     need(fs.readFileSync(path.join(directory,`github-release-${platform}.json`),'utf8')===JSON.stringify(receipt)+'\n'&&fs.readFileSync(path.join(directory,platform==='mac'?'latest-mac.yml':'latest.yml'),'utf8')===updater(receipt),'native-publication-metadata');
-    sourceAdmission(packageName,version,source);publicRepository(repo);admitted.assertUnchanged();held.assertUnchanged();
-    const final=publishedAt(repo,version),alreadyPublished=Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
+    writerPhase='source-check';sourceAdmission(packageName,version,source);publicRepository(repo);admitted.assertUnchanged();held.assertUnchanged();
+    writerPhase='draft-read';const final=publishedAt(repo,version),alreadyPublished=Boolean(final?.assets?.some(a=>a.name===`github-release-${platform}.json`));
     nativeWriteAdmission=()=>{
+      const callerPhase=writerPhase;
       admitted.assertUnchanged();held.assertUnchanged();
+      if(resuming)checkPrefix(prefix.length);
       if(authorized)return;
       // Exact immutable reuse can reconcile its monotonic OS pointer. New bytes
       // must still be the latest net relevant source after native inspection.
-      if(!alreadyPublished)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
-      const authority=require('./package-publication-owner.cjs').authorizePackagePublication(authorityPath,inputPath,'package-publication-authorize-platform');
+      writerPhase='source-check';if(!alreadyPublished)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
+      writerPhase='authorization';const authority=require('./package-publication-owner.cjs').authorizePackagePublication(authorityPath,inputPath,'package-publication-authorize-platform');
       need(authority?.authorized===true,'publication-authorization');authorized=true;
-      admitted.assertUnchanged();held.assertUnchanged();
+      admitted.assertUnchanged();held.assertUnchanged();writerPhase=callerPhase;
     };
     failurePhase='publication';
     if(alreadyPublished)publication(final,receipt);
     else{
       let previous;
-      if(final!==null){
+      if(resumed){need(final?.id===resumed.releaseId&&final.draft===true,'package-publication-resume-draft-changed');}
+      else if(final!==null){
         const otherNames=releaseAssetNames(version,platform==='mac'?'win':'mac',packageName);
         need(!final.draft&&!final.prerelease&&Array.isArray(final.assets)&&JSON.stringify(final.assets.map(a=>a.name).sort())===JSON.stringify(otherNames.sort()),'version-platform-already-exists-or-incomplete');
         previous=candidateSnapshot(final);
       }
       const tag=releaseTag(packageName,version);
       if(previous)need(candidateSnapshot(releaseAt(repo,tag))===previous,'existing-version-changed');
-      else gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);
+      else if(!resumed){writerPhase='draft-create';gh(['release','create',tag,'--repo',repo,'--draft','--title',`Aglit Mini Computer v${version}${receipt.windowsSigningPolicy==='unsigned-user-accepted'?' (unsigned Windows)':''}`,'--notes',`Aglit Mini Computer installers and updater assets. Platform receipts record source and signing policy.`]);}
       // Keep the platform receipt last: clients cannot admit a partial append.
-      for(const name of names){admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);if(name===`github-release-${platform}.json`)latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});}
+      for(const [index,name]of names.entries()){
+        assetRole=roles[index];writerPhase='asset-verification';admitted.assertUnchanged();held.assertUnchanged();await assertAssets(directory,receipt);
+        if(resuming){checkPrefix(prefix.length);if(index<prefix.length)continue;}
+        if(name===`github-release-${platform}.json`){writerPhase='source-check';latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);}
+        // Admission hooks can report their own phase; restore asset-upload
+        // immediately before the actual native upload command.
+        nativeWriteAdmission();writerPhase='asset-upload';
+        gh(['release','upload',tag,path.join(directory,name),'--repo',repo],{timeout:uploadBudget.uploads.get(name)});
+        if(resuming)prefix=checkPrefix(index+1);
+      }
+      assetRole=null;
       if(!previous){
         const draft=releaseAt(repo,tag);need(draft?.assets?.length===names.length,'publication-unverified');publication(draft,receipt,true);latestSourceAdmission(packageName,platform,source,admitted.policyAdmission);
         const owner=require('./package-publication-owner.cjs');nativeWriteAdmission();
-        owner.authorizePackagePublication(authorityPath,inputPath,'package-publication-latest-acquire');
-        gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);
+        writerPhase='authorization';owner.authorizePackagePublication(authorityPath,inputPath,'package-publication-latest-acquire');
+        writerPhase='promotion';gh(['release','edit',tag,'--repo',repo,'--draft=false','--latest=true']);resuming=false;
         // A failed/unknown native mutation retains the gate until the existing
         // owner proves its child closed; never release it merely on a timeout.
         owner.authorizePackagePublication(authorityPath,inputPath,'package-publication-latest-release');
       }
     }
     const release=publishedAt(repo,version),published=publication(release,receipt);
-    publishPlatformPointer(repo,receipt,directory,()=>latestSourceAdmission(packageName,platform,source,admitted.policyAdmission));
-    const readback=[];
+    writerPhase='platform-pointer';publishPlatformPointer(repo,receipt,directory,()=>latestSourceAdmission(packageName,platform,source,admitted.policyAdmission));
+    writerPhase='public-readback';const readback=[];
     for(const name of names){const row=held.assets.find(a=>a.name===name);readback.push(await publicDownload(`https://github.com/${repo}/releases/download/v${version}/${encodeURIComponent(name)}`,row));}
     const pointer=platformPointer(repo,packageName,platform);need(pointer&&!pointer.release.draft&&pointer.assetReceipt&&pointerVersionCompare(pointer.receipt.version,version)>=0,'platform-pointer-integrity');
     const pointerBytes=Buffer.from(JSON.stringify(pointer.assetReceipt)+'\n');
     await publicDownload(`https://github.com/${repo}/releases/download/updates-${platform}/github-release-${platform}.json`,{name:`github-release-${platform}.json`,size:pointerBytes.length,sha256:receiptFiles.hash(pointerBytes)});
-    admitted.assertUnchanged();held.assertUnchanged();
+    writerPhase='final-readback';admitted.assertUnchanged();held.assertUnchanged();
     need(candidateSnapshot(publishedAt(repo,version))===candidateSnapshot(release)&&candidateSnapshot(platformPointer(repo,packageName,platform).release)===candidateSnapshot(pointer.release),'public-readback-changed');
     const publicSnapshotSha256=receiptFiles.hash(Buffer.from(JSON.stringify({release:candidateSnapshot(release),pointer:candidateSnapshot(pointer.release),readback})+'\n'));
     nativeWriteAdmission();
     const binding=publicationBinding(input);
     receiptFiles.exclusive(path.join(stage.workspace,'publication-writer-result.json'),JSON.stringify({kind:'aglit-native-package-publication-result-v1',binding,publicSnapshotSha256})+'\n');
+  }catch(error){
+    // The native wrapper intentionally discards raw output. Preserve only the
+    // admitted binding, fixed stage/asset role and closed failure enum first.
+    try{receiptFiles.exclusive(path.join(stage.workspace,'publication-writer-failure.json'),JSON.stringify({kind:'aglit-native-package-publication-failure-v1',binding:publicationBinding(input),writerPhase,assetRole,failure:failureSummary(error)})+'\n');}catch{/* Diagnostic failure cannot replace the original error or admit retry. */}
+    throw error;
   }finally{nativeWriteAdmission=previousAdmission;held?.close();admitted.close();}
 }
 async function main(argv) {
