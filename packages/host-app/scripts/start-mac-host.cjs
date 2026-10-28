@@ -42,20 +42,44 @@ async function main(args=process.argv.slice(2)){
  // macOS validates the actual device binding at launch; a claimed hardware
  // UUID is not provisioning authority and is not a substitute for launch.
  if(JSON.stringify(admission.team)!==JSON.stringify(['JXF6MR68Q8'])||!admission.devices.length||admission.expires*1000<=Date.now())throw Error('An existing valid development provisioning profile is required');
- const {randomUUID}=require('node:crypto'),{compileHostSource,atomic}=require('./watch-mac-host.cjs');
- const base=path.join(os.homedir(),'Library/Containers/ai.aglit.desktop.store/Data/Library/Application Support/Aglit Host Source');
+ const {randomUUID}=require('node:crypto'),{compileHostSource}=require('./watch-mac-host.cjs');
+ const base=path.join(root,'packages/host-app/.dev/live-host-sessions');
  fs.mkdirSync(base,{recursive:true,mode:0o700});const bs=fs.lstatSync(base);if(bs.isSymbolicLink()||bs.uid!==process.getuid()||(bs.mode&0o077)||fs.realpathSync(base)!==base)throw Error('Private Host source directory required');
  const id=randomUUID(),output=path.join(base,id),built=await compileHostSource(root,output,{watch:true});
- let stopping=false,timer,closed=false;
- const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);watcher.close();for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);await built.close();};
- const stop=()=>{if(stopping)return;stopping=true;atomic(path.join(output,'stop.json'),JSON.stringify({kind:'aglit-host-source-stop-v1'}));timer=setTimeout(()=>{console.error('Host has not finished its normal shutdown; preserving source files');void close().finally(()=>{process.exitCode=1})},45000)};
- for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.once(sig,stop);
- const watcher=fs.watch(output,(_event,name)=>{if(name==='closed.json')void close();});
- console.info(JSON.stringify({kind:'aglit-native-host-development-v1',source,nativeShellSource:entry.sourceCommit,vmLifecycleOwner:'Aglit Host',rendererReload:true,controllerRestart:true}));
- try{const child=spawn('/usr/bin/open',[...(selected.profileId?['-n']:[]),'-a',app,'--args','--aglit-host-source='+id,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
-  await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Development Host launch failed')));});
-  const deadline=Date.now()+30000;while(!fs.existsSync(path.join(output,'started.json'))&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
-  if(!fs.existsSync(path.join(output,'started.json')))throw Error('Host did not start its source session; preserve any already running Host and inspect its startup error');
+ const executable=path.join(app,'Contents/MacOS',native('/usr/bin/plutil',['-extract','CFBundleExecutable','raw','-o','-',path.join(app,'Contents/Info.plist')]));
+ let stopping=false,closed=false,timer,monitor,hostPid,restartAt,launchDeadline,observing=false,transport,started;
+ const initialStarted=new Promise(resolve=>{started=resolve});
+ const alive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}};
+ const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);clearInterval(monitor);for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);try{await transport?.close()}finally{await built.close()}};
+ const fail=error=>{console.error(error.message);process.exitCode=1;void close()};
+ const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>fail(Error('Host has not finished its normal shutdown; preserving the VM and source files')),45000)};
+ try{
+  transport=await require('./host-source-transport.cjs').createHostSourceTransport({output,id,
+   validateHostPid:pid=>{
+    const row=native('/bin/ps',['-p',String(pid),'-o','uid=,comm=']),match=/^(\d+)\s+(.+)$/.exec(row);
+    if(!match||Number(match[1])!==process.getuid()||match[2]!==executable)throw Error('Original development Host process required');
+    const args=native('/bin/ps',['-ww','-p',String(pid),'-o','args=']).split(/\s+/);
+    if(!args.includes('--aglit-host-source='+id)||!args.includes('--aglit-host-source-transport='+transport.port+':'+transport.publicKey))throw Error('Original development source session required');
+   },
+   onStarted:pid=>{if(hostPid&&hostPid!==pid&&alive(hostPid))throw Error('Development Host already owns this source session');hostPid=pid;restartAt=undefined;launchDeadline=undefined;started();console.info(JSON.stringify({kind:'aglit-native-host-source-started-v1',pid,source}));},
+   onRestartRequested:pid=>{if(pid!==hostPid||stopping)throw Error('Original live development Host required');restartAt=Date.now();}
+  });
+  // LaunchServices starts a clean process. Never inherit the running Host's
+  // private profile/SDK environment into its replacement.
+  const launch=async()=>{
+   launchDeadline=Date.now()+30000;
+   const child=spawn('/usr/bin/open',[...(selected.profileId?['-n']:[]),'-a',app,'--args','--aglit-host-source='+id,'--aglit-host-source-transport='+transport.port+':'+transport.publicKey,...(selected.profileId?['--aglit-mac-development-profile='+selected.profileId]:[])],{stdio:'inherit'});
+   await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('Development Host launch failed')));});
+  };
+  monitor=setInterval(()=>{if(observing||closed)return;observing=true;void(async()=>{
+   if(hostPid&&!alive(hostPid)){hostPid=undefined;if(restartAt&&!stopping){restartAt=undefined;await launch()}else{await close();return}}
+   if(restartAt&&Date.now()-restartAt>45000)throw Error('Development Host has not finished its normal restart; preserving its VM');
+   if(launchDeadline&&Date.now()>launchDeadline)throw Error('Host did not start its source session; preserve any already running Host and inspect its startup error');
+  })().catch(fail).finally(()=>{observing=false})},200);
+  for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.once(sig,stop);
+  console.info(JSON.stringify({kind:'aglit-native-host-development-v1',source,nativeShellSource:entry.sourceCommit,vmLifecycleOwner:'Aglit Host',rendererReload:true,controllerRestart:true}));
+  await launch();
+  let timeout;try{await Promise.race([initialStarted,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Host source session did not start; preserve the existing Host')),30000)})])}finally{clearTimeout(timeout)}
  }catch(error){await close();throw error;}
 }
 module.exports={main,options};
