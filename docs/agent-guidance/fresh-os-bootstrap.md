@@ -70,6 +70,18 @@ its microphone so it receives the viewer's forwarded microphone. Driver setup
 alone does not prove either audio direction; verify actual playback and recorded
 microphone input through the product. Narrow recovery modes do not install it.
 
+An installed driver bundle alone is not activation proof. Setup retries retain
+the restart guidance until CoreAudio enumerates BlackHole 2ch; they do not
+reinstall the driver or restart active guest work. An older existing guest can
+still be missing this prerequisite even when its Desktop app has updated.
+
+Desktop also checks this prerequisite when its local window starts inside a Mac
+VM, including existing installations. It runs the same verified guest installer
+in the background, writes a versioned installation receipt in its own profile,
+and explains any administrator approval or restart still needed. Chats remain
+available if audio setup fails. This runs inside Desktop, never Host reconnect;
+it does not replace the VM or rerun guest browser/computer-tool bootstrap.
+
 ```mermaid
 flowchart LR
   Setup[Host app or managed guest bootstrap] --> Guest[Verify selected macOS guest]

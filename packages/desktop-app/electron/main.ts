@@ -7,6 +7,7 @@ import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-p
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
 import { readCustomerGuestModelEnvironment } from './customer-guest-model-config';
+import { setupGuestMicrophoneCable } from './guest-microphone-cable-setup';
 import { mountCustomerModelCatalog } from '../api/src/services/provider/customer-model-catalog';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from '../api/src/services/user/customer-guest-local-owner';
 import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
@@ -12160,6 +12161,52 @@ if (shouldRunRuntimeSupervisor) {
           logStartupMilestone('createWindow_start', { mode: 'local' });
           await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
+        }
+        if (process.platform === 'darwin' && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
+          const audioLifetime = new AbortController();
+          const audioWindow = mainWindow;
+          let audioOwner: ReturnType<typeof readCustomerGuestLocalOwner> | undefined;
+          app.once('will-quit', () => audioLifetime.abort());
+          void setupGuestMicrophoneCable({
+            profile: PathManager.getUserDataPath(), signal: audioLifetime.signal,
+            assertCurrent: () => {
+              if (!audioWindow || audioWindow.isDestroyed() || mainWindow !== audioWindow)
+                throw Error('Original desktop window required for guest audio setup');
+              if (process.env.AGLIT_LOCAL_GUEST === '1') {
+                const currentOwner = readCustomerGuestLocalOwner();
+                if (!currentOwner || (audioOwner !== undefined &&
+                    JSON.stringify(currentOwner) !== JSON.stringify(audioOwner)))
+                  throw Error('Original guest enrollment required for audio setup');
+                audioOwner ??= currentOwner;
+              }
+            },
+          }).then(async receipt => {
+            if (!receipt || audioLifetime.signal.aborted || !audioWindow ||
+                audioWindow.isDestroyed() || mainWindow !== audioWindow) return;
+            if (receipt.state === 'awaiting-administrator' || receipt.restartRequired) {
+              // Guest runtimes keep their shell hidden. An unparented native
+              // dialog remains visible inside the guest desktop stream.
+              await dialog.showMessageBox({
+                type: 'info', buttons: ['OK'], title: 'Finish microphone setup',
+                message: receipt.state === 'awaiting-administrator'
+                  ? 'Approve the microphone cable installer in your mini computer.'
+                  : 'Restart your mini computer to activate microphone forwarding.',
+                detail: (receipt.state === 'awaiting-administrator'
+                  ? 'Finish the BlackHole 2ch installer and its administrator prompt. ' : '') +
+                  'Save your work before restarting. Then select BlackHole 2ch as the microphone in the app that should receive your shared microphone.',
+              });
+            }
+          }).catch(error => {
+            console.warn('[GuestAudioSetup] Microphone setup unavailable:', error.message);
+            if (!audioLifetime.signal.aborted && audioWindow && !audioWindow.isDestroyed() &&
+                mainWindow === audioWindow) {
+              void dialog.showMessageBox({
+                type: 'warning', buttons: ['OK'], title: 'Microphone setup needs attention',
+                message: 'The microphone cable could not be set up.',
+                detail: 'Check your internet connection and any BlackHole installer prompt in your mini computer, then reopen Aglit to retry. Your chats can continue while microphone forwarding is unavailable.',
+              }).catch(() => {});
+            }
+          });
         }
         try {
           const { startElectronBridgeServer } = require('./electron-bridge-server');
