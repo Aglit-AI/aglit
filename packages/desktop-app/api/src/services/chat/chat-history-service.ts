@@ -681,6 +681,7 @@ const truncateDisplayUserRequestText = (value: string, maxLength = 800): string 
 };
 
 type ExtractedLLMInfo = {
+  coverImageAssetUri?: string | null;
   defaultStarred?: boolean;
   providerSettings: ProviderModelSettings;
   reasoningEffortOverride?: ProviderModelSettings['reasoningEffort'] | null;
@@ -1292,21 +1293,38 @@ export class ChatHistoryService {
         if (!('sessionPath' in conversation) || typeof conversation.sessionPath !== 'string') {
           return;
         }
+        const previousCover = conversation.sessionContext?.coverImageAssetUri;
+        const config = await readSessionConfigAsync(conversation.sessionPath);
+        const coverImageAssetUri = await this.resolveValidatedRecentPreviewFramePath(
+          typeof config?.coverImageAssetUri === 'string' ? config.coverImageAssetUri : undefined,
+          conversation.sessionPath
+        );
+        conversation.sessionContext = {
+          ...(conversation.sessionContext ?? {}),
+          coverImageAssetUri: coverImageAssetUri ?? null,
+        } as SessionContext;
         const snapshots = await this.loadLiveStreamSnapshots(
           conversation.sessionPath,
           conversation.agentId,
           conversation.id
         );
-        const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
-          snapshots,
-          conversation.sessionPath,
-          // The cached response already contains the latest persisted tool proof found during
-          // reconstruction. Re-scanning every session's growing tool-use directory on each
-          // recents request makes opening a new chat progressively slower. Only live-stream
-          // state can change without invalidating the cached conversation summary.
-          { allowToolUseFallback: false }
-        );
-        if (!recentPreviewFramePath) return;
+        const recentPreviewFramePath =
+          coverImageAssetUri ??
+          (await this.resolveRecentPreviewFramePath(
+            snapshots,
+            conversation.sessionPath,
+            // The cached response already contains the latest persisted tool proof found during
+            // reconstruction. Re-scanning every session's growing tool-use directory on each
+            // recents request makes opening a new chat progressively slower. A cleared cover
+            // needs one fresh proof lookup; other requests reuse cached proof and live state.
+            { allowToolUseFallback: Boolean(previousCover && !coverImageAssetUri) }
+          ));
+        if (!recentPreviewFramePath) {
+          if (previousCover && conversation.sessionContext.recentPreviewFramePath === previousCover) {
+            conversation.sessionContext.recentPreviewFramePath = null;
+          }
+          return;
+        }
         conversation.sessionContext = {
           ...(conversation.sessionContext ?? {}),
           recentPreviewFramePath,
@@ -2824,10 +2842,12 @@ export class ChatHistoryService {
         agentId,
         sessionId
       );
-      const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
-        liveStreamSnapshots,
-        sessionPath
-      );
+      const recentPreviewFramePath =
+        extractedInfo.coverImageAssetUri ??
+        (await this.resolveRecentPreviewFramePath(
+          liveStreamSnapshots,
+          sessionPath
+        ));
       if (
         RECENT_CHAT_HISTORY_DEBUG &&
         (Object.keys(liveStreamSnapshots).length > 0 || recentPreviewFramePath)
@@ -2843,6 +2863,7 @@ export class ChatHistoryService {
       recordPhase('preview');
       const todoSummaryContext = await readTodoSummaryContext(sessionPath);
       const sessionContext = {
+        coverImageAssetUri: extractedInfo.coverImageAssetUri ?? null,
         deviceId: getLocalSessionDeviceId(),
         titleSource,
         totalToolCalls: logScan.totalToolCalls,
@@ -3741,17 +3762,20 @@ ${toolsList}
     recordPhase('agent-metadata');
     const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
     recordPhase('streams');
-    const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
-      liveStreamSnapshots,
-      sessionPath,
-      { allowToolUseFallback: !hasPagedRequest }
-    );
+    const recentPreviewFramePath =
+      extractedInfo.coverImageAssetUri ??
+      (await this.resolveRecentPreviewFramePath(
+        liveStreamSnapshots,
+        sessionPath,
+        { allowToolUseFallback: !hasPagedRequest }
+      ));
     recordPhase('preview');
     const todoSummaryContext = await readTodoSummaryContext(sessionPath);
     const taskId = extractedInfo.taskId ?? inferredTaskIdentity.taskId;
     const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
     const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
     const sessionContext = {
+      coverImageAssetUri: extractedInfo.coverImageAssetUri ?? null,
       deviceId: getLocalSessionDeviceId(),
       titleSource,
       totalMessages,
@@ -6005,6 +6029,12 @@ ${toolsList}
    */
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = await readSessionConfigAsync(sessionPath);
+    const coverImageAssetUri = await this.resolveValidatedRecentPreviewFramePath(
+      typeof sessionConfig?.coverImageAssetUri === 'string'
+        ? sessionConfig.coverImageAssetUri
+        : undefined,
+      sessionPath
+    );
     const reasoningOverrideContext = Object.prototype.hasOwnProperty.call(
       sessionConfig ?? {},
       'reasoningEffortOverride'
@@ -6136,6 +6166,7 @@ ${toolsList}
 
         return {
           ...reasoningOverrideContext,
+          coverImageAssetUri: coverImageAssetUri ?? null,
           providerSettings: {
             chatProvider: normalizedProvider,
             ...(sessionConfig?.providerSettings?.reasoningEffort
@@ -6225,6 +6256,7 @@ ${toolsList}
               }
               return {
                 ...reasoningOverrideContext,
+                coverImageAssetUri: coverImageAssetUri ?? null,
                 providerSettings: {
                   chatProvider: normalizedProvider,
                   chatModel: metaModel,
@@ -6273,6 +6305,7 @@ ${toolsList}
         if (detectedSource) {
           return {
             ...reasoningOverrideContext,
+            coverImageAssetUri: coverImageAssetUri ?? null,
             providerSettings: {
               chatProvider: undefined,
               ...(visionProvider ? { visionProvider } : {}),
@@ -6319,6 +6352,7 @@ ${toolsList}
     // Fallback to defaults if provider/model metadata not found
     return {
       ...reasoningOverrideContext,
+      coverImageAssetUri: coverImageAssetUri ?? null,
       providerSettings: {
         chatProvider: undefined,
         ...(visionProvider ? { visionProvider } : {}),
@@ -6893,6 +6927,8 @@ export interface SessionConfigPayload {
   updatedAt?: string;
   prewarmed?: boolean;
   title?: string | null;
+  /** Immutable session image shown in Recent chats; null restores automatic previews. */
+  coverImageAssetUri?: string | null;
   /** Ownership of the persisted title. User-owned titles must not be replaced by agent auto-title. */
   titleSource?: 'user' | 'agent';
   userInitiated?: boolean;

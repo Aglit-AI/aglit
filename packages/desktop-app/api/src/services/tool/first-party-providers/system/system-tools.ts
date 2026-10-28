@@ -62,7 +62,7 @@ import {
   normalizeProofBoundingBox,
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
-import { resolveProofMedia } from '../../proof-media-service';
+import { resolveProofMedia, resolveSessionImageAsset } from '../../proof-media-service';
 import { formatReplyMarkupError, validateReplyMarkup } from '../../reply-markup-validation';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -90,7 +90,8 @@ import {
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
-import { writeSessionConfigFile } from '../../../chat/session-config-utils';
+import { patchSessionConfigFile, writeSessionConfigFile } from '../../../chat/session-config-utils';
+import { saveChatCoverImage } from './chat-cover-image';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -5474,6 +5475,37 @@ export class SystemToolsProvider {
 
     const explicitSessionPath = this.resolveExplicitSessionPathFromContext(context);
     const { sessionPath } = this.ensureSessionPaths(agentId, sessionId, explicitSessionPath);
+    let coverImageAssetUri: string | null | undefined;
+    if (Object.prototype.hasOwnProperty.call(args, 'cover_image')) {
+      if (args.cover_image === null) {
+        coverImageAssetUri = null;
+      } else if (
+        typeof args.cover_image === 'string' &&
+        args.cover_image.startsWith('/session-assets/')
+      ) {
+        try {
+          const source = resolveSessionImageAsset({
+            assetUri: args.cover_image,
+            agentId,
+            sessionId,
+            agentSessionPath: sessionPath,
+          });
+          if (!source) throw new Error('Choose an image asset from this chat.');
+          coverImageAssetUri = await saveChatCoverImage({
+            sourceImagePath: source.assetPath,
+            agentId,
+            sessionId,
+            sessionPath,
+          });
+        } catch (error) {
+          return this.createErrorResult(
+            `Unable to set chat cover: ${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      } else {
+        return this.createErrorResult('cover_image must be an image URI from this chat, or null.');
+      }
+    }
     const createTask = args.createTask === true;
     let linkedTaskId: string | undefined;
     let linkedTicketId: string | undefined;
@@ -5501,13 +5533,13 @@ export class SystemToolsProvider {
     }
 
     const configPath = path.join(sessionPath, 'session-config.json');
-    await writeSessionConfigFile(configPath, {
-      ...(sessionConfig ?? {}),
+    await patchSessionConfigFile(configPath, () => ({
+      ...(coverImageAssetUri !== undefined ? { coverImageAssetUri } : {}),
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
       ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
       updatedAt: new Date().toISOString(),
-    });
+    }));
 
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
@@ -5519,6 +5551,7 @@ export class SystemToolsProvider {
     emitEventToSession(sessionId, {
       type: 'session_title_updated',
       title: appliedTitle,
+      ...(coverImageAssetUri !== undefined ? { coverImageAssetUri } : {}),
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
       ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
@@ -5530,6 +5563,7 @@ export class SystemToolsProvider {
       action: 'set_chat_title' as const,
       success: true,
       title: appliedTitle,
+      coverImageAssetUri: readSessionConfig(sessionPath)?.coverImageAssetUri ?? null,
       createTask,
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),

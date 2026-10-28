@@ -7398,6 +7398,10 @@ components:
       type: object
       description: Non-sensitive session context for remote access
       properties:
+        coverImageAssetUri:
+          type: string
+          nullable: true
+          description: Persistent session-scoped chat cover; null uses automatic previews.
         providerSettings:
           type: object
         hasPendingApproval:
