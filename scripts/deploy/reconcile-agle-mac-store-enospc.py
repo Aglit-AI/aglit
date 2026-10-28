@@ -52,11 +52,11 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
-def source():
-    commit = common.run(['/usr/bin/git', '-C', str(ROOT), 'rev-parse', 'HEAD']).decode().strip()
+def source(repository=ROOT, revision='HEAD'):
+    commit = common.run(['/usr/bin/git', '-C', str(repository), 'rev-parse', revision]).decode().strip()
     need(re.fullmatch('[a-f0-9]{40}', commit), 'Committed recovery tooling required')
     for leaf in TOOLING:
-        blob = common.run(['/usr/bin/git', '-C', str(ROOT), 'show', commit + ':scripts/deploy/' + leaf])
+        blob = common.run(['/usr/bin/git', '-C', str(repository), 'show', commit + ':scripts/deploy/' + leaf])
         need(blob == (HERE / leaf).read_bytes(), 'Recovery tooling differs from committed source')
     return commit
 
@@ -156,17 +156,25 @@ def main():
     p = argparse.ArgumentParser(allow_abbrev=False)
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--inspect'); mode.add_argument('--apply')
+    p.add_argument('--tooling-repository'); p.add_argument('--tooling-revision')
     a = p.parse_args()
     file = a.inspect or a.apply
     need(os.path.isabs(file) and os.path.realpath(file) == file, 'Canonical private plan path required')
-    tooling = source(); identity()
+    repository, revision = ROOT, 'HEAD'
+    if a.tooling_repository is not None or a.tooling_revision is not None:
+        need(a.tooling_repository == '/Users/admin/Projects/aglit-ai' and
+             os.path.realpath(a.tooling_repository) == a.tooling_repository and
+             re.fullmatch('[a-f0-9]{40}', a.tooling_revision or ''), 'Original Git-bound tooling export required')
+        repository, revision = Path(a.tooling_repository), a.tooling_revision
+    tooling = source(repository, revision); identity()
     lane = common.locked_database(str(STATE / 'package-dispatch/host-app-lease.sqlite'), 'BEGIN EXCLUSIVE')
     db = None
     try:
         db = common.locked_database(str(STATE / 'package-dispatch/journal.sqlite'), 'BEGIN IMMEDIATE')
         original, state_raw, config_raw = binding(db)
-        inspected = inspect_native(); at = now(); digest = sha(encoded(original))
-        need(binding(db)[0] == original and source() == tooling, 'Inspection controls changed')
+        inspected = inspect_native(); at = now()
+        digest = sha(encoded({'toolingSourceCommit': tooling, 'binding': original}))
+        need(binding(db)[0] == original and source(repository, revision) == tooling, 'Inspection controls changed')
         if a.inspect:
             plan = validate_plan({'kind': 'aglit-agle-mac-store-enospc-plan-v1', 'bindingSha256': digest, 'inspectedAt': at})
             common.exclusive_or_same(file, encoded(plan))
