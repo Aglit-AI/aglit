@@ -6,6 +6,15 @@ existing tmux composition on macOS and Windows service supervisor on Windows.
 Do not start a second Public API, Console or runtime against an active owner's
 ports or profile. Inspect and reuse that owner's session first.
 
+“Same app” means the actual native Host window and its original VM Desktop,
+using the local Console and Public API together. A standalone physical Desktop
+or browser page cannot substitute for either native owner.
+
+| Mode | Presentation and services | Native ownership |
+| --- | --- | --- |
+| Production/package acceptance | Published Console/Public API and submitted package | Installed Host owns its enrolled VM; guest Desktop owns tools/providers |
+| Source development | Local Console/Public API plus admitted compiled source | Development Host owns its original VM; signed guest Desktop owns backend generations and tools/providers |
+
 On macOS the tmux Desktop pane runs Desktop's existing `dev:lean` entry, whose
 Mac branch delegates directly to the signed Aglit Host. It bypasses the legacy
 VM preflight and physical Desktop Electron bootstrap. The Host creates and
@@ -18,6 +27,24 @@ pnpm dev --app /absolute/Aglit.app --profile-id ORIGINAL-PROFILE-UUID
 pnpm dev:lean --app /absolute/Aglit.app --profile-id ORIGINAL-PROFILE-UUID
 pnpm dev --compile-only
 ```
+
+Those app/profile options select the Mac native owner. From the root of the
+same prepared workspace, use these existing commands on each platform:
+
+| Purpose | macOS | Windows |
+| --- | --- | --- |
+| Shared services and Console | `pnpm dev` (also selects native Host) | `pnpm dev` (native Host integration still missing) |
+| Print selection without starting services | `pnpm dev --print-command-selection` | `pnpm dev --print-command-selection` |
+| Host source compilation only | `pnpm dev --compile-only` | `pnpm dev:host --compile-only` |
+
+The existing local HTTPS setup must already be available; Windows explicitly
+checks its approved development environment, TLS configuration and loopback
+`console.aglit.app` routing before starting services. Inspect setup failures
+through that existing setup owner. Do not add a second bootstrap to a warm
+source launch. The local Console origin is `https://console.aglit.app/`; the
+production presentation origin is `https://console.aglit.ai/`. Verify actual
+request routing inside the native app: a local browser tab or matching page
+appearance does not prove the Host or guest uses local Public API.
 
 The default command includes Public API and Console. Explicit `dev:lean` and
 `--compile-only` remain Host-only on macOS. Compile-only starts neither the Host
@@ -77,6 +104,21 @@ starts the standalone Runtime API, renderer, local Console and Public API; that
 alone does not start or prove the Windows native Host/guest path. Its owner must
 connect the existing native entry to that composition before reporting one-entry
 native parity. Do not silently substitute the standalone API for guest Desktop.
+
+Windows already has a warm native source adapter in
+`packages/host-app/scripts/windows-store-development.cjs`. It reuses a private,
+checkout-bound `.Dev.<hash>` package registration and native Electron layout,
+then activates a scoped source launch through the existing Windows package
+activation path. It does **not** attach source to an already installed signed
+production Host. Its Host entry still compiles source and the static Console;
+it has no equivalent warm guest-backend watcher established by this inspection.
+The launcher creates a scrubbed helper/migration environment, but the package
+activation request provides no environment handoff and its source descriptor
+admits only `{kind, familyName, args}`. Adding it as a supervisor child alone
+therefore cannot establish checked local service routing or prove one-app integration. Its owner
+must admit the necessary routing through that existing closed source-launch
+contract and reuse the original development profile, package identity and VM.
+Do not weaken package context, native sender, profile or guest custody checks.
 
 For each original physical target, record the source revision, selected native
 app/build, account/profile, enrolled guest identity, ABI and local service
