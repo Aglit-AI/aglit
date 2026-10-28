@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createInflateRaw} from 'node:zlib';
+import {finished} from 'node:stream/promises';
 import {inventory,crcTable,type Member} from './customer-host-generation-zip';
 
 type Entry={path:string;kind:'directory'|'file'|'link';mode:number;bytes:number;sha256:string|null;blocks:string[]|null;target:string|null};
@@ -52,19 +53,20 @@ export async function stageStreamedCustomerGuestRepair(deps:{
   const command=(program:string)=>preflight+'\n/usr/bin/python3 -I -c '+quote(program);
   const request=async(program:string,input:Buffer,maximum:number)=>new Promise<Buffer>((resolve,reject)=>{
     const child=spawn('/usr/bin/ssh',[...sshArgs,destination,command(program)],{stdio:['pipe','pipe','ignore'],signal});
-    let output=Buffer.alloc(0);const timer=setTimeout(()=>child.kill('SIGKILL'),120000);
-    child.stdout.on('data',bytes=>{output=Buffer.concat([output,bytes]);if(output.length>maximum)child.kill('SIGKILL')});
-    child.stdin.on('error',()=>child.kill());child.stdin.end(input);
-    child.once('error',()=>{clearTimeout(timer);reject(unavailable())});
-    child.once('close',code=>{clearTimeout(timer);code===0&&output.length<=maximum?resolve(output):reject(unavailable())});
+    let output=Buffer.alloc(0),failed=false;const timer=setTimeout(()=>child.kill('SIGKILL'),120000);
+    child.stdout.on('data',bytes=>{output=Buffer.concat([output,bytes]);if(output.length>maximum){failed=true;child.kill('SIGKILL')}});
+    child.stdin.on('error',()=>{failed=true;child.kill()});child.stdin.end(input);
+    child.once('error',()=>{failed=true});
+    child.once('close',code=>{clearTimeout(timer);code===0&&!failed&&output.length<=maximum?resolve(output):reject(unavailable())});
   });
   const chunks=async function*(member:Member){
     if(member.size===0){unchanged();return;}
     const source=fs.createReadStream(archive,{fd,autoClose:false,start:member.data,end:member.data+member.compressed-1});
     const decoded=member.method===8?source.pipe(createInflateRaw()):source;
     const fail=(error:Error)=>decoded.destroy(error);if(decoded!==source)source.on('error',fail);
-    try{for await(const chunk of decoded){signal.throwIfAborted();yield Buffer.from(chunk);}}
-    finally{source.removeListener('error',fail);source.destroy();decoded.destroy();}
+    let produced=0;
+    try{for await(const chunk of decoded){signal.throwIfAborted();produced+=chunk.length;if(produced>member.size)throw unavailable();yield Buffer.from(chunk);}if(produced!==member.size)throw unavailable();}
+    finally{source.destroy();decoded.destroy();await Promise.allSettled([finished(source,{cleanup:true}),...(decoded===source?[]:[finished(decoded,{cleanup:true})])]);source.removeListener('error',fail);}
     unchanged();
   };
   try{
@@ -104,7 +106,7 @@ export async function stageStreamedCustomerGuestRepair(deps:{
     await assertLive();unchanged();signal.throwIfAborted();
     await new Promise<void>((resolve,reject)=>{
       const child=spawn('/usr/bin/ssh',[...sshArgs,destination,command(receiver)],{stdio:['pipe','pipe','ignore'],signal});
-      let output='',sending=false,sendFailed=false,closed=false;
+      let output='',sending=false,sendFailed=false,closed=false,sender:Promise<void>|undefined,headerWrite:Promise<void>|undefined;
       const timer=setTimeout(()=>child.kill('SIGKILL'),300000);
       const write=(b:Buffer)=>new Promise<void>((done,fail)=>child.stdin.write(b,error=>error?fail(error):done()));
       const send=async()=>{try{
@@ -116,11 +118,11 @@ export async function stageStreamedCustomerGuestRepair(deps:{
         unchanged();await assertLive();child.stdin.end();
       }catch{sendFailed=true;child.stdin.destroy();if(!closed)child.kill();}};
       child.stdout.on('data',bytes=>{output+=bytes;if(output.length>4096){sendFailed=true;child.kill();return;}
-        if(!sending&&output.includes('{"state":"ready"}\n')){sending=true;void send();}});
+        if(!sending&&output.includes('{"state":"ready"}\n')){sending=true;sender=send();}});
       child.stdin.on('error',()=>{sendFailed=true;if(!closed)child.kill()});
-      child.once('error',()=>{clearTimeout(timer);reject(unavailable())});
-      child.once('close',code=>{closed=true;clearTimeout(timer);code===0&&sending&&!sendFailed&&output==='{"state":"ready"}\n{"state":"staged"}\n'?resolve():reject(output.includes('\"phase\":\"storage\"')?Error('Mini computer disk space is insufficient for installation'):unavailable())});
-      void write(header).catch(()=>{sendFailed=true;if(!closed)child.kill()});
+      child.once('error',()=>{sendFailed=true});
+      child.once('close',code=>{closed=true;child.stdin.destroy();void (async()=>{await Promise.allSettled([sender,headerWrite]);clearTimeout(timer);code===0&&sending&&!sendFailed&&output==='{"state":"ready"}\n{"state":"staged"}\n'?resolve():reject(output.includes('\"phase\":\"storage\"')?Error('Mini computer disk space is insufficient for installation'):unavailable())})();});
+      headerWrite=write(header).catch(()=>{sendFailed=true;if(!closed)child.kill()});
     });
     unchanged();await assertLive();
   }finally{fs.closeSync(fd);}
