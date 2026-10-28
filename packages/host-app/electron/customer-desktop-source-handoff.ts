@@ -32,8 +32,7 @@ const profile=path.join(home,'Library/Application Support/Aglit Customer Guest/p
 const owner=JSON.parse(read(path.join(profile,'native-local-owner.json'))),expected={kind:'customer-local-guest-owner-v1',installationId:b.installationId,hostBinding:b.hostBinding,vmId:b.vmId,enrollmentRevision:b.enrollmentRevision,guestUid:uid};
 if(Object.keys(owner).sort().join(',')!==Object.keys(expected).sort().join(',')||Object.keys(expected).some(k=>owner[k]!==expected[k]))throw Error('Original guest owner changed');
 const base=path.join(home,'Library/Application Support/Aglit Host Development'),runtime=path.join(base,'runtime',b.vmId,b.sourceSessionId),workspace=path.join(base,'sources',b.vmId,'workspace');`;
-const end = String.raw`}catch{process.stderr.write('Original Desktop source handoff is unavailable
-');process.exitCode=1}});`;
+const end = String.raw`}catch{process.stderr.write('Original Desktop source handoff is unavailable\n');process.exitCode=1}});`;
 
 async function rpc(deps:Connection,source:string,data:object,timeout=45000):Promise<any>{
   deps.signal.throwIfAborted();await deps.assertDevelopment();await deps.assertLive();
