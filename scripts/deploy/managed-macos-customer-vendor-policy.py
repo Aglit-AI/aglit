@@ -813,7 +813,7 @@ def restore_identified_developers(expected, native_baseline=None):
     if not control('ui-status', True):
         raise RuntimeError('Gatekeeper assessments must remain enabled')
     changed = not (control('ui-get-devid', True) and control('ui-get-notarized', True))
-    if changed and native_baseline is not None and prepare_locked_setup_login(core, expected):
+    if native_baseline is not None and prepare_locked_setup_login(core, expected):
         return {'kind': 'aglit-customer-vendor-policy-resume-v1', 'state': 'restart-required'}
     if changed:
         PHASE = 'ax-context'
