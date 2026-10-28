@@ -56,7 +56,51 @@ function select(source, historical = false) {
     assert.equal(matches.length, 1, 'unique-start-initializer-binding'); return matches[0];
   });
   const first = selectedDeclarations[0], last = selectedDeclarations.at(-1);
-  assert.ok(selectedDeclarations.every((row, index) => row.index === first.index + index), 'ordered-native-initializer');
+  const auxiliaryBindings = new Map();
+  const childClosed = runtimeObject.properties.filter(node => node.name && propertyName(node.name) === 'childClosed');
+  if (childClosed.length) {
+    assert.equal(childClosed.length, 1, 'unique-native-child-closure');
+    const closureName = identifier(property(runtimeObject, 'childClosed'), 'native-child-closure-binding');
+    const closure = declarations.filter(({declaration}) => ts.isIdentifier(declaration.name) && declaration.name.text === closureName);
+    assert.equal(closure.length, 1, 'unique-native-child-closure-binding');
+    const promise = closure[0].declaration.initializer;
+    assert.ok(promise && ts.isNewExpression(promise) && ts.isIdentifier(promise.expression) && promise.expression.text === 'Promise' &&
+      promise.arguments?.length === 1 && ts.isArrowFunction(promise.arguments[0]), 'native-child-closure-promise');
+    const executor = promise.arguments[0];
+    assert.ok(executor.parameters.length === 1 && ts.isIdentifier(executor.parameters[0].name) && ts.isBlock(executor.body) &&
+      executor.body.statements.length === 1 && ts.isExpressionStatement(executor.body.statements[0]), 'native-child-closure-executor');
+    const assignment = executor.body.statements[0].expression;
+    assert.ok(ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(assignment.left) && ts.isIdentifier(assignment.right) && assignment.right.text === executor.parameters[0].name.text,
+      'native-child-closure-resolver');
+    const resolver = declarations.filter(({declaration}) => ts.isIdentifier(declaration.name) && declaration.name.text === assignment.left.text);
+    assert.ok(resolver.length === 1 && !resolver[0].declaration.initializer, 'native-child-closure-resolver-declaration');
+    const resolverIndex = declarations.indexOf(resolver[0]), closureIndex = declarations.indexOf(closure[0]);
+    assert.ok(resolverIndex === selectedDeclarations.at(-2).index + 1 && closureIndex === resolverIndex + 1 && last.index === closureIndex + 1,
+      'ordered-native-child-closure');
+    const didClose = property(runtimeObject, 'childDidClose');
+    assert.ok(didClose.kind === ts.SyntaxKind.FalseKeyword || ts.isPrefixUnaryExpression(didClose) &&
+      didClose.operator === ts.SyntaxKind.ExclamationToken && ts.isNumericLiteral(didClose.operand) && didClose.operand.text === '1', 'native-child-starts-open');
+    const assetName = identifier(property(runtimeObject, 'nativeAssetBinding'), 'native-assets-binding');
+    assert.ok(!selectedNames.includes(closureName) && !selectedNames.includes(assetName) && assetName !== closureName, 'distinct-native-lifecycle-bindings');
+    const asset = declarations.filter(({declaration}) => ts.isIdentifier(declaration.name) && declaration.name.text === assetName);
+    assert.equal(asset.length, 1, 'unique-native-assets-binding');
+    assert.ok(declarations.indexOf(asset[0]) < first.index, 'native-assets-precede-runtime');
+    const access = asset[0].declaration.initializer;
+    const member = (node,name) => ts.isPropertyAccessExpression(node) && node.name.text === name;
+    assert.ok(access && ts.isCallExpression(access) && access.arguments.length === 1 && member(access.expression,'get') &&
+      member(access.expression.expression,'nativeAssetBindings') && access.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword,
+      'native-assets-map-read');
+    const key = access.arguments[0];
+    assert.ok(ts.isCallExpression(key) && member(key.expression,'key') && key.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      key.arguments.length === 2 && key.arguments.every((arg,index) => ts.isIdentifier(arg) &&
+        ts.isIdentifier(starts[0].parameters[index].name) && arg.text === starts[0].parameters[index].name.text), 'native-assets-session-binding');
+    auxiliaryBindings.set(closureName, 'Promise.resolve()');
+    auxiliaryBindings.set(assetName, 'undefined');
+    assert.ok(selectedDeclarations.slice(0,-1).every((row,index) => row.index === first.index + index), 'ordered-native-initializer');
+  } else {
+    assert.ok(selectedDeclarations.every((row, index) => row.index === first.index + index), 'ordered-native-initializer');
+  }
   const between = starts[0].body.statements.slice(first.statementIndex, last.statementIndex + 1);
   assert.ok(between.every(ts.isVariableStatement), 'closed-native-initializer-statements');
   if (policyName) {
@@ -77,6 +121,7 @@ function select(source, historical = false) {
   const sessionPathName = identifier(property(child.arguments[2], 'cwd'), 'child-working-directory');
   const fixtureBindings = new Map([[commandName, "{command:'inert-native-child',args:[],env:{}}"], [sessionPathName, "'fixture-scope'"]]);
   assert.equal(fixtureBindings.size, 2, 'distinct-child-fixture-bindings');
+  for (const [name,value] of auxiliaryBindings) { assert.ok(!fixtureBindings.has(name), 'distinct-native-lifecycle-fixture'); fixtureBindings.set(name,value); }
   // Bind only the exact optional plugin consent and browser operands. Unknown
   // spreads remain rejected rather than importing their preparation code.
   let captureConsentSeen = false;
@@ -132,6 +177,7 @@ function select(source, historical = false) {
   }
   assert.equal(bindings.filter(name => name === 'CodexComputerService').length, 1, 'unique-native-top-level-binding');
   assert.equal(bindings.filter(name => name === 'usesVmNativePermissionPolicy').length, helpers.length, 'unique-vm-top-level-binding');
+  if (auxiliaryBindings.size) assert.ok(!bindings.includes('Promise'), 'unshadowed-native-closure-promise');
   // Bind only harmless dependency surfaces used by these selected functions. The
   // compiled SWC and TypeScript import aliases differ; their module names do not.
   const aliases = new Map();
@@ -160,7 +206,7 @@ function select(source, historical = false) {
   // These module bindings must resolve exactly as in production start(). A
   // shadowed helper/import outside the selected slice must never be replaced
   // accidentally by the fixture's safe module alias.
-  const externalBindings = new Set(['usesVmNativePermissionPolicy', ...aliases.keys()]);
+  const externalBindings = new Set(['usesVmNativePermissionPolicy', ...aliases.keys(), ...(auxiliaryBindings.size ? ['Promise'] : [])]);
   const localNames = node => {
     if (ts.isIdentifier(node)) return [node.text];
     if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) return node.elements.flatMap(item => ts.isBindingElement(item) ? localNames(item.name) : []);
