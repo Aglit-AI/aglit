@@ -23,8 +23,9 @@ function graphSharingPending(modules){
  if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(state)!==state||st.uid!==process.getuid()||st.mode&0o077)throw Error('Unknown native dependency custody protected');
  return present(path.join(state,'pending.json'));
 }
-async function shareNativeGraph({source,modules,store,revision,jobId,run,authorize,stopped},resumeOnly=false){
+async function shareNativeGraph({source,modules,store,revision,jobId,run,authorize,stopped,userCas},resumeOnly=false){
  if(process.platform!=='darwin')throw Error('Native Mac dependency sharing required');
+ if(userCas&&(Object.keys(userCas).sort().join(',')!=='mode,ownerSha256,root'||userCas.root!=='/Users/admin/Library/pnpm/store'||userCas.mode!=='plan'||!/^[a-f0-9]{64}$/.test(userCas.ownerSha256)||resumeOnly))throw Error('User CAS role is plan-only; apply/recovery is not admitted');
  if(![source,modules,store].every(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.realpathSync(p)===p)||path.basename(modules)!=='node_modules'||!modules.startsWith(source+path.sep)||path.basename(store)!=='package-store'||path.basename(path.dirname(store))!=='shared'||!/^[a-f0-9]{40}$/.test(revision)||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId))throw Error('Original native dependency identity required');
  const lock=path.join(path.dirname(store),'.package-store-lock/owner.json');
  const readOwner=()=>{
@@ -49,10 +50,16 @@ async function shareNativeGraph({source,modules,store,revision,jobId,run,authori
   const s=fs.lstatSync(file);
   if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||s.mode&0o077||s.size>16384)throw Error('Unknown native dependency invocation protected');
   const prior=JSON.parse(fs.readFileSync(file));
-  if(Object.keys(prior).sort().join(',')!=='jobId,modules,pid,revision,source,store,version'||prior.version!==1||prior.modules!==modules||prior.store!==store||!Number.isSafeInteger(prior.pid)||prior.pid<2)throw Error('Unknown native dependency invocation protected');
+  const priorUser=prior.version===2;
+  if(Object.keys(prior).sort().join(',')!==(priorUser?'jobId,modules,pid,revision,source,store,userCas,version':'jobId,modules,pid,revision,source,store,version')||![1,2].includes(prior.version)||prior.modules!==modules||prior.store!==store||prior.source!==source||!Number.isSafeInteger(prior.pid)||prior.pid<2)throw Error('Unknown native dependency invocation protected');
+  if(priorUser){
+   const role=prior.userCas;
+   if(!role||Object.keys(role).sort().join(',')!=='mode,ownerSha256,root'||role.root!=='/Users/admin/Library/pnpm/store'||role.mode!=='plan'||!/^[a-f0-9]{64}$/.test(role.ownerSha256))throw Error('Unknown user CAS invocation protected');
+   throw Error('Prior user CAS invocation protected; explicit original-owner recovery is required');
+  }
   try{process.kill(prior.pid,0);throw Error('Original dependency sharing owner still active');}catch(error){if(error.code!=='ESRCH')throw error;}
  }
- const value=Buffer.from(JSON.stringify({version:1,pid:process.pid,jobId,source,revision,modules,store}));
+ const value=Buffer.from(JSON.stringify({version:userCas?2:1,pid:process.pid,jobId,source,revision,modules,store,...(userCas?{userCas}:{})}));
  const temporary=file+'.'+crypto.randomUUID()+'.tmp';
  fs.writeFileSync(temporary,value,{flag:'wx',mode:0o600});fs.renameSync(temporary,file);
  try{
@@ -98,4 +105,8 @@ async function resumeNativeDependencies(options){
  if(!graphSharingPending(options.modules))throw Error('Original pending graph custody required');
  await shareNativeGraph(options,true);
 }
-module.exports={PROTOCOL,packageImportMethod,nativeSharingPending,shareNativeDependencies,resumeNativeDependencies};
+async function shareUserCasGraph(options){
+ if(!options.userCas||options.userCas.mode!=='plan')throw Error('Explicit plan-only original user CAS role required');
+ return shareNativeGraph(options);
+}
+module.exports={PROTOCOL,packageImportMethod,nativeSharingPending,shareNativeDependencies,resumeNativeDependencies,shareUserCasGraph};
