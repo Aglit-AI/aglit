@@ -21,7 +21,7 @@ Do not hard-code a localized checkout price or invent trial eligibility. Store c
 
 ## Free access before purchase
 
-The user requested free app use before presenting the purchase requirement across Mini Computers, Personas and Buddy. Treat a developer-funded evaluation entitlement separately from a store subscription introductory offer: using the app must not enroll someone in recurring billing. Read [cross-store free-access guidance](references/free-access-policy.md) before changing duration, entitlement gates, onboarding or store offers. Preserve existing paid ownership and the requested dismissible purchase flow after evaluation expiry. The new product intent supersedes earlier upfront-gate preferences; it does not authorize an unverified local timer or establish native delivery.
+The user's latest direction is to preserve the existing Persona/Buddy store purchase and trial model, and ensure Mini Computer Mac and Windows honor the existing 30-day Aglit account trial. An earlier separate no-checkout companion evaluation was considered and withdrawn; do not implement or advertise it as current intent. Read [cross-store free-access guidance](references/free-access-policy.md) before changing duration, entitlement gates, onboarding or store offers. App-funded access must remain distinct from an auto-renewing store introductory offer. Preserve paid ownership, dismissible purchase navigation and local mini-computer functionality on Mac and Windows; source documentation does not establish native delivery.
 
 ## Purchase screen
 

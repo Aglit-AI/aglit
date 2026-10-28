@@ -6826,7 +6826,7 @@ export class RemoteAccessService extends EventEmitter {
     // Fleet connectors serve shared teams and retain their existing signed-device lifecycle.
     if (this.isManagedRemoteAccessRuntime()) return;
     if (!await this.hasAnywhereAccessSubscription(userId))
-      throw new RegistrationError('Anywhere Access requires an active App Store or Google Play subscription, or accepted team membership.', false);
+      throw new RegistrationError('Anywhere Access requires an active Aglit account trial, a verified subscription, or accepted team membership.', false);
   }
 
   private async ensureUserRemoteAccessTunnelInitialized(userId: string): Promise<TunnelInfo> {
