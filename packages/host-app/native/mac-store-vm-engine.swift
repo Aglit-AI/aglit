@@ -105,6 +105,20 @@ func parentContext() throws {
           signedBoolean(entitlements["com.apple.security.app-sandbox"]) else { throw EngineFailure.context }
     try require(getppid() == pid,.context)
 }
+// Only the genuine Apple Development parent may publish JS generations in the
+// already configured read-only bootstrap share. Distribution custody is unchanged.
+func developmentParentContext() throws -> Bool {
+    try parentContext()
+    let pid = getppid(); var code: SecCode?, rule: SecRequirement?
+    try require(SecCodeCopyGuestWithAttributes(nil,[kSecGuestAttributePid:pid] as CFDictionary,[],&code) == errSecSuccess,.context)
+    guard let code else { throw EngineFailure.context }
+    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[subject.OU] = \"JXF6MR68Q8\""
+    try require(SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
+    guard let rule else { throw EngineFailure.context }
+    let allowed = SecCodeCheckValidity(code,[],rule) == errSecSuccess
+    try require(getppid() == pid,.context)
+    return allowed
+}
 // An inherited sandbox does not redirect Foundation's home directory: it can
 // still return the physical account home. Derive the already-authorized parent
 // app's fixed container from the OS account, never HOME or a request path.
@@ -487,7 +501,13 @@ final class Engine: NSObject, NSApplicationDelegate, VZVirtualMachineDelegate {
         configValue.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         let bootstrapDirectory = directory + "/bootstrap"
         var bootstrapInfo = stat(); try require(URL(fileURLWithPath:bootstrapDirectory).resolvingSymlinksInPath().path == bootstrapDirectory && lstat(bootstrapDirectory,&bootstrapInfo) == 0 && bootstrapInfo.st_mode & S_IFMT == S_IFDIR && bootstrapInfo.st_uid == getuid() && bootstrapInfo.st_mode & 0o077 == 0,.custody)
-        try require(try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory)) == ["customer-vendor-bootstrap.zip"],.custody)
+        let bootstrapChildren = try Set(FileManager.default.contentsOfDirectory(atPath:bootstrapDirectory))
+        if bootstrapChildren == ["customer-vendor-bootstrap.zip","desktop-development"] {
+            try require(try developmentParentContext(),.context)
+            let developmentDirectory = bootstrapDirectory + "/desktop-development"
+            var developmentInfo = stat()
+            try require(URL(fileURLWithPath:developmentDirectory).resolvingSymlinksInPath().path == developmentDirectory && lstat(developmentDirectory,&developmentInfo) == 0 && developmentInfo.st_mode & S_IFMT == S_IFDIR && developmentInfo.st_uid == getuid() && developmentInfo.st_mode & 0o077 == 0,.custody)
+        } else { try require(bootstrapChildren == ["customer-vendor-bootstrap.zip"],.custody) }
         let bootstrap = try Held(bootstrapDirectory + "/customer-vendor-bootstrap.zip",maximum:1_048_832); held.append(bootstrap)
         guard let expectedBootstrap = value["bootstrapArchiveSha256"] as? String else { throw EngineFailure.configuration }
         try require(matches(expectedBootstrap,"^[a-f0-9]{64}$") && digest(bootstrap.bytes(maximum:1_048_832)) == expectedBootstrap,.custody)
