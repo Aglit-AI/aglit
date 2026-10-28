@@ -489,6 +489,30 @@ export async function repairUnconfiguredCustomerGuestApp(deps:{
     throw Error('Distinct admitted guest repair baseline required');
   const owner={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId,enrollmentRevision:enrollment.revision};
   await assertLive();
+  // A Host may have committed the original artifact before the guest ever
+  // received an app. Only provable absence and an empty private profile admit
+  // the ordinary first installer; any existing user data keeps strict repair.
+  const firstInstallProof=String.raw`import os,stat,sys
+home=os.path.expanduser('~');uid=os.getuid()
+root=os.path.join(home,'Library/Application Support/Aglit Customer Guest')
+for directory in [home,os.path.join(home,'Library'),os.path.join(home,'Library/Application Support'),root]:
+ if directory==root and not os.path.lexists(directory): continue
+ s=os.lstat(directory)
+ if not stat.S_ISDIR(s.st_mode) or stat.S_ISLNK(s.st_mode) or s.st_uid!=uid or s.st_mode&(0o077 if directory==root else 0o022) or os.path.realpath(directory)!=directory: sys.exit(1)
+if os.path.lexists(os.path.join(root,'Aglit AI.app')): sys.exit(1)
+profile=os.path.join(root,'profile')
+if not os.path.lexists(profile): sys.exit(0)
+s=os.lstat(profile)
+if not stat.S_ISDIR(s.st_mode) or stat.S_ISLNK(s.st_mode) or s.st_uid!=uid or s.st_mode&0o077 or os.path.realpath(profile)!=profile: sys.exit(1)
+with os.scandir(profile) as entries:
+ if next(entries,None) is not None: sys.exit(1)
+`;
+  let firstInstall=false;
+  try{
+    await runCustomerGuestCommand('ssh',[...sshArgs,destination,'/usr/bin/python3 -I -c '+shellQuote(firstInstallProof)],assertLive,signal,15000,'prepare-install');
+    firstInstall=true;
+  }catch(error){if(signal.aborted)throw error;await assertLive();}
+  if(firstInstall){await installCustomerGuestApp(vmId,nextArtifact,teamId,sshArgs,destination,assertLive,signal,apiPort);return;}
   const nextIdentity=await customerGuestArchiveIdentity(nextArtifact.file,nextArtifact.sha256);
   // A previous successful transaction can precede the Host's record commit.
   // Verify and resume those exact new bytes; never replace them a second time.
