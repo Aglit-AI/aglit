@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 import { admitCustomerWindowsOriginalSourceLease as admitLease } from './customer-windows-original-source-lease';
@@ -199,7 +198,7 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
           // Filesystem reads follow native local-volume, owner and reparse admission.
           const generated=['desktop-api-types.ts','public-api-types.ts','runtime-api-types.ts','docs-examples.ts','tool-builder-input.ts','tool-ids.ts','tool-schemas.ts'];
           for(const name of generated){
-            try{if(!(await fs.stat(path.join(request.sourceRoot,'packages/types/src/generated',name))).isFile())throw Error();}
+            try{await admitPath(path.join(request.sourceRoot,'packages/types/src/generated',name),false,false);}
             catch{throw Error('Generated renderer inputs required');}
           }
           await assertSourceRoot();await lease.assertLive();
