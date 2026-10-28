@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 
+if (process.platform === 'darwin') {
+  require('../packages/host-app/scripts/dev-mac-native.cjs').main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+} else {
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -134,3 +140,4 @@ const child = spawn('node', [path.join('scripts', 'dev', 'dev-watch.js')], {
 child.on('exit', code => {
   process.exit(code ?? 1);
 });
+}

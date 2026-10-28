@@ -17,6 +17,9 @@ export TERM="${TERM:-xterm-256color}"
 # Hosted console.aglit.app and its publisher wake requests use the local dev runtime.
 # Honor an explicitly configured origin before falling back to isolated 55218.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_ELECTRON_ENABLED:-1}"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  export AGLIT_SKIP_LEAN_VM="1"
+fi
 default_local_remote_access_origin="http://127.0.0.1:55218"
 if [[ -z "${AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN:-}" ]]; then
   if [[ -n "${AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:-}" ]]; then
@@ -129,7 +132,10 @@ cleanup_opt_out_services() {
 }
 
 desktop_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev:lean"
+  local native_environment
+  printf -v native_environment 'AGLIT_MAC_STORE_SOURCE_REQUEST=%q AGLIT_SKIP_LEAN_VM=%q AGLIT_DEV_WITH_ELECTRON=%q' \
+    "${AGLIT_MAC_STORE_SOURCE_REQUEST:-}" "${AGLIT_SKIP_LEAN_VM:-}" "${AGLIT_DEV_WITH_ELECTRON:-1}"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && $native_environment AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev:lean"
 }
 
 desktop_vite_recovery_command() {
@@ -482,6 +488,12 @@ for env_name in \
     continue
   fi
   tmux set-environment -g "$env_name" "${!env_name}"
+done
+
+# Native development admission belongs to this session, not a stale tmux server
+# or another session. Empty values intentionally mask any global request path.
+for env_name in AGLIT_MAC_STORE_SOURCE_REQUEST AGLIT_SKIP_LEAN_VM AGLIT_DEV_WITH_ELECTRON; do
+  tmux set-environment -t "$SESSION_NAME" "$env_name" "${!env_name:-}"
 done
 
 # Rename first window

@@ -5,7 +5,17 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
 
-function selectDevCommands({ platform = process.platform } = {}) {
+function selectDevCommands({ platform = process.platform, args = [] } = {}) {
+  const combinedStack = args.includes('--preset=all') || process.env.AGLIT_DEV_WITH_MOBILE === '1';
+  if (platform === 'darwin' && !combinedStack && !args.includes('--preset=web')) {
+    return {
+      command: process.execPath,
+      args: [
+        path.join('packages', 'host-app', 'scripts', 'dev-mac-native.cjs'),
+        ...args.filter(argument => !argument.startsWith('--preset=') && argument !== '--print-command-selection' && argument !== '--'),
+      ],
+    };
+  }
   const isWin = platform === 'win32';
   return {
     command: isWin ? 'node' : 'bash',
@@ -45,6 +55,9 @@ function main() {
       },
       all: { AGLIT_DEV_WITH_PUBLIC_API: '1', AGLIT_DEV_WITH_MOBILE: '1' },
       web: {
+        AGLIT_DEV_WITH_ELECTRON: '0',
+        AGLIT_DEV_ELECTRON_ENABLED: '0',
+        AGLIT_SKIP_LEAN_VM: '1',
         AGLIT_DEV_WITH_PUBLIC_API: '1',
         AGLIT_DEV_WITH_WEB: '1',
         AGLIT_DEV_WITH_MOBILE: '0',
@@ -59,7 +72,14 @@ function main() {
   // Mobile development uses the host-attached physical phone. Ignore stale shell
   // overrides that could enable simulator startup in an older child launcher.
   process.env.AGLIT_DEV_BOOT_MOBILE_SIMULATOR = '0';
-  const selection = selectDevCommands();
+  // Combined/mobile stacks retain their existing services, but Desktop now
+  // enters through the native source adapter and never needs the Tart preflight.
+  if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
+  const selection = selectDevCommands({ args: process.argv.slice(2) });
+  if (process.platform === 'darwin' && selection.command === 'bash' &&
+      process.argv.some(value => ['--request', '--mode', '--compile-only'].includes(value))) {
+    throw Error('Use dev:host for native request/mode/compile options; combined stacks use AGLIT_MAC_STORE_SOURCE_REQUEST.');
+  }
   if (process.argv.includes('--print-command-selection')) {
     process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
     return;

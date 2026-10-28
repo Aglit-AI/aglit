@@ -1,5 +1,14 @@
 #!/usr/bin/env node
 'use strict';
+
+// Fresh Mac source development leases the original signed native Host VM.
+// Keep the legacy/Windows composition unreachable from ordinary Mac startup.
+if (process.platform === 'darwin') {
+  require('./dev-mac-native.cjs').main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+} else {
 const {randomUUID}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
@@ -117,3 +126,5 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{if(process.platform==='win32'){if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}else child.kill(signal);});
  child.once('exit',code=>{esbuild.stop();process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
+
+}

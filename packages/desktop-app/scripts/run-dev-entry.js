@@ -1,4 +1,15 @@
 #!/usr/bin/env node
+'use strict';
+
+// Fresh Mac source development leases the original signed native Host VM.
+// Keep the legacy/Windows composition unreachable from ordinary Mac startup.
+if (process.platform === 'darwin' && process.env.AGLIT_DEV_WITH_ELECTRON !== '0') {
+  require('../../host-app/scripts/dev-mac-native.cjs').main(process.argv.slice(2).filter(value => !/^--preset=(?:default|all|lean)$/.test(value))).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+} else {
+if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
 
 const fs = require('fs');
 const path = require('path');
@@ -97,3 +108,5 @@ if (forceBootstrap || (!electronExplicitlyDisabled && !hasElectronInstall)) {
 // Lean mode must not infer stale ownership or stop unrelated runtime services.
 if (!lean) run(['exec', 'node', 'scripts/cleanup-stale-dev-servers.js']);
 run(['exec', 'node', 'scripts/run-dev.js']);
+
+}
