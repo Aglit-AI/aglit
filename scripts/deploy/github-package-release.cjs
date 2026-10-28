@@ -454,6 +454,11 @@ async function stage(packageName, platform, options) {
   const existingPlatform = Boolean(publishedAt(repo,version)?.assets?.some(asset=>asset.name===`github-release-${platform}.json`));
   // Presence skips only this early check; the native writer rechecks the full publication.
   if(!existingPlatform){failurePhase='source-admission';latestSourceAdmission(packageName,platform,source,policyAdmission);}
+  if(resuming){
+    failurePhase='publication';
+    const preflight=await require('./package-publication-owner.cjs').preflightWindowsDraft(options['--resume-authority'],{packageName,platform,channel,source,version});
+    console.error('Publication resume preflight: '+JSON.stringify(preflight));
+  }
   failurePhase='staging';
   const staging = await require('./package-publication-stage.cjs').prepare({sourceRoot:root,directory,packageName,platform,version,source});
   const {workspace,directory:stageRoot} = staging;
@@ -477,6 +482,7 @@ async function stage(packageName, platform, options) {
     receiptSha256:receiptFiles.hash(Buffer.from(JSON.stringify(receipt)+'\n')),sourceRoot:root,directory:stageRoot,
     stageEvidence:staging.evidence,stageEvidenceSha256:evidence.sha256,receipt,...(policyAdmission?{sourceAdmission:policyAdmission.reference}:{})};
   if(resuming){
+    failurePhase='publication';
     const authority=receiptFiles.read(options['--resume-authority']);need(authority,'package-publication-resume-authority');
     const previous=JSON.parse(authority.bytes).binding;need(previous?.packageName===packageName&&previous.platform===platform&&previous.channel===channel&&previous.source===source&&previous.version===version&&previous.receiptSha256===input.receiptSha256,'package-publication-resume-binding');
     const proof=await require('./package-publication-owner.cjs').prepareWindowsDraft(options['--resume-authority'],true,Number(options['--resume-release-id']));
