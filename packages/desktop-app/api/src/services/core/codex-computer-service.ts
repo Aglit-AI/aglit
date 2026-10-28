@@ -250,6 +250,14 @@ export class CodexComputerService {
   private nativeAssetBindings = new Map<string, string>();
   private nativeRefreshes = new Map<string, Promise<void>>();
   constructor(private readonly browserOnly = false) {}
+  private isCustomerWindowsNativeRuntime(): boolean {
+    return process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1';
+  }
+  private retireRuntime(key: string, entry: Promise<Runtime>, runtime: Runtime): void {
+    if (this.runtimes.get(key) === entry && (!this.isCustomerWindowsNativeRuntime() ||
+        runtime.childDidClose && !this.nativeRefreshes.has(key))) this.runtimes.delete(key);
+    this.terminate(runtime);
+  }
   /** Native composition only; a receipt is a freshness witness, never tool authority. */
   async reconcileCustomerWindowsNativeAssets(agentId: string, sessionId: string,
     receipt: CustomerWindowsNativeAssetsReceipt, signal?: AbortSignal): Promise<void> {
@@ -653,7 +661,7 @@ export class CodexComputerService {
     }
     // No await before this action joins the owned runtime queue.
     if (signal?.aborted) {
-      if (!runtime.lastTurn) { if (this.runtimes.get(key) === entry && runtime.childDidClose && !this.nativeRefreshes.has(key)) this.runtimes.delete(key); this.terminate(runtime); }
+      if (!runtime.lastTurn) this.retireRuntime(key, entry, runtime);
       throw new Error('Native computer execution cancelled.');
     }
     if (runtime.queued >= 8) throw new Error('Native execution queue is full; execution was not started.');
@@ -664,12 +672,12 @@ export class CodexComputerService {
         catch (error) {
           // A timed-out observation grants no execution. Preserve the already
           // approved REPL and its existing idle deadline; do not replay input.
-          if (signal?.aborted || !(error instanceof CustomerWindowsBrowserReadinessTimeout)) { if (this.runtimes.get(key) === entry && runtime.childDidClose && !this.nativeRefreshes.has(key)) this.runtimes.delete(key); this.terminate(runtime); }
+          if (signal?.aborted || !(error instanceof CustomerWindowsBrowserReadinessTimeout)) this.retireRuntime(key, entry, runtime);
           throw error;
         }
       }
       if (signal?.aborted) {
-        if (!runtime.lastTurn) { if (this.runtimes.get(key) === entry && runtime.childDidClose && !this.nativeRefreshes.has(key)) this.runtimes.delete(key); this.terminate(runtime); }
+        if (!runtime.lastTurn) this.retireRuntime(key, entry, runtime);
         throw new Error('Native computer execution cancelled.');
       }
       if (runtime.browserAuthDeadline && Date.now() >= runtime.browserAuthDeadline) {
@@ -685,7 +693,7 @@ export class CodexComputerService {
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
         // publishing a late frame; killing it would strand the native debugger.
-        if (!captureOnly) { if (this.runtimes.get(key) === entry && runtime.childDidClose && !this.nativeRefreshes.has(key)) this.runtimes.delete(key); this.terminate(runtime); }
+        if (!captureOnly) this.retireRuntime(key, entry, runtime);
         void captureConsent?.stop();
       };
       signal?.addEventListener('abort', cancel, { once: true });
@@ -731,7 +739,8 @@ export class CodexComputerService {
       } finally {
         await captureConsent?.stop();
         runtime.activeTurn = undefined; signal?.removeEventListener('abort', cancel);
-        if (runtime.closed && runtime.childDidClose && !this.nativeRefreshes.has(key) && this.runtimes.get(key) === entry) this.runtimes.delete(key);
+        if (runtime.closed && this.runtimes.get(key) === entry && (!this.isCustomerWindowsNativeRuntime() ||
+            runtime.childDidClose && !this.nativeRefreshes.has(key))) this.runtimes.delete(key);
         else if (!runtime.closed) {
           runtime.idle = setTimeout(() => {
             if (this.runtimes.get(key) === entry) void this.closeOwned(agentId, sessionId, entry).catch(() => this.terminate(runtime));
@@ -752,31 +761,39 @@ export class CodexComputerService {
 
   private async closeOwned(agentId: string, sessionId: string, expected?: Promise<Runtime>): Promise<void> {
     const key = this.key(agentId, sessionId);
-    let entry: Promise<Runtime>, runtime: Runtime;
-    for (;;) {
-      const refresh = this.nativeRefreshes.get(key); if (refresh) { await refresh; continue; }
-      const selected = this.runtimes.get(key);
-      if (expected && selected !== expected) return;
-      if (!selected) { this.nativeAssetBindings.delete(key); return; }
-      entry = selected;
-      try { runtime = await entry; }
-      catch (error) {
-        if (!(error instanceof NativeRuntimeClosureUnconfirmed)) throw error;
-        runtime = error.runtime;
-      }
-      if (!this.nativeRefreshes.has(key) && this.runtimes.get(key) === entry) break;
+    if (!this.isCustomerWindowsNativeRuntime()) {
+      const entry = this.runtimes.get(key);
+      if (expected && entry !== expected) return;
+      this.runtimes.delete(key);
+      if (entry) await this.closeRuntime(await entry);
+      return;
     }
-    if (runtime.idle) clearTimeout(runtime.idle);
-    const closing = runtime.queue.catch(() => {}).then(async () => {
-      await this.closeRuntime(runtime); await this.awaitChildClosure(runtime);
-    });
-    runtime.queue = closing;
-    await closing;
-    if (!this.nativeRefreshes.has(key) && this.runtimes.get(key) === entry) { this.runtimes.delete(key); this.nativeAssetBindings.delete(key); }
+    const previous = this.nativeRefreshes.get(key);
+    const closing = (async () => {
+      if (previous) await previous;
+      const entry = this.runtimes.get(key);
+      if (expected && entry !== expected) return;
+      if (entry) {
+        let runtime: Runtime;
+        try { runtime = await entry; }
+        catch (error) {
+          if (!(error instanceof NativeRuntimeClosureUnconfirmed)) throw error;
+          runtime = error.runtime;
+        }
+        if (runtime.idle) clearTimeout(runtime.idle);
+        // An explicit stop still cancels busy input immediately. Only a vendor
+        // migration drains actions; this barrier just joins positive closure.
+        await this.closeRuntime(runtime); await this.awaitChildClosure(runtime);
+      }
+      if (this.runtimes.get(key) === entry) { this.runtimes.delete(key); this.nativeAssetBindings.delete(key); }
+    })();
+    this.nativeRefreshes.set(key, closing);
+    try { await closing; }
+    finally { if (this.nativeRefreshes.get(key) === closing) this.nativeRefreshes.delete(key); }
   }
 
   private async awaitChildClosure(runtime: Runtime): Promise<void> {
-    if (runtime.childDidClose) return;
+    if (!this.isCustomerWindowsNativeRuntime() || runtime.childDidClose) return;
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([runtime.childClosed, new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new NativeRuntimeClosureUnconfirmed(runtime)), 8000);
