@@ -1,0 +1,42 @@
+---
+name: aglit-in-app-purchases
+description: Implement or repair Aglit and Persona in-app purchases, subscription paywalls, store product metadata, restoration and App Review submissions. Use for billing-related Apple rejections and paid-access setup.
+---
+
+# In-app purchases
+
+Resolve the affected app, bundle, platform and existing store products first. Read the live catalog and selected build before changing a submission. A saved product, uploaded binary, submitted product and approved release are different states.
+
+## Source and product ownership
+
+- Aglit iOS/Android: `packages/mobile-app/components/MobileSubscriptionGate.tsx` owns purchase/restore and server verification; `MobileSubscriptionPage.tsx` owns presentation. Shared copy is `packages/host-setup-shared/src/ui/subscription-copy.json`. Read [billing architecture and configured products](../../docs/mobile-store-billing.md) for current identity, trials and server boundaries.
+- Aglit Mac Store: `SharedSubscriptionSettings.tsx`, Host's existing StoreKit bridge and the canonical account entitlement. Direct-download Mac must not expose an unavailable StoreKit purchase path. Preserve local VM access and the single cross-platform Aglit account entitlement.
+- Astra, Faith, Verso, Disco and Macho: canonical repository `/Users/allen/Projects/personas`, shared `packages/base/src/PersonaAccessGate.tsx` and `billing.ts`, per-app `release/subscription.json`. Read its `docs/paid-access.md`: US$4.99 permanent unlock OR an eligible one-week trial then US$1.99/month, free download. Products and verified ownership remain per app. Gizmo is excluded.
+
+Do not hard-code a localized checkout price or invent trial eligibility. Store catalog and verified entitlement determine the offer. Never grant access from local flags, an unverified receipt, client-decoded JWS, pending payment or cancellation. Finish transactions only after the owning verification boundary accepts them. Keep existing immutable account binding and schema validation.
+
+## Purchase screen
+
+Show the actual subscription title, duration, localized renewal price, eligible trial and subsequent charge, automatic renewal/cancellation conditions, Restore Purchases, subscription management, privacy policy and Terms of Use. Apple Standard EULA is `https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`; supplemental AI-use terms do not replace it. Preserve the Persona terms gate before purchase/model/voice hooks.
+
+Explain which features require payment before the purchase action. Provide an obvious Close/Back action even for an unpaid user. Dismiss to an existing non-paid surface or limited welcome screen with a way to reopen options, restore, read policies and access available support/account controls. Closing must not purchase, sign the user out unexpectedly or mount paid features. Keep the exit usable during store loading or errors. Verify Android Back where applicable and Mac's actual containing Settings/window dismissal. Buying permanent access does not cancel an existing subscription; explain that before purchase.
+
+## Apple metadata and submission
+
+Inspect every configured localization, not just the primary English listing. Include a functional Standard EULA link in each App Description unless an authorized custom EULA is actually configured, and a functional privacy URL in each applicable Privacy Policy field. Preserve other localized copy and reviewer access instructions.
+
+Before replacing an existing review, confirm each exact product belongs to the app, has required localization, price/availability, and a real App Review screenshot showing its purchase screen with completed asset processing. Do not upload a web fixture or fabricated image as native purchase proof. Apple's first IAP/subscription must accompany a new binary; an app-version-only review submission omits the products. Include the exact required subscription, subscription-group and non-consumable **versions** in the same review submission, then read back its items and state. Read current Apple API documentation before changing its versioned relationship model.
+
+Aglit's reusable admission/metadata helpers are `scripts/deploy/apple-subscription-review.cjs`; the mobile submission entry is `packages/mobile-app/scripts/deploy-ios.js`. Personas uses `scripts/release/apple-purchases.rb` with each app's journaled `release/apple_review.rb`. Preserve mutation journals, upload fences and configured release policy. Missing product metadata must stop replacement before cancellation; ambiguous writes require readback, not blind replay.
+
+For 2.1(b)/3.1.2(c)/5.6 rejections, record the exact rejected version/build and message. Correct both source and store metadata. Capture a screen recording of the corrected native build showing dismissal/reopening, purchase options, duration/price, restoration and policy links. Attach the recording to App Review Information and reference it in concise Notes; reply to the reviewer only when explicitly authorized. Do not claim a screenshot, recording or native purchase is verified before inspecting it.
+
+## Acceptance and delivery
+
+Use bounded source compilation and actual product checks under repository policy; do not introduce automated runners. Exercise unpaid launch → close → reopen without paid access, store error/loading, eligible/ineligible trial, cancellation/pending, verified purchase, restore/relaunch, wrong-account rejection, expiry/refund and permanent ownership surviving subscription expiry where applicable. Distinguish browser fixtures from native StoreKit/sandbox proof.
+
+Follow existing package Pipelines and authorization boundaries for builds, uploads and review/publication. This skill grants no permission to start a manual release, replace an unrelated queued submission, change pricing or make a real purchase. Report source changes, saved live metadata, product submission, uploaded/selected binary, native evidence and public availability separately. If native build/evidence or account access is unavailable, name the exact remaining gate; do not resubmit the same incomplete binary.
+
+Observed failure, October 28, 2026: Aglit iOS 1.3.15618 (403) was rejected after its submission included only the app version. Its description lacked EULA/subscription disclosures and its unpaid gate had no exit; Persona's shared gate also hid Close until payment. Use this case to check the actual flow, not to infer the current status of every sibling app.
+
+References: [Apple IAP submission](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/), [IAP metadata](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/), [versioned subscription submission API](https://developer.apple.com/documentation/appstoreconnectapi/submitting-subscriptions-and-subscription-groups-for-app-review).

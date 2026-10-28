@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, BackHandler, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
@@ -29,6 +29,12 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
   const [checking, setChecking] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    if (dismissed || status?.entitled) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { setDismissed(true); return true; });
+    return () => back.remove();
+  }, [dismissed, status?.entitled]);
   const [introEligible, setIntroEligible] = useState(false);
   const [requiresSignIn, setRequiresSignIn] = useState(false);
   const inFlight = useRef<Promise<Status> | null>(null);
@@ -166,6 +172,7 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
   };
   if (status?.entitled) return <>{children}</>;
   return <><StatusBar style="dark" /><MobileSubscriptionPage accountEmail={accountEmail}
+    dismissed={dismissed} onClose={() => setDismissed(true)} onOpen={() => setDismissed(false)}
     checking={checking} busy={busy} requiresSignIn={requiresSignIn} canRestore={iap.connected} error={error}
     price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
     onSubscribe={() => void (status && product ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /></>;
