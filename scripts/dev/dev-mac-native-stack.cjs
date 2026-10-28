@@ -72,7 +72,7 @@ async function main(){
  for(const [name,value]of Object.entries({VITE_DESKTOP_APP_PORT:'5174',AGLIT_LOCAL_DESKTOP_VITE_PORT:'5174',AGLIT_LOCAL_APP_VITE_PORT:'6173',AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT:'8788',AGLIT_LOCAL_PUBLIC_API_PORT:'8787',AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT:'8789',AGLIT_LOCAL_PUBLIC_API_INSPECTOR_PORT:'9229',AGLIT_LOCAL_SUBDOMAIN_INSPECTOR_PORT:'9230'})){
   if(process.env[name]&&process.env[name]!==value)throw Error(`Shared native stack requires ${name}=${value}`);process.env[name]=value;
  }
- Object.assign(process.env,{NODE_ENV:'development',AGLIT_SKIP_LEAN_VM:'1',AGLIT_SKIP_GCP_SETUP:'1',AGLIT_SKIP_GCP_CHECK:'1',NX_DAEMON:'false'});
+ Object.assign(process.env,{NODE_ENV:'development',AGLIT_SOURCE_HOST_UI:'1',AGLIT_SKIP_LEAN_VM:'1',AGLIT_SKIP_GCP_SETUP:'1',AGLIT_SKIP_GCP_CHECK:'1',NX_DAEMON:'false'});
  const vite=path.join(path.dirname(require.resolve('vite/package.json')),'bin/vite.js');
  const services=[
   {name:'Public API and HTTPS proxy',api:true,ports:[8787,8788,8789],reserved:[9229,9230],cwd:'packages/public-api',args:[path.join(root,'packages/public-api/infra/scripts/dev-local.js'),'--local'],enabled:process.env.AGLIT_DEV_WITH_PUBLIC_API!=='0'},
