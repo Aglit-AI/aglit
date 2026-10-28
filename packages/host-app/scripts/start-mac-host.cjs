@@ -20,7 +20,7 @@ function options(args,env=process.env){
  if(value.profileId&&!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.profileId))throw Error('A development profile UUID is required');
  return value;
 }
-const native=(exe,args)=>execFileSync(exe,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:1024*1024}).trim();
+const native=(exe,args)=>execFileSync(exe,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:1024*1024}).trim();
 async function main(args=process.argv.slice(2)){
  if(process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Apple silicon Host development required');
  const selected=options(args);
@@ -37,8 +37,8 @@ async function main(args=process.argv.slice(2)){
  native('/usr/bin/git',['-C',root,'cat-file','-e',entry.sourceCommit+':packages/host-app/src/mac-development-bootstrap.ts']);
  native('/usr/bin/git',['-C',root,'diff','--quiet',entry.sourceCommit,'--','packages/host-app/native','packages/host-app/resources','packages/host-app/src/main.ts','packages/host-app/src/mac-development-bootstrap.ts','scripts/deploy/build-mac-store-runtime.cjs','scripts/vm/mac/customer-vendor-bootstrap.swift','scripts/vm/mac/customer-vendor-bootstrap-native.swift']);
  const profile=path.join(app,'Contents/embedded.provisionprofile');
- const decoded=execFileSync('/usr/bin/security',['cms','-D','-i',profile],{stdio:['ignore','pipe','pipe'],maxBuffer:2*1024*1024});
- const admission=JSON.parse(execFileSync('/usr/bin/python3',['-c','import sys,plistlib,json,datetime;p=plistlib.loads(sys.stdin.buffer.read());print(json.dumps({"team":p.get("TeamIdentifier"),"devices":p.get("ProvisionedDevices",[]),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp()}))'],{input:decoded,stdio:['pipe','pipe','pipe'],maxBuffer:65536}));
+ const decoded=execFileSync('/usr/bin/security',['cms','-D','-i',profile],{stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:2*1024*1024});
+ const admission=JSON.parse(execFileSync('/usr/bin/python3',['-c','import sys,plistlib,json,datetime;p=plistlib.loads(sys.stdin.buffer.read());print(json.dumps({"team":p.get("TeamIdentifier"),"devices":p.get("ProvisionedDevices",[]),"expires":p["ExpirationDate"].replace(tzinfo=datetime.timezone.utc).timestamp()}))'],{input:decoded,stdio:['pipe','pipe','pipe'],timeout:30000,maxBuffer:65536}));
  // macOS validates the actual device binding at launch; a claimed hardware
  // UUID is not provisioning authority and is not a substitute for launch.
  if(JSON.stringify(admission.team)!==JSON.stringify(['JXF6MR68Q8'])||!admission.devices.length||admission.expires*1000<=Date.now())throw Error('An existing valid development provisioning profile is required');
