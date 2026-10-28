@@ -2,6 +2,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { shell } from 'electron';
 import path from 'node:path';
+import {createCustomerWindowsReadVerifier} from './customer-windows-read-verifier';
 
 export const customerWindowsNativeProbe = String.raw`
 $ErrorActionPreference='Stop'
@@ -96,19 +97,28 @@ export function customerWindowsProSupported(facts:Pick<CustomerWindowsNativeFact
 /** Live identity only. Account custody does not need to compile a WHP capability
  * probe on every read; VM effects separately admit the full native platform. */
 let pendingNativeOwner:Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>|undefined;
+let nativeOwnerVerifier:ReturnType<typeof createCustomerWindowsReadVerifier>|undefined;
+export async function closeCustomerWindowsNativeOwnerVerifier():Promise<void>{
+ const current=nativeOwnerVerifier;if(!current)return;await current.close();if(nativeOwnerVerifier===current)nativeOwnerVerifier=undefined;
+}
 export function readCustomerWindowsNativeOwner():Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>{
  return pendingNativeOwner??=(queryNativeOwner().finally(()=>{pendingNativeOwner=undefined;}));
 }
 async function queryNativeOwner():Promise<Pick<CustomerWindowsNativeFacts,'sid'|'hostBinding'>>{
  const script=String.raw`$ErrorActionPreference='Stop'
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+try{
 if(!$identity.IsAuthenticated -or !$identity.User -or $identity.IsSystem){throw 'Authenticated Windows user required'}
-$machine=(Get-CimInstance Win32_ComputerSystemProduct).UUID
+$product=Get-CimInstance Win32_ComputerSystemProduct
+try{$machine=$product.UUID}finally{$product.Dispose()}
 if(!$machine -or $machine -eq '00000000-0000-0000-0000-000000000000'){throw 'Machine identity unavailable'}
 $sha=[Security.Cryptography.SHA256]::Create()
 try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($machine.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
-@{sid=$identity.User.Value;hostBinding=$binding}|ConvertTo-Json -Compress`;
- const raw=await new Promise<string>((resolve,reject)=>execFile(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{timeout:10000,maxBuffer:4096,windowsHide:true,env:customerWindowsPowerShellEnvironment()},(error,stdout)=>error?reject(Error('Native Windows owner unavailable')):resolve(String(stdout))));
+@{sid=$identity.User.Value;hostBinding=$binding}|ConvertTo-Json -Compress
+}finally{$identity.Dispose()}`;
+ const verifier=nativeOwnerVerifier??=(createCustomerWindowsReadVerifier({executable:customerWindowsPowerShell(),
+  env:customerWindowsPowerShellEnvironment(),program:script,role:'native-owner'}));
+ let raw:string;try{raw=await verifier.read();}catch{await closeCustomerWindowsNativeOwnerVerifier();throw Error('Native Windows owner unavailable');}
  const v=JSON.parse(raw);
  if(!v||Object.keys(v).sort().join(',')!=='hostBinding,sid'||typeof v.sid!=='string'||!/^S-1-(?:\d+-){1,14}\d+$/.test(v.sid)||typeof v.hostBinding!=='string'||!/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding))throw Error('Invalid native Windows owner');return Object.freeze(v);
 }

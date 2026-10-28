@@ -35,7 +35,7 @@ import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createCustomerDownloadObserver} from './customer-download-observer';
 import {createHash,randomUUID} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from './customer-host-sdk';
-import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner } from './customer-windows-native';
+import { readCustomerWindowsNativeFacts, readCustomerWindowsNativeOwner, closeCustomerWindowsNativeOwnerVerifier } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
 import { openCustomerManagedWindowsProductUi } from './customer-windows-managed-guest-ui';
 import { createCustomerLocalOsOwner } from './customer-local-os-owner';
@@ -565,6 +565,7 @@ async function startController() {
     // Freeze cleanup only after the original guest and local transport joined.
     await downloadObserver.cleanup();
     await setup?.dispose(); await accounts?.dispose();
+    await closeCustomerWindowsNativeOwnerVerifier();
   })().catch(error => { closing = undefined; throw error; });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
     .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
@@ -686,7 +687,7 @@ async function startController() {
             await new Promise<void>(resolve=>{if(!server.listening)resolve();else server.close(()=>resolve());});
             await downloadObserver.cleanup();await currentSetup.dispose();await accounts?.dispose();return preservation;
           }catch(error){if(!armed){updating=false;releaseIdle();}throw error;}
-        },exitAfterAcknowledgement:async()=>{quitting=true;app.quit();}});
+        },exitAfterAcknowledgement:async()=>{await closeCustomerWindowsNativeOwnerVerifier();quitting=true;app.quit();}});
     }
     else if (process.platform === 'win32' && customerWindowsStoreMode()===undefined && setup && 'prepareCurrentCustomerUpdate' in setup) {
       const currentSetup = setup;
@@ -710,7 +711,7 @@ async function startController() {
               await currentSetup.dispose();await accounts?.dispose();return preservation;
             } catch (error) { updating = false;releaseIdle();throw error; }
           },
-          exitAfterAcknowledgement:async () => { quitting=true;app.quit(); },
+          exitAfterAcknowledgement:async () => { await closeCustomerWindowsNativeOwnerVerifier();quitting=true;app.quit(); },
         });
       } catch { /* Optional update transport must not block fresh customer setup. */ }
     }

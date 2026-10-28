@@ -530,3 +530,34 @@ The native producer runs from private custody, so PostCSS explicitly resolves
 its Tailwind config and content paths resolve relative to that config. A 200
 CSS module can otherwise omit utility classes. Include both CSS config files
 in the admitted source snapshot; request success alone is not visible HMR proof.
+
+### Measured Windows source admission cost
+
+A bounded installed 15936 source run on the original Store owner measured 1,002
+upstream Vite assets at median 0 ms/p95 2 ms, while renderer resource timing was
+median 12.006 s/p95 12.877 s. The product appeared after 265.461 s. One fully
+captured sequential asset probe took 8.721 s through the admitted native protocol
+versus 9 ms upstream. The other two upstream requests completed, but their final
+browser JSON was not captured. Do not infer their end-to-end timings.
+
+During the 480-second observation the Host made 94 graph captures, read 2.45 GB
+of logical process I/O, and had at least 437 observed PowerShell children,
+including 87 source-checkout observations and zero profile-ACL children. These
+are process counters and sampled births, not physical disk traffic or a RAM-leak
+finding. The exact outside-Git evidence is `source-hotpath-measured-summary.json`
+in the task's maintenance directory.
+
+Owner and checkout readers now reuse fixed, bounded read-only PowerShell
+implementations. Every request still queries current native identity or repeats
+volume/ancestor/owner/DACL/HEAD admission; only implementation code and runspaces
+persist. There is no settled authority-result cache. The checkout reader closes
+with its source lease; the owner reader closes with normal Host shutdown. Graph
+capture retains every byte/alias/epoch check and its deterministic digest while
+reading at most eight files concurrently. A concurrent edit gets one fresh
+capture; authority and alias failures do not retry.
+
+Direct native diagnostics matched the original owner for five fresh reads
+(473 ms cold, then 8–9 ms), and admitted five fresh checkout reads (716 ms cold,
+then 20–39 ms). Wrong HEAD was rejected and both readers closed. These source
+checks do not establish installed performance or the required two visible HMR
+edits. Recheck those in the original installed Store owner after packaging.

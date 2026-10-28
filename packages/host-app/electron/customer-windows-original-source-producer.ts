@@ -73,6 +73,7 @@ const localDirectory = (v: unknown): v is string => typeof v === 'string' && v.l
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)) && path.win32.resolve(v) === v;
 const hash = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const identity = (s: fs.Stats) => [s.dev,s.ino,s.size,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
+class SourceEpochChanged extends Error {}
 // Optimized modules are generated renderer inputs, never authored source or a
 // backend closure. Admit only Vite's fixed task-local deps directory and hash
 // its currently loaded bytes alongside the authored graph.
@@ -141,7 +142,7 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
     child.on('message',message);child.once('close',ended);child.once('error',failed);
     try{child.send(request,error=>{if(error)failed();});}catch{failed();}
   });
-  const close = () => stopping ??= (async()=>{
+  const stopChild = () => stopping ??= (async()=>{
     clearTimeout(expiry);clearInterval(heartbeat);
     if(exited)return;
     if(child.connected)try{child.send({type:'stop'});}catch{/* Exact owned child only. */}
@@ -154,6 +155,14 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
     }
     finally{if(timer)clearTimeout(timer);}
   })();
+  let fullClosing:Promise<void>|undefined;
+  const close=()=>fullClosing??=(async()=>{
+    let failure:unknown;try{await stopChild();}catch(error){failure=error;}
+    // The internal failure path stops only the child, avoiding a self-join.
+    // External closure also joins outstanding reads and their handle cleanup.
+    const capture=pending;if(capture)await capture.catch(()=>undefined);
+    if(failure!==undefined)throw failure;
+  })();
   try {
     const ready = await exchange({type:'start',root:deps.sourceRoot},v=>v&&Object.keys(v).sort().join(',')==='origin,pid,type'&&v.type==='ready'&&v.pid===child.pid);
     const origin = new URL(ready.origin);
@@ -161,28 +170,53 @@ export async function startCustomerWindowsOriginalSourceProducer(deps: {
       throw Error('Owned loopback Vite origin required');
     await deps.node.assertCurrent(); await deps.lease.assertLive();await deps.assertSourceRoot();await deps.lease.assertLive();liveChild();
     const assertCurrent = () => pending ??= (async()=>{
+      for(let attempt=0;;attempt++){
       try{
         await deps.lease.assertLive();await deps.assertSourceRoot();await deps.lease.assertLive();liveChild();const id=++sequence;
         const snapshot=await exchange({type:'snapshot',id},v=>v&&Object.keys(v).sort().join(',')==='files,id,type'&&v.type==='snapshot'&&v.id===id);
         if(!Array.isArray(snapshot.files)||snapshot.files.length<1||snapshot.files.length>5000)throw Error('Bounded renderer source graph required');
         const files=snapshot.files as unknown[];let previous='',total=0;const digest=createHash('sha256');
-        const sourceFiles:{path:string;bytes:number;sha256:string}[]=[];
-        const heldFiles:{handle:FileHandle;file:string;stat:fs.Stats}[]=[];
-        try{for(const relative of files){
+        for(const relative of files){
           if(!sourcePath(relative)||relative<=previous)throw Error('Closed renderer source graph required');previous=relative;
-          let file=deps.sourceRoot;for(const part of relative.split('/')){file=path.join(file,part);if((await fs.promises.lstat(file)).isSymbolicLink())throw Error('Source graph alias denied');}
-          const before=await fs.promises.lstat(file);
-          if(!before.isFile()||before.nlink!==1||before.size>16*1024**2||(total+=before.size)>128*1024**2||
-            (await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw Error('Bounded renderer source file required');
-          const handle=await fs.promises.open(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
-          heldFiles.push({handle,file,stat:before});
-          const held=await handle.stat(),content=await handle.readFile();if(identity(held)!==identity(before)||identity(await handle.stat())!==identity(held)||identity(await fs.promises.lstat(file))!==identity(held)||content.length!==before.size)throw Error('Renderer source changed during capture');digest.update(relative+'\0').update(content);
-          sourceFiles.push(Object.freeze({path:relative,bytes:content.length,sha256:hash(content)}));
         }
-        for(const held of heldFiles)if(identity(await held.handle.stat())!==identity(held.stat)||identity(await fs.promises.lstat(held.file))!==identity(held.stat))throw Error('Renderer source epoch changed');
+        const paths=files as string[],sourceFiles:{path:string;bytes:number;sha256:string}[]=new Array(paths.length);
+        const contents:Buffer[]=new Array(paths.length),heldFiles:{handle:FileHandle;file:string;stat:fs.Stats}[]=[];
+        let next=0,failure:unknown;
+        // Keep every existing path, byte, alias and epoch check. Only independent
+        // file observations overlap; the final digest remains in sorted order.
+        const read=async()=>{
+          while(failure===undefined){
+            const index=next++;if(index>=paths.length)return;const relative=paths[index];
+            try{
+              let file=deps.sourceRoot;for(const part of relative.split('/')){file=path.join(file,part);if((await fs.promises.lstat(file)).isSymbolicLink())throw Error('Source graph alias denied');}
+              const before=await fs.promises.lstat(file);
+              if(!before.isFile()||before.nlink!==1||before.size>16*1024**2||(total+=before.size)>128*1024**2||
+                (await fs.promises.realpath(file)).toLowerCase()!==file.toLowerCase())throw Error('Bounded renderer source file required');
+              const handle=await fs.promises.open(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
+              heldFiles.push({handle,file,stat:before});
+              const held=await handle.stat(),content=await handle.readFile();
+              if(identity(held)!==identity(before)||identity(await handle.stat())!==identity(held)||identity(await fs.promises.lstat(file))!==identity(held)||content.length!==before.size)
+                throw new SourceEpochChanged('Renderer source changed during capture');
+              contents[index]=content;sourceFiles[index]=Object.freeze({path:relative,bytes:content.length,sha256:hash(content)});
+            }catch(error){if(failure===undefined)failure=error;}
+          }
+        };
+        try{
+          // Joining every worker also covers failure; no read/handle can outlive
+          // this capture. At most eight files are being read concurrently.
+          await Promise.all(Array.from({length:Math.min(8,paths.length)},read));
+          if(failure!==undefined)throw failure;
+          for(const held of heldFiles)if(identity(await held.handle.stat())!==identity(held.stat)||identity(await fs.promises.lstat(held.file))!==identity(held.stat))throw new SourceEpochChanged('Renderer source epoch changed');
+          for(let index=0;index<paths.length;index++){digest.update(paths[index]+'\0').update(contents[index]);contents[index]=Buffer.alloc(0);}
         }finally{await Promise.all(heldFiles.map(item=>item.handle.close()));}
         await deps.lease.assertLive();await deps.assertSourceRoot();await deps.lease.assertLive();liveChild();return Object.freeze({sourceSha256:digest.digest('hex'),files:Object.freeze(sourceFiles)});
-      }catch{await close();throw Error('Original renderer source producer unavailable');}
+      }catch(error){
+        // A concurrent source edit gets one entirely fresh capture. Native
+        // authority, alias and unknown failures never enter this retry path.
+        if(error instanceof SourceEpochChanged&&attempt===0)continue;
+        await stopChild();throw Error('Original renderer source producer unavailable');
+      }
+      }
     })().finally(()=>{pending=undefined;});
     expiry=setTimeout(()=>{void close().catch(()=>{});},Math.max(1,deps.lease.expiresAt-Date.now()));
     let checking=false;

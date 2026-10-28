@@ -1,4 +1,6 @@
 import path from 'node:path';
+import {createCustomerWindowsReadVerifier} from './customer-windows-read-verifier';
+import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from './customer-windows-native';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 import { admitCustomerWindowsOriginalSourceLease as admitLease } from './customer-windows-original-source-lease';
 import { prepareCustomerWindowsOriginalSourceNode } from './customer-windows-original-source-node';
@@ -116,6 +118,20 @@ switch($r.mode){
 type Lease = Awaited<ReturnType<typeof admitCustomerWindowsOriginalSourceLease>>;
 type Producer = Awaited<ReturnType<typeof startCustomerWindowsOriginalSourceProducer>>;
 type Renderer = Awaited<ReturnType<typeof mountCustomerWindowsOriginalSourceRenderer>>;
+/** Main-only fixed target. Each read repeats native admission; only code and
+ * runspace are reused. The caller owns the verifier's lifetime. */
+export function customerWindowsOriginalSourceCheckoutVerifier(sourceRoot:string,sourceCommit:string){
+  if(!customerWindowsSourceLocalPath(sourceRoot)||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Closed local source checkout required');
+  const fixed=Buffer.from(JSON.stringify({mode:'source',path:sourceRoot,commit:sourceCommit}),'utf8').toString('base64');
+  const program=nativeAdmission
+    .replace('$r=[Console]::In.ReadToEnd()|ConvertFrom-Json',`$r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${fixed}'))|ConvertFrom-Json`)
+    .replace("Add-Type -TypeDefinition @'","if(-not('SourceNative' -as [type])){Add-Type -TypeDefinition @'")
+    .replace("'@\n","'@\n}\n")
+    .replaceAll("[Console]::Write('admitted');break","'admitted';break")
+    .replace('$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+      '$identity=[Security.Principal.WindowsIdentity]::GetCurrent();try{$sid=$identity.User.Value}finally{$identity.Dispose()}');
+  return createCustomerWindowsReadVerifier({executable:customerWindowsPowerShell(),env:customerWindowsPowerShellEnvironment(),program,role:'source-checkout'});
+}
 export type CustomerWindowsOriginalSourceResponse = Readonly<{
   kind:'aglit-windows-original-source-response-v1';requestId:string;
   status:'renderer-source-ready'|'stopped'|'rejected';backendReload:'unavailable';
@@ -141,18 +157,6 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
     if (!customerWindowsSourceLocalPath(file)) throw Error('Local original source path required');
     if (await runCustomerWindowsVerification(nativeAdmission,{mode:'path',path:file,private:privateDirectory,directory}) !== 'admitted')
       throw Error('Original source path unavailable');
-  };
-  // One asynchronous native observation batches local-drive/ancestor/private
-  // ACL and bounded worktree metadata. Only in-flight requests coalesce.
-  let checkoutPending:Promise<void>|undefined;
-  const assertCheckout = async (sourceRoot:string,sourceCommit:string) => {
-    if(!customerWindowsSourceLocalPath(sourceRoot)||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Closed local source checkout required');
-    return checkoutPending??=(async()=>{
-      // The native producer brackets this observation with its live custody
-      // checks. Nesting those checks here multiplies native queries per asset.
-      if(await runCustomerWindowsVerification(nativeAdmission,{mode:'source',path:sourceRoot,commit:sourceCommit})!=='admitted')
-        throw Error('Source worktree unavailable');
-    })().finally(()=>{checkoutPending=undefined;});
   };
   const handle = async (requestId:string):Promise<CustomerWindowsOriginalSourceResponse> => {
     if(!customerWindowsSourceRequestUuid(requestId)||consumed.has(requestId)||consumed.size>=64)throw Error('New bounded original source request required');
@@ -180,6 +184,7 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
       }else{
         if(current)throw Error('Original source renderer already active');
         const lease=await admitLease(deps);let producer:Producer|undefined,renderer:Renderer|undefined;
+        let checkout:ReturnType<typeof createCustomerWindowsReadVerifier>|undefined;
         let closing:Promise<void>|undefined,unsubscribe:(()=>void)|undefined;
         let heartbeat:ReturnType<typeof setInterval>|undefined;
         let restored:Promise<void>|undefined;
@@ -188,12 +193,16 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
           unsubscribe?.();if(heartbeat)clearInterval(heartbeat);lease.close();
           // Join actual protocol removal and ordinary navigation, including
           // a closure already started by the same lease revocation.
-          await producer?.close();await renderer?.close();
+          const outcomes=await Promise.allSettled([producer?.close(),renderer?.close()]);
+          try{await checkout?.close();}catch(error){outcomes.push({status:'rejected',reason:error});}
+          const failed=outcomes.find(value=>value.status==='rejected');
+          if(failed?.status==='rejected')throw failed.reason;
           if(renderer&&!deps.window.isDestroyed())await restore();
           if(current?.lease===lease)current=undefined;
         });
         try{
-          const assertSourceRoot=()=>assertCheckout(request.sourceRoot,request.sourceCommit);
+          checkout=customerWindowsOriginalSourceCheckoutVerifier(request.sourceRoot,request.sourceCommit);
+          const assertSourceRoot=async()=>{if(await checkout!.read()!=='admitted')throw Error('Source worktree unavailable');};
           failureStage='checkout';await lease.assertLive();await assertSourceRoot();await lease.assertLive();
           // Filesystem reads follow native local-volume, owner and reparse admission.
           const generated=['desktop-api-types.ts','public-api-types.ts','runtime-api-types.ts','docs-examples.ts','tool-builder-input.ts','tool-ids.ts','tool-schemas.ts'];
