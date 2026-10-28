@@ -64,7 +64,9 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  const write=(file,bytes)=>{let dir=workspace;for(const segment of path.relative(workspace,path.dirname(file)).split('/').filter(Boolean)){dir=path.join(dir,segment);directory(dir)}
   if(fs.existsSync(file)){const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.uid!==uid||st.nlink!==1)throw Error();if(fs.readFileSync(file).equals(bytes))return;}
   const temp=file+'.'+crypto.randomUUID();fs.writeFileSync(temp,bytes,{flag:'wx',mode:384});fs.renameSync(temp,file);};
- for(const row of manifest.files)write(path.join(workspace,row.path),fs.readFileSync(path.join(unpacked,row.path)));
+ // Payload and worker admission are complete. Retire each temporary input after
+ // its atomic copy so staging does not retain two full uncompressed trees.
+ for(const row of manifest.files){const input=path.join(unpacked,row.path);write(path.join(workspace,row.path),fs.readFileSync(input));fs.unlinkSync(input);}
  phase='stage-fleet';if(data.fleet?.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(data.fleet.publicKeys)||data.fleet.publicKeys.length<1||data.fleet.publicKeys.length>100)throw Error();
  for(const key of data.fleet.publicKeys)if(typeof key!=='string'||key.includes('PRIVATE KEY')||crypto.createPublicKey(key).asymmetricKeyType!=='rsa')throw Error();
  write(path.join(workspace,'aglit-development-source.json'),Buffer.from(JSON.stringify(sourceManifest)));
