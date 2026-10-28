@@ -15,6 +15,7 @@ import type { PersistentDesktopPublisherOrchestration } from './persistent-deskt
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
 import { startCustomerMacGuestService } from './customer-mac-guest-service.native';
 import { startCustomerWindowsGuestService } from './customer-windows-guest-service.native';
+import { admittedCustomerDevelopmentSource, startCustomerDevelopmentControl } from './customer-development-control';
 import {
   buildDesktopDisplayMediaSelection,
   createDisplayMediaReply,
@@ -208,8 +209,10 @@ app
         })()
       : undefined;
 
-    const developmentEntryPath =
-      !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
+    const sourceAdmission = admittedCustomerDevelopmentSource();
+    const developmentEntryPath = sourceAdmission
+      ? path.join(path.dirname(sourceAdmission.entryPath), 'main.js')
+      : !app.isPackaged && process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
         ? path.join(__dirname, 'main.js')
         : undefined;
     // The flag selects composition, not authority. Both native factories require
@@ -235,12 +238,14 @@ app
         : {}),
       ...(persistentPublisherLifecycle ? { persistentPublisherLifecycle } : {}),
     });
+    let sourceControl: Awaited<ReturnType<typeof startCustomerDevelopmentControl>> | undefined;
     if (developmentEntryPath) {
       let shuttingDown = false;
       const shutdown = async () => {
         if (shuttingDown) return;
         shuttingDown = true;
         try {
+          await sourceControl?.close();
           await supervisor!.close();
         } finally {
           app.exit(0);
@@ -254,6 +259,9 @@ app
       });
     }
     await supervisor.start();
+    if (sourceAdmission) {
+      sourceControl = await startCustomerDevelopmentControl(sourceAdmission, entry => supervisor!.replaceDevelopmentGeneration(entry));
+    }
     if (developmentEntryPath && process.send) {
       let controllerHandoffInFlight = false;
       process.on('message', async (message: unknown) => {

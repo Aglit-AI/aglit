@@ -255,7 +255,7 @@ if idle:
   return '/usr/bin/python3 -I -c '+shellQuote(program)+' '+shellQuote(JSON.stringify(owner))+' '+(idle?'1':'0');
 }
 
-export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline, repair?:CustomerGuestInitialRepair): string {
+export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline, repair?:CustomerGuestInitialRepair, streamed?:Readonly<CustomerGuestArchiveIdentity>): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');

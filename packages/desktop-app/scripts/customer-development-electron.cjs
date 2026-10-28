@@ -4,7 +4,8 @@
 const fs=process.versions.electron?require('original-fs'):require('node:fs');
 const path=require('node:path'),cp=require('node:child_process'),crypto=require('node:crypto');
 const reviewed=require('./customer-dev-electron-v43.4.1-darwin-arm64.json');
-const {developmentEntryBytes,updateDevInfoPlist}=require('./prepare-dev-electron-dist');
+const {updateDevInfoPlist}=require('./prepare-dev-electron-dist');
+const developmentEntryBytes=()=>fs.readFileSync(path.join(__dirname,'customer-development-entry.cjs'),'utf8');
 const appName='Aglit AI (Dev)',bundleId='ai.aglit-dev.desktop',team='8DVJD3J343';
 const requirement='=identifier "'+bundleId+'" and anchor apple generic and certificate leaf[subject.OU] = "'+team+'"';
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -14,7 +15,17 @@ const signatures=['Contents/Frameworks/Electron Framework.framework/Versions/A/_
 function delta(before,after){const chunks=[];for(let i=0;i<after.length;){if(before[i]===after[i]){i++;continue;}const start=i;let last=i++;while(i<after.length&&i-last<64){if(before[i]!==after[i])last=i;i++;}const bytes=after.subarray(start,last+1);chunks.push({offset:start,bytes:bytes.toString('base64')});i=last+1;}if(chunks.length>4096||chunks.reduce((n,r)=>n+Buffer.from(r.bytes,'base64').length,0)>2*1024**2)throw Error('Development signature delta exceeds bound');return chunks;}
 function directory(p){const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o022)||fs.realpathSync(p)!==p)throw Error('Owned development directory required');}
 function read(p,bound=2*1024**2){const fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const s=fs.fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||s.size>bound)throw Error('Original public development file required');const b=fs.readFileSync(fd),t=fs.fstatSync(fd),n=fs.lstatSync(p);if(['dev','ino','size','mtimeMs','ctimeMs'].some(k=>s[k]!==t[k]||t[k]!==n[k]))throw Error('Development file changed');return b;}finally{fs.closeSync(fd);}}
-function layout(workspace,compiledRuntime){if(workspace!=='/Users/admin/Library/Application Support/Aglit Host Development/sources/'+path.basename(path.dirname(workspace))+'/workspace'||!/^aglit-[0-9a-f-]{36}$/.test(path.basename(path.dirname(workspace)))||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(compiledRuntime))throw Error('Original enrolled development paths required');return [['Contents/Resources/app.asar.unpacked/dist-electron',path.join(workspace,compiledRuntime)],['Contents/Resources/app.asar.unpacked/node_modules',path.join(workspace,'node_modules')],['Contents/Resources/python-venvs',path.join(workspace,'packages/desktop-app/resources/python-venvs')]];}
+function layout(workspace,compiledRuntime){
+ if(workspace!=='/Users/admin/Library/Application Support/Aglit Host Development/sources/'+path.basename(path.dirname(workspace))+'/workspace'||!/^aglit-[0-9a-f-]{36}$/.test(path.basename(path.dirname(workspace)))||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}$/.test(compiledRuntime))throw Error('Original enrolled development paths required');
+ // Fixed relative links have identical signed bytes on every original guest.
+ // Source generations are external; the original installed app owns native ABI.
+ const app=path.join(workspace,'packages/desktop-app/.cache/dev-electron-dist',appName+'.app');
+ const resources='/Users/admin/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources';
+ return ['app.asar.unpacked/dist-electron','app.asar.unpacked/node_modules','python-venvs'].map(suffix=>{
+  const name='Contents/Resources/'+suffix;
+  return [name,path.relative(path.dirname(path.join(app,name)),path.join(resources,suffix))];
+ });
+}
 function vendor(app){directory(app);const found=[];function walk(dir){directory(dir);for(const name of fs.readdirSync(dir).sort()){const file=path.join(dir,name),relative=path.relative(app,file),s=fs.lstatSync(file);if(s.isSymbolicLink())found.push({path:relative,target:fs.readlinkSync(file)});else if(s.isDirectory())walk(file);else if(s.isFile()&&s.uid===process.getuid()&&s.nlink===1)found.push({path:relative,bytes:s.size,sha256:digest(read(file,256*1024**2))});else throw Error('Original Electron distribution required');}}walk(app);if(JSON.stringify(found)!==JSON.stringify(reviewed.files))throw Error('Reviewed official Electron 43.4.1 distribution required');}
 function noLiveContainer(app){const output=cp.execFileSync('/bin/ps',['-axo','comm='],{encoding:'utf8',timeout:5000});if(output.split('\n').some(p=>p.trim().startsWith(path.dirname(app)+'/')))throw Error('Existing development executable remains in use');}
 function prepareUnsignedContainer({destination,workspace,compiledRuntime,fleet,sourceRoot}){layout(workspace,compiledRuntime);const electronPackage=require.resolve('electron/package.json',{paths:[sourceRoot]});if(JSON.parse(fs.readFileSync(electronPackage)).version!==reviewed.version)throw Error('Reviewed Electron version required');const original=path.join(path.dirname(electronPackage),'dist/Electron.app');vendor(original);directory(path.dirname(destination));noLiveContainer(destination);if(fs.existsSync(destination))fs.rmSync(destination,{recursive:true});cp.execFileSync('/bin/cp',['-cR',original,destination]);vendor(destination);

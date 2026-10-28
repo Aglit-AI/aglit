@@ -1,0 +1,162 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import { createHash } from 'node:crypto';
+
+type SourceAdmission = Readonly<{
+  kind: 'aglit-signed-customer-development-v1';
+  sourceSessionId: string;
+  vmId: string;
+  guestUid: number;
+  workspace: string;
+  sessionDirectory: string;
+  generationSha256: string;
+  entryPath: string;
+  assertCurrent(): void;
+}>;
+
+// Only the physically signed development entry creates this non-writable
+// process-local selection. Environment variables cannot create one.
+export function admittedCustomerDevelopmentSource(): SourceAdmission | undefined {
+  const value = (process as any)[Symbol.for('aglit.signed-customer-development-v1')] as SourceAdmission | undefined;
+  if (!value) return;
+  if (!Object.isFrozen(value) || value.kind !== 'aglit-signed-customer-development-v1' ||
+      value.guestUid !== process.getuid?.() || typeof value.assertCurrent !== 'function') {
+    throw Error('The original signed development entry is required');
+  }
+  value.assertCurrent();
+  return value;
+}
+
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const hash = /^[a-f0-9]{64}$/;
+const closed = (value: any, keys: string[]) => value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.keys(value).sort().join(',') === keys.sort().join(',');
+
+function privateBytes(file: string, maximum = 8192): Buffer {
+  if (fs.realpathSync(file) !== file) throw Error('A canonical development record is required');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() || before.uid !== process.getuid?.() || before.nlink !== 1 || (before.mode & 0o077) || before.size < 1 || before.size > maximum) {
+      throw Error('A private development record is required');
+    }
+    const bytes = fs.readFileSync(fd);
+    const stamp = (s: fs.Stats) => [s.dev, s.ino, s.uid, s.mode, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
+    if (stamp(before) !== stamp(fs.fstatSync(fd)) || stamp(before) !== stamp(fs.lstatSync(file))) throw Error('The development record changed');
+    return bytes;
+  } finally { fs.closeSync(fd); }
+}
+
+function assertCandidate(admission: SourceAdmission, generation: string): string {
+  admission.assertCurrent();
+  const root = path.join(admission.workspace, 'packages/desktop-app/dist-dev-electron/host-builds', generation);
+  const receipt = JSON.parse(privateBytes(path.join(root, 'admission.json')).toString('utf8'));
+  const session = JSON.parse(privateBytes(path.join(admission.sessionDirectory, 'session.json')).toString('utf8'));
+  const fields = ['sourceSessionId', 'installationId', 'hostBinding', 'vmId', 'enrollmentRevision', 'guestUid'];
+  if (!closed(receipt, ['kind', ...fields, 'generationSha256', 'sourceCommit', 'sourceSha256']) ||
+      receipt.kind !== 'aglit-desktop-source-admission-v1' || receipt.generationSha256 !== generation ||
+      fields.some(key => receipt[key] !== session[key])) throw Error('The original development candidate is required');
+  const bytes = privateBytes(path.join(root, 'generation.json'), 2 * 1024 ** 2);
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  if (createHash('sha256').update(bytes).digest('hex') !== generation ||
+      !closed(manifest, ['kind', 'sourceCommit', 'sourceSha256', 'files']) ||
+      manifest.kind !== 'aglit-desktop-source-generation-manifest-v1' || manifest.sourceCommit !== receipt.sourceCommit ||
+      manifest.sourceSha256 !== receipt.sourceSha256) throw Error('The admitted development manifest is required');
+  return path.join(root, 'desktop-app/electron/main.js');
+}
+
+export async function startCustomerDevelopmentControl(admission: SourceAdmission, replace: (entry: string) => Promise<void>) {
+  admission.assertCurrent();
+  // macOS Unix socket addresses are short; the private session descriptor has
+  // the long owner-bound path, while this deterministic socket stays under 104B.
+  const identity = createHash('sha256').update(admission.vmId + '\0' + admission.sourceSessionId).digest('hex').slice(0, 24);
+  const directory = '/private/tmp/aglit-desktop-' + admission.guestUid + '-' + identity;
+  fs.mkdirSync(directory, { mode: 0o700 });
+  const owned = fs.lstatSync(directory);
+  const socketPath = path.join(directory, 'control.sock');
+  let selected = admission.generationSha256;
+  let pending = false;
+  let replacement: Promise<void> | undefined;
+  let closing = false;
+  const connections = new Set<net.Socket>();
+  const assertCurrent = () => {
+    admission.assertCurrent();
+    const current = fs.lstatSync(directory);
+    if (closing || !current.isDirectory() || current.isSymbolicLink() || current.dev !== owned.dev || current.ino !== owned.ino ||
+        current.uid !== admission.guestUid || (current.mode & 0o077) || fs.realpathSync(directory) !== directory) {
+      throw Error('The original development control owner changed');
+    }
+  };
+  const server = net.createServer(socket => {
+    if (closing || connections.size >= 4) { socket.destroy(); return; }
+    connections.add(socket);
+    socket.once('close', () => connections.delete(socket));
+    socket.on('error', () => {});
+    socket.setTimeout(150_000, () => socket.destroy());
+    let input = Buffer.alloc(0);
+    let received = false;
+    socket.on('data', chunk => {
+      if (received || input.length + chunk.length > 2048) { socket.destroy(); return; }
+      input = Buffer.concat([input, chunk]);
+      if (!input.includes(10)) return;
+      received = true;
+      void (async () => {
+        const end = input.indexOf(10);
+        if (end !== input.length - 1) throw Error('One closed development request is required');
+        assertCurrent();
+        const request = JSON.parse(input.subarray(0, end).toString('utf8'));
+        if (!uuid.test(request.id) || request.kind !== 'aglit-development-generation-control-v1' ||
+            !['status', 'replace'].includes(request.action) ||
+            !closed(request, request.action === 'replace' ? ['kind', 'id', 'action', 'generationSha256'] : ['kind', 'id', 'action']) ||
+            request.action === 'replace' && !hash.test(request.generationSha256)) throw Error('A closed development request is required');
+        let error: string | undefined;
+        if (request.action === 'replace') {
+          if (pending) error = 'A development reload is already running';
+          else {
+            pending = true;
+            try {
+              const entry = assertCandidate(admission, request.generationSha256);
+              assertCurrent();
+              replacement = replace(entry);
+              await replacement;
+              assertCurrent();
+              selected = request.generationSha256;
+            } catch {
+              error = 'The updated development runtime did not become ready; the previous runtime is retained';
+            } finally { pending = false; replacement = undefined; }
+          }
+        }
+        assertCurrent();
+        socket.end(JSON.stringify({ kind: 'aglit-development-generation-result-v1', id: request.id,
+          state: error ? 'failed' : 'ready', generationSha256: selected, ...(error ? { error } : {}) }) + '\n');
+      })().catch(() => socket.destroy());
+    });
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(socketPath, () => { server.removeListener('error', reject); resolve(); });
+    });
+    fs.chmodSync(socketPath, 0o600);
+    assertCurrent();
+  } catch (error) {
+    server.close();
+    // Node closes its own socket pathname; remove only the directory we made.
+    try { fs.rmdirSync(directory); } catch {}
+    throw error;
+  }
+  server.on('error', () => { for (const socket of connections) socket.destroy(); });
+  return {
+    async close() {
+      if (closing) return;
+      assertCurrent(); closing = true;
+      for (const socket of connections) socket.destroy();
+      await replacement?.catch(() => {});
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      const current = fs.lstatSync(directory);
+      if (current.dev !== owned.dev || current.ino !== owned.ino) throw Error('The development control directory changed');
+      fs.rmdirSync(directory);
+    },
+  };
+}
