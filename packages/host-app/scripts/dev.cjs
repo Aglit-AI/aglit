@@ -9,7 +9,7 @@ if (process.platform === 'darwin') {
     process.exitCode = 1;
   });
 } else {
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
 let ownerStopRequested=false;const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')ownerStopRequested=true;};process.on('message',ownerStop);
@@ -90,6 +90,12 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const esbuild=require(resolve('esbuild'));
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
+ if(process.platform==='win32'){
+  const entry=await esbuild.build({entryPoints:[path.resolve(root,'../desktop-app/electron/customer-windows-development-entry.ts')],bundle:true,write:false,platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],loader:{'.cs':'text','.ps1':'text'},alias,nodePaths:[tooling]});
+  const bytes=Buffer.from(entry.outputFiles[0].contents),source=path.join(output,'windows-development-entry-source.cjs');
+  fs.writeFileSync(source,'module.exports='+JSON.stringify({base64:bytes.toString('base64'),bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}));
+  alias['aglit-windows-development-entry-source']=source;
+ }
  if(process.platform==='win32'){
   const canary=await require('./build-windows-canary-probe.cjs')(esbuild,root,alias);
   const source=path.join(output,'windows-canary-probe-source.cjs');fs.writeFileSync(source,'module.exports='+JSON.stringify(canary));

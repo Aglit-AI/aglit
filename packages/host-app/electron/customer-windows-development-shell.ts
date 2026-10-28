@@ -3,7 +3,7 @@ import {customerWindowsDevelopmentGuestOwner} from './customer-windows-developme
 /** Fixed original-guest transaction. Only the native Dev Host may supply its
  * compiled immutable entry. No public installer or production app is modified. */
 export const customerWindowsDevelopmentShellProgram=customerWindowsPrivateFilePrelude+customerWindowsDevelopmentGuestOwner+String.raw`
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'baseline,electronVersion,loader,nodeModuleVersion,owner'){throw 'Closed development shell request required'}
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'baseline,electronVersion,envelope,loader,nodeModuleVersion,owner'){throw 'Closed development shell request required'}
 $b=$r.baseline
 if($b.kind -cnotin @('aglit-development-windows-guest-v1','aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2') -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or $b.baselineFingerprint -cnotmatch '^[a-f0-9]{64}$' -or $b.launcher -cne 'Aglit AI.exe' -or @($b.files).Count -lt 13 -or @($b.files).Count -gt 20000 -or $r.electronVersion -cnotmatch '^\d+\.\d+\.\d+$' -or $r.nodeModuleVersion -cnotmatch '^[1-9][0-9]{1,3}$'){throw 'Admitted original native baseline required'}
 if((@($r.loader.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'base64,bytes,sha256' -or $r.loader.bytes -lt 1 -or $r.loader.bytes -gt 2MB -or $r.loader.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Fixed native development entry required'}
@@ -25,22 +25,24 @@ $application=Join-Path $parent 'application';Directory $application $false
 # Warm generations reuse that running shell and never repeat this full transaction.
 $originalNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($pin in @($b.files)){Relative $pin.path;if((@($pin.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256' -or !$originalNames.Add($pin.path) -or $pin.bytes -lt 0 -or $pin.bytes -gt 8GB -or $pin.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Original baseline closure required'};$file=Join-Path $application $pin.path.Replace('/','\');[AglitPrivateGuestFile]::Verify($file,$sid.Value,$true);if((Get-Item -LiteralPath $file -Force).Length -ne $pin.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.sha256){throw 'Original installed resource changed'}}
+$envelope=$r.envelope
+if($envelope.kind -cne 'aglit-windows-dev-native-envelope-v1' -or $envelope.electronVersion -cne $r.electronVersion -or $envelope.nodeModuleVersion -cne $r.nodeModuleVersion -or $envelope.executable -cne 'electron.exe' -or $envelope.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $envelope.bytes -lt 65536 -or $envelope.bytes -gt 1GB -or @($envelope.files).Count -lt 5 -or @($envelope.files).Count -gt 1000){throw 'Actual registered native Dev envelope required'}
+$envelopeFile=Join-Path $profile ('development\incoming-native-'+$envelope.sha256+'.zip');[AglitPrivateGuestFile]::Verify($envelopeFile,$sid.Value,$true)
+if((Get-Item -LiteralPath $envelopeFile -Force).Length -ne $envelope.bytes -or (Get-FileHash -LiteralPath $envelopeFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $envelope.sha256){throw 'Transferred native Dev envelope differs'}
 $rows=@();$names=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);$total=0L
-foreach($row in @($b.files)){
- Relative $row.path
- if($row.path.StartsWith('resources/')){continue}
- if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256' -or !$names.Add($row.path) -or $row.bytes -lt 1 -or $row.bytes -gt 512MB -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Closed original native shell pin required'}
- if($row.path.Contains('/') -and !$row.path.StartsWith('locales/')){throw 'Unexpected native shell subtree'}
- $rows+=[ordered]@{path=[string]$row.path;bytes=[long]$row.bytes;sha256=[string]$row.sha256};$total+=[long]$row.bytes
-}
-if($rows.Count -lt 5 -or $rows.Count -gt 4000 -or $total -gt 2GB -or !$names.Contains($b.launcher)){throw 'Complete original native envelope required'}
-$executable=@($rows|Where-Object {$_.path -ceq $b.launcher});if($executable.Count -ne 1){throw 'Original admitted executable required'}
+foreach($row in @($envelope.files)){Relative $row.path;if((@($row.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256' -or !$names.Add($row.path) -or $row.bytes -lt 1 -or $row.bytes -gt 512MB -or $row.sha256 -cnotmatch '^[a-f0-9]{64}$' -or ($row.path.Contains('/') -and !$row.path.StartsWith('locales/') -and $row.path -cne 'resources/default_app.asar')){throw 'Closed native Dev envelope pin required'};$rows+=[ordered]@{path=[string]$row.path;bytes=[long]$row.bytes;sha256=[string]$row.sha256};$total+=[long]$row.bytes}
+if($total -gt 2GB -or !$names.Contains($envelope.executable)){throw 'Complete registered native Dev envelope required'}
+$executable=@($rows|Where-Object {$_.path -ceq $envelope.executable});if($executable.Count -ne 1){throw 'Original registered native executable required'}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip=[IO.Compression.ZipFile]::OpenRead($envelopeFile);$entries=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach($entryFile in $zip.Entries){Relative $entryFile.FullName;if(!$names.Contains($entryFile.FullName) -or $entries.ContainsKey($entryFile.FullName)){throw 'Unexpected native envelope member'};$entries.Add($entryFile.FullName,$entryFile)};if($entries.Count -ne $rows.Count){throw 'Incomplete native envelope'}
+$nativeFingerprint=HashBytes ([Text.UTF8Encoding]::new($false).GetBytes($b.baselineFingerprint+[char]0+$envelope.sha256+[char]0+$r.loader.sha256))
 $package=[Text.UTF8Encoding]::new($false).GetBytes('{"name":"aglit-original-windows-development","version":"1.0.0","main":"index.cjs"}')
 $rows+=[ordered]@{path='resources/app/index.cjs';bytes=$entry.Length;sha256=$r.loader.sha256},[ordered]@{path='resources/app/package.json';bytes=$package.Length;sha256=(HashBytes $package)}
 $rows=@($rows|Sort-Object -Property path -CaseSensitive)
-$shell=[ordered]@{kind='aglit-windows-desktop-source-shell-v1';baselineFingerprint=$b.baselineFingerprint;electronVersion=$r.electronVersion;nodeModuleVersion=$r.nodeModuleVersion;arch='x64';executableSha256=$executable[0].sha256;files=$rows}
+$shell=[ordered]@{kind='aglit-windows-desktop-source-shell-v1';baselineFingerprint=$nativeFingerprint;electronVersion=$r.electronVersion;nodeModuleVersion=$r.nodeModuleVersion;arch='x64';executableSha256=$executable[0].sha256;files=$rows}
 $shellBytes=[Text.UTF8Encoding]::new($false).GetBytes(($shell|ConvertTo-Json -Depth 8 -Compress))
-$base=Join-Path $profile 'development';Directory $base $true;$base=Join-Path $base 'native-shell';Directory $base $true;$target=Join-Path $base $b.baselineFingerprint
+$base=Join-Path $profile 'development';Directory $base $true;$base=Join-Path $base 'native-shell';Directory $base $true;$target=Join-Path $base $nativeFingerprint
 function VerifyShell([string]$root){
  Directory $root $false;$descriptor=Join-Path $root 'shell.json';[AglitPrivateGuestFile]::Verify($descriptor,$sid.Value,$false)
  if([Convert]::ToBase64String([IO.File]::ReadAllBytes($descriptor)) -cne [Convert]::ToBase64String($shellBytes)){throw 'Existing original shell differs; preserved'}
@@ -50,17 +52,17 @@ function VerifyShell([string]$root){
  foreach($row in $rows){$file=Join-Path $root $row.path.Replace('/','\');[AglitPrivateGuestFile]::Verify($file,$sid.Value,$false);$item=Get-Item -LiteralPath $file -Force;if($item.Length -ne $row.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256){throw 'Original native shell changed'}}
 }
 if(Test-Path -LiteralPath $target){VerifyShell $target}else{
- $incoming=Join-Path $base ($b.baselineFingerprint+'.incoming-'+[guid]::NewGuid().ToString());Directory $incoming $true
+ $incoming=Join-Path $base ($nativeFingerprint+'.incoming-'+[guid]::NewGuid().ToString());Directory $incoming $true
  try{
   foreach($row in $rows){$file=Join-Path $incoming $row.path.Replace('/','\');$d=$incoming;foreach($part in @($row.path.Split('/')|Select-Object -SkipLast 1)){$d=Join-Path $d $part;Directory $d $true}
    if($row.path -ceq 'resources/app/index.cjs'){WritePrivate $file $entry}elseif($row.path -ceq 'resources/app/package.json'){WritePrivate $file $package}else{
-    $source=Join-Path $application $row.path.Replace('/','\');[AglitPrivateGuestFile]::Verify($source,$sid.Value,$true)
-    $stream=[IO.File]::Open($source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($stream.Length -ne $row.bytes){throw 'Original native bytes changed'};$bytes=New-Object byte[] ([int]$stream.Length);$at=0;while($at -lt $bytes.Length){$count=$stream.Read($bytes,$at,$bytes.Length-$at);if($count -le 0){throw 'Complete native envelope required'};$at+=$count};if((HashBytes $bytes) -cne $row.sha256){throw 'Original native byte hash changed'};WritePrivate $file $bytes}finally{$stream.Dispose()}
+    $entryFile=$entries[$row.path];if($entryFile.Length -ne $row.bytes){throw 'Native envelope length differs'};$stream=$entryFile.Open();try{$bytes=New-Object byte[] ([int]$row.bytes);$at=0;while($at -lt $bytes.Length){$count=$stream.Read($bytes,$at,$bytes.Length-$at);if($count -le 0){throw 'Complete native envelope required'};$at+=$count};if($stream.ReadByte() -ne -1 -or (HashBytes $bytes) -cne $row.sha256){throw 'Native Dev envelope hash differs'};WritePrivate $file $bytes}finally{$stream.Dispose()}
    }
   }
   WritePrivate (Join-Path $incoming 'shell.json') $shellBytes
   [IO.Directory]::Move($incoming,$target);VerifyShell $target
  }catch{if(Test-Path -LiteralPath $incoming){Remove-Item -LiteralPath $incoming -Recurse -Force};throw}
 }
-@{kind='aglit-windows-desktop-source-shell-ready-v1';shell=@{baselineFingerprint=$b.baselineFingerprint;electronVersion=$r.electronVersion;nodeModuleVersion=$r.nodeModuleVersion;arch='x64';executableSha256=$executable[0].sha256};shellSha256=(HashBytes $shellBytes);launcher=(Join-Path $target $b.launcher)}|ConvertTo-Json -Depth 5 -Compress
+$zip.Dispose()
+@{kind='aglit-windows-desktop-source-shell-ready-v1';shell=@{baselineFingerprint=$nativeFingerprint;electronVersion=$r.electronVersion;nodeModuleVersion=$r.nodeModuleVersion;arch='x64';executableSha256=$executable[0].sha256};shellSha256=(HashBytes $shellBytes);launcher=(Join-Path $target $envelope.executable)}|ConvertTo-Json -Depth 5 -Compress
 `;

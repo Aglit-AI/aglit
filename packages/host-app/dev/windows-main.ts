@@ -1,3 +1,9 @@
+import {startWindowsDesktopSourceReceiver} from '../electron/customer-windows-development-receiver';
+import {getWindowsDevelopmentSourceCapability} from '../electron/customer-windows-development-capability';
+import type {WindowsSourceEnvelope} from '../electron/customer-windows-development-contract';
+// Fixed source compiled once into the native Dev Host; never supplied by a renderer.
+// @ts-ignore -- fixed build alias emitted by scripts/dev.cjs.
+import windowsDevelopmentEntry from 'aglit-windows-development-entry-source';
 import {inspectWindowsDevelopmentProduct} from './windows-product-check';
 import {purgeMergedWindowsWorktrees} from './windows-worktree-cleanup';
 import {requestDevelopmentHostClose} from './windows-request-host-close';
@@ -145,7 +151,26 @@ async function start() {
     catch { event.preventDefault(); }
   });
   const developmentArgs=[path.join(__dirname,'main.cjs'),'--resources',resources,...(backgroundDevelopment?['--background','--duration-ms','3600000']:[]),...(process.argv.includes('--show-host')?['--show-host']:[]),...(process.argv.includes('--remote-debugging-port=0')?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[])];
-  const setup = mountCustomerWindowsFirstPartySetup({backgroundVm:backgroundDevelopment,developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
+  const sourceCancellation=new AbortController();
+  let sourceReceiver:ReturnType<typeof startWindowsDesktopSourceReceiver>;
+  const developmentSource=sharedDesktop&&getWindowsDevelopmentSourceCapability()?{
+    loader:windowsDevelopmentEntry,
+    envelope:async():Promise<WindowsSourceEnvelope>=>{
+      const base=path.join(path.dirname(hostDevelopmentRoot()),'windows-store-development','desktop-shell');
+      if(!isPrivateCustomerProfile(base))throw Error('Private native Dev envelope required');
+      const file=path.join(base,'envelope.json'),st=fs.lstatSync(file);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>65536||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Fixed native Dev envelope required');
+      const v=JSON.parse(fs.readFileSync(file,'utf8'));
+      if(!v||Object.keys(v).sort().join(',')!=='archivePath,bytes,electronVersion,executable,files,kind,nodeModuleVersion,sha256'||v.kind!=='aglit-windows-dev-native-envelope-v1'||v.executable!=='electron.exe'||!/^\d+\.\d+\.\d+$/.test(v.electronVersion)||!/^\d{2,4}$/.test(v.nodeModuleVersion)||!Number.isSafeInteger(v.bytes)||v.bytes<1||v.bytes>1024**3||!/^[a-f0-9]{64}$/.test(v.sha256)||!Array.isArray(v.files)||v.files.length<10||v.files.length>500)throw Error('Closed native Dev envelope required');
+      if(typeof v.archivePath!=='string'||path.dirname(path.dirname(v.archivePath)).toLowerCase()!==base.toLowerCase()||!/^[a-f0-9]{64}$/.test(path.basename(path.dirname(v.archivePath)))||path.basename(v.archivePath)!=='native.zip'||!isPrivateCustomerProfile(path.dirname(v.archivePath)))throw Error('Original native Dev envelope path required');
+      return v;
+    },
+    waitForReady:async(owner:Parameters<NonNullable<typeof sourceReceiver>['waitForReady']>[0],signal:AbortSignal)=>{
+      if(!sourceReceiver)throw Error('Native Windows source receiver unavailable');
+      await sourceReceiver.waitForReady(owner,signal);
+    }
+  }:undefined;
+  const setup = mountCustomerWindowsFirstPartySetup({...(developmentSource?{developmentSource}:{}),backgroundVm:backgroundDevelopment,developmentArgs,developmentRenewalCheck:exerciseViewerRenewal,developmentApplication:developmentWindowsApplication(assertOwner), window: () => window, origin,
     ...(backgroundDevelopment && process.argv.some(value=>value.startsWith('--allow-test-account-copy=')) ? {
       developmentImportConsent:async(providers:readonly string[],vmId:string)=>{
         assertOwner();
@@ -159,11 +184,12 @@ async function start() {
     onGuestReady: async (connection,reconnecting) => { assertOwner();
       // Native VM controls already hold the setup transaction. A later reopen
       // keeps its installed Desktop even if another build was sealed meanwhile.
-      product = reconnecting || connectedOnce ? connection : await setup.refreshDevelopmentProductUi(connection);
+      product = sharedDesktop || reconnecting || connectedOnce ? connection : await setup.refreshDevelopmentProductUi(connection);
       connectedOnce = true;
       if(!reconnecting||new URL(window.webContents.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)await window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP); return product; },
     onGuestDisconnected: async () => { product = undefined; },
   });
+  if(developmentSource)sourceReceiver=startWindowsDesktopSourceReceiver({signal:sourceCancellation.signal,resolveOriginalGuest:()=>setup.originalDevelopmentGuest()});
   console.log('Host development: native setup mounted');
   if(sharedDesktop)sharedCapability!.reportReady();
   const sdk = mountCustomerHostSdk({ profile: selected.profile, window: () => window, assertOwner: async () => assertOwner(),
@@ -183,6 +209,7 @@ async function start() {
     if (quitting) return;
     event.preventDefault(); if (closing) return; closing = true;
     void (async () => {
+      sourceCancellation.abort();await sourceReceiver?.close();
       if(!accountsOnly)await setup.stopOriginalVm();
       sdk.dispose(); setup.dispose(); server.close();
       quitting = true; app.quit();

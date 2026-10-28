@@ -4,18 +4,19 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const dns = require('dns').promises;
 const { pathToFileURL } = require('url');
-const { resolveLocalDevTlsCerts } = require('./local-aglit-dev-certs');
 
 const root = path.join(__dirname, '..', '..');
 const children = new Set();
 let stopping = false;
-let nativeHost;
+let nativeHost,desktopWatcher,sourceTransport;
 
 async function stopOwnedServices(code) {
   if (stopping) return;
   stopping = true;
+  sourceTransport?.requestStop();
+  await desktopWatcher?.close();
+  await sourceTransport?.close();
   for (const child of children) {
     if(child===nativeHost){if(child.connected)child.send({kind:'aglit-development-stop-v1'});continue;}
     if (child.exitCode === null && child.pid) spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], {stdio:'ignore',windowsHide:true});
@@ -174,7 +175,7 @@ function isExpectedListener(service, listener, inventory) {
         : config === undefined || samePath(config, path.join(root, service.cwd, 'vite.config.ts')))
     );
   }
-  if (service.name === 'Hosted API and HTTPS proxy') {
+  if (service.name === 'Hosted API and local proxy') {
     const supervisor = chain.find(isHostedSupervisor);
     if (!supervisor || !inventory.some(item => item.port === 8788 && item.pid === supervisor.pid))
       return false;
@@ -231,7 +232,7 @@ async function isServiceReady(service) {
         client.includes('createHotContext')
       );
     }
-    if (service.name === 'Hosted API and HTTPS proxy') {
+    if (service.name === 'Hosted API and local proxy') {
       const api = await (await responseAt(8787, '/health')).json();
       const proxy = await (await responseAt(8789, '/health')).json();
       return (
@@ -294,16 +295,10 @@ async function main() {
   if (!fs.existsSync(path.join(root, '.env.development'))) {
     throw new Error('Provision the approved .env.development before starting development.');
   }
-  if (!resolveLocalDevTlsCerts())
-    throw new Error('Run pnpm run dev:setup-aglit-dev from elevated PowerShell first.');
-  const addresses = await dns.lookup('console.aglit.app', { all: true });
-  if (!addresses.length || addresses.some(address => address.address !== '127.0.0.1')) {
-    throw new Error(
-      'console.aglit.app must resolve exclusively to loopback. Run pnpm run dev:setup-aglit-dev.'
-    );
-  }
-  if (!(await canConnect(443)))
-    throw new Error('Local HTTPS :443 is unavailable. Run pnpm run dev:setup-aglit-dev.');
+  // Source Console uses the same unprivileged loopback composition on both platforms.
+  process.env.AGLIT_LOCAL_APP_HOSTNAME='localhost';
+  process.env.AGLIT_LOCAL_APP_PUBLIC_PROTOCOL='http';
+  process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN='http://localhost:8788';
 
   const apiPort = port('AGLIT_LOCAL_DESKTOP_RUNTIME_PORT', loaded.SERVER_PORT || 55217);
   const remotePort = port(
@@ -349,7 +344,7 @@ async function main() {
     },
     {
       enabled: true,
-      name: 'Hosted API and HTTPS proxy',
+      name: 'Hosted API and local proxy',
       ports: [8787, 8788, 8789],
       reservedPorts: [9229, 9230],
       cwd: 'packages/public-api',
@@ -405,13 +400,18 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
+  const sourceId=require('node:crypto').randomUUID(),proofs=new Map();let admittedPid;
+  sourceTransport=await require('../../packages/host-app/scripts/host-source-transport.cjs').createHostSourceTransport({hostSource:false,id:sourceId,onStarted:async()=>{},onRestartRequested:async()=>{throw Error('Windows controller restart requires its native owner')},validateHostPid:async pid=>{
+   if(pid!==admittedPid||!nativeHost?.connected)throw Error('Original native Dev Host required');const id=require('node:crypto').randomUUID();await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{proofs.delete(id);reject(Error('Native Host proof timed out'))},20000);proofs.set(id,{resolve:()=>{clearTimeout(timer);resolve()},reject:()=>{clearTimeout(timer);reject(Error('Original native Host changed'))}});nativeHost.send({kind:'aglit-source-pid-check-v1',id,pid})});
+  }});
   console.log('[dev] Starting the native registered Host; it owns the original mini computer.');
-  const host=spawn(process.execPath,[path.join(root,'packages/host-app/scripts/dev.cjs'),'--shared-desktop-development'],{cwd:root,env:process.env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:false});
-  nativeHost=host;children.add(host);
+  const host=spawn(process.execPath,[path.join(root,'packages/host-app/scripts/dev.cjs'),'--shared-desktop-development','--aglit-host-source='+sourceId,'--aglit-host-source-transport='+sourceTransport.port+':'+sourceTransport.publicKey],{cwd:root,env:process.env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:false});
+  nativeHost=host;children.add(host);host.on('message',message=>{if(message?.kind==='aglit-source-pid-proof-v1'&&Object.keys(message).sort().join(',')==='id,kind,valid'&&typeof message.valid==='boolean'){const pending=proofs.get(message.id);if(pending){proofs.delete(message.id);if(message.valid)pending.resolve();else pending.reject()}}});
   host.once('exit',()=>{children.delete(host);if(!stopping)void stopOwnedServices(1)});
-  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native Host setup did not become ready within ten minutes')),600000);const done=error=>{clearTimeout(timer);host.removeListener('message',message);host.removeListener('error',done);host.removeListener('exit',exit);if(error)reject(error);else resolve()};const message=value=>{if(value&&Object.keys(value).join(',')==='kind'&&value.kind==='aglit-native-development-host-ready-v1')done()};const exit=()=>done(Error('Native Host exited before its setup was ready'));host.on('message',message);host.once('error',done);host.once('exit',exit)});
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native Host setup did not become ready within ten minutes')),600000);const done=error=>{clearTimeout(timer);host.removeListener('message',message);host.removeListener('error',done);host.removeListener('exit',exit);if(error)reject(error);else resolve()};const message=value=>{if(value&&Object.keys(value).sort().join(',')==='kind,pid'&&value.kind==='aglit-native-development-host-ready-v1'&&Number.isSafeInteger(value.pid)&&value.pid>0){admittedPid=value.pid;done()}};const exit=()=>done(Error('Native Host exited before its setup was ready'));host.on('message',message);host.once('error',done);host.once('exit',exit)});
+  desktopWatcher=require('../../packages/desktop-app/scripts/dev-electron-watcher.js').runDevElectronWatcher({...process.env},{guestAdapter:require('../../packages/desktop-app/scripts/customer-development-guest-adapter.cjs').createCustomerDevelopmentGuestAdapter({sourceTransport})});
   console.log(
-    '[dev] Hosted stack listening at https://console.aglit.app/ — sign in using the configured Google account.'
+    '[dev] Hosted stack listening at http://localhost:8788/ — sign in using the configured Google account.'
   );
 }
 
