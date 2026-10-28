@@ -218,7 +218,9 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   private async selectDevelopmentGuestOnce(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string):Promise<OriginalDesktopSourceGuest>{
     await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();
     const record=this.issued!.record,options=this.consumer.options(record),actual=options.sshUser+'@'+await this.consumer.privateAddress(record,this.cancellation.signal);
-    if(destination!==actual||JSON.stringify(ssh)!==JSON.stringify(customerGuestSshOptions(options)))throw denied();
+    // The authority admits installation through its original bootstrap
+    // transport, including the cold-boot handshake policy.
+    if(destination!==actual||JSON.stringify(ssh)!==JSON.stringify(customerGuestSshOptions(options,'bootstrap')))throw denied();
     const namespace='customer-mac-store-guest-v1',key='desktop-development-session:'+record.vmId;
     const binding={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId:record.vmId,enrollmentRevision:enrollment.revision};
     let saved=await this.deps.storage.get<any>(namespace,key);
