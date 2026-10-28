@@ -199,6 +199,20 @@ removal targets, including build outputs and authored mobile changes. Original s
 status/content and recovery refs are verified afterward, and the durable ledger records
 actual before/after filesystem free bytes rather than claiming allocated-byte estimates.
 
+Native pnpm 12.6.0 may leave renamed `.ignored_` package backups inside an otherwise
+qualified manual installation. A spelling alone does not admit them. Require the
+backup manifest to match the original committed workspace package or the exact
+original hoisted package/version and producer manifest, with the existing frozen
+lock binding where applicable. Bind every regular file and directory in each
+backup to a bounded complete native/byte digest, reject links and unknown members,
+and require every member to predate both original validated-install controls.
+The private `manualPnpmBackups` selection preserves this provenance separately
+from PackageCD capture authority. Existing task-state grammar is unchanged:
+present task history must qualify; absent history is not fabricated or relabeled.
+Recheck backup membership, bytes, original producers and controls before each
+target removal. A producer may be absent only beneath a previously completed
+target in the original retirement order, including interrupted-intent recovery.
+
 If a guard stops an accepted manual cleanup between target removals, retain its
 original `retiring` intent and plan. The same explicit plan/recover commands can
 resume that exact selection. A preview never replaces the original plan. Recovery
