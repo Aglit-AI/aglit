@@ -24,8 +24,11 @@ async function compileHostSource(root,output,{watch=false}={}){
  const node=await esbuild.context({...common,entryPoints:{main:path.join(host,'electron/customer-controller-main.ts'),'setup-preload':path.join(host,'src/preload.ts')},outdir:path.join(output,'controller'),outExtension:{'.js':'.cjs'},platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],define,plugins:[install(false)]});
  let renderer,styleWatcher;
  try{renderer=await esbuild.context({...common,entryPoints:{setup:path.join(host,'src/setup-renderer.tsx')},outdir:path.join(output,'renderer'),platform:'browser',format:'iife',target:'es2022',jsx:'automatic',alias:browserAlias,define:{__AGLIT_SOURCE_HOST_UI__:'false','process.env.NODE_ENV':'"development"'},plugins:[install(true)]});
-  await node.rebuild();await renderer.rebuild();
-  if(watch){await node.watch();await renderer.watch();styleWatcher=fs.watch(path.join(host,'src/setup.css'),()=>void renderer.rebuild().catch(()=>{}));}
+  // Watch starts its own initial build. Await the shared rebuild promises before
+  // opening Host, so it never admits outputs while that initial write is active.
+  if(watch){await node.watch();await renderer.watch();}
+  await Promise.all([node.rebuild(),renderer.rebuild()]);
+  if(watch)styleWatcher=fs.watch(path.join(host,'src/setup.css'),()=>void renderer.rebuild().catch(()=>{}));
   return{close:async()=>{styleWatcher?.close();await renderer.dispose();await node.dispose();esbuild.stop();}};
  }catch(error){await renderer?.dispose();await node.dispose();esbuild.stop();throw error;}
 }
