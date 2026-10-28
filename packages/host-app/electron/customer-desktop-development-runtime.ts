@@ -184,7 +184,7 @@ print('idle')
 export async function ensureCustomerDesktopDevelopmentRuntime(staged:Staged,guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<Handle>{
  signal.throwIfAborted();await guest.assertLive();
  const capability=getMacDevelopmentSourceCapability(),e=guest.enrollment;
- if(!capability||guest.sourceSessionId!==capability.sessionId||!/^admin@(10\.|192\.168\.)[0-9.]+$/.test(guest.destination)||!Number.isSafeInteger(staged.guestUid)||staged.guestUid<1||![staged.generationSha256,staged.initialGenerationSha256].every(value=>/^[a-f0-9]{64}$/.test(value)))throw Error('Signed original guest source runtime required');
+ if(!capability||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(guest.sourceSessionId)||!/^admin@(10\.|192\.168\.)[0-9.]+$/.test(guest.destination)||!Number.isSafeInteger(staged.guestUid)||staged.guestUid<1||![staged.generationSha256,staged.initialGenerationSha256].every(value=>/^[a-f0-9]{64}$/.test(value)))throw Error('Signed original guest source runtime required');
  const expected='/Users/admin/Library/Application Support/Aglit Host Development/sources/'+e.options.vmId+'/workspace/packages/desktop-app/dist-dev-electron/host-builds/'+staged.generationSha256+'/desktop-app/electron/main.js';
  if(staged.entryPath!==expected)throw Error('Original staged source entry required');
  const binding=JSON.stringify({session:guest.sourceSessionId,owner:e.owner,revision:e.revision,options:e.options,ssh:guest.sshArgs,destination:guest.destination,guestUid:staged.guestUid,initial:staged.initialGenerationSha256}),key=e.options.vmId+'\0'+guest.sourceSessionId;
