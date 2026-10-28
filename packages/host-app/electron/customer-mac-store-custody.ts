@@ -13,7 +13,8 @@ import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} fr
 import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
 import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
-import {installCustomerGuestApp,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {installCustomerGuestApp,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
+import {customerMacGuestAwakeCommand} from './customer-mac-guest-awake';
 import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
 import {admittedCustomerGuestBaseline} from './customer-development-guest-baseline';
 const denied=()=>Error('Original sandboxed mini computer custody required');
@@ -97,12 +98,17 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     if(this.issued){await this.assertLive(this.issued.enrollment);return this.issued.enrollment}
     if(this.issuing)return this.issuing;
     const pending=(async()=>{const owner=await this.deps.localPrincipal();await this.consumer.assertLive(record,owner);
-      const artifact=await this.artifact(record);await this.consumer.assertLive(record,owner);
       const live=async()=>{this.live();await this.consumer.assertLive(record,owner);};
+      const options=this.consumer.options(record),guestIp=await this.consumer.privateAddress(record,this.cancellation.signal);
       const stable=await stableCustomerMacStoreEnrollment({record,storage:this.deps.storage,assertLive:live,
-        observe:async()=>readCustomerMacStoreEnrollment({options:this.consumer.options(record),
-          guestIp:await this.consumer.privateAddress(record,this.cancellation.signal),guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
+        observe:async()=>readCustomerMacStoreEnrollment({options,
+          guestIp,guestUuid:record.bootstrapReceipt!.actualGuestUuid as string,
           installationId:owner.installationId,hostBinding:owner.hostBinding,signal:this.cancellation.signal,assertLive:live})});
+      // The first Desktop download can take minutes. Keep the verified original
+      // guest awake before that wait, rather than only after the archive arrives.
+      if(await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')==null)
+        await runCustomerGuestCommand('ssh',[...customerGuestSshOptions(options),`${options.sshUser}@${guestIp}`,customerMacGuestAwakeCommand],live,this.cancellation.signal,120000,'keepawake');
+      const artifact=await this.artifact(record);await live();
       const enrollment=Object.freeze({owner,hostEnrollmentId:owner.hostBinding,restoreId:record.nativeVmId,
         vendorProvenance:this.consumer.provenance(record),revision:stable.enrollmentRevision,options:Object.freeze(this.consumer.options(record)),
         artifact:Object.freeze(artifact),publisherTeamId:'8DVJD3J343',expiresAt:Date.now()+24*60*60*1000});

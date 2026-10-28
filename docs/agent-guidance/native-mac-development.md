@@ -16,6 +16,12 @@ their session handoff to the enrolled VM. Host proceeds automatically without a
 second account-connection confirmation. Existing owner, enrollment and durable
 handoff checks still apply; reconnect never overwrites a guest-owned session.
 
+Before the first Desktop archive download, Host verifies the original enrolled
+guest over its pinned SSH connection and installs the existing guest keep-awake
+agent. Downloads must not leave the guest idle until app installation starts:
+a locked guest cannot complete the native Settings prerequisite. This keeps the
+guest awake without changing its password or screen-lock policy.
+
 Keep a canonical, owned 0600 request outside the checkout, matching
 `packages/host-app/dev/existing-mac-store-source.schema.json`. Do not copy or
 migrate a base sandbox profile to make it match. A base-profile installation
