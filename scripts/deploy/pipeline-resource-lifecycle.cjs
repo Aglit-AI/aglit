@@ -212,11 +212,11 @@ function inspectResourcePayloads(config){
 }
 function collectResourcePayloads(config){
  const {rows,resources}=inspectResourcePayloads(config),latest=new Map();
- for(const r of resources)if(r.value.success===true&&r.value.completionAcknowledged&&r.value.publication==='settled'&&r.value.publicationSettlement?.outcome==='settled-success'){const old=latest.get(r.value.resourceId);if(!old||r.value.createdAt>old.value.createdAt)latest.set(r.value.resourceId,r);}
+ for(const r of resources)if(r.value.success===true&&r.value.completionAcknowledged&&r.value.publication==='settled'&&r.value.publicationSettlement?.outcome==='settled-success'){const retained=latest.get(r.value.resourceId)||[];retained.push(r);retained.sort((a,b)=>b.value.createdAt-a.value.createdAt);latest.set(r.value.resourceId,retained.slice(0,2));}
  for(const r of resources){
   const {workspace}=r;let v=r.value;
   const preserve=reason=>rows.push({jobId:v.jobId,action:'preserved',reason});
-  if(latest.get(v.resourceId)===r){preserve('latest-resource-success');continue;}
+  if(latest.get(v.resourceId)?.includes(r)){preserve('latest-resource-success');continue;}
   // A succeeded job is immutable: retries/reconciliation use a new occurrence.
   // An acknowledged failure remains uncertain and cannot retire payloads.
   if(!v.finished||!v.completionAcknowledged||v.completionProof?.state!=='succeeded'||v.publication!=='settled'||!v.publicationSettlement||!v.retainedReceipt){preserve('resource-outcome-unsettled');continue;}

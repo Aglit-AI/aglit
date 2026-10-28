@@ -71,18 +71,20 @@ function collectArtifacts(config) {
             !/^[a-f0-9]{40}$/.test(manifest.source) || !['preparing','admitted','failed'].includes(manifest.state) ||
             typeof manifest.finished !== 'boolean' || !Number.isSafeInteger(manifest.ownerPid) || manifest.ownerPid < 1 ||
             !Array.isArray(manifest.children) || manifest.children.some(pid => !Number.isSafeInteger(pid) || pid < 1)) throw Error('Unknown manifest');
-        jobs.push({ workspace, manifest, active: manifest.finished !== true &&
-          (live(manifest.ownerPid) || manifest.children.some(live)) });
+        // A missing process is not a terminal operation receipt. Interrupted or
+        // preparing work keeps its original payload until its owner reconciles it.
+        jobs.push({ workspace, manifest, active: manifest.finished !== true });
       } catch { rows.push({ jobId: entry.name, action: 'preserved', reason: 'unknown-manifest' }); }
     }
     const latest = jobs.filter(j => j.manifest.state === 'admitted' && Number.isSafeInteger(j.manifest.admittedAt))
       .sort((a, b) => b.manifest.admittedAt - a.manifest.admittedAt)[0];
     const pins = new Set();
+    for(const job of jobs.filter(j=>j.manifest.state==='admitted'&&j.manifest.finished===true&&Number.isSafeInteger(j.manifest.admittedAt)).sort((a,b)=>b.manifest.admittedAt-a.manifest.admittedAt).slice(0,2))pins.add(job.manifest.jobId);
     // A compiled release cannot replace the installer needed to enroll another
-    // guest. Keep the newest admitted native payload for each platform even
+    // guest. Keep the newest two admitted native payloads for each platform even
     // when baselineRoot contains only an exported compatibility descriptor.
-    const nativePlatforms = new Set();
-    const admitted = jobs.filter(j => j.manifest.state === 'admitted' && Number.isSafeInteger(j.manifest.admittedAt))
+    const nativePlatforms = new Map();
+    const admitted = jobs.filter(j => j.manifest.state === 'admitted' && j.manifest.finished === true && Number.isSafeInteger(j.manifest.admittedAt))
       .sort((a, b) => b.manifest.admittedAt - a.manifest.admittedAt);
     for (const job of admitted) {
       const payload = path.join(root, 'candidates', job.manifest.jobId, 'payload');
@@ -102,8 +104,8 @@ function collectArtifacts(config) {
             !Object.keys(value.payloads).length || Object.keys(value.payloads).some(p => !['mac', 'win', 'linux'].includes(p))) throw Error('Unknown candidate receipt');
         if (value.version === 3) {if(!ID.test(value.baselineReleaseId||''))throw Error('Unknown runtime baseline');pins.add(value.baselineReleaseId);continue;}
         const platforms = Object.keys(value.payloads);
-        if (platforms.some(p => !nativePlatforms.has(p))) pins.add(job.manifest.jobId);
-        for (const platform of platforms) nativePlatforms.add(platform);
+        if (platforms.some(p => (nativePlatforms.get(p)||0)<2)) pins.add(job.manifest.jobId);
+        for (const platform of platforms) nativePlatforms.set(platform,(nativePlatforms.get(platform)||0)+1);
       } catch {
         pins.add(job.manifest.jobId);
         rows.push({ jobId: job.manifest.jobId, action: 'preserved', reason: 'unknown-candidate-receipt' });
