@@ -29,6 +29,9 @@ process.env.NODE_ENV = 'development';
 
 async function start() {
   if(!app.isPackaged&&process.argv.includes('--diagnose-startup-module')&&process.argv.includes('--background')){console.log(JSON.stringify({kind:'aglit-development-module-ready-v1'}));app.exit(0);return;}
+  const sharedDesktop=process.argv.includes('--shared-desktop-development');
+  const sharedCapability=(process as unknown as Record<symbol,{kind:string;reportReady():void}|undefined>)[Symbol.for('aglit.native-windows-shared-development-v1')];
+  if(sharedDesktop&&sharedCapability?.kind!=='aglit-native-windows-shared-development-v1')throw Error('Native registered shared development context required');
   const operation = windowsDevelopmentOperation(process.argv);
   const accountsOnly=process.argv.includes('--accounts-only');
   if(accountsOnly&&operation)throw Error('Account settings development cannot start mini computer setup');
@@ -129,7 +132,7 @@ async function start() {
   const window = new BrowserWindow({ title: 'Aglit Mini Computer Development', ...customerHostWindowOptions(process.platform), show: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   window.webContents.on('dom-ready',()=>{void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(()=>console.warn('Native window header unavailable'));});
-  if(!accountsOnly)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
+  if(!accountsOnly&&!sharedDesktop)await mountWindowsDevelopmentConsole(window.webContents,assertOwner);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
@@ -162,6 +165,7 @@ async function start() {
     onGuestDisconnected: async () => { product = undefined; },
   });
   console.log('Host development: native setup mounted');
+  if(sharedDesktop)sharedCapability!.reportReady();
   const sdk = mountCustomerHostSdk({ profile: selected.profile, window: () => window, assertOwner: async () => assertOwner(),
     identity:async connection=>{assertOwner();if(connection!==product||!product?.isLive?.()||!product.nativeIdentity)throw Error('Original native customer chat connection required');return product.nativeIdentity;},
     currentConnection: () => product ?? null, connection: async () => product?.isLive?.() ? product : null,

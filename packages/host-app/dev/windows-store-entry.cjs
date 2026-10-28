@@ -33,6 +33,10 @@ try{
  fs.writeFileSync(path.join(directory,'started.json'),JSON.stringify({pid:process.pid}),{flag:'wx'});
  process.env.NODE_ENV='development';delete process.env.ELECTRON_RUN_AS_NODE;
  process.argv=[process.execPath,...request.args];
+ if(request.args.includes('--shared-desktop-development')){
+  if(request.args.filter(value=>value==='--shared-desktop-development').length!==1)throw Error('One native shared development session required');
+  Object.defineProperty(process,Symbol.for('aglit.native-windows-shared-development-v1'),{value:Object.freeze({kind:'aglit-native-windows-shared-development-v1',reportReady:()=>{const ready=path.join(directory,'controller-ready.json');if(!fs.existsSync(ready))fs.writeFileSync(ready,JSON.stringify({kind:'aglit-native-development-host-ready-v1',pid:process.pid}),{flag:'wx'});}}),writable:false,configurable:false});
+ }
  const stopFile=path.join(directory,'stop.json');
  const stop=setInterval(()=>{if(!fs.existsSync(stopFile))return;try{const stat=fs.lstatSync(stopFile);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>256||fs.realpathSync.native(stopFile)!==stopFile)return;const value=JSON.parse(fs.readFileSync(stopFile,'utf8'));if(Object.keys(value).join(',')==='kind'&&value.kind==='aglit-source-development-quit-v1')app.quit();}catch{}},500);stop.unref();
  app.once('will-quit',()=>clearInterval(stop));

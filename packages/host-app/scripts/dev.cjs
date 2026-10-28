@@ -12,9 +12,11 @@ if (process.platform === 'darwin') {
 const {randomUUID}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.join(root,'.dev');
+let ownerStopRequested=false;const ownerStop=message=>{if(message&&Object.keys(message).join(',')==='kind'&&message.kind==='aglit-development-stop-v1')ownerStopRequested=true;};process.on('message',ownerStop);
 if(process.platform!=='win32')throw Error('Windows development required');
 let resources=path.join(output,'resources'),fresh=true,paused=false,accountsOnly=false,profileId,existingVmCpus;
 const args=process.argv.slice(2);
+const sharedAt=args.indexOf('--shared-desktop-development'),sharedDesktop=sharedAt>=0;if(sharedDesktop)args.splice(sharedAt,1);if(sharedDesktop&&process.platform!=='win32')throw Error('Windows native shared development required');
 const openVmmAt=args.indexOf('--openvmm-dev'),openVmm=openVmmAt>=0;if(openVmm)args.splice(openVmmAt,1);if(openVmm&&process.platform!=='win32')throw Error('OpenVMM requires Windows source development');
 const compileAt=args.indexOf('--compile-only');let compileOnly=compileAt>=0;
 if(compileOnly)args.splice(compileAt,1);
@@ -83,7 +85,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  if(!compileOnly&&!openVmm&&needsNativeElevation&&await require('./elevate-windows-development.cjs')(output,__filename,process.argv.slice(2)))return;
  require('./prepare-development-contract.cjs')();
  const esbuild=require(resolve('esbuild'));
- const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:'false'};
+ const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
  if(process.platform==='win32'){
   const canary=await require('./build-windows-canary-probe.cjs')(esbuild,root,alias);
@@ -117,8 +119,8 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];
  // The source-only NAT guest receives authenticated direct ICE candidates.
- const nativeArgs=[path.join(output,'main.cjs'),...(openVmm?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectEngineControl?['--inspect-openvmm-control']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
- if(process.platform==='win32'&&!openVmm){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs);}finally{esbuild.stop();}return;}
+ const nativeArgs=[path.join(output,'main.cjs'),...(openVmm?['--disable-features=WebRtcHideLocalIpsWithMdns']:[]),...(inspectSetup?['--remote-debugging-port=0','--remote-debugging-address=127.0.0.1']:[]),'--resources',resources,...(fresh?[]:['--managed']),...(paused?['--paused']:[]),...(profileId?['--profile-id',profileId]:[]),...(sharedDesktop?['--shared-desktop-development']:[]),...(accountsOnly?['--accounts-only']:[]),...(existingVmCpus?['--existing-vm-cpus',existingVmCpus]:[]),...(miniComputer?[miniComputer]:[]),...(newComputer?['--new-mini-computer']:[]),...(background?['--background','--duration-ms',String(duration)]:[]),...(capture?['--capture-setup']:[]),...(resume?['--resume-mini-computer']:[]),...(inspectEngineControl?['--inspect-openvmm-control']:[]),...(inspectNativeTabs?['--inspect-native-tabs']:[]),...(inspectProduct?['--inspect-product']:[]),...(inspectReply?['--inspect-chat-reply']:[]),...(inspectToolReply?['--inspect-tool-reply']:[]),...(inspectDesktopUi?['--inspect-desktop-ui']:[]),...(refreshApplication?['--refresh-development-application']:[]),...(inspectStability?['--inspect-connection-stability']:[]),...(inspectReconnect?['--inspect-reconnect']:[]),...((showHost||process.platform==='win32')?['--show-host']:[]),...(setupArgument?[setupArgument]:[]),...(accountCopyArgument?[accountCopyArgument]:[])]
+ if(process.platform==='win32'&&!openVmm){try{await require('./windows-store-development.cjs').launchWindowsStoreDevelopment(electron,root,nativeArgs,{shouldStop:()=>ownerStopRequested});}finally{process.removeListener('message',ownerStop);esbuild.stop();}return;}
  const child=spawn(electron,nativeArgs,{stdio:['inherit','inherit','inherit','ipc'],env,windowsHide:background});
  const stopFile=path.join(output,'openvmm-stop.json');
  const stopTimer=openVmm?setInterval(()=>{if(!fs.existsSync(stopFile))return;try{const st=fs.lstatSync(stopFile);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>256)return;const v=JSON.parse(fs.readFileSync(stopFile,'utf8'));if(Object.keys(v).join(',')!=='kind'||v.kind!=='aglit-openvmm-development-quit-v1')return;fs.unlinkSync(stopFile);if(child.connected)child.send({kind:'aglit-host-development-quit-v1'},()=>{});}catch{}},500):undefined;

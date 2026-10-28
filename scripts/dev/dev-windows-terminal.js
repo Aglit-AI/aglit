@@ -11,17 +11,18 @@ const { resolveLocalDevTlsCerts } = require('./local-aglit-dev-certs');
 const root = path.join(__dirname, '..', '..');
 const children = new Set();
 let stopping = false;
+let nativeHost;
 
-function stopOwnedServices(code) {
+async function stopOwnedServices(code) {
   if (stopping) return;
   stopping = true;
   for (const child of children) {
-    if (child.exitCode === null && child.pid) {
-      spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-    }
+    if(child===nativeHost){if(child.connected)child.send({kind:'aglit-development-stop-v1'});continue;}
+    if (child.exitCode === null && child.pid) spawnSync('taskkill.exe', ['/T', '/F', '/PID', String(child.pid)], {stdio:'ignore',windowsHide:true});
+  }
+  if(nativeHost&&nativeHost.exitCode===null){
+    const closed=await new Promise(resolve=>{const timer=setTimeout(()=>resolve(false),90000);nativeHost.once('exit',()=>{clearTimeout(timer);resolve(true)})});
+    if(!closed){console.error('[dev] Native Host has not confirmed owned shutdown; preserving it for its native controls.');process.exitCode=1;return;}
   }
   process.exit(code);
 }
@@ -325,19 +326,13 @@ async function main() {
   const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin', 'vite.js');
   const services = [
     {
-      name: 'Runtime API',
-      ports: [apiPort, remotePort],
-      cwd: 'packages/desktop-app',
-      args: [require.resolve('tsx/cli'), '--tsconfig', 'api/tsconfig.json', 'api/dev-server.ts'],
-    },
-    {
       name: 'Shared renderer',
       ports: [rendererPort],
       cwd: 'packages/desktop-app',
       args: [vite, '--host', '127.0.0.1', '--port', String(rendererPort), '--strictPort'],
     },
     {
-      enabled: process.env.AGLIT_DEV_WITH_WEB !== '0',
+      enabled: true,
       name: 'Hosted web',
       ports: [webPort],
       cwd: 'packages/web-app',
@@ -353,7 +348,7 @@ async function main() {
       ],
     },
     {
-      enabled: process.env.AGLIT_DEV_WITH_PUBLIC_API !== '0',
+      enabled: true,
       name: 'Hosted API and HTTPS proxy',
       ports: [8787, 8788, 8789],
       reservedPorts: [9229, 9230],
@@ -410,6 +405,11 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
   }
+  console.log('[dev] Starting the native registered Host; it owns the original mini computer.');
+  const host=spawn(process.execPath,[path.join(root,'packages/host-app/scripts/dev.cjs'),'--shared-desktop-development'],{cwd:root,env:process.env,stdio:['inherit','inherit','inherit','ipc'],windowsHide:false});
+  nativeHost=host;children.add(host);
+  host.once('exit',()=>{children.delete(host);if(!stopping)void stopOwnedServices(1)});
+  await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Native Host setup did not become ready within ten minutes')),600000);const done=error=>{clearTimeout(timer);host.removeListener('message',message);host.removeListener('error',done);host.removeListener('exit',exit);if(error)reject(error);else resolve()};const message=value=>{if(value&&Object.keys(value).join(',')==='kind'&&value.kind==='aglit-native-development-host-ready-v1')done()};const exit=()=>done(Error('Native Host exited before its setup was ready'));host.on('message',message);host.once('error',done);host.once('exit',exit)});
   console.log(
     '[dev] Hosted stack listening at https://console.aglit.app/ — sign in using the configured Google account.'
   );
