@@ -58,6 +58,10 @@ export class CustomerWindowsOpenVmmCustody implements CustomerWindowsCustody {
  async ownerMetadata(){return this.ownerRecord();}
  async ownedPaths(){const r=await this.ownerRecord(),machine=path.join(this.root,'machines',r.installationId);for(const folder of [path.join(this.root,'machines'),machine]){const s=fs.lstatSync(folder);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Original private OpenVMM machine required');await ensureCustomerWindowsPrivateDirectory(folder);}for(const name of ['system.vhdx','state.vmgs']){const file=path.join(machine,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<4096||fs.realpathSync(file).toLowerCase()!==file.toLowerCase())throw Error('Original OpenVMM disk and TPM state required');}return{root:this.root,machine,image:JSON.parse(fs.readFileSync(path.join(this.root,'media.json'),'utf8')).path};}
  async savedState(){const r=await this.record();return r?{state:r.phase,vmId:r.vmId}:{state:'new' as const};}
+ async assertNeverCreated(){
+  await this.native(false);
+  if(this.opening||this.resumed||this.booting||live.has(this.root)||fs.readdirSync(this.root).length!==0)throw Error('Original mini computer custody requires recovery');
+ }
  async canResumeCreation(){return Boolean(await this.record());}
  async inspect():Promise<{state:'new'|'creating'|'setup';vmId?:string;runtime?:'running'|'stopped'}>{
   const r=await this.record();if(!r)return{state:'new'};
