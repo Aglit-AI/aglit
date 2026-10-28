@@ -61,7 +61,7 @@ def main():
         applications = document.findall("p:Applications/p:Application", ns)
         need(len(applications) == 2 and applications[0].attrib == {"Id": expected["applicationId"], "Executable": r"app\Aglit AI.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact full-trust Host entry required")
         billing = applications[1]
-        need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "{"+ns["uap10"]+"}RuntimeBehavior": "packagedClassicApp", "{"+ns["uap10"]+"}TrustLevel": "mediumIL"}, "Exact normal-user Store billing application required")
+        need(billing.attrib == {"Id": "StoreBilling", "Executable": r"app\resources\store-billing\AglitStoreBilling.exe", "EntryPoint": "Windows.FullTrustApplication"}, "Exact normal-user Store billing application required")
         visual = billing.find("uap:VisualElements", ns)
         need(visual is not None and visual.get("AppListEntry") is None and visual.get("BackgroundColor") == "transparent", "Listed native billing application required")
         need("resources/store-billing/AglitStoreBilling.exe" in original, "Actual native Store billing executable required")
