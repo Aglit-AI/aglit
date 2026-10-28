@@ -8,6 +8,7 @@ import { openLocalHost, type NativeRuntimeDiagnostic } from './localHost';
 import { NativeRuntimeWebView } from './NativeRuntimeWebView';
 import { DesktopInputSurface, type DesktopInputSurfaceHandle } from './DesktopInputSurface';
 import { computerStyles as s } from './styles';
+import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
@@ -26,14 +27,16 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
   useEffect(() => {
     let cancelled = false, opened: Host | undefined, disposeSetup: (() => void) | undefined;
     setError('');
+    linuxPreviewDiagnostic('host-opening');
     void openLocalHost(onDiagnostic, computerRef).then(value => {
       opened = value;
+      linuxPreviewDiagnostic('host-opened');
       if (cancelled) { value.bridge.invalidate(); return; }
       editing.current = !value.computer.state().configured;
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
         async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(true); },
-        cancelled() { if (!cancelled) onClose(); },
+        cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) onClose(); },
       });
       disposeSetup = setup.dispose;
       const readState = value.bridge.getConnectionState;
@@ -44,8 +47,8 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
       };
       Object.assign(value.bridge, { setup: setup.adapter });
       setConfigured(value.computer.state().configured); setHost(value);
-    }).catch(failure => { if (!cancelled) setError(failure.message); });
-    return () => { cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
+    }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
+    return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
   const showDesktop = desktop;
   return <View style={[s.root, { backgroundColor: showDesktop ? '#143448' : fullscreen ? '#000' : '#fff' }]}>
@@ -54,6 +57,9 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
+      {!showDesktop && !configured && <View style={{ alignItems: 'flex-end', paddingHorizontal: 20, paddingVertical: 8 }}>
+        <Pressable accessibilityRole="button" onPress={() => setDesktop(true)} style={s.link}><Text style={s.linkText}>Open computer</Text></Pressable>
+      </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
         const { width, height } = event.nativeEvent.layout;

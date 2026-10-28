@@ -3,6 +3,7 @@ import type { MobileComputersBridge } from '../../host-setup-shared/src/contract
 import { parseMobileComputerPageInput, parseMobileComputerSelection } from '../../host-setup-shared/src/contracts/mobile-computers';
 import { openLocalComputerRegistry, type LocalComputerRef, type LocalComputerRegistry } from './computerRegistry';
 import { bindNativeCodexAccount } from './provider';
+import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 
 /** Only the authenticated native composition supplies accountId. */
 export function useMobileComputers(accountId: string | null, automatic: boolean) {
@@ -14,6 +15,7 @@ export function useMobileComputers(accountId: string | null, automatic: boolean)
   if (scope.current.accountId !== accountId) scope.current = { accountId };
   const accountScope = scope.current;
   const registry = loaded?.scope === accountScope ? loaded.registry : null;
+  useEffect(() => { linuxPreviewDiagnostic(`visible=${visible};active=${!!active};registry=${!!registry};account=${!!accountId}`); }, [visible, active, registry, accountId]);
   const automaticAccount = useRef<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -40,10 +42,10 @@ export function useMobileComputers(accountId: string | null, automatic: boolean)
       async list(input) { const page = parseMobileComputerPageInput(input); current(); const result = await registry.list(page); current();
         return { computers: result.computers.map(({ id, name }) => ({ id, name })), ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}) }; },
       async create() { current(); const ref = await registry.create('Lucas'); current(); setActive(ref); setVisible(true); },
-      async select(input) { const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); setActive(ref); setVisible(true); },
+      async select(input) { linuxPreviewDiagnostic('select-requested'); const { id } = parseMobileComputerSelection(input); current(); const ref = await registry.get(id); current(); setActive(ref); setVisible(true); linuxPreviewDiagnostic('select-resolved'); },
     };
   }, [registry, accountId]);
-  return { computers, active: registry ? active : null, visible: !!registry && visible, error: failure?.scope === accountScope ? failure.message : '', close: () => setVisible(false),
+  return { computers, active: registry ? active : null, visible: !!registry && visible, error: failure?.scope === accountScope ? failure.message : '', close: () => { linuxPreviewDiagnostic('close-requested'); setVisible(false); },
     reopen: registry && active ? () => setVisible(true) : undefined,
     async renamed(name: string) { if (!active || !registry || scope.current !== accountScope) throw new Error('Computer closed'); await registry.rename(active, name); },
   };

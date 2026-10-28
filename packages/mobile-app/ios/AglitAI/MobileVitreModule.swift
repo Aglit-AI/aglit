@@ -79,6 +79,13 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
  * Tabs share it; another Browser scope can never adopt this instance by ID. */
 private final class MobileVitreBrowserScope: UIView {
   let dataStore = WKWebsiteDataStore.nonPersistent()
+  @objc var linuxHandle: String = ""
+  func admitsLoopback(_ url: URL?) -> Bool {
+    guard let url, let origin = AglitLinuxOriginForHandle(linuxHandle), let admitted = URL(string: origin),
+      url.scheme == "http", url.host == admitted.host, url.port == admitted.port,
+      url.user == nil, url.password == nil, url.absoluteString.count <= 2048 else { return false }
+    return true
+  }
 }
 
 private final class WeakVitreTab {
@@ -131,6 +138,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var calls: [String: Int64] = [:]
   #endif
 
+  private func admittedWebsite(_ url: URL?) -> Bool {
+    mobileWebsite(url) || (boundScope?.admitsLoopback(url) ?? false)
+  }
   override init(frame: CGRect) {
     website = WorkspaceWebsite()
     super.init(frame: frame)
@@ -165,7 +175,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     #endif
     web.navigationDelegate = self
     registerTab()
-    web.load(URLRequest(url: URL(string: "https://example.com/")!))
+    if scope.linuxHandle.isEmpty { web.load(URLRequest(url: URL(string: "https://example.com/")!)) }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
   override func didMoveToSuperview() { super.didMoveToSuperview(); prepareBrowser() }
@@ -182,7 +192,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
       decisionHandler(.allow); return
     }
-    guard mobileWebsite(action.request.url) else { decisionHandler(.cancel); return }
+    guard admittedWebsite(action.request.url) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     } else { decisionHandler(.allow) }
@@ -198,7 +208,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     vitreDelegate?.webView?(webView, didFinish: navigation)
-    if let previewNavigation, navigation === previewNavigation, localWebsite && website.admits(webView.url) { finishPreview(nil) }
+    if let previewNavigation, navigation === previewNavigation, (localWebsite && website.admits(webView.url)) || (boundScope?.admitsLoopback(webView.url) ?? false) { finishPreview(nil) }
     changed()
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -229,6 +239,19 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     }
     localWebsite = true; previewNavigation = web.load(URLRequest(url: url))
   }
+  func navigateLoopback(_ address: String, completion: @escaping (Error?) -> Void) throws {
+    guard let web, Self.tab(tabId) === self, let url = URL(string: address), boundScope?.admitsLoopback(url) == true else {
+      throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "This computer does not own that local endpoint"])
+    }
+    finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+    let id = UUID(); previewCompletion = (id, completion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+      guard let self, self.previewCompletion?.id == id else { return }
+      self.web?.stopLoading(); self.localWebsite = self.committedLocalWebsite
+      self.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+    }
+    localWebsite = false; previewNavigation = web.load(URLRequest(url: url))
+  }
   func back() {
     guard let web, Self.tab(tabId) === self, let item = web.backForwardList.backItem else { return }
     if item.url.scheme == "aglit-workspace" && !website.admits(item.url) { return }
@@ -242,7 +265,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     // Only the trusted native MCP caller can leave a project for a remote website.
     if let data = message.data(using: .utf8), let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       request["method"] as? String == "tools/call", let params = request["params"] as? [String: Any], params["name"] as? String == "navigate",
-      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, mobileWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
+      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, admittedWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
     var finished = false
     let call = host.exchange(message: message, completion: { [weak self] result, error in
       finished = true
@@ -313,6 +336,15 @@ final class MobileVitreModule: RCTEventEmitter {
     DispatchQueue.main.async {
       guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
       view.back(); resolve(nil)
+    }
+  }
+  @objc(loopbackForTab:address:resolver:rejecter:)
+  func loopbackForTab(_ tabId: String, address: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let view = MobileVitreView.tab(tabId) else { reject("unavailable", "Browser tab is closed", nil); return }
+      do { try view.navigateLoopback(address) { error in
+        if let error { reject("loopback", error.localizedDescription, error) } else { resolve(nil) }
+      } } catch { reject("loopback", error.localizedDescription, error) }
     }
   }
   @objc(previewForTab:message:resolver:rejecter:) func previewForTab(_ tabId: String, message: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {

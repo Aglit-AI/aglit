@@ -2,6 +2,15 @@ export type WorkspaceNode = { kind: 'directory' } | { kind: 'file'; content: str
 export type WorkspaceSnapshot = Record<string, WorkspaceNode>;
 export type WorkspaceEntry = { name: string; path: string; kind: 'directory' | 'file' };
 
+export interface ComputerWorkspace {
+  list(path: string): WorkspaceEntry[] | Promise<WorkspaceEntry[]>;
+  read(path: string): string | Promise<string>;
+  write(path: string, content: string, expectedContent?: string): Promise<void>;
+  edit(path: string, oldText: string, newText: string): Promise<void>;
+  mkdir(path: string): Promise<void>;
+  remove(path: string): Promise<void>;
+}
+
 const HOME = '/home/mobile';
 const MAX_FILE = 262144;
 const MAX_WORKSPACE = 2 * 1024 * 1024;
@@ -69,6 +78,8 @@ export class MobileWorkspace {
     if (saved !== null) validateSnapshot(saved);
     this.nodes = saved === null ? initialWorkspace() : saved as WorkspaceSnapshot;
   }
+
+  exportSnapshot(): WorkspaceSnapshot { return JSON.parse(JSON.stringify(this.nodes)) as WorkspaceSnapshot; }
 
   list(path: string): WorkspaceEntry[] {
     const resolved = resolveWorkspacePath(path);

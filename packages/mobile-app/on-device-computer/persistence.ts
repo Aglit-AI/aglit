@@ -52,6 +52,8 @@ export async function openComputerPersistence(computer?: LocalComputerRef): Prom
       await FileSystem.writeAsStringAsync(root + `workspace-${slot}.json`, JSON.stringify(snapshot));
       await writeValue('workspace_slot', slot);
     },
+    async loadLinuxMigration() { return await readValue('linux_workspace_imported_v1') === 'yes'; },
+    saveLinuxMigration: () => writeValue('linux_workspace_imported_v1', 'yes'),
     async loadConfiguration() {
       const saved = await readValue('configuration');
       return saved === null ? null : JSON.parse(saved) as ConfigureOnDeviceComputerInput;

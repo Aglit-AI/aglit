@@ -68,7 +68,7 @@ export async function openLocalHost(report?: (event: NativeRuntimeDiagnostic) =>
   });
   const activity = createNativeActivityStreams({
     agentId: store.agentId, deviceId: store.deviceId, uuid: Crypto.randomUUID, encode: nativeRuntimeBase64,
-    assertSession: id => { store.conversation(id); }, getFile: path => runtime.workspace.read(path),
+    assertSession: id => { store.conversation(id); }, getFile: path => { const value = runtime.cachedFile(path); if (value === undefined) throw new Error('File preview unavailable'); return value; },
     validate: validateNativeInput, publish: (id, stream) => store.publishLiveStream(id, stream),
   });
   const unsubscribeActivity = store.subscribe(event => {
