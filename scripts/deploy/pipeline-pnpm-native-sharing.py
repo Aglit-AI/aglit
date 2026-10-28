@@ -197,8 +197,9 @@ def main():
     config_path = Path(sys.argv[1])
     raw = private_file(config_path, 16384)
     v = json.loads(raw)
-    require(set(v) == {'version', 'pid', 'jobId', 'source', 'revision', 'modules', 'store'}
-            and v['version'] == 1 and v['pid'] == os.getppid()
+    user_cas = v.get('version') == 2
+    require(set(v) == {'version', 'pid', 'jobId', 'source', 'revision', 'modules', 'store'} | ({'userCas'} if user_cas else set())
+            and v['version'] in (1, 2) and v['pid'] == os.getppid()
             and re.fullmatch(r'[A-Za-z0-9._-]{1,128}', v['jobId'])
             and re.fullmatch(r'[a-f0-9]{40}', v['revision']), 'Original importer identity required')
     source, modules, store = (Path(v[n]) for n in ('source', 'modules', 'store'))
@@ -236,6 +237,41 @@ def main():
     owner = json.loads(owner_raw)
     require(owner.get('pid') == os.getppid() and owner.get('jobId') == v['jobId'],
             'Original live shared-store lock required')
+    cas = store / 'v11'
+    cas_owner_raw = None
+    plan_only = False
+    if user_cas:
+        role = v['userCas']
+        require(isinstance(role, dict) and set(role) == {'root', 'ownerSha256', 'mode'}
+                and role['root'] == '/Users/admin/Library/pnpm/store'
+                and role['mode'] == 'plan'
+                and re.fullmatch(r'[a-f0-9]{64}', role['ownerSha256']),
+                'Exact original user CAS role required')
+        cas_root = Path(role['root']); canonical(cas_root)
+        require(cas_root.stat().st_uid == os.getuid() and not cas_root.stat().st_mode & 0o022,
+                'Original owned user CAS required')
+        cas = cas_root / 'v11'; canonical(cas)
+        cas_fd = os.open(cas, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        cas_parent_fd = os.open(cas_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        def cas_stamp(p, fd):
+            s = p.stat(); held = os.fstat(fd)
+            require((s.st_dev, s.st_ino) == (held.st_dev, held.st_ino), 'User CAS root occurrence changed')
+            return (s.st_dev, s.st_ino, s.st_uid, s.st_mode, s.st_flags, *birth(fd))
+        cas_identity = cas_stamp(cas, cas_fd)
+        cas_parent_identity = cas_stamp(cas_root, cas_parent_fd)
+        require(cas_identity[0] == modules.stat().st_dev and cas_identity[2] == os.getuid()
+                and not cas_identity[3] & 0o022 and not cas_identity[4], 'Same-volume original user CAS required')
+        cas_owner_file = cas_root / '.aglit-native-sharing-lock/owner.json'
+        cas_owner_raw = private_file(cas_owner_file, 16384)
+        cas_owner = json.loads(cas_owner_raw)
+        require(hashlib.sha256(cas_owner_raw).hexdigest() == role['ownerSha256']
+                and set(cas_owner) == {'kind', 'version', 'pid', 'jobId', 'source', 'revision', 'store', 'cas', 'mode', 'nonce', 'startedAt'}
+                and cas_owner['kind'] == 'aglit-user-cas-sharing-owner-v1' and cas_owner['version'] == 1
+                and all(cas_owner[k] == v[k] for k in ('pid', 'jobId', 'source', 'revision', 'store'))
+                and cas_owner['cas'] == str(cas_root) and cas_owner['mode'] == role['mode'],
+                'Original live user CAS serialization required')
+        plan_only = True
+        native_closed(cas)
     metadata = (source / 'node_modules' if workspace_graph else modules) / '.modules.yaml'
     canonical(metadata, False)
     require(metadata.stat().st_size <= 4 * 1024**2, 'Bounded pnpm metadata required')
@@ -249,10 +285,10 @@ def main():
             require(len(values) == 1, 'Known pnpm metadata field required')
             return values[0]
         storedir, manager = scalar('storeDir'), scalar('packageManager')
-    require(storedir == str(store / 'v11') and isinstance(manager, str)
+    require(storedir == str(cas) and isinstance(manager, str)
             and re.fullmatch(r'pnpm@(11|12)\.\d+\.\d+', manager),
             'Original supported pnpm v11 CAS metadata required')
-    canonical(store / 'v11/files')
+    canonical(cas / 'files')
     metadata_id = stamp(metadata.stat())
     module_inode, source_inode = modules.stat().st_ino, source.stat().st_ino
     fd = os.open(modules, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -268,6 +304,8 @@ def main():
     require(head.returncode == 0 and not head.stderr and head.stdout.decode().strip() == v['revision'], 'Original frozen source changed')
     identity = {'modules': str(modules), 'inode': str(module_inode), 'volume': volume,
                 'metadataSha256': hashlib.sha256(metadata_raw).hexdigest(), 'source': v['revision']}
+    if user_cas:
+        identity['userCas'] = {'path': str(cas), 'native': list(cas_identity)}
     state = modules / '.aglit-native-sharing'
     canonical(state)
     require(not state.stat().st_mode & 0o077 and len(list(state.iterdir())) <= 16,
@@ -278,7 +316,15 @@ def main():
               'alreadyShared': 0, 'preservedNoCasMatch': 0, 'preservedMetadata': 0,
               'preservedHardlinkOrSpecial': 0, 'detachedHardlinkFiles': 0, 'logicalBytes': 0}
 
+    if user_cas:
+        totals.update(wouldShareFiles=0, eligiblePrivateBytes=0, sampledCandidates=0)
+
     def guard():
+        if user_cas:
+            require(private_file(cas_owner_file, 16384) == cas_owner_raw
+                    and cas_stamp(cas, cas_fd) == cas_identity
+                    and cas_stamp(cas_root, cas_parent_fd) == cas_parent_identity,
+                    'Original user CAS serialization or native root changed')
         require(not STOP and time.monotonic() < DEADLINE and os.getppid() == v['pid'],
                 'Sharing stopped or original owner closed')
         require(private_file(lock, 16384) == owner_raw and private_file(config_path, 16384) == raw
@@ -417,7 +463,7 @@ def main():
             else:
                 require(named(parent, temp) is None,
                         'Unrecorded or interrupted pre-prepare stage protected')
-                candidates = [store / 'v11/files' / digest[:2] / (digest[2:] + suffix)
+                candidates = [cas / 'files' / digest[:2] / (digest[2:] + suffix)
                               for suffix in ('', '-exec')]
                 source_file = next((p for p in candidates if p.exists()), None)
                 if source_file is None:
@@ -437,6 +483,11 @@ def main():
                     return
                 require(full_hash(donor) == digest and stamp(os.fstat(target)) == original,
                         'Full CAS/original content identity failed')
+                if plan_only:
+                    require(not recovery, 'Plan cannot settle an existing payload intent')
+                    totals['wouldShareFiles'] += 1
+                    totals['eligiblePrivateBytes'] += private_before or 0
+                    return
                 intent = {'version': 2, 'identity': identity, 'relative': relative, 'sha512': digest,
                           'original': original, 'temporary': temp, 'birth': list(original_birth),
                           'phase': 'reserved', 'staged': None}
@@ -504,6 +555,8 @@ def main():
     guard()
     native_closed(modules)
     require(not resume_only or os.path.lexists(pending), 'Original pending graph custody required')
+    if plan_only:
+        require(not os.path.lexists(pending), 'Existing payload intent protected from planning')
     if os.path.lexists(pending):
         old_raw = private_file(pending, 16384)
         old = json.loads(old_raw)
@@ -544,12 +597,23 @@ def main():
     # A legacy graph can contain hundreds of thousands of tiny files. Reclaim
     # its large private binaries before the bounded pass spends time on them.
     # The same per-file held-hash, native metadata and durable intent guards apply.
-    for _, relative in sorted(payloads, key=lambda row: (-row[0], row[1])):
+    ordered = sorted(payloads, key=lambda row: (-row[0], row[1]))
+    for _, relative in (ordered[:64] if plan_only else ordered):
         guard()
+        if user_cas:
+            totals['sampledCandidates'] += 1
         share(relative)
     guard()
     native_closed(modules)
     require(metadata.read_bytes() == metadata_raw, 'Original pnpm graph metadata changed')
+    if user_cas:
+        native_closed(cas)
+    if plan_only:
+        print(json.dumps({'kind': 'aglit-user-cas-sharing-plan-v1', 'identity': identity,
+                          'at': time.time(), 'totals': totals, 'complete': False,
+                          'sampleLimit': 64, 'payloadCandidates': len(payloads),
+                          'payloadChanged': False, 'introducedSharedWritableFiles': False}))
+        return
     result = {'kind': 'aglit-pnpm-native-sharing-v2', 'identity': identity, 'at': time.time(),
               'totals': totals, 'complete': True, 'introducedSharedWritableFiles': False}
     save(state / 'last-completed.json', result)
