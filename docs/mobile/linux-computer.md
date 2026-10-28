@@ -1,0 +1,143 @@
+# Linux on the mobile computer
+
+Status: draft implementation; the shipped mobile computer still uses just-bash.
+This change adds the shared **guest** process/file backend and a reproducible,
+version-specific diagnostic workerd workaround. It does not bundle a QEMU core,
+change the default computer, or establish Android/GUI acceptance.
+
+## Architecture to ship
+
+Keep the existing React Native desktop, Terminal, Files, editor and native browser.
+Use one ARM64 Linux guest implementation on both iOS and Android, with small
+platform adapters for the emulator lifecycle, sandbox storage and native sockets.
+Keep the existing native Codex agent and account/provider credentials outside the
+guest. The agent's existing tool capability invokes the guest backend.
+
+```mermaid
+flowchart TB
+  UI[Existing mobile Terminal, Files and Browser controls] --> Tools[Owned native computer capability]
+  Tools --> Adapter[iOS / Android lifecycle and socket adapter]
+  Adapter --> QEMU[Interpreter QEMU ARM64, no JIT required]
+  QEMU --> Linux[Persistent ARM64 Linux disk]
+  Linux --> Agent[Shared unprivileged guest agent]
+  Agent --> Shell[Bash, subprocesses and package managers]
+  Agent --> Files[Real guest project filesystem]
+  Linux --> Web[Guest development server]
+  Web --> Forward[Explicit guest port forwarding to phone loopback]
+  Forward --> Browser[Native browser local web preview]
+```
+
+The guest channel is newline-delimited JSON over a **private virtio serial
+channel**, named `ai.aglit.control`. It is not a public HTTP route, and guest
+messages/ids never authorize native actions. `native/linux/guest/protocol.json`
+defines request shapes; `agent.py` rejects unknown fields before side effects.
+The same guest code can also run with `--stdio` for an explicit development shell.
+The agent opens its channel, drops to the guest's `mobile` account, then executes
+Bash in isolated process groups. Commands can spawn real Linux subprocesses.
+This first backend is command-oriented (stdin is closed), not an interactive PTY;
+TTY input/resize and persistent shell environment still need implementation.
+Polling bounds output; cancellation targets the originally created process group.
+The editor reads/writes the guest filesystem directly, avoiding a JSON mirror of
+node_modules or the existing 2 MiB workspace cap. Individual editor files remain
+bounded to 256K characters. File tools are limited to /home/mobile and /tmp.
+
+The first production image needs a `mobile` account, Python 3.11+, Bash, and the
+root-owned guest agent. It must not mount the app sandbox or provider home. A
+native owner binds the channel to the authenticated computer/account before
+exposing any tool closure. Raw IDs, browser URLs and WebView messages cannot open
+or switch a guest. The guest process/file operations are unprivileged; image
+provisioning and any explicit package-manager elevation need a separate owned
+flow, not root execution of every terminal command.
+
+## What the physical iPhone established
+
+An isolated evaluation app ran Debian 12 ARM64 using UTM SE 5.0.8's interpreter
+core on an iPhone 14 Pro with iOS 26.5.2. One virtual CPU and 768 MiB guest RAM:
+
+- Bash subprocesses and persistent Linux filesystem work.
+- Node 24.22.1, npm 11.19.1 and an npm-installed package work.
+- Native ARM64 esbuild compiled a TypeScript input in approximately 0.53 seconds.
+- HTTPS requests succeeded. A guest HTTP server on port 8000 was forwarded to
+  phone loopback port 18976 and opened in the evaluation app's WKWebView.
+- The app used roughly 650–784 MiB resident memory in those observations. A cold
+  Node invocation took approximately 5.8 seconds; the npm/esbuild setup took
+  approximately 91 seconds. These are observations from one device, not budgets
+  established across supported hardware.
+- The new shared guest backend was also exercised through its explicit stdio
+  development channel on this phone: uid 1000 execution, Node child_process, cwd
+  return, file read/list/write, stale-save rejection, unknown-field rejection with
+  no created file, and cancellation of a running process group. The native virtio
+  transport is not yet integrated into the Aglit app.
+- The full Aglit Public API and complete agent turn have not been qualified inside
+  this guest. The installed production Aglit app was preserved.
+
+Current workerd exposed a QEMU TCTI bug: reversed strict/inclusive vector
+comparisons mishandle equality. `CMLT` applied to two zero lanes produced all ones.
+Rust result conversion then discarded a valid worker handle and later dereferenced
+0x8. The upstream source fix is [utmapp/qemu #14](https://github.com/utmapp/qemu/pull/14).
+That repository has an inherited mirror-lockdown workflow; submission is not
+maintainer acceptance. A rebuilt fixed core has not yet been exercised.
+
+For the exact Linux ARM64 workerd 1.20261027.1 binary used in the experiment,
+`scripts/mobile/patch-workerd-tcti.py SOURCE NEW_OUTPUT` creates a separate binary
+with an equivalent scalar selection at the affected conversion. It checks the
+complete input digest, original instructions and complete output digest, and
+refuses to overwrite an existing output. This diagnostic variant served both the
+minimal and Node-compatible Worker on the phone. It does **not** fix the emulator
+for other binaries/instructions and must not become a generic release patch.
+
+## Remaining native integration
+
+1. Rebuild and qualify the fixed interpreter core from pinned source for both
+   iOS and Android ABIs. Reconcile the core and dependency licenses and source
+   distribution before bundling: [QEMU is GPLv2](https://www.qemu.org/docs/master/about/license.html).
+   Copying frameworks from an unrelated signed app is evaluation evidence, not
+   a reproducible release input.
+2. Add native adapters that own serial/QMP sockets and image handles. Do not copy
+   the evaluation app's process-global stdin/stdout redirection or chdir: those
+   interfere with the native Codex harness in the same process. Do not allow an
+   embedded QEMU fatal error to call exit on the Aglit process. Verify clean
+   shutdown, restart, memory reclamation and account switching on the original
+   phone before selecting this backend by default.
+3. Keep one admitted guest active until QEMU global state/reinitialization and
+   ownership are resolved. Store disks per authenticated account/computer, exclude
+   them from backups, and provision/migrate existing workspace files once with
+   recovery preserved. Do not dual-write two authoritative filesystems.
+4. Connect terminal execution and cancellation, asynchronous file access and tool
+   activity previews to the guest. Support progressive output and persistent cwd.
+   Add PTY input/resize for interactive terminal programs. Keep the existing
+   generated runtime API contracts and receipt/approval path.
+5. Admit explicit guest ports through QMP, bind each forward to 127.0.0.1, and
+   release them with their guest owner. The browser may visit only forwards owned
+   by its computer. Do not broadly allow localhost: that exposes unrelated app
+   control endpoints. Confirm redirects, WebSockets/HMR, stop/restart and account
+   switching. The current browser admits HTTPS and workspace previews only.
+6. Exercise the same terminal/editor/browser journey on a physical Android device.
+   Native Codex and Vitre currently have iOS-specific boundaries; a common Linux
+   guest alone does not establish Android product parity.
+
+## Desktop apps, native apps and background execution
+
+| Workload | Expected path | Evidence/limit |
+| --- | --- | --- |
+| Local web development | Linux server plus phone-native browser preview | Basic HTTP preview demonstrated; HMR and full Aglit journey remain |
+| Linux ARM64 Electron | Linux display server plus a displayed/input-enabled guest desktop | Electron publishes Linux ARM64; this guest GUI path has not been run |
+| Chromium in Linux | Same guest display path | GUI performance and memory unmeasured; native WebView is the lean first path |
+| React Native / Expo JS editing | Linux tools plus web preview or a separately connected native target | Does not create an iOS simulator on the phone |
+| Native Android builds | Linux toolchain and SDK with compatible host binaries | SDK tooling/ABI, build resources and installation need separate qualification |
+| Native iOS/macOS builds | Xcode on a Mac through a separate owned development computer | ARM64 Linux does not execute macOS Xcode or provide an iOS simulator |
+| Windows/macOS app binaries | A matching OS/runtime or a remote computer | Linux ARM64 is not a macOS/Windows compatibility layer |
+
+[Electron's supported platforms](https://github.com/electron/electron#platform-support)
+include Linux ARM64, not native iOS or Android. A clickable app button could launch
+an installed Linux app and focus its guest display, but a native mobile button
+alone does not implement that display/input transport. Do not label the native
+browser as Chrome or promise Electron performance without actually running it.
+
+Foreground execution is the common baseline. iOS normally suspends background
+apps; finite background tasks cannot provide an always-on dev server. Newer
+[iOS continued-processing tasks](https://developer.apple.com/videos/play/wwdc2025/227/)
+can extend eligible user-started work but do not guarantee unrestricted lifetime
+or availability on older iOS. Android has different foreground-service lifecycle
+requirements. Preserve the existing native execution leases and surface pause/
+resume accurately; measure memory pressure and disk recovery before release.
