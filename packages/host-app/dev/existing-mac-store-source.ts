@@ -120,7 +120,7 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
     const child=spawn('/usr/bin/ssh',[...ssh,destination,command],{stdio:['pipe','pipe','pipe']});let output='',failed=false,kill:NodeJS.Timeout|undefined;
     let diagnosticLine='',discardLine=false,diagnosticRecords=0;
     child.stderr.on('data',bytes=>{for(const character of bytes.toString()){
-      if(character==='\n'){if(!discardLine&&diagnosticRecords++<64){diagnostics.guest(diagnosticLine);const errorClass=diagnosticLine.match(/^(Error|TypeError|RangeError|ReferenceError|SyntaxError)(?: \[[A-Z_]+\])?:/)?.[1];if(errorClass)console.info(JSON.stringify({kind:'aglit-development-guest-error-class-v1',errorClass}));}diagnosticLine='';discardLine=false;}
+      if(character==='\n'){if(!discardLine&&diagnosticRecords<64){if(diagnosticLine.startsWith('{"kind":"aglit-development-')){diagnosticRecords++;diagnostics.guest(diagnosticLine);}const errorClass=diagnosticLine.match(/^(Error|TypeError|RangeError|ReferenceError|SyntaxError)(?: \[[A-Z_]+\])?:/)?.[1];if(errorClass){diagnosticRecords++;console.info(JSON.stringify({kind:'aglit-development-guest-error-class-v1',errorClass}));}}diagnosticLine='';discardLine=false;}
       else if(!discardLine){diagnosticLine+=character;if(diagnosticLine.length>512){diagnosticLine='';discardLine=true;}}
     }});
     const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000)};
