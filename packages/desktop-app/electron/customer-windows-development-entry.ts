@@ -58,7 +58,7 @@ export async function startWindowsCustomerDevelopmentEntry(){
     const Module=require('node:module'),originalPaths=Module._nodeModulePaths;
     Module._nodeModulePaths=function(from:string){return [...new Set([...originalPaths.call(this,from),path.join(originalResources,'node_modules'),path.join(originalResources,'dist-electron','runtime','node_modules')])];};
     source.assertCurrent();
-    require(path.join(source.root,'desktop-app','electron','runtime-supervisor.js'));
+    require(path.join(source.root,'desktop-app','electron',process.env.AGLIT_SUPERVISED_GENERATION==='1'?'main.js':'runtime-supervisor.js'));
   }catch(error){await source?.close();await sessionHeld?.close();await nativeHeld.close();throw error;}
 }
 
