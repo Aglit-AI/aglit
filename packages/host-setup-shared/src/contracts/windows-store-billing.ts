@@ -1,7 +1,8 @@
+export const WINDOWS_STORE_ANNUAL_PRODUCT = Object.freeze({ storeId: '9NRRSX6GNSL0', productId: 'ai.aglit.host.yearly', billingPeriod: 'year' } as const);
 export type WindowsStoreBillingRequest =
   | { action: 'catalog' }
   | { action: 'purchase' | 'restore'; serviceTicket: string; publisherUserId: string };
-export type WindowsStoreBillingResult = { price?: string; trialAvailable?: boolean; storeKey?: string; cancelled?: boolean };
+export type WindowsStoreBillingResult = { price?: string; trialAvailable?: boolean; storeId?: typeof WINDOWS_STORE_ANNUAL_PRODUCT.storeId; billingPeriod?: typeof WINDOWS_STORE_ANNUAL_PRODUCT.billingPeriod; storeKey?: string; cancelled?: boolean };
 export function parseWindowsStoreBillingRequest(value: unknown): WindowsStoreBillingRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Store request');
   const input = value as Record<string, unknown>;

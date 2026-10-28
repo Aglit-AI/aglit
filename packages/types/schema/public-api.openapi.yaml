@@ -2223,11 +2223,12 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [serviceTicket, publisherUserId, storeId]
+                required: [serviceTicket, publisherUserId, storeId, billingPeriod]
                 properties:
                   serviceTicket: { type: string }
                   publisherUserId: { type: string }
-                  storeId: { type: string, const: 9PK11WMNKCJX }
+                  storeId: { type: string, const: 9NRRSX6GNSL0 }
+                  billingPeriod: { type: string, const: year }
         '401': { description: Authentication required }
         '503': { description: Microsoft Store service unavailable }
   /api/subscriptions/windows/verify:

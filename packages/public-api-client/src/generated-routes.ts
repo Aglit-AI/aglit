@@ -374,6 +374,7 @@ export interface GeneratedPublicApiRoutes {
   "serviceTicket": string;
   "publisherUserId": string;
   "storeId": string;
+  "billingPeriod": string;
 };
   };
   '/subscriptions/windows/verify': {

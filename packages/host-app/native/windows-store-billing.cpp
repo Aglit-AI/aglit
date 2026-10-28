@@ -16,7 +16,8 @@ using namespace winrt;
 using namespace Windows::Foundation;
 using namespace Windows::Data::Json;
 using namespace Windows::Services::Store;
-static constexpr wchar_t STORE_ID[] = L"9PK11WMNKCJX";
+static constexpr wchar_t STORE_ID[] = L"9NRRSX6GNSL0";
+static constexpr wchar_t PRODUCT_ID[] = L"ai.aglit.host.yearly";
 static HANDLE channel = INVALID_HANDLE_VALUE;
 static HWND ownerWindow = nullptr;
 static std::wstring nonce;
@@ -46,22 +47,29 @@ static IAsyncAction Run(JsonObject input) {
     check_hresult(context.as<IInitializeWithWindow>()->Initialize(ownerWindow));
     auto action = input.GetNamedString(L"action");
     JsonObject result; result.Insert(L"ok", JsonValue::CreateBooleanValue(true));
-    if (action == L"catalog") {
+    StoreProduct product{nullptr};
+    bool annual = false, trial = false;
+    // Validate the currently published annual offer again before purchase; a
+    // cached UI catalog and a developer-supplied ID cannot select another plan.
+    if (action == L"catalog" || action == L"purchase") {
       auto query = co_await context.GetAssociatedStoreProductsAsync({ L"Durable" });
       check_hresult(query.ExtendedError());
-      StoreProduct product{nullptr};
       for (auto const& item : query.Products()) if (item.Value().StoreId() == STORE_ID) product = item.Value();
       if (!product) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-      bool monthly = false, trial = false;
+      if (product.InAppOfferToken() != PRODUCT_ID) throw_hresult(E_UNEXPECTED);
       for (auto const& sku : product.Skus()) {
         if (!sku.IsSubscription()) continue;
         auto info = sku.SubscriptionInfo();
-        if (info.BillingPeriod() == 1 && info.BillingPeriodUnit() == StoreDurationUnit::Month) {
-          monthly = true;
-          if (info.HasTrialPeriod() && info.TrialPeriod() == 1 && info.TrialPeriodUnit() == StoreDurationUnit::Month) trial = true;
-        }
+        if (!((info.BillingPeriod() == 1 && info.BillingPeriodUnit() == StoreDurationUnit::Year) ||
+              (info.BillingPeriod() == 12 && info.BillingPeriodUnit() == StoreDurationUnit::Month))) throw_hresult(E_UNEXPECTED);
+        annual = true;
+        if (info.HasTrialPeriod() && info.TrialPeriod() == 1 && info.TrialPeriodUnit() == StoreDurationUnit::Month) trial = true;
       }
-      if (!monthly) throw_hresult(E_UNEXPECTED);
+      if (!annual) throw_hresult(E_UNEXPECTED);
+    }
+    if (action == L"catalog") {
+      result.Insert(L"storeId", JsonValue::CreateStringValue(STORE_ID));
+      result.Insert(L"billingPeriod", JsonValue::CreateStringValue(L"year"));
       result.Insert(L"price", JsonValue::CreateStringValue(product.Price().FormattedRecurrencePrice()));
       result.Insert(L"trialAvailable", JsonValue::CreateBooleanValue(trial));
     } else {
