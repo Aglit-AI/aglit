@@ -30,7 +30,8 @@ function captureGeneration(directoryPath,sourceManifest){
   if(s.isDirectory())walk(file);else if(s.isFile()&&relative.startsWith('desktop-app/')){const b=bytes(file),compressed=zlib.deflateRawSync(b,{level:1});files.push({path:relative,bytes:b.length,sha256:sha(b),compressedBytes:compressed.length,compressedSha256:sha(compressed),base64:compressed.toString('base64')});}
  }}walk(directoryPath);files.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
  const workerFile=files.find(f=>f.path==='desktop-app/customer-development-worker.json');if(!workerFile)throw Error('Actual Desktop worker receipt required');
- const worker=JSON.parse(zlib.inflateRawSync(Buffer.from(workerFile.base64,'base64'),{maxOutputLength:4096}).toString('utf8'));if(worker.source!==source.baseCommit)throw Error('Desktop output source changed');
+ const sourceHash=crypto.createHash('sha256');if(!Array.isArray(source.files)||source.files.length>10000)throw Error('Bounded Desktop source manifest required');for(const row of source.files){if(typeof row.path!=='string'||path.isAbsolute(row.path)||row.path.split('/').some(p=>!p||p==='.'||p==='..'))throw Error('Public source path required');const b=bytes(path.join(root,row.path));if(b.length!==row.bytes||sha(b)!==row.sha256)throw Error('Desktop source changed after compilation');sourceHash.update(row.path+'\0');sourceHash.update(b)}
+ const worker=JSON.parse(zlib.inflateRawSync(Buffer.from(workerFile.base64,'base64'),{maxOutputLength:4096}).toString('utf8'));if(worker.source!==source.baseCommit||worker.sourceSha256!==sourceHash.digest('hex'))throw Error('Desktop output source changed');
  const manifest={kind:'aglit-desktop-source-generation-manifest-v1',sourceCommit:worker.source,sourceSha256:worker.sourceSha256,files:files.map(({path,bytes,sha256})=>({path,bytes,sha256}))};
  return parseDevelopmentGeneration({kind:'aglit-desktop-source-generation-v1',generationSha256:sha(JSON.stringify(manifest)),manifest,files});
 }

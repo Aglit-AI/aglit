@@ -1,0 +1,72 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import { guestProgram } from './customer-guest-configuration';
+const { parseDevelopmentGeneration } = require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
+
+type Connection = {
+  enrollment: Readonly<NativeCustomerGuestEnrollment>; sourceSessionId: string;
+  sshArgs: readonly string[]; destination: string; signal: AbortSignal;
+  assertLive(): Promise<void>; assertDevelopment(): Promise<void>;
+};
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function binding(deps: Connection) {
+  const e=deps.enrollment;
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(deps.destination))throw Error('Original private guest transport required');
+  if(!uuid.test(deps.sourceSessionId)||!uuid.test(e.owner.installationId)||!uuid.test(e.revision)||!/^customer-mac:[a-f0-9]{64}$/.test(e.owner.hostBinding)||!/^aglit-[a-f0-9-]{36}$/.test(e.options.vmId))throw Error('Original development enrollment required');
+  return {sourceSessionId:deps.sourceSessionId,installationId:e.owner.installationId,hostBinding:e.owner.hostBinding,vmId:e.options.vmId,enrollmentRevision:e.revision};
+}
+// This program receives only an already verified native enrollment, never renderer paths.
+const prelude = String.raw`const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
+const uid=process.getuid(),sha=b=>crypto.createHash('sha256').update(b).digest('hex'),home=process.env.HOME;
+const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+function directory(p,create=false){if(create&&!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(p)!==p)throw Error('Private original development workspace required');}
+function read(p,max=4096){const s=fs.lstatSync(p),fd=fs.openSync(p,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||s.size>max||fs.realpathSync(p)!==p||stamp(s)!==stamp(fs.fstatSync(fd)))throw Error('Private original development receipt required');const b=fs.readFileSync(fd);if(b.length!==s.size||stamp(s)!==stamp(fs.fstatSync(fd))||stamp(s)!==stamp(fs.lstatSync(p)))throw Error('Development receipt changed');return b;}finally{fs.closeSync(fd)}}
+function write(p,b){const fd=fs.openSync(p,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{fs.writeFileSync(fd,b);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
+let input=Buffer.alloc(0);process.stdin.on('data',b=>{if(input.length+b.length>72*1024**2)process.exit(1);input=Buffer.concat([input,b])});process.stdin.on('end',async()=>{try{const data=JSON.parse(input.toString('utf8')),b=data.binding;
+const profile=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');directory(profile);
+const owner=JSON.parse(read(path.join(profile,'native-local-owner.json'))),expected={kind:'customer-local-guest-owner-v1',installationId:b.installationId,hostBinding:b.hostBinding,vmId:b.vmId,enrollmentRevision:b.enrollmentRevision,guestUid:uid};
+if(Object.keys(owner).sort().join(',')!==Object.keys(expected).sort().join(',')||Object.keys(expected).some(k=>owner[k]!==expected[k]))throw Error('Original guest owner changed');
+const base=path.join(home,'Library/Application Support/Aglit Host Development'),runtime=path.join(base,'runtime',b.vmId,b.sourceSessionId),workspace=path.join(base,'sources',b.vmId,'workspace');`;
+const end = String.raw`}catch{process.stderr.write('Original Desktop source handoff is unavailable
+');process.exitCode=1}});`;
+
+async function rpc(deps:Connection,source:string,data:object,timeout=45000):Promise<any>{
+  deps.signal.throwIfAborted();await deps.assertDevelopment();await deps.assertLive();
+  const body=Buffer.from(JSON.stringify(data));if(body.length>72*1024**2)throw Error('Desktop generation transfer budget exceeded');
+  return await new Promise((resolve,reject)=>{
+    deps.signal.throwIfAborted();const child=spawn('ssh',[...deps.sshArgs,deps.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});let out=Buffer.alloc(0),failed=false,killTimer:ReturnType<typeof setTimeout>|undefined;
+    const abort=()=>{failed=true;child.kill('SIGTERM');if(!killTimer)killTimer=setTimeout(()=>child.kill('SIGKILL'),2000)},timer=setTimeout(abort,timeout);deps.signal.addEventListener('abort',abort,{once:true});
+    child.stdout.on('data',chunk=>{if(out.length+chunk.length>16384)abort();else out=Buffer.concat([out,chunk])});child.stderr.resume();
+    child.once('error',()=>{failed=true});child.once('close',async(code)=>{clearTimeout(timer);if(killTimer)clearTimeout(killTimer);deps.signal.removeEventListener('abort',abort);try{if(failed||code!==0)throw Error('Original Desktop source handoff is unavailable');deps.signal.throwIfAborted();await deps.assertLive();resolve(JSON.parse(out.toString('utf8')))}catch(error){reject(error)}});
+    child.stdin.on('error',()=>{});child.stdin.end(body);
+  });
+}
+
+export async function stageCustomerDesktopDevelopmentGeneration(deps:Connection & {generation:unknown;initial:boolean}):Promise<{generationSha256:string;guestUid:number;entryPath:string}>{
+  const generation=parseDevelopmentGeneration(deps.generation),owner=binding(deps);
+  const result=await rpc(deps,prelude+`const parseDevelopmentGeneration=${parseDevelopmentGeneration.toString()};`+String.raw`
+const g=parseDevelopmentGeneration(data.generation),hash=g.generationSha256;
+for(const p of [base,path.join(base,'sources'),path.join(base,'sources',b.vmId),workspace,path.join(workspace,'packages'),path.join(workspace,'packages/desktop-app'),path.join(workspace,'packages/desktop-app/dist-dev-electron'),path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds'),path.join(base,'runtime'),path.join(base,'runtime',b.vmId),runtime])directory(p,true);
+const target=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',hash),admission={kind:'aglit-desktop-source-admission-v1',...b,guestUid:uid,generationSha256:hash,sourceCommit:g.manifest.sourceCommit,sourceSha256:g.manifest.sourceSha256};
+const admissionBytes=Buffer.from(JSON.stringify(admission)),manifestBytes=Buffer.from(JSON.stringify(g.manifest));
+function verify(){directory(target);if(!read(path.join(target,'admission.json')).equals(admissionBytes)||!read(path.join(target,'generation.json'),1024*1024).equals(manifestBytes))throw Error('Original immutable Desktop generation changed');for(const row of g.files){const bytes=read(path.join(target,row.path),64*1024**2);if(bytes.length!==row.bytes||sha(bytes)!==row.sha256)throw Error('Desktop source generation changed')}}
+if(fs.existsSync(target))verify();else{
+const incoming=target+'.incoming-'+crypto.randomUUID();directory(incoming,true);try{for(const row of g.files){const p=path.join(incoming,row.path);let dir=incoming;for(const part of row.path.split('/').slice(0,-1)){dir=path.join(dir,part);directory(dir,true)}const bytes=zlib.inflateRawSync(Buffer.from(row.base64,'base64'),{maxOutputLength:Math.max(1,row.bytes)});write(p,bytes)}write(path.join(incoming,'generation.json'),manifestBytes);write(path.join(incoming,'admission.json'),admissionBytes);fs.renameSync(incoming,target);verify()}catch(error){fs.rmSync(incoming,{recursive:true,force:true});throw error}}
+const sessionFile=path.join(runtime,'session.json'),session={kind:'aglit-desktop-development-session-v1',...b,guestUid:uid,initialGenerationSha256:hash};
+if(fs.existsSync(sessionFile)){const saved=JSON.parse(read(sessionFile));if(Object.keys(saved).sort().join(',')!==Object.keys(session).sort().join(',')||Object.keys(session).some(k=>k!=='initialGenerationSha256'&&saved[k]!==session[k])||!/^[a-f0-9]{64}$/.test(saved.initialGenerationSha256))throw Error('Original development session changed')}else{if(!data.initial)throw Error('Initial development session required');write(sessionFile,Buffer.from(JSON.stringify(session)))}
+process.stdout.write(JSON.stringify({generationSha256:hash,guestUid:uid,entryPath:path.join(target,'desktop-app/electron/main.js')}));`+end,{binding:owner,generation,initial:deps.initial});
+  if(result?.generationSha256!==generation.generationSha256||!Number.isSafeInteger(result.guestUid)||result.guestUid<1||typeof result.entryPath!=='string')throw Error('Original Desktop staging receipt is unavailable');return result;
+}
+
+export async function requestCustomerDesktopDevelopmentGeneration(deps:Connection & {action:'status'|'replace';generationSha256?:string}):Promise<{generationSha256:string}>{
+  if(!['status','replace'].includes(deps.action)||(deps.action==='replace'?!/^[a-f0-9]{64}$/.test(deps.generationSha256||''):deps.generationSha256!==undefined))throw Error('A bounded Desktop generation request is required');
+  const request={kind:'aglit-development-generation-control-v1',id:randomUUID(),action:deps.action,...(deps.generationSha256?{generationSha256:deps.generationSha256}:{})};
+  const result=await rpc(deps,prelude+String.raw`
+const session=JSON.parse(read(path.join(runtime,'session.json')));if(Object.keys(b).some(k=>session[k]!==b[k])||session.guestUid!==uid)throw Error('Original development session changed');
+const dir='/private/tmp/aglit-desktop-'+uid+'-'+sha(b.vmId+'\0'+b.sourceSessionId).slice(0,24);directory(dir);const socket=path.join(dir,'control.sock'),s=fs.lstatSync(socket);if(!s.isSocket()||s.uid!==uid||(s.mode&0o077)||fs.realpathSync(socket)!==socket)throw Error('Original Desktop runtime unavailable');
+const reply=await new Promise((resolve,reject)=>{const c=require('node:net').createConnection(socket);let text='';c.setTimeout(30000,()=>c.destroy(Error()));c.on('connect',()=>c.write(JSON.stringify(data.request)+'\n'));c.on('data',chunk=>{text+=chunk;if(text.length>4096)c.destroy(Error());else if(text.includes('\n')){c.end();try{resolve(JSON.parse(text.trim()))}catch(error){reject(error)}}});c.on('error',reject);c.on('end',()=>{if(!text.includes('\n'))reject(Error())})});process.stdout.write(JSON.stringify(reply));`+end,{binding:binding(deps),request});
+  if(!result||result.kind!=='aglit-development-generation-result-v1'||result.id!==request.id||!['ready','failed'].includes(result.state)||!/^[a-f0-9]{64}$/.test(result.generationSha256)||Object.keys(result).some(k=>!['kind','id','state','generationSha256','error'].includes(k)))throw Error('Desktop runtime acknowledgement is unavailable');
+  if(result.state!=='ready')throw Error(result.error==='Two runtime generations remain live; wait for draining work'?result.error:'Desktop development generation could not become ready');
+  if(deps.generationSha256&&result.generationSha256!==deps.generationSha256)throw Error('Desktop selected a different source generation');return{generationSha256:result.generationSha256};
+}
