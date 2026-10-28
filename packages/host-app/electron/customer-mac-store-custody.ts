@@ -10,9 +10,10 @@ import {CustomerMacStoreConsumer,type MacStoreGuestRecord} from './customer-mac-
 import {customerMacVendorImage} from './customer-mac-vendor-contract';
 import {isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
 import {sameLocalOsIdentity,sameLocalOsSession,type CustomerLocalOsPrincipal} from './customer-local-os-owner';
-import {approvedBaseline} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
+import {approvedBaseline,parseCatalog} from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.cjs';
+import baselineCatalog from '../../host-setup-shared/src/contracts/customer-mac-store-baseline-catalog.json';
 import {parseCustomerGuestBaseline,type NativeCustomerGuestBaseline as CustomerGuestBaseline} from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
-import {acquireCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
+import {acquireCustomerGuestBaseline,recoverCustomerGuestBaseline,installedCustomerGuestBaseline} from './customer-guest-baseline';
 import {installCustomerGuestApp,customerGuestSshOptions,runCustomerGuestCommand,type CustomerGuestArtifact} from './customer-mac-guest-provisioning';
 import {customerMacGuestAwakeCommand} from './customer-mac-guest-awake';
 import {readCustomerMacStoreEnrollment,stableCustomerMacStoreEnrollment} from './customer-mac-store-enrollment';
@@ -69,14 +70,15 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       this.artifactReference=JSON.stringify(previous);
       return Object.freeze({file:path.join(root,saved.basename),sha256:original.sha256,nativeBaseline:original});
     }
-    // A completed download whose record was never committed is uncertain. Do
-    // not accumulate another archive beside it during ordinary setup retries.
-    const directory=await fs.promises.opendir(root);
-    try{if(await directory.read())throw Error('Original guest artifact admission is incomplete; existing files are preserved')}finally{await directory.close()}
     if(baseline.kind==='aglit-local-development-guest-baseline-v1')admittedCustomerGuestBaseline(baseline);else approvedBaseline(baseline,baseline,parseCustomerGuestBaseline);
-    const artifact=await acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
-    if(!['aglit-customer-native-guest-archive-v2','aglit-local-development-guest-baseline-v1'].includes(baseline.kind)||JSON.stringify(artifact.nativeBaseline)!==JSON.stringify(baseline)||artifact.sha256!==baseline.sha256)throw denied();
-    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),baselineSha256,nativeBaseline:baseline};
+    const allowed=baseline.kind==='aglit-local-development-guest-baseline-v1'?[baseline]:parseCatalog(baselineCatalog,parseCustomerGuestBaseline).baselines;
+    const recovered=await recoverCustomerGuestBaseline(root,allowed,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const artifact=recovered??await acquireCustomerGuestBaseline(root,()=>this.consumer.assertLive(record),this.cancellation.signal);
+    const admitted=artifact.nativeBaseline;
+    if(!admitted||!['aglit-customer-native-guest-archive-v2','aglit-local-development-guest-baseline-v1'].includes(admitted.kind)||artifact.sha256!==admitted.sha256||
+      (!recovered&&JSON.stringify(admitted)!==JSON.stringify(baseline)))throw denied();
+    const reference={kind:'customer-mac-store-guest-artifact-v1',owner:record.owner,basename:path.basename(artifact.file),
+      baselineSha256:createHash('sha256').update(JSON.stringify(admitted,Object.keys(admitted).sort())).digest('hex'),nativeBaseline:admitted};
     validateCustomerMacFactorySourceValue(reference,recordSchema.$defs.artifact);await this.consumer.assertLive(record);
     if(JSON.stringify(installedCustomerGuestBaseline())!==JSON.stringify(baseline)||await this.deps.storage.get('customer-mac-store-guest-v1','guest-artifact')!=null)throw denied();
     await this.deps.storage.put('customer-mac-store-guest-v1','guest-artifact',reference);this.artifactReference=JSON.stringify(reference);return artifact;
