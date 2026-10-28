@@ -632,6 +632,11 @@ async function startController() {
     active:()=>!updating&&!closing&&!quitting&&!window.isDestroyed()&&!computers?.hasAdditionalComputers()&&(!standby||standby.active()),
     currentConnection:()=>selectedProduct()??null,
     owner:async()=>{const current=computers?computers.current().setup:setup;if(!current)throw Error('Original source setup required');return current.vmControls.owner();},
+    reloadRuntime:async input=>{
+      const current=computers?computers.current().setup:setup;
+      if(!current||!('reloadDevelopmentRuntime' in current))throw Error('The selected mini computer cannot reload development code');
+      return current.reloadDevelopmentRuntime(input);
+    },
     restore:async()=>{if(!updating&&!closing&&!quitting&&!window.isDestroyed())await showPrimary();},
   });
   const captureStreamDiagnostics=()=>{
