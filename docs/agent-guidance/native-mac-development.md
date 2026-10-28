@@ -39,33 +39,34 @@ existing setup flow. Leave it unset to use the original base profile. Neither
 option clones or migrates another employee's VM. Ctrl-C requests the source
 Host's normal shutdown; it never deletes a VM or terminates another Host.
 
-Prepare missing JavaScript tools once in a cold, owned task checkout, using
-repository-pinned pnpm 12.6.0. Reuse an already prepared checkout without
-reinstalling or relinking its dependencies. Host source iteration needs the
-Host package's compiler and UI dependencies; it does not need Desktop's full
-dependency graph or an additional Electron installation.
-
-From the task checkout root, inspect the selected projects before installing:
+Prepare missing JavaScript tools once in a cold, owned task checkout. Reuse an
+already prepared checkout without reinstalling or relinking its dependencies.
+The explicit preparation command uses the repository's public checksum-pinned
+pnpm 12.6.0, pinned YAML parser and canonical Host-only dependency projection:
 
 ```sh
-pnpm --version
-pnpm --workspace-packages packages/host-app \
-  --filter '{./packages/host-app}' list --depth -1 --json
-pnpm --workspace-packages packages/host-app \
-  --filter '{./packages/host-app}' install \
-  --frozen-lockfile --ignore-scripts --node-linker=isolated
-pnpm --dir packages/host-app dev --compile-only
+node packages/host-app/scripts/prepare-mac-host.cjs
+node packages/host-app/scripts/start-mac-host.cjs --compile-only
 ```
 
-The version must be 12.6.0 and the list must contain only
-`@aglit-ai/host-app`. `--workspace-packages` limits the discovered workspace
-projects; `--node-linker=isolated` avoids the repository's broad hoisted install.
-A frozen install with only `--filter` can still restore unrelated root and
-workspace dependencies. The same explicit project-scope pattern is used in
-`scripts/deploy/package-build-dependencies.cjs`. Keep the frozen lockfile and
-workspace overrides; do not use `--ignore-workspace` or regenerate the lockfile.
-Scripts stay disabled because the signed Host already supplies the native
-runtime. Compilation checks the prepared tools without starting an app or VM.
+It preserves the original manifests and lockfile, projects only the Host's
+reachable frozen dependencies and patches, disables package lifecycle scripts,
+and retains its own content cache and completion receipt. It does not download
+another Electron runtime; the signed Host supplies that runtime. A repeated
+preparation reuses the verified completed graph. Normal source startup never
+installs dependencies implicitly.
+
+Do not substitute a filtered workspace install: even pnpm 12.6.0's
+`--workspace-packages` plus `--filter` and `--node-linker=isolated` restored root
+dependencies in the observed cold checkout. The canonical
+`scripts/deploy/pipeline-host-dependencies.cjs` projection supplies the supported
+boundary. Compilation checks the prepared tools without starting an app or VM.
+If global Corepack is unavailable, run the direct Node source entry instead of
+repairing shared tool state:
+
+```sh
+node packages/host-app/scripts/start-mac-host.cjs
+```
 
 Run the source launcher from the existing authorized Terminal or SSH session.
 Native signing uses its existing GUI Keychain job separately; that job does not
