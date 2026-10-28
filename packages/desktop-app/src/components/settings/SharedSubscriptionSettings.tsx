@@ -10,8 +10,8 @@ type StoreBridge = { request(input: WindowsStoreBillingRequest): Promise<Windows
 const storeNames = { apple: 'App Store', google: 'Google Play', microsoft: 'Microsoft Store' };
 const managementLinks = { apple: 'https://apps.apple.com/account/subscriptions', google: 'https://play.google.com/store/account/subscriptions', microsoft: 'https://account.microsoft.com/services' };
 
-type Props = { onClose: () => void; userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void> };
-export function SharedSubscriptionSettings({ onClose, userId, client, nativeStatus, openExternal }: Props) {
+type Props = { userId?: string; client: ReturnType<typeof createDesktopPublicApiClient>; nativeStatus?: () => Promise<Status>; openExternal?: (url: string) => Promise<void> };
+export function SharedSubscriptionSettings({ userId, client, nativeStatus, openExternal }: Props) {
   const native = (window as unknown as { electronAPI?: { windowsStoreBilling?: StoreBridge; macStoreBilling?: { request(input: MacStoreBillingRequest): Promise<MacStoreBillingResult> } } }).electronAPI;
   const mac = native?.macStoreBilling, bridge = mac ?? native?.windowsStoreBilling;
   const [status, setStatus] = useState<Status | null>(null);
@@ -129,8 +129,8 @@ export function SharedSubscriptionSettings({ onClose, userId, client, nativeStat
   };
   const button = 'rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
   const billingPeriod = catalog?.billingPeriod === 'year' ? 'year' : 'month';
+  const managementStore = status?.store ?? (mac ? 'apple' : native?.windowsStoreBilling ? 'microsoft' : undefined);
   return <section className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5 text-sm text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50" aria-label="Aglit subscription">
-    <button className={button} onClick={onClose}>Close subscription settings</button>
     <div><h3 className="font-medium">{subscriptionCopy.title}</h3><p className="mt-2 max-w-prose text-xs leading-5 text-neutral-600 dark:text-neutral-400">{subscriptionCopy.description}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.aiCredits}</p><p className="mt-3 max-w-prose text-xs leading-5">{subscriptionCopy.requiredAccess}</p></div>
     {!userId ? <p>Sign in to check your subscription.</p> : checking ? <p role="status">Checking access…</p> : status?.entitled ? <div role="status">
       <p className="font-medium">{status.hasSubscription ? 'Subscription active' : '30-day account trial active'}</p>
@@ -149,7 +149,7 @@ export function SharedSubscriptionSettings({ onClose, userId, client, nativeStat
     {userId ? <div className="flex flex-wrap gap-2">
       {bridge ? <button className={button} disabled={busy || catalogBusy} onClick={() => void transact('restore')}>Restore purchases</button> : null}
       <button className={button} disabled={busy || checking || catalogBusy} onClick={() => { const generation = scope.current; setError(''); const access = refresh().catch(() => { if (generation === scope.current) setError('Unable to check access. Try again.'); }); if (mac) void access.then(() => { if (generation === scope.current) void refreshCatalog(); }); else void refreshCatalog(); }}>Check access again</button>
-      {status?.store ? <a className={button} href={managementLinks[status.store]} onClick={event => follow(event, status.store!, managementLinks[status.store!])} target="_blank" rel="noreferrer">Manage subscription</a> : null}
+      {managementStore ? <a className={button} href={managementLinks[managementStore]} onClick={event => follow(event, managementStore, managementLinks[managementStore])} target="_blank" rel="noreferrer">Manage or cancel subscription</a> : null}
     </div> : null}
     <p className="flex flex-wrap gap-4 text-xs text-neutral-600 dark:text-neutral-400">{mac ? <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" onClick={event => follow(event, 'eula', 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')} target="_blank" rel="noreferrer" className="underline">Terms of Use (Apple Standard EULA)</a> : null}<a href="https://aglit.ai/terms/" onClick={event => follow(event, 'terms', 'https://aglit.ai/terms/')} target="_blank" rel="noreferrer" className="underline">Terms</a><a href="https://aglit.ai/privacy/" onClick={event => follow(event, 'privacy', 'https://aglit.ai/privacy/')} target="_blank" rel="noreferrer" className="underline">Privacy</a></p>
   </section>;
