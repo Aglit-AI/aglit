@@ -94,7 +94,7 @@ try {
  foreach($file in $held.Keys){Need ([AglitRecoveryHeld]::Hash($held[$file])-ceq$hashes[$file])}
  Need ($stdout.Length-le32768-and$stderr.Length-le4096)
  if($child.ExitCode-ne0){
-  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
+  $reason=$stderr.Trim();if($reason-cmatch'^package-publication-recovery-(source-admission|parent-custody|native-proof|github|central-inspect(?:-(?:http-[1-5][0-9]{2}|transport|response|active|unauthorized))?|settlement)$'){[Console]::Error.WriteLine($reason);exit 1}
   throw 'package-publication-recovery-child-denied'
  }
  Need ($stderr.Length-eq0)
