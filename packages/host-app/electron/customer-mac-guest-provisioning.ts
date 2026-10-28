@@ -474,6 +474,27 @@ export async function installCustomerGuestApp(
   await transferCustomerGuestApp(appArchive,identity,command,sshArgs,destination,assertLive,signal);
 }
 
+/** Read-only preflight before Host-owned disk growth for an unfinished setup.
+ * The existing attestation and idle-work guard never resume or replace the app. */
+export async function assertUnconfiguredCustomerGuestAppForRepair(deps:{
+  enrollment:Readonly<NativeCustomerGuestEnrollment>;sshArgs:readonly string[];
+  destination:string;assertLive():Promise<void>;signal:AbortSignal;
+}):Promise<void>{
+  const {enrollment,sshArgs,destination,assertLive,signal}=deps;
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination)||!enrollment.artifact.nativeBaseline)
+    throw Error('Original admitted guest repair transport required');
+  const baseline=admittedCustomerGuestBaseline(enrollment.artifact.nativeBaseline);
+  if(baseline.publisherTeamId!==enrollment.publisherTeamId||baseline.sha256!==enrollment.artifact.sha256)
+    throw Error('Original admitted guest repair baseline required');
+  await assertLive();
+  const identity=await customerGuestArchiveIdentity(enrollment.artifact.file,enrollment.artifact.sha256);
+  const {vmId,guestApiPort}=enrollment.options;
+  const owner={installationId:enrollment.owner.installationId,hostBinding:enrollment.owner.hostBinding,vmId,enrollmentRevision:enrollment.revision};
+  await runCustomerGuestCommand('ssh',[...sshArgs,destination,
+    customerGuestExistingAppCommand(vmId,enrollment.publisherTeamId,identity,guestApiPort,baseline,false)+'\n'+customerGuestRepairGuard(owner,true)+' >/dev/null'],
+    assertLive,signal,120000,'prepare-install');
+}
+
 /** Native custody only. The caller durably records the admitted old/next
  * artifacts and refuses a local completion receipt before and after this call. */
 export async function repairUnconfiguredCustomerGuestApp(deps:{
