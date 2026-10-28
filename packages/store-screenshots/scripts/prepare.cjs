@@ -32,7 +32,7 @@ const groups = {
 };
 function dimensions(group, width, height, colorType) {
   if (group === 'windows-desktop') return width >= 1366 && height >= 768;
-  if (group.startsWith('android-')) return Math.min(width, height) >= 320 && Math.max(width, height) <= 3840 && Math.max(width, height) <= Math.min(width, height) * 2;
+  if (group.startsWith('android-')) return Math.min(width, height) >= 320 && Math.max(width, height) <= 3840 && (width * 16 === height * 9 || width * 9 === height * 16);
   if ([4, 6].includes(colorType)) return false;
   const size = width + 'x' + height;
   if (group === 'ios-iphone') return ['1320x2868', '2868x1320', '1290x2796', '2796x1290'].includes(size);
@@ -59,7 +59,7 @@ function prepareScreenshotPack() {
     if (!Array.isArray(target.images) || !target.images.length || target.images.length > 10) throw Error('Expected one to ten ordered screenshots');
     const files = new Set(), hashes = new Set();
     const ordered = target.images.map(image => {
-      record(image, ['file', 'caption'], 'image');
+      record(image, ['file', 'caption', 'web'], 'image');
       text(image.caption, 200, 'caption');
       if (typeof image.file !== 'string' || !image.file.endsWith('.png') || files.has(image.file)) throw Error('Duplicate or invalid screenshot PNG');
       files.add(image.file);
@@ -72,10 +72,18 @@ function prepareScreenshotPack() {
         info = {sha256: hash(bytes), bytes: bytes.length, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), colorType: bytes[25]};
         images.set(image.file, info);
       }
+      if (image.web !== undefined) {
+        record(image.web, ['file', 'sourceSha256'], 'web preview');
+        if (image.web.sourceSha256 !== info.sha256 || typeof image.web.file !== 'string' || image.web.file !== image.file.replace(/\.png$/, '.webp'))
+          throw Error('Stale or invalid web preview source: ' + image.file);
+        const bytes = read(image.web.file, 5 * 1024 * 1024);
+        if (bytes.length < 20 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WEBP')
+          throw Error('Invalid WebP preview: ' + image.web.file);
+      }
       if (hashes.has(info.sha256)) throw Error('Duplicate screenshot content in group: ' + target.group);
       hashes.add(info.sha256);
       if (!dimensions(target.group, info.width, info.height, info.colorType)) throw Error('Image dimensions/alpha do not match group: ' + image.file);
-      return {...image, ...info};
+      return {file: image.file, caption: image.caption, ...info};
     });
     const value = {...target, images: ordered};
     return {...value, digest: hash(JSON.stringify(value))};

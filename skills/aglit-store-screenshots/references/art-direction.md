@@ -33,3 +33,21 @@ For a requested website refresh, inspect the existing preview slots and reuse th
 A landscape shared-workspace composition can illustrate desktop use on the website when described accurately. It does not become a native Mac or Windows screenshot by adding an OS frame or changing its filename. For platform-specific previews, capture the corresponding actual app independently on its original host, then apply the same typography and functional scene direction. Label edited/shared-UI artwork and native captures separately in the manifest; do not carry a Mac interaction result into Windows acceptance, or use either edited preview as native QA evidence.
 
 Keep the website handoff small: audited image files, actual dimensions and hashes, feature/slot mapping, alt text, edited-preview status, and any claim-limiting caveat. Exclude raw captures, prompts, private source paths, account emails, and internal task identifiers from a public asset pack. Preserve detailed source/edit provenance privately. Verify the selected website assets after integration; an attractive contact sheet alone does not show that the page loaded the right images or remained readable on a phone.
+
+
+## Complete feature coverage
+
+Audit a feature matrix before upload: separate mini chats, a wide desktop
+conversation with its stream controls visible, task board, unread/new-reply
+notifications, recent chats, employee switching, files and terminal results.
+A recent-chat screenshot does not replace the task board. Phone tasks use the
+actual status-selector row and one full-width column; tablet tasks use the
+corresponding wider layout. Capture each breakpoint before editing. Distinguish
+in-app new-reply artwork from actually verified OS push delivery. Keep repeated
+budget or chat compositions only when they communicate a different interaction.
+
+Website previews import the canonical pack's optimized WebP companions. Update
+the source PNG, WebP and catalogued source hash together; preserve the existing
+site layout and inspect the phone-specific image source as well as desktop.
+The Web Pipeline must include those assets as inputs. Verify the deployed page
+and source-bound run; a merged image pack is not a live website refresh.

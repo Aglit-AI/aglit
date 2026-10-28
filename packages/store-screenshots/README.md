@@ -45,3 +45,19 @@ the existing release settings.
 The committed definition must be discovered by the registered repository's
 installed Pipeline controller before automation is live. A merge or a validated
 catalog alone does not prove Agle has run the workflow.
+
+## Website previews
+
+The website imports optimized WebP companions directly from this canonical image
+pack. Each catalogued companion records the SHA-256 of its source PNG. Refresh
+both files and that hash together; the website build rejects stale companions.
+Vite emits content-hashed URLs, so a replacement does not depend on an old public
+filename being evicted from a cache. The Web Pipeline watches the image pack and
+its validator. A WebP-only encoding change keeps the store's PNG group digest
+unchanged, so it does not repeat an identical store placement.
+
+The desktop pack covers mini chats, desktop controls, recent chats, computer
+switching, file editing, terminal results, the task board, new-reply notifications
+and a wide conversation beside the desktop stream. Phone and tablet packs also
+include task and notification scenes using their own responsive layouts. Website previews are edited shared
+UI artwork; they do not establish native acceptance or independent market research.
