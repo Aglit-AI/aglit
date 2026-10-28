@@ -540,7 +540,9 @@ async function startController() {
     try { await stopGuest(intent); } catch (error) { failure = failure ? new AggregateError([failure, error], 'Original VM cleanup did not settle') : error; }
     if (failure) throw failure;
   };
+  let cleanupStage='cleanup-producers';
   const cleanup = () => closing ??= (async () => {
+    cleanupStage='cleanup-producers';
     await sourceReceiver?.dispose();
     storeBilling.dispose();
     macStoreBilling?.dispose();
@@ -550,23 +552,27 @@ async function startController() {
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
-    await downloadObserver.preflightCleanup();
-    await stopOriginal('host-close');
-    await computers?.dispose();
+    cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
+    cleanupStage='cleanup-vm';await stopOriginal('host-close');
+    cleanupStage='cleanup-computers';await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-window-v1');
     ipcMain.removeHandler('customer-host-computers-v1');
     // detach() joins the actual owned guestcontrol process. Failed opens also
     // remain tracked until close; neither a stopped VM nor revoked UI proves it.
+    cleanupStage='cleanup-relays';
     if(process.platform==='win32')assertCustomerWindowsGuestUiRelaysClosed();
     if(process.platform==='win32'){assertManagedWindowsVBoxRelaysClosed();assertManagedWindowsVBoxPinsClosed();assertCustomerManagedWindowsVBoxBindingsClosed();}
-    nativeSdk.dispose(); server.closeAllConnections();
+    cleanupStage='cleanup-server';nativeSdk.dispose(); server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
-    await downloadObserver.cleanup();
+    cleanupStage='cleanup-custody';await downloadObserver.cleanup();
     await setup?.dispose(); await accounts?.dispose();
     await closeCustomerWindowsNativeOwnerVerifier();
-  })().catch(error => { closing = undefined; throw error; });
+  })().catch(async error => {
+    if(process.platform==='win32')await recordCustomerWindowsReconnectFailure(app.getPath('userData'),cleanupStage,error);
+    closing = undefined; throw error;
+  });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
     .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
   window.on('close', event => {

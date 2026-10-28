@@ -17,7 +17,7 @@ try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.D
 /** Persist only fixed classifications, never raw exceptions, stderr or grants. */
 export async function recordCustomerWindowsReconnectFailure(root:string,phase:string,error:unknown){
  try{
-  const phases=['enrollment','transport','relay','identity','proxy','startup'];if(!phases.includes(phase))return;
+  const phases=['enrollment','transport','relay','identity','proxy','startup','cleanup-producers','cleanup-preflight','cleanup-vm','cleanup-computers','cleanup-relays','cleanup-server','cleanup-custody'];if(!phases.includes(phase))return;
   const e=error as {name?:unknown;code?:unknown;message?:unknown;stderr?:unknown;exitCode?:unknown};
   const text=typeof e?.message==='string'?e.message:'';
   const native=/Owned guest program failed ([A-Za-z][A-Za-z0-9]{0,80}Exception):([0-9]{1,6}):guard(-?[0-9]{1,5})/.exec(typeof e?.stderr==='string'?e.stderr:'');
@@ -27,6 +27,7 @@ export async function recordCustomerWindowsReconnectFailure(root:string,phase:st
   const record={kind:'aglit-windows-reconnect-failure-v1',phase,pid:process.pid,observedAt:new Date().toISOString(),sourceCommit,
    errorClass:['Error','TypeError','SyntaxError','ReferenceError','AbortError','AggregateError'].includes(String(e?.name))?e.name:'unknown',
    code:['ENOENT','EPERM','EACCES','EPIPE','ETIMEDOUT','ABORT_ERR'].includes(String(e?.code))?e.code:null,
+   category:text==='Suspend is unavailable for this mini computer. Stop it before closing Aglit.'?'suspend-unavailable':text==='Original mini computer custody requires recovery'?'custody-recovery-required':'unclassified',
    timeout:/timed out|timeout/i.test(text),exitCode:typeof e?.exitCode==='number'&&Number.isInteger(e.exitCode)&&e.exitCode>=0&&e.exitCode<=255?e.exitCode:null,
    nativeClass:native?.[1]??guard?.[1]??null,line:native?Number(native[2]):guard?Number(guard[2]):null,
    guard:native?Number(native[3]):guard?Number(guard[3]):null,resource:guard?.[4]?Number(guard[4]):null};

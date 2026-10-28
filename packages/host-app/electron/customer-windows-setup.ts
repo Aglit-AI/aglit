@@ -192,6 +192,12 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
   };
   const closeOriginalVm=(intent:CustomerHostVmCloseIntent)=>closeCustomerHostVm(intent,{
     save:async()=>{operation?.abort();await operationSettled;await live();
+      const saved=await custody.savedState();
+      if(saved.state==='new'&&saved.vmId===undefined&&custody.assertNeverCreated){
+        // Missing metadata alone cannot prove that no disk or engine exists.
+        // Only the native empty-custody witness may skip VM power operations.
+        await custody.assertNeverCreated();await deps.disconnectGuest?.();return;
+      }
       if(custody.save){await custody.save(deps.disconnectGuest);return;}
       if(await powerState()!=='stopped')throw Error('Suspend is unavailable for this mini computer. Stop it before closing Aglit.');
       await deps.disconnectGuest?.();},
