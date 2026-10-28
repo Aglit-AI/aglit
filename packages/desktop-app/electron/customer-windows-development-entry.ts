@@ -42,6 +42,7 @@ export async function startWindowsCustomerDevelopmentEntry(){
     if(!closed(session,['kind','sourceSessionId','owner','shell'])||session.kind!=='aglit-windows-desktop-source-session-v1'||session.sourceSessionId!==sessionId||!equal(session.owner,owner)||!equal(session.shell,shell))throw Error('The native Host source session is required');
     process.env.NODE_ENV='development';process.env.AGLIT_RUNTIME_MODE='development';
     process.env.AGLIT_USER_DATA_PATH=profile;process.env.AGLIT_ELECTRON_USER_DATA_PATH=profile;
+    process.env.AGLIT_DEV_USER_DATA_PATH=profile;process.env.AGLIT_DEV_ELECTRON_USER_DATA_PATH=profile;
     process.env.AGLIT_REMOTE_ACCESS_ENABLED='0';process.env.AGLIT_REMOTE_TUNNELS_ENABLED='0';process.env.AGLIT_TUNNEL_PROVIDER='disabled';
     const registry=createWindowsDevelopmentGenerationRegistry();
     const admission:WindowsDevelopmentSource=Object.freeze({kind:'aglit-native-windows-customer-development-v1',sourceSessionId:sessionId,owner,profile,sessionDirectory:directory,shell,shellSha256:sha(shellBytes),generationSha256:generation,...registry.methods,
@@ -54,7 +55,9 @@ export async function startWindowsCustomerDevelopmentEntry(){
     const originalResources=path.join(path.dirname(profile),'application','resources','app.asar.unpacked');
     if(fs.realpathSync(originalResources).toLowerCase()!==originalResources.toLowerCase())throw Error('The original installed Windows resources are required');
     process.env.AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT=path.dirname(originalResources);
-    process.env.AGLIT_RUNTIME_ROOT=path.join(originalResources,'dist-electron','runtime');
+    process.env.AGLIT_RUNTIME_ROOT=originalResources;
+    process.env.AGLIT_AI_PATH=path.dirname(originalResources);
+    process.env.AGLIT_API_SDK_USE_XPC='0';process.env.AGLIT_DISABLE_AUTO_UPDATER='1';process.env.AGLIT_AUTO_INSTALL_UPDATES='0';
     process.env.AGLIT_ELECTRON_DIST_DIR=path.join(source.root,'desktop-app','..');
     const Module=require('node:module'),originalPaths=Module._nodeModulePaths;
     Module._nodeModulePaths=function(from:string){return [...new Set([...originalPaths.call(this,from),path.join(originalResources,'node_modules'),path.join(originalResources,'dist-electron','runtime','node_modules')])];};
