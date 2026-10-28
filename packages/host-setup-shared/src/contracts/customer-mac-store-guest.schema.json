@@ -446,6 +446,43 @@
           "type": "boolean"
         }
       }
+    },
+    "desktopDevelopmentSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "installationId",
+        "hostBinding",
+        "vmId",
+        "enrollmentRevision",
+        "sourceSessionId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-mac-store-desktop-development-session-v1"
+        },
+        "installationId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "hostBinding": {
+          "type": "string",
+          "pattern": "^customer-mac:[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "enrollmentRevision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "sourceSessionId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        }
+      }
     }
   }
 }

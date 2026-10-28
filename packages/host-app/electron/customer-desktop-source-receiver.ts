@@ -12,8 +12,11 @@ export type OriginalDesktopSourceGuest=Readonly<{
 export function startCustomerDesktopSourceReceiver(deps:{
  signal:AbortSignal;resolveOriginalGuest():Promise<OriginalDesktopSourceGuest|undefined>;
  startOriginalDevelopmentRuntime(staged:{generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string},guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<void>;
-}):{close():Promise<void>}|undefined {
+}):{close():Promise<void>;waitForReady(enrollment:Readonly<NativeCustomerGuestEnrollment>,signal:AbortSignal):Promise<void>}|undefined {
  const capability=getMacDevelopmentSourceCapability();if(!capability)return;
+ const identity=(enrollment:Readonly<NativeCustomerGuestEnrollment>)=>JSON.stringify([enrollment.owner.installationId,enrollment.owner.hostBinding,enrollment.options.vmId,enrollment.revision]);
+ const ready=new Set<string>(),failures=new Set<string>(),waiters=new Map<string,Set<{resolve():void;reject(error:Error):void}>>();
+ const settle=(id:string,error?:Error)=>{if(error){if(!ready.has(id))failures.add(id)}else{ready.add(id);failures.delete(id)}for(const waiter of waiters.get(id)||[]){if(error)waiter.reject(error);else waiter.resolve()}waiters.delete(id)};
  const cancellation=new AbortController(),signal=AbortSignal.any([deps.signal,cancellation.signal]);
  const assertDevelopment=async()=>{signal.throwIfAborted();if(getMacDevelopmentSourceCapability()!==capability)throw Error('Signed Host source capability changed')};
  const der=Buffer.from(capability.publicKey,'base64'),key=createPublicKey({key:der,format:'der',type:'spki'});
@@ -43,9 +46,15 @@ export function startCustomerDesktopSourceReceiver(deps:{
    await deps.startOriginalDevelopmentRuntime(staged,guest,signal);
    const current=await requestCustomerDesktopDevelopmentGeneration({...connection,action:'status'});
    if(current.generationSha256!==generation.generationSha256)await requestCustomerDesktopDevelopmentGeneration({...connection,action:'replace',generationSha256:generation.generationSha256});
-   await guest.assertLive();await notify('desktop-source-ready',generation.generationSha256);revision=value.revision;etag=nextEtag;
-  }catch(error){if(!signal.aborted){await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
+   await guest.assertLive();await notify('desktop-source-ready',generation.generationSha256);settle(identity(guest.enrollment));revision=value.revision;etag=nextEtag;
+  }catch(error){settle(identity(guest.enrollment),Error('Original Desktop source runtime did not become ready'));if(!signal.aborted){await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
  };
  const poll=()=>{if(closed||signal.aborted)return;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!signal.aborted)timer=setTimeout(poll,500)})};
- poll();return{async close(){closed=true;clearTimeout(timer);cancellation.abort();await active}};
+ poll();return{
+  async waitForReady(enrollment,callerSignal){
+   const id=identity(enrollment);callerSignal.throwIfAborted();await assertDevelopment();if(ready.has(id)){const guest=await deps.resolveOriginalGuest();if(guest&&identity(guest.enrollment)===id){try{await requestCustomerDesktopDevelopmentGeneration({...guest,signal:AbortSignal.any([signal,callerSignal]),assertDevelopment,action:'status'});return}catch{}}ready.delete(id);etag=undefined;}if(failures.has(id))throw Error('Original Desktop source runtime did not become ready');
+   await new Promise<void>((resolve,reject)=>{let timer:ReturnType<typeof setTimeout>;const finish=(error?:Error)=>{clearTimeout(timer);callerSignal.removeEventListener('abort',abort);signal.removeEventListener('abort',close);waiters.get(id)?.delete(waiter);if(!waiters.get(id)?.size)waiters.delete(id);if(error)reject(error);else resolve()};const abort=()=>finish(Error('Desktop source readiness was cancelled')),close=()=>finish(Error('Desktop source receiver closed')),waiter={resolve:()=>finish(),reject:(error:Error)=>finish(error)};timer=setTimeout(()=>finish(Error('Desktop source runtime did not become ready in time')),120000);if(!waiters.has(id))waiters.set(id,new Set());waiters.get(id)!.add(waiter);callerSignal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',close,{once:true});if(callerSignal.aborted)abort();else if(signal.aborted)close()});
+  },
+  async close(){closed=true;clearTimeout(timer);cancellation.abort();for(const id of [...waiters.keys()])settle(id,Error('Desktop source receiver closed'));await active}
+ };
 }
