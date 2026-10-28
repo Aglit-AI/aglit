@@ -57,7 +57,7 @@ function verifyApp(){
 }
 let cancelled=false;for(const sig of ['SIGTERM','SIGHUP'])process.once(sig,()=>{cancelled=true});
 async function run(){
- current();await health();const running=await status();if(running){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
+ current();await health();const running=await status();if(running){if(data.verifyShell)verifyApp();process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  if(data.action==='probe'){if(exists(app))verifyApp();process.stdout.write(JSON.stringify({state:exists(app)?'installed':'missing'}));return;}
  // Only this incoming directory is temporary. Existing apps and unknown cache
  // entries are preserved, including on verification or activation failure.
@@ -210,8 +210,8 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   descriptor.verify();
  }finally{descriptor.close();}
  const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection};
- async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>){
-  await assertCurrent();const source='const data='+JSON.stringify({...b,action})+';\n'+program;
+ async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>,verifyShell=false){
+  await assertCurrent();const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
   const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
   let out=Buffer.alloc(0),diagnostic='',failed=false,kill:ReturnType<typeof setTimeout>|undefined;
   const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
@@ -227,7 +227,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   await assertCurrent();
   tunnel=spawn('/usr/bin/ssh',[...guest.sshArgs,'-N','-T','-o','ExitOnForwardFailure=yes','-R','127.0.0.1:8787:127.0.0.1:8787','-R','127.0.0.1:5174:127.0.0.1:5174',guest.destination],{stdio:['ignore','ignore','pipe']});processes.add(tunnel);tunnel.stderr!.resume();tunnel.on('error',()=>{tunnelClosed=true});tunnel.once('close',()=>{tunnelClosed=true;void close().catch(()=>{})});
   let observed:any;const deadline=Date.now()+15000;
-  while(Date.now()<deadline){if(tunnelClosed)throw Error('Original local source forwards are unavailable');try{observed=await rpc('probe');break}catch(error){combined.throwIfAborted();if(Date.now()+500>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,500));}}
+  while(Date.now()<deadline){if(tunnelClosed)throw Error('Original local source forwards are unavailable');try{observed=await rpc('probe',undefined,true);break}catch(error){combined.throwIfAborted();if(Date.now()+500>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,500));}}
   if(!observed||tunnelClosed)throw Error('Original local Public API forward did not become healthy');
   if(observed.state!=='ready'){
    let archive:ReturnType<typeof heldResource>|undefined;
