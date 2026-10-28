@@ -295,6 +295,7 @@ async function main() {
   // Local isolated KV may start without credential files; authorization still
   // requires its normal seeded account and provider configuration.
   // Source Console uses the same unprivileged loopback composition on both platforms.
+  process.env.AGLIT_SOURCE_HOST_UI='1';
   process.env.AGLIT_LOCAL_APP_HOSTNAME='localhost';
   process.env.AGLIT_LOCAL_APP_PUBLIC_PROTOCOL='http';
   process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN='http://localhost:8788';
