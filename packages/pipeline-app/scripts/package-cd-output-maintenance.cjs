@@ -63,6 +63,7 @@ async function retryMac(packageName,stopped){
   if(typeof result.evidence!=='string'||path.dirname(result.evidence)!==path.join(selected.allocation.capsule,'collection-runs')||!UUID.test(path.basename(result.evidence,'.json'))||!result.evidence.endsWith('.json'))return {state:'deferred',result};
   const completion=files.read(result.evidence),value=completion&&JSON.parse(completion.bytes);
   if(value?.kind!=='aglit-normal-package-output-collection-v1'||value.version!==1||value.triggerId!==selected.allocation.id||!Number.isFinite(Date.parse(value.finishedAt)))return {state:'deferred',result};
+  if(!Array.isArray(value.deferred)||value.deferred.length||!Array.isArray(value.rows)||value.rows.some(row=>row.disposition==='deferred-original-custody-or-reference-change'||row.disposition==='preserved-references-or-adoption'&&(!row.referenceDeferral||row.referenceDeferral.unknownReaderCount!==0)))return {state:'deferred',result};
   return {state:'completed',result};
  }
  return {state:names.length?'deferred':'empty',reason:'no-adopted-terminal-trigger'};

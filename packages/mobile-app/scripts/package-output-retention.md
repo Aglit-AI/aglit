@@ -14,7 +14,7 @@ original native owner occurrence, ancestry and unchanged wrapper source remain
 mandatory. Repeated checks bind the same root and native lease directory.
 
 Before iOS output admission, the same normal build also retries at most one
-instrumented upload-scratch capsule whose original altool upload has a verified
+instrumented upload-scratch capsules whose original altool uploads have verified
 successful terminal result. This reuses `ios-upload-scratch.cjs`'s original
 admission lock, device/volume identity, native-reference checks, held payload
 hashes and durable per-member intent. It allocates no new upload or scratch
