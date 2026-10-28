@@ -66,6 +66,35 @@ API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
 
+### Standalone source SDK authorization
+
+The standalone `dev:api` entry enables an OS-local operator for its isolated
+`(Dev)` profile. Requests still require the private SDK credential and an actual
+loopback peer. The profile must remain owned by the current OS user and must not
+be writable by other users; its canonical IPC directory and discovery file must
+remain private, owned and free of symlinks. Missing or invalid credentials return
+401 even on routes with an optional OAuth alternative.
+
+This entry grants access to that development profile, not an enrolled guest,
+employee identity, managed device, production profile or model proxy. Enrolled
+and managed runtimes retain their existing authorization. Environment flags,
+routing IDs and HTTP headers cannot enable the source operator by themselves.
+
+A successful SDK request does not prove model readiness. When the user requests
+proxy-backed validation, use the existing approved proxy identity on its original
+host through the canonical signed proxy helper. Verify native Codex discovery and
+an actual completed response, then explicitly configure the source API's
+`AGLIT_LOCAL_MODEL_PROXY_BASE_URL` and `AGLIT_PROXY_DUMMY_TOKEN`. The dummy value
+selects the local signer; the signer's existing identity authenticates upstream.
+Do not copy a private key, mint a fake registration or substitute personal OAuth.
+
+Keep a task-owned diagnostic signer independent of the SSH connection, record its
+PID and output, and stop it only after the exact chat's provider/tool work is
+terminal. Native discovery and a health response alone do not establish chat
+execution. Inspect the session provider config and correlate the real tool calls
+with the signer requests. A standalone direct Codex account run still requires
+the supported original Host-approved account handoff; it is not a proxy fallback.
+
 ### Explicit lean desktop preset
 
 Use `pnpm run dev:lean` (or `node scripts/dev/dev.js --preset=lean`) when the

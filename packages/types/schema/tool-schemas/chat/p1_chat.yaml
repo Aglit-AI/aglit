@@ -38,6 +38,9 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      coverImageAssetUri:
+        type: [string, 'null']
+        description: Persistent session-scoped chat cover. Null uses automatic previews.
       workspaceId:
         type: string
         description: Persisted owning workspace. Presentation linkage never grants access.

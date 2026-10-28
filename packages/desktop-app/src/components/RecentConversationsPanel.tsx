@@ -1867,7 +1867,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const activePreviewFramePath = resolvePreviewFramePathFromToolExecutions(
         activeConversation?.toolExecutions
       );
-      const previewFramePath = activePreviewFramePath ?? summaryPreviewFramePath;
+      const coverImageAssetUri = pickNonEmptyString(summaryContext?.coverImageAssetUri);
+      const previewFramePath = coverImageAssetUri ?? activePreviewFramePath ?? summaryPreviewFramePath;
       if (!previewFramePath) {
         continue;
       }

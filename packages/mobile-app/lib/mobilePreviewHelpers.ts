@@ -155,6 +155,9 @@ export const resolveConversationPreviewFramePath = (
     | Record<string, unknown>
     | undefined;
   const candidate =
+    (typeof sessionContext?.coverImageAssetUri === 'string' && sessionContext.coverImageAssetUri.trim()
+      ? sessionContext.coverImageAssetUri
+      : null) ??
     (typeof sessionContext?.recentPreviewFramePath === 'string'
       ? sessionContext.recentPreviewFramePath
       : null) ??

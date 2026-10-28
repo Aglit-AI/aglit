@@ -1,3 +1,4 @@
+import { isSourceDevelopmentSdkOperator } from '../../source-development-sdk-operator';
 import { customerPhoneScope } from '../services/devices/customer-phone-scope';
 import { isOwnedToolResult } from './canonical-tool-result-read-scope';
 import { assertManagedCustomToolScope } from './managed-custom-tool-scope';
@@ -112,6 +113,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if (!isAuthenticatedLocalSdkRequest(req) ||
       !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')) throw Error('Private guest operator required');
   const storage=container.resolve<FileStorageManager>('StorageManager');
+  // A private standalone development profile has an OS-local operator, not an employee.
+  if (isSourceDevelopmentSdkOperator(req, storage.userDataPath)) return;
   const owner=readCustomerGuestLocalOwner();
   const local=process.env.AGLIT_LOCAL_GUEST==='1';
   const deviceId=getLocalSessionDeviceId();

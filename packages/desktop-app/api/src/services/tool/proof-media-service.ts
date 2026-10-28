@@ -180,6 +180,25 @@ const scopedUriForLocalPath = (asset: ScopedAsset, localPath: string): string | 
   return `/session-assets/${encodeURIComponent(asset.scope)}/${encodeURIComponent(asset.sessionId)}/${encodePath(relativePath)}`;
 };
 
+/** Resolve an existing image using the same session boundary as proof media. */
+export const resolveSessionImageAsset = (options: {
+  assetUri: string;
+  agentId: string;
+  sessionId: string;
+  agentSessionPath: string;
+}): { assetUri: string; assetPath: string } | null => {
+  const source = resolveScopedAsset(options);
+  if (
+    !source ||
+    !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(inferMimeType(source.localPath))
+  ) return null;
+  // A symlink inside a session must not turn a cover into an arbitrary file read.
+  const sessionRoot = fs.realpathSync(source.sessionPath);
+  const assetPath = fs.realpathSync(source.localPath);
+  if (!assetPath.startsWith(`${sessionRoot}${path.sep}`)) return null;
+  return { assetUri: source.assetUri, assetPath };
+};
+
 export const resolveProofMedia = async (options: {
   agentId: string;
   sessionId: string;
