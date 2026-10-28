@@ -11,6 +11,11 @@ complete. The request must identify that exact profile, engine, VM configuration
 physical host and guest identity. IDs do not grant admission; the adapter checks
 the records, signed engine, held disk and existing guest SSH custody again.
 
+During first setup, signing in and saving the provider/model choices authorizes
+their session handoff to the enrolled VM. Host proceeds automatically without a
+second account-connection confirmation. Existing owner, enrollment and durable
+handoff checks still apply; reconnect never overwrites a guest-owned session.
+
 Keep a canonical, owned 0600 request outside the checkout, matching
 `packages/host-app/dev/existing-mac-store-source.schema.json`. Do not copy or
 migrate a base sandbox profile to make it match. A base-profile installation

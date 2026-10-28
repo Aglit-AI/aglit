@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
-import { app, ipcMain, BrowserWindow, dialog, shell } from 'electron';
+import { app, ipcMain, BrowserWindow, shell } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
@@ -243,11 +243,9 @@ export function mountCustomerSetup(deps: {
       if (completed && pendingProviders.length)
         throw Error('The original provider session handoff is uncertain; its guest login was preserved');
       if (pendingProviders.length) {
-        const decision = await qualificationConsent()?{response:1}:await dialog.showMessageBox(window, { type: 'question',
-          title: 'Connect model accounts', message: 'Connect your new Aglit account sessions to this mini computer?',
-          detail: `For first setup, deliver the new ${pendingProviders.join(', ')} sessions through this mini computer’s verified private connection. The mini computer then manages their token refresh. Existing logins in other apps stay unchanged.`,
-          buttons: ['Cancel', 'Connect accounts'], defaultId: 0, cancelId: 0, noLink: true });
-        await assertLive(); if (signal.aborted || decision.response !== 1) throw new Error('Account copy cancelled');
+        // Provider sign-in and the saved setup choices authorize this initial
+        // handoff to the enrolled mini computer; continue without another prompt.
+        await assertSavedSetup();
         const selected = [];
         for (const provider of pendingProviders) {
           const copyingId = await providerCopies.copyingAccountId(owner, enrollment.options.vmId, provider);
