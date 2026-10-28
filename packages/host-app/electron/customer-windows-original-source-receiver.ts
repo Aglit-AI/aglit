@@ -135,7 +135,7 @@ export function customerWindowsOriginalSourceCheckoutVerifier(sourceRoot:string,
 export type CustomerWindowsOriginalSourceResponse = Readonly<{
   kind:'aglit-windows-original-source-response-v1';requestId:string;
   status:'renderer-source-ready'|'stopped'|'rejected'|'runtime-ready'|'runtime-reload-unavailable';backendReload:'unavailable'|'signed-runtime';
-  generationId?:string;sourceCommit?:string;supervisorPid?:number;
+  generationId?:string;sourceCommit?:string;supervisorPid?:number;incomingArchiveRetained?:boolean;
   leaseId?:string;sourceSha256?:string;expiresAt?:number;
 }>;
 

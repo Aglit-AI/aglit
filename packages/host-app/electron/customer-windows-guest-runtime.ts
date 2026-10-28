@@ -516,7 +516,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error('Runtime transfer source changed');
   const result=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'activate',owner:v.enrollment,nodeSha256:customerWindowsHostTransport.sha256,program:Buffer.from(customerWindowsDevelopmentRuntimeActivation).toString('base64'),data:{archive:staged.archive,archiveSha256:input.archiveSha256,sourceCommit:input.sourceCommit,requestId}},undefined,790000));
   await this.assertEnrolledVm(v.vmId);
-  if(result.generationId!=='dev-'+requestId||result.sourceCommit!==input.sourceCommit||!Number.isSafeInteger(result.supervisorPid)||result.supervisorPid<1)throw Error('Original development runtime result unavailable');
+  if(result.generationId!=='dev-'+requestId||result.sourceCommit!==input.sourceCommit||!Number.isSafeInteger(result.supervisorPid)||result.supervisorPid<1||typeof result.incomingArchiveRetained!=='boolean')throw Error('Original development runtime result unavailable');
   return result;
  }
 
