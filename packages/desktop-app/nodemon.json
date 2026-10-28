@@ -1,7 +1,7 @@
 {
   "watch": [
     "electron/**/*",
-    "src/components/chat/live-stream/**/*",
+    "shared/**/*",
     "./api/src/**/*",
     "../model-proxy-service/src/**/*",
     "../host-setup-shared/src/**/*",

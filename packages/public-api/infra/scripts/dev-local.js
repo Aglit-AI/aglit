@@ -1378,7 +1378,7 @@ ensureOpenApiGeneratedTypesAreCurrent();
 for (const [name, script, output] of [
   ['shared-ui', 'build:management', 'dist/management/index.js'],
   ['pipeline-app', 'build:ui', 'dist/index.js'],
-  ['team-app', 'build', 'dist/index.js'],
+  ['team-app', 'build:module', 'dist/index.js'],
 ]) {
   const packageRoot = path.join(REPO_ROOT, 'packages', name);
   if (getLatestMtimeMs(path.join(packageRoot, 'src')) > getLatestMtimeMs(path.join(packageRoot, output))) {

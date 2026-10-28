@@ -1079,7 +1079,7 @@ async function main() {
       for (const [packageName, script] of [
         ['@aglit-ai/shared-ui', 'build:management'],
         ['@aglit-ai/pipeline-app', 'build:ui'],
-        ['@aglit-ai/team-app', 'build'],
+        ['@aglit-ai/team-app', 'build:module'],
       ]) {
         await runCommand('pnpm', ['--filter', packageName, 'run', script], ROOT_DIR, 'MANAGEMENT-UI-BUILD');
       }

@@ -57,10 +57,13 @@ function assertRecoveryLease(){
 if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual||planLegacyNx||recoverLegacyNx||planFailedHost||recoverFailedHost)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
-const endpoint=require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config);
-const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim();
-const ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
+let endpoint;
 async function api(body){
+ // Local native retention uses the original local guards without cloud access.
+ // Require remote authority only for branches that actually call the runner.
+ endpoint??=require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config);
+ const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim();
+ const ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  if(!response.ok){const error=Error('Retention authorization unavailable ('+response.status+')');error.status=response.status;throw error;}
  return response.json();
