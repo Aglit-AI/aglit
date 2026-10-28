@@ -16,7 +16,12 @@ function createAutomaticControllerAdoption({supervisor,initialCandidate,installe
   if(!initial.ready&&['idle','activating','interrupted'].includes(initial.phase)){
    try{
     const candidate=await initialCandidate();
-    if(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection())await supervisor.restore(candidate);
+    if(initial.phase==='interrupted'||initial.phase==='activating'&&supervisor.hasSelection()){
+     await supervisor.restore(candidate);
+     // Restoring the exact selected worker recovers its original custody. Then
+     // hand it off normally if the installed Desktop contains a newer worker.
+     await supervisor.adopt(candidate);
+    }
     else await supervisor.adopt(candidate);
     lastError='';
    }catch{report('Installed pipeline worker readiness or custody could not be confirmed.');}
