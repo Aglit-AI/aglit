@@ -19,6 +19,10 @@ P00000: Never use the user's personal name in a package name, bundle identifier,
 
 Do not hard-code a localized checkout price or invent trial eligibility. Store catalog and verified entitlement determine the offer. Never grant access from local flags, an unverified receipt, client-decoded JWS, pending payment or cancellation. Finish transactions only after the owning verification boundary accepts them. Keep existing immutable account binding and schema validation.
 
+## Free access before purchase
+
+The user requested free app use before presenting the purchase requirement across Mini Computers, Personas and Buddy. Treat a developer-funded evaluation entitlement separately from a store subscription introductory offer: using the app must not enroll someone in recurring billing. Read [cross-store free-access guidance](references/free-access-policy.md) before changing duration, entitlement gates, onboarding or store offers. Preserve existing paid ownership and the requested dismissible purchase flow after evaluation expiry. The new product intent supersedes earlier upfront-gate preferences; it does not authorize an unverified local timer or establish native delivery.
+
 ## Purchase screen
 
 Show the actual subscription title, duration, localized renewal price, eligible trial and subsequent charge, automatic renewal/cancellation conditions, Restore Purchases, subscription management, privacy policy and Terms of Use. Apple Standard EULA is `https://www.apple.com/legal/internet-services/itunes/dev/stdeula/`; supplemental AI-use terms do not replace it. Preserve the Persona terms gate before purchase/model/voice hooks.
