@@ -47,7 +47,8 @@ async function buildRuntimeRelease(options) {
   if (options.installDependencies) run(['install', '--frozen-lockfile', '--ignore-scripts', '--filter', '@aglit-ai/desktop-app...'], repo);
   // No prebuild hook: it rebuilds native helpers and installs Electron. This
   // preset only generates contracts, compiles shared code/API/UI and bundles JS.
-  run(['run', 'build:deps']);
+  // Source generations compile interfaces/dependencies without regenerating native branding.
+  run(['run', 'build:deps:source']);
   run(['run', 'build:ui']);
   run(['run', 'build:api']);
   run(['run', 'build:electron']);
