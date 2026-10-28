@@ -114,6 +114,7 @@ async function main(){
  });
  if(!selected||Object.keys(selected).sort().join(',')!=='requestId,response'||selected.requestId!==requestId||!local(selected.response)||path.win32.basename(selected.response)!=='response.json'||path.win32.basename(path.win32.dirname(selected.response))!==requestId)
   throw Error('Fixed private source response path required');
+ process.stderr.write('Original Windows development request '+requestId+' ('+request.action+')\n');
  const deadline=Date.now()+(request.action==='reload-runtime'?14*60000:90000);
  while(Date.now()<deadline){
   try{

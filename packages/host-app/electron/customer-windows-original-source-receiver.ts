@@ -186,7 +186,7 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
           // Signed guest runtime admission owns code validity and generation drain.
           // Reload does not depend on a renderer lease or its checkout HEAD.
           await admitPath(request.archivePath,false,false);
-          const result=await deps.reloadRuntime({archivePath:request.archivePath,archiveSha256:request.archiveSha256,sourceCommit:request.sourceCommit});
+          const result=await deps.reloadRuntime({requestId,archivePath:request.archivePath,archiveSha256:request.archiveSha256,sourceCommit:request.sourceCommit});
           response={kind:'aglit-windows-original-source-response-v1',requestId,status:'runtime-ready',backendReload:'signed-runtime',...result};
         }
       }else if(request.action==='stop'){

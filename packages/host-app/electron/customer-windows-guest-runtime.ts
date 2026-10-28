@@ -509,7 +509,7 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   const bytes=await fs.promises.readFile(input.archivePath);
   if(createHash('sha256').update(bytes).digest('hex')!==input.archiveSha256)throw Error('Signed runtime archive changed');
   await this.ensureHostTransport(v);
-  const requestId=randomUUID();
+  const requestId=input.requestId;
   const staged=JSON.parse(await this.runRecord(v,customerWindowsDevelopmentRuntimeProgram,{action:'stage',owner:v.enrollment,requestId},undefined,30000));
   await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',input.archivePath,staged.archive],undefined,120000));
   const after=await fs.promises.lstat(input.archivePath);
