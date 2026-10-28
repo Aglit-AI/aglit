@@ -145,7 +145,7 @@
               "path": {
                 "type": "string",
                 "maxLength": 512,
-                "pattern": "^desktop-app/[A-Za-z0-9_./-]+$"
+                "pattern": "^(desktop-app/|types/schema/)[A-Za-z0-9_./-]+$"
               },
               "bytes": {
                 "type": "integer",
@@ -215,7 +215,7 @@
                   "path": {
                     "type": "string",
                     "maxLength": 512,
-                    "pattern": "^desktop-app/[A-Za-z0-9_./-]+$"
+                    "pattern": "^(desktop-app/|types/schema/)[A-Za-z0-9_./-]+$"
                   },
                   "bytes": {
                     "type": "integer",
@@ -250,7 +250,7 @@
               "path": {
                 "type": "string",
                 "maxLength": 512,
-                "pattern": "^desktop-app/[A-Za-z0-9_./-]+$"
+                "pattern": "^(desktop-app/|types/schema/)[A-Za-z0-9_./-]+$"
               },
               "bytes": {
                 "type": "integer",

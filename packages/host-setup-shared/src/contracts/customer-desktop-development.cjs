@@ -6,7 +6,7 @@ function parseDevelopmentGeneration(value){
  const fail=()=>{throw Error('A complete public Desktop development generation is required')};
  const closed=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===k;
  const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
- const sourcePath=p=>typeof p==='string'&&p.length<=512&&/^desktop-app\/[A-Za-z0-9_./-]+$/.test(p)&&
+ const sourcePath=p=>typeof p==='string'&&p.length<=512&&/^(?:desktop-app\/|types\/schema\/)[A-Za-z0-9_./-]+$/.test(p)&&
   !p.split('/').some(s=>!s||s==='.'||s==='..'||s==='node_modules'||s==='bin'||s==='runtime'||s.startsWith('.env'))&&
   !/\.(?:node|dylib|so|dll|exe|map)$/.test(p);
  if(!closed(value,'files,generationSha256,kind,manifest')||value.kind!=='aglit-desktop-source-generation-v1'||!hash(value.generationSha256)||
