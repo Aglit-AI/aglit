@@ -188,9 +188,9 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
       pointerEvents={dismissed ? 'auto' : 'none'} accessibilityElementsHidden={!dismissed}
       importantForAccessibility={dismissed ? 'auto' : 'no-hide-descendants'}>
     <MobileSubscriptionWelcome active={dismissed} accountEmail={accountEmail}
-    checking={checking} busy={busy} canRestore={iap.connected} error={error}
+    busy={busy} canRestore={iap.connected} error={error}
     onViewPlans={() => { if (dismissedRef.current) openPlans(); }} onRestore={() => void restore()}
-    onCheckAccess={() => void refresh().catch(() => {})} onSwitchAccounts={onSignOut} />
+    onSwitchAccounts={onSignOut} />
     </View>
     {!dismissed ? <MobileSubscriptionPage accountEmail={accountEmail}
     onClose={closePlans}

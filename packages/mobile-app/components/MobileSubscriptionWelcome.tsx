@@ -6,18 +6,16 @@ import { MobilePublicWelcomeWebView } from './MobilePublicWelcomeWebView';
 type Props = {
   active: boolean;
   accountEmail: string | null;
-  checking: boolean;
   busy: boolean;
   canRestore: boolean;
   error: string;
   onViewPlans(): void;
   onRestore(): void;
-  onCheckAccess(): void;
   onSwitchAccounts(): void;
 };
 
 /** The unpaid account home. Purchase terms and checkout live on a separate page. */
-export function MobileSubscriptionWelcome({ active, accountEmail, checking, busy, canRestore, error, onViewPlans, onRestore, onCheckAccess, onSwitchAccounts }: Props) {
+export function MobileSubscriptionWelcome({ active, accountEmail, busy, canRestore, error, onViewPlans, onRestore, onSwitchAccounts }: Props) {
   const [showGuide, setShowGuide] = useState(false);
   const [linkError, setLinkError] = useState('');
   const open = async (url: string) => {
@@ -48,13 +46,12 @@ export function MobileSubscriptionWelcome({ active, accountEmail, checking, busy
       {accountEmail ? <Text style={s.details}>{accountEmail}</Text> : null}
       <View style={s.accountActions}>
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.action, busy && s.disabled]} onPress={onSwitchAccounts}><Text style={s.actionText}>Switch accounts</Text></TouchableOpacity>
-        <TouchableOpacity accessibilityRole="button" disabled={checking || busy} style={[s.action, (checking || busy) && s.disabled]} onPress={onCheckAccess}><Text style={s.actionText}>{checking ? 'Checking access…' : 'Check access'}</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" disabled={busy || !canRestore} style={[s.action, (busy || !canRestore) && s.disabled]} onPress={onRestore}><Text style={s.actionText}>Restore purchases</Text></TouchableOpacity>
       </View>
       {error ? <Text accessibilityRole="alert" style={s.details}>{error}</Text> : null}
     <View style={s.footer}>
-      {Platform.OS === 'ios' ? <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}><Text style={s.footerText}>Terms of Use</Text></TouchableOpacity> : null}
-      <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open('https://aglit.ai/terms/')}><Text style={s.footerText}>Terms</Text></TouchableOpacity>
+      {Platform.OS === 'ios' ? <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}><Text style={s.footerText}>Apple EULA</Text></TouchableOpacity> : null}
+      <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open('https://aglit.ai/terms/')}><Text style={s.footerText}>Aglit Terms</Text></TouchableOpacity>
       <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open('https://aglit.ai/privacy/')}><Text style={s.footerText}>Privacy</Text></TouchableOpacity>
     </View>
     {linkError ? <Text accessibilityRole="alert" style={s.details}>{linkError}</Text> : null}
