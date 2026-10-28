@@ -37,7 +37,7 @@ const physicalInputs=new Set(["packages/host-setup-shared/src/contracts/customer
 function physicalSourceAllowed(relative){return physicalInputs.has(relative)||relative.includes('node_modules/')&&sourceAllowed(relative);}
 function browserSourceAllowed(relative){
  if(['packages/host-app/src/setup-renderer.tsx','packages/types/src/provider-types.ts','packages/types/src/realtime-voice-selection.ts'].includes(relative))return true;
- if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
+ if(['CustomerSetupFields.tsx','CustomerSetupEntry.tsx','CustomerLocalSetupPage.tsx','ComputerSetupAdvancedSettings.tsx','CustomerProgressRing.tsx','CustomerSetupStateHeader.tsx','CustomerVmResourceSettings.tsx','CustomerVmControls.tsx','customerSetupBridge.ts','customerSetupFailureMessage.ts','customerProviderImages.ts','ProductIntroduction.tsx','product-intro-copy.json','product-intro-assets.ts'].some(name=>relative==='packages/host-setup-shared/src/ui/'+name))return true;
  if(['customer-local-setup-contract.ts','customer-windows-configured-agent.ts','customer-windows-setup-save-failure.ts','customer-oauth-account.ts','customer-computer-resources.ts','customer-computer-setup.ts'].some(name=>relative==='packages/host-setup-shared/src/contracts/'+name))return true;
  // Only React's browser renderer closure; no Node, Electron or provider runtime.
  return /(?:^|\/)node_modules\/(?:react|react-dom|scheduler)\//.test(relative);
@@ -177,16 +177,20 @@ async function build(output){
   const setupPath=/export const CUSTOMER_HOST_SETUP_PATH = '(\/[a-z0-9/-]+)' as const;/.exec(consoleSource??'')?.[1];
   if(!publicOrigin||!setupPath)throw compiledInputError('public-ui-origin','packages/host-setup-shared/src/contracts/customer-host-console.ts');
  compileStage='browser-styles';
-  const styleName='packages/host-app/src/setup.css',stylePath=path.join(repo,styleName),styleFd=fs.openSync(stylePath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const styleNames=['packages/host-app/src/setup.css','packages/host-setup-shared/src/ui/product-introduction.css'];
+  const stylePath=path.join(repo,styleNames[0]);
+  for(const styleName of styleNames){
+  const heldStylePath=path.join(repo,styleName),styleFd=fs.openSync(heldStylePath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   try{
    const st=fs.fstatSync(styleFd);if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||st.mode&0o022))||st.size<1||st.size>65536)throw Error('Canonical compiler input required');
-   const bytes=fs.readFileSync(styleFd);if(!bytes.equals(execFileSync('git',['-C',repo,'show',source+':'+styleName],{stdio:['ignore','pipe','ignore'],maxBuffer:65536}))||inputStamp(fs.fstatSync(styleFd))!==inputStamp(st)||inputStamp(fs.lstatSync(stylePath))!==inputStamp(st))throw Error('Compiler input differs from frozen Git');
-   if(compilerCustody)await compilerCustody.admit(stylePath,bytes);
-   snapshots.set(stylePath,{fd:styleFd,st,bytes,relative:styleName});inputs.set(styleName,hash(bytes));
+   const bytes=fs.readFileSync(styleFd);if(!bytes.equals(execFileSync('git',['-C',repo,'show',source+':'+styleName],{stdio:['ignore','pipe','ignore'],maxBuffer:65536}))||inputStamp(fs.fstatSync(styleFd))!==inputStamp(st)||inputStamp(fs.lstatSync(heldStylePath))!==inputStamp(st))throw Error('Compiler input differs from frozen Git');
+   if(compilerCustody)await compilerCustody.admit(heldStylePath,bytes);
+   snapshots.set(heldStylePath,{fd:styleFd,st,bytes,relative:styleName});inputs.set(styleName,hash(bytes));
   }catch(error){fs.closeSync(styleFd);throw error;}
+  }
   const tailwind=own('tailwindcss'),tailwindRequire=createRequire(require.resolve('tailwindcss/package.json',{paths:[controller]}));
   const content=Object.keys(results[1].metafile.inputs).map(name=>{const snapshot=snapshots.get(fs.realpathSync(path.resolve(name)));return snapshot&&!snapshot.relative.includes('node_modules/')?{raw:snapshot.bytes.toString('utf8'),extension:'tsx'}:null;}).filter(Boolean);
-  const css=(await tailwindRequire('postcss')([tailwind({content,theme:{extend:{}},plugins:[]})]).process(snapshots.get(stylePath).bytes.toString('utf8'),{from:stylePath,map:false})).css;
+  const css=(await tailwindRequire('postcss')([tailwind({content,theme:{extend:{}},plugins:[]})]).process(styleNames.map(name=>snapshots.get(path.join(repo,name)).bytes.toString('utf8')).join('\n'),{from:stylePath,map:false})).css;
   const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aglit Mini Computer</title><link rel="stylesheet" href="/setup.css"><script defer src="/setup.js"></script></head><body><div id="root"></div><noscript>Open the installed Aglit app to finish setup.</noscript></body></html>';
  compileStage='native-input-close';
   if(compilerCustody)await compilerCustody.close();

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "inputs": {
+    "packages/host-setup-shared/src/ui/ProductIntroduction.tsx": "d101d16e247eabf1919cf7e57cd9e6946ae8126d85b1a9fa3cb458b0e5798d81",
+    "packages/host-setup-shared/src/ui/product-intro-assets.ts": "afbef489ea11272df6e0ef943fb7190df04a85f004859e6f02fc683e3e448cd3",
+    "packages/host-setup-shared/src/ui/product-intro-copy.json": "2717af6303ce63c9f1640dc1163e97194998052041984b7a56b4c870e59a6a37",
+    "packages/host-setup-shared/src/ui/product-introduction.css": "5f1f3e9a6e6501709c681957636415ac905214dc10dcf2a754ec804e7400aa76",
+    "scripts/mobile/build-product-welcome.cjs": "78373a767747b98b81952562b48fdb456bb947e3c9ccb2e89d2a50d1095a47f4"
+  },
+  "documentModuleSha256": "3acc09b2e2b0de3663069b05370abe5c2c601a8baf6fb281e49e8f36a3f98203",
+  "htmlSha256": "8a95bb22d890406239838dbcd54ccf3cfe35c8a6f52d091163d23a98808fdfad",
+  "htmlBytes": 199844,
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  }
+}

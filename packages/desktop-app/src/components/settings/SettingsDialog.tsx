@@ -1,4 +1,4 @@
-import { SharedSubscriptionSettings } from './SharedSubscriptionSettings';
+import { SubscriptionIntroduction } from './SubscriptionIntroduction';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -2444,7 +2444,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         );
       case 'billing-overview':
-        return <SharedSubscriptionSettings onClose={onClose} userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
+        return <SubscriptionIntroduction userId={user?.id} client={settingsPublicApiClient} nativeStatus={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? readNativeSubscription : undefined} openExternal={isCustomerHostGuestView() || typeof window.electronAPI?.invoke === 'function' ? handleOpenExternalUrl : undefined} />;
       case 'account-spoof':
         return (
           <div className={settingsWarningCardClassName}>
@@ -3452,7 +3452,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       <Dialog
         isOpen={isOpen && !isLoginDialogOpen}
         onClose={onClose}
-        maxWidth="3xl"
+        maxWidth={selectedSettingsSectionMeta?.id === 'billing-overview' ? '6xl' : '3xl'}
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
         description={
           selectedSettingsSectionMeta?.description ?? selectedSettingsTabMeta.description

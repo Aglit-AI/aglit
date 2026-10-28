@@ -14,6 +14,8 @@ import {runtimeAPI} from '../../api/runtime-api';
 import type {ApiAgent} from '../../types/api';
 import {clearRemoteRuntimeWindowState} from '../../config/remote-runtime';
 import {resolveInitialLocalView} from '../../config/app-startup-paths';
+import productIntro from '../../../../host-setup-shared/src/ui/product-intro-copy.json';
+import '../../../../host-setup-shared/src/ui/product-introduction.css';
 
 const Product=lazy(()=>import('../../App'));
 /** Public metadata-free entry. Local state is supplied only by the native bridge;
@@ -61,7 +63,8 @@ export function NativeRuntimeConsolePage(){
   return()=>{cancelled=true;stopObserving();if(timer)clearTimeout(timer);leavePrivateNativeRuntimeView();};
  },[host]);
  if(!host&&!setup)return <main className="mx-auto min-h-screen max-w-xl space-y-4 bg-white px-6 py-16 text-neutral-950">
-  <h1 className="text-3xl font-semibold">Set up your mini computer</h1>
+  <h1 className="text-3xl font-semibold">{productIntro.titleLead} {productIntro.titleEnd}</h1>
+  <p className="text-neutral-600">{productIntro.description}</p>
   <p className="text-neutral-600">Open this page in the Aglit app to set up a mini computer. You can get started without signing in.</p>
   <a className="inline-block rounded-lg bg-neutral-950 px-4 py-2 text-white" href="https://aglit.ai/">Download Aglit</a>
   <a className="ml-4 text-neutral-700 underline" href="/">Open Console</a>
