@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 if (process.platform === 'darwin') {
-  require('../packages/host-app/scripts/dev-mac-native.cjs').main().catch(error => {
+  require('../packages/host-app/scripts/start-mac-host.cjs').main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

@@ -53,11 +53,64 @@ relaunch. The Host owns first setup and every VM lifecycle action. No existing
 VM adapter or VM request file is required. Guest Desktop API HMR is a separate
 boundary and must not be inferred from Host renderer reload.
 
+The old Host guest source launcher has been removed. The existing Desktop
+[prebuilt watcher](../../packages/desktop-app/scripts/dev-electron-watcher.js)
+still skips source compilation and watching when `AGLIT_DEV_PREBUILT_ENTRY` is
+set; `rs` then reuses the same bundle. A Desktop-owned initial signed source
+handoff and subsequent backend reload integration remain missing from the
+canonical Host entry. A packaged guest, a syntax-checked adapter, or a Host
+controller reload does not prove this guest edit loop works. Preserve the
+original signed helpers, account/profile, source admission and generation drain
+guards. Never patch a live `host-builds/<hash>` directory.
+
 The separate [local packaged guest producer](../../packages/host-app/dev/local-packaged-customer-guest.cjs)
 builds the production entry with `NODE_ENV=production`, runs `build:ui` plus the
 API and Electron builders, and packages static assets into the signed app's
 ASAR. This packaged guest provides **neither renderer nor API HMR**. Use it for
 whole-journey and package acceptance, rather than the per-edit loop.
+
+### Development orchestration to implement
+
+Use one development entry and four levels of change. These are implementation
+targets, not measured guarantees for the current enrolled guest:
+
+| Changed component | Required work | Warm edit target |
+| --- | --- | --- |
+| Renderer | Vite HMR in the existing window | Under 1 second |
+| API route or tool handler | Replace the affected handler while retaining services | Under 3 seconds |
+| Runtime service or provider | Build and select a new immutable JavaScript generation; drain existing owners | Under 10 seconds |
+| Native helper, entitlement or runtime ABI | Rebuild the affected signed shell through its existing workflow | Separate native acceptance |
+
+Host creates each development VM once. After enrollment, a Desktop-owned source
+handoff must reuse that VM's original account and profile and start the existing
+Desktop watcher. A generic development shell should keep its signed native
+resources independent of VM-specific source paths. Admit the private source
+workspace separately for the original owner; ordinary JavaScript edits, new
+modules and schema edits must not require re-signing a native shell. Native
+payload and dependency ABI changes still require their appropriate admission.
+
+Reuse the existing Vite renderer and runtime-generation supervisor. The
+standalone API watcher already separates handler reloads from service reloads;
+its full service reload disposes native input and Codex computer providers, so
+it cannot transparently reload active provider work. Use the existing readiness
+and draining lifecycle for those changes. Keep compiler contexts and dependency
+caches warm, and retain a single runtime owner per profile. Changing Host
+UI/controller source should eventually reconnect to a stable VM owner rather
+than suspend and resume the VM as part of each edit.
+
+Setup, recovery and source iteration need separate entry paths through the same
+product owners. Retry only the failed setup phase, expose its readable cause,
+and retain completed downloads and provisioning. Check usable guest filesystem
+capacity and upgrade staging requirements before installation. Increasing an
+ASIF image's logical capacity does not establish that its main APFS filesystem
+grew; preserve the original Recovery partition and VM identity.
+
+Qualify this loop on each original physical development Mac with the same VM
+identity before and after: show a renderer edit, a changed API/tool result, an
+actual Codex response and a working computer action and stream. Record source
+revision, native ABI, guest identity, reload duration and readiness failure in
+one development status view. Native packaging and TestFlight acceptance follow
+that product proof instead of serving as the per-edit loop.
 
 ### Standalone source SDK authorization
 
