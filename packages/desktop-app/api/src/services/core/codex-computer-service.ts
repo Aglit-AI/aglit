@@ -781,7 +781,7 @@ export class CodexComputerService {
           runtime = error.runtime;
         }
         if (runtime.idle) clearTimeout(runtime.idle);
-        // An explicit stop still cancels busy input immediately. Only a vendor
+        // Once this stop owns the barrier, cancel busy input. Only a vendor
         // migration drains actions; this barrier just joins positive closure.
         await this.closeRuntime(runtime); await this.awaitChildClosure(runtime);
       }
