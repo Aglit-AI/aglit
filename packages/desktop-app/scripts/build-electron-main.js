@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const esbuild = require('esbuild');
+const developmentBundler = require('./development-esbuild-context.cjs');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
@@ -200,7 +201,7 @@ async function build() {
     if (fs.existsSync(tempOutDir)) {
       fs.rmSync(tempOutDir, { recursive: true, force: true });
     }
-    const mainBuild = await esbuild.build({
+    const mainBuild = await developmentBundler.build(esbuild,'electron-main',{
       loader: { '.py': 'text', '.sh': 'text', '.ps1': 'text' },
       metafile: true,
       entryPoints,
@@ -271,7 +272,7 @@ async function build() {
       console.log(`[build-control-plane] Wrote supervisor bundles to ${outDir}`);
       return;
     }
-    await esbuild.build({
+    await developmentBundler.build(esbuild,'publisher-renderer',{
       entryPoints: { 'persistent-desktop-publisher-renderer': publisherRendererEntry },
       bundle: true,
       platform: 'browser',
@@ -372,6 +373,7 @@ async function build() {
   } catch (error) {
     console.error('[build-electron-main] esbuild failed');
     console.error(error);
+    if(process.env.AGLIT_DESKTOP_BUILD_WORKER==='1')throw error;
     process.exit(1);
   }
 }
@@ -380,4 +382,4 @@ if (require.main === module) {
   build();
 }
 
-module.exports = { stageMainRuntimeResources };
+module.exports = { stageMainRuntimeResources, build };
