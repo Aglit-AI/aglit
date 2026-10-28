@@ -56,7 +56,10 @@ if($r.launcher -cne $exe -or $selected.sourceSessionId -cne $r.sourceSessionId){
 if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $selected.shell.executableSha256){throw 'Original native source shell changed'}
 $application=Join-Path $parent 'application';$packaged=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($application+'\',[StringComparison]::OrdinalIgnoreCase)})
 if($packaged.Count){throw 'The original packaged Desktop is still running; preserve its active work before source handoff'}
-$running=@(Get-CimInstance Win32_Process -Filter "Name='electron.exe'"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.Equals($exe,[StringComparison]::OrdinalIgnoreCase)})
+$nativeProcesses=@(Get-CimInstance Win32_Process -Filter "Name='electron.exe'"|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.Equals($exe,[StringComparison]::OrdinalIgnoreCase)})
+$nativeIds=@($nativeProcesses|ForEach-Object {[uint32]$_.ProcessId})
+$running=@($nativeProcesses|Where-Object {$_.ParentProcessId -notin $nativeIds -and $_.CommandLine -match ('(?:^|\s)--aglit-windows-source-session='+[regex]::Escape($r.sourceSessionId)+'(?:\s|$)') -and $_.CommandLine -notmatch '(?:^|\s)--type='})
+if($nativeProcesses.Count -and !$running.Count){throw 'Unknown original source process ownership; preserved'}
 if($running.Count -gt 1){throw 'Competing original source controllers are preserved'}
 if(!$running.Count){
  $name='Aglit Source Development '+$r.owner.installationId+' '+$r.sourceSessionId;$arguments='--aglit-windows-source-session='+$r.sourceSessionId+' --aglit-development-generation='+$r.generationSha256
