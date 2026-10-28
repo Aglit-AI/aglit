@@ -43,7 +43,8 @@ async function buildHostSource(root,sourceId,signal,sourceInput){
   });
   try{
    console.info(JSON.stringify({kind:'aglit-development-host-build-v1',phase:'dependencies'}));
-   await run(pnpm,['install','--filter','@aglit-ai/desktop-app...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone']);
+   // The root has the same package name; admit only this directory's closure.
+   await run(pnpm,['install','--filter','{./packages/desktop-app}...','--frozen-lockfile','--ignore-scripts','--package-import-method=clone'],root);
    // Interfaces are generated from canonical schemas in a fresh sparse checkout.
    // Invoke that preparation explicitly, without the unrelated branding prebuild.
    await run(pnpm,['--filter','@aglit-ai/types','run','generate:interfaces'],root);
