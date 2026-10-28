@@ -121,15 +121,6 @@ export const PRODUCT_SCENES: ProductScene[] = [
     visual: 'drive',
   },
   {
-    id: 'computers',
-    preview: COMPUTER_PREVIEW,
-    title: 'Your computers in one place',
-    shortTitle: 'Employee switching',
-    caption: 'Choose an employee and continue working with its computer, chats and files.',
-    mode: 'chat',
-    visual: 'email',
-  },
-  {
     id: 'mobile',
     preview: {src: mobileComputers, alt: 'Aglit phone computer selector showing this phone alongside remote computers.', width: 851, height: 1849, portrait: true},
     title: 'Your assistant in your pocket',
@@ -143,14 +134,11 @@ export const PRODUCT_SCENES: ProductScene[] = [
 export function ProductPreview({image, priority = false}: {image: ProductPreviewImage; priority?: boolean}) {
   return (
     <figure className={`home-product-preview${image.portrait ? ' home-product-preview-portrait' : ''}`}>
-      <a href={image.src} target="_blank" rel="noopener noreferrer" aria-label={`View full-size preview: ${image.alt}`}>
-        <picture>
-          {image.mobile && <source media="(max-width: 720px)" srcSet={image.mobile.src} width={image.mobile.width} height={image.mobile.height} />}
-          <img src={image.src} alt={image.alt} width={image.width} height={image.height}
+      <picture>
+        {image.mobile && <source media="(max-width: 720px)" srcSet={image.mobile.src} width={image.mobile.width} height={image.mobile.height} />}
+        <img src={image.src} alt={image.alt} width={image.width} height={image.height}
           loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : 'auto'} decoding="async" />
-        </picture>
-      </a>
-      <figcaption>Edited product preview · Open image for a closer look</figcaption>
+      </picture>
     </figure>
   );
 }
