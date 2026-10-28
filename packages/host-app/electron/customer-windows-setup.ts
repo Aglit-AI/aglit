@@ -315,6 +315,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     assertEnrolledVm:(vmId:string) => runtime.assertEnrolledVm(vmId),
     getConnection:() => runtime.getConnection(),
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,inspectObserver=false,repairSdkPublication=false,inspectSdkDenials=false,detail:'complete'|'transfer'|'runtime-fast'|'native-controls'|'native-tabs'='complete') => runtime.readDevelopmentRuntimeDiagnostics(identityOnly,inspectObserver,repairSdkPublication,inspectSdkDenials,detail),
+    reloadDevelopmentRuntime:(input:import('../../host-setup-shared/src/contracts/customer-windows-original-source-request').CustomerWindowsRuntimeReload)=>exclusive(()=>runtime.reloadDevelopmentRuntime(input)),
     restartDevelopmentObserver:()=>exclusive(()=>runtime.restartDevelopmentObserver()),
     resumeDevelopmentDesktop:() => exclusive(async signal=>{
       if(!deps.developmentApplication||process.env.NODE_ENV!=='development')throw Error('Original development Desktop required');

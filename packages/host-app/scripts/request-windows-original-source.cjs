@@ -1,7 +1,8 @@
 'use strict';
 // Native selector for an already-running original LOCAL-TEST Store Host. This
 // never runs Host source/an EXE, registers a package, changes Developer Mode,
-// opens a profile in another process, or starts a Guest/API/runtime generation.
+// opens a profile in another process. Runtime reload delegates only signed JS
+// archives to the existing original Host and guest supervisor.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn}=require('node:child_process');
 const identity=require('../windows-store-identity.json');
@@ -97,7 +98,9 @@ async function main(){
  if(args.length===3&&args[0]==='start'&&local(args[1])&&/^[a-f0-9]{40}$/.test(args[2]))
   request={kind:'aglit-windows-original-source-request-v1',action:'start',requestId,sourceRoot:args[1],sourceCommit:args[2]};
  else if(args.length===2&&args[0]==='stop'&&uuid(args[1]))request={kind:'aglit-windows-original-source-request-v1',action:'stop',requestId,leaseId:args[1]};
- else throw Error('Usage: request-windows-original-source.cjs start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>');
+ else if(args.length===4&&args[0]==='reload-runtime'&&local(args[1])&&/^[a-f0-9]{64}$/.test(args[2])&&/^[a-f0-9]{40}$/.test(args[3]))
+  request={kind:'aglit-windows-original-source-request-v1',action:'reload-runtime',requestId,archivePath:args[1],archiveSha256:args[2],sourceCommit:args[3]};
+ else throw Error('Usage: start <source-root> <HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>');
  const systemRoot=process.env.SystemRoot;if(!local(systemRoot))throw Error('Native Windows system directory required');
  const env={SystemRoot:systemRoot,windir:systemRoot,PATH:path.win32.join(systemRoot,'System32'),ComSpec:path.win32.join(systemRoot,'System32','cmd.exe')};
  const selected=await new Promise((resolve,reject)=>{
@@ -111,18 +114,20 @@ async function main(){
  });
  if(!selected||Object.keys(selected).sort().join(',')!=='requestId,response'||selected.requestId!==requestId||!local(selected.response)||path.win32.basename(selected.response)!=='response.json'||path.win32.basename(path.win32.dirname(selected.response))!==requestId)
   throw Error('Fixed private source response path required');
- const deadline=Date.now()+90000;
+ const deadline=Date.now()+(request.action==='reload-runtime'?14*60000:90000);
  while(Date.now()<deadline){
   try{
    const stat=fs.lstatSync(selected.response);
    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>2048)throw Error('Private closed source response required');
    const response=JSON.parse(fs.readFileSync(selected.response,'utf8'));
    const keys=Object.keys(response).sort().join(',');
-   if(response.kind!=='aglit-windows-original-source-response-v1'||response.requestId!==requestId||response.backendReload!=='unavailable'||
-    !(response.status==='rejected'&&keys==='backendReload,kind,requestId,status'||response.status==='stopped'&&keys==='backendReload,kind,leaseId,requestId,status'&&uuid(response.leaseId)||
+   if(response.kind!=='aglit-windows-original-source-response-v1'||response.requestId!==requestId||response.backendReload!==(response.status==='runtime-ready'?'signed-runtime':'unavailable')||
+    !(response.status==='runtime-ready'&&response.backendReload==='signed-runtime'&&keys==='backendReload,generationId,kind,requestId,sourceCommit,status,supervisorPid'&&/^[A-Za-z0-9._-]{1,128}$/.test(response.generationId)&&response.sourceCommit===request.sourceCommit&&Number.isSafeInteger(response.supervisorPid)&&response.supervisorPid>0||
+     response.status==='runtime-reload-unavailable'&&response.backendReload==='unavailable'&&keys==='backendReload,kind,requestId,status'||
+     response.status==='rejected'&&keys==='backendReload,kind,requestId,status'||response.status==='stopped'&&keys==='backendReload,kind,leaseId,requestId,status'&&uuid(response.leaseId)||
      response.status==='renderer-source-ready'&&keys==='backendReload,expiresAt,kind,leaseId,requestId,sourceSha256,status'&&uuid(response.leaseId)&&/^[a-f0-9]{64}$/.test(response.sourceSha256)&&Number.isSafeInteger(response.expiresAt)))
     throw Error('Closed original source response required');
-   process.stdout.write(JSON.stringify(response)+'\n');if(response.status==='rejected')process.exitCode=1;return;
+   process.stdout.write(JSON.stringify(response)+'\n');if(response.status==='rejected'||response.status==='runtime-reload-unavailable')process.exitCode=1;return;
   }catch(error){if(error.code!=='ENOENT')throw error;}
   await new Promise(resolve=>setTimeout(resolve,500));
  }
@@ -130,5 +135,5 @@ async function main(){
  process.stdout.write(JSON.stringify({kind:'aglit-windows-original-source-pending-v1',requestId,status:'response-pending',backendReload:'unavailable'})+'\n');process.exitCode=2;
 }
 main().catch(error=>{
- process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID>\n');process.exitCode=1;
+ process.stderr.write('Original source request unavailable. Usage: start <canonical-drive-source-root> <40-hex-HEAD> | stop <lease-UUID> | reload-runtime <archive> <sha256> <source-commit>\n');process.exitCode=1;
 });
