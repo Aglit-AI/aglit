@@ -25,6 +25,7 @@ type BrowserChange = { tabId: string; ready: boolean; url: string; title: string
 const native = NativeModules.MobileVitreModule as undefined | {
   available: boolean; exchangeForTab(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
   approveForTab(tabId: string, id: number, allow: boolean): void; backForTab(tabId: string): Promise<void>;
+  loopbackForTab(tabId: string, address: string): Promise<void>;
   previewForTab(tabId: string, message: string): Promise<void>;
 };
 const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & {
@@ -116,6 +117,15 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     owned(tabId);
     if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') {
       const address = action.url!;
+      const url = computerBrowserUrl(address, computer.browserHome);
+      if (computer.browserHome && new URL(url).origin === computer.browserHome) {
+        if (!native?.loopbackForTab) throw new Error('This build needs native local web previews');
+        await waitForView(tabId, signal);
+        await native.loopbackForTab(tabId, url);
+        owned(tabId); if (signal?.aborted) throw new Error('Stopped');
+        edit(tabId, { address: url });
+        return { text: `Opened ${url} in tab ${tabId}. Inspect after the page loads.` };
+      }
       const preview = await workspaceWebsitePreview(computer.workspace, address);
       if (preview) {
         if (!native?.previewForTab) throw new Error('This build needs native workspace website previews');

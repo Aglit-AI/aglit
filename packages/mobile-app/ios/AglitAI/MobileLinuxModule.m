@@ -23,6 +23,17 @@
 @implementation AglitLinuxGuest
 @end
 static AglitLinuxGuest *Guest;
+// Development-preview lifecycle only. No account, provider, command or URL data.
+static void AglitLinuxDiagnostic(NSString *stage) {
+  @synchronized (AglitLinuxGuest.class) {
+    NSURL *cache = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *file = [cache URLByAppendingPathComponent:@"LinuxPreviewLifecycle.txt"];
+    NSString *prior = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    NSArray *lines = [[prior stringByAppendingFormat:@"%@\n",stage] componentsSeparatedByString:@"\n"];
+    if (lines.count > 81) lines = [lines subarrayWithRange:NSMakeRange(lines.count-81,81)];
+    [[lines componentsJoinedByString:@"\n"] writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  }
+}
 NSString *AglitLinuxOriginForHandle(NSString *handle) {
   @synchronized (AglitLinuxGuest.class) {
     return handle.length && [Guest.handle isEqual:handle] && Guest.forwardReady && !Guest.failure ? Guest.origin : nil;
@@ -39,8 +50,13 @@ RCT_EXPORT_MODULE()
   return [NSBundle.mainBundle.infoDictionary[@"AGLIT_LINUX_PREVIEW"] boolValue] && [NSFileManager.defaultManager fileExistsAtPath:framework];
 }
 - (NSDictionary *)constantsToExport { return @{@"available": @([self available])}; }
+RCT_EXPORT_METHOD(recordDiagnostic:(NSString *)stage) {
+  if (![self available] || stage.length > 160) return;
+  NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789-=;_"];
+  if ([stage rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound) AglitLinuxDiagnostic(stage);
+}
 RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)computer resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  if ([self available]) NSLog(@"[LinuxPreviewUI] native-open-requested");
+  if ([self available]) AglitLinuxDiagnostic(@"native-open-requested");
   NSRegularExpression *scope = [NSRegularExpression regularExpressionWithPattern:@"^[a-f0-9]{64}$" options:0 error:nil];
   NSRegularExpression *identity = [NSRegularExpression regularExpressionWithPattern:@"^mobile-[a-f0-9-]{36}$" options:0 error:nil];
   if (![self available] || ![scope numberOfMatchesInString:namespace ?: @"" options:0 range:NSMakeRange(0,namespace.length)] || ![identity numberOfMatchesInString:computer ?: @"" options:0 range:NSMakeRange(0,computer.length)]) {
@@ -78,6 +94,8 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
     if (probe>=0) close(probe);
     if (!portFree) { reject(@"port",@"This computer's local preview port is already in use",nil); return; }
     [fs setAttributes:@{NSFilePosixPermissions:@0600, NSFileProtectionKey:NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:disk error:nil];
+    NSString *bootLog = [[[fs URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject path] stringByAppendingPathComponent:@"LinuxPreviewBoot.log"];
+    [fs createFileAtPath:bootLog contents:NSData.data attributes:@{NSFilePosixPermissions:@0600}];
     NSString *firmware = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"edk2-aarch64-code.fd"];
     if (![fs fileExistsAtPath:firmware]) { reject(@"firmware",@"The admitted Linux firmware is missing",nil); return; }
     AglitLinuxGuest *guest = [AglitLinuxGuest new]; guest.owner=owner; guest.handle=NSUUID.UUID.UUIDString; guest.origin=@"http://127.0.0.1:18976"; guest.control=-1;
@@ -93,10 +111,10 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
       void (*loop)(void)=image?dlsym(image,"qemu_main_loop"):NULL;
       void (*cleanup)(void)=image?dlsym(image,"qemu_cleanup"):NULL;
       if (!initialize || !loop || !cleanup) { guest.failure=@"Linux emulator entry points are unavailable"; return; }
-      NSArray<NSString *> *arguments=@[@"qemu-system-aarch64",@"-nodefaults",@"-machine",@"virt",@"-cpu",@"max,sve=off",@"-accel",@"tcg,thread=single,tb-size=32",@"-m",@"768",@"-smp",@"1",@"-bios",firmware,@"-drive",[NSString stringWithFormat:@"file=%@,format=qcow2,if=virtio",disk],@"-display",@"none",@"-serial",@"null",@"-monitor",@"none",@"-netdev",@"user,id=net0,hostfwd=tcp:127.0.0.1:18976-:8000",@"-device",@"virtio-net-pci,netdev=net0,romfile=",@"-device",@"virtio-rng-pci",@"-device",@"virtio-serial-pci",@"-chardev",[NSString stringWithFormat:@"socket,id=control,path=%@,server=on,wait=off",guest.controlPath],@"-device",@"virtserialport,chardev=control,name=ai.aglit.control"];
+      NSArray<NSString *> *arguments=@[@"qemu-system-aarch64",@"-nodefaults",@"-machine",@"virt",@"-cpu",@"max,sve=off",@"-accel",@"tcg,thread=single,tb-size=32",@"-m",@"768",@"-smp",@"1",@"-bios",firmware,@"-drive",[NSString stringWithFormat:@"file=%@,format=qcow2,if=virtio",disk],@"-display",@"none",@"-serial",[@"file:" stringByAppendingString:bootLog],@"-monitor",@"none",@"-netdev",@"user,id=net0,hostfwd=tcp:127.0.0.1:18976-:8000",@"-device",@"virtio-net-pci,netdev=net0,romfile=",@"-device",@"virtio-rng-pci",@"-device",@"virtio-serial-pci",@"-chardev",[NSString stringWithFormat:@"socket,id=control,path=%@,server=on,wait=off",guest.controlPath],@"-device",@"virtserialport,chardev=control,name=ai.aglit.control"];
       const char **argv=calloc(arguments.count+1,sizeof(char *)); for (NSUInteger i=0;i<arguments.count;i++) argv[i]=strdup(arguments[i].UTF8String);
       const char *env[]={NULL}; int result=initialize((int)arguments.count,argv,env);
-      NSLog(@"[LinuxPreviewUI] native-initialized=%d",result);
+      AglitLinuxDiagnostic([NSString stringWithFormat:@"native-initialized=%d",result]);
       if (!result) { guest.forwardReady=YES; loop(); guest.forwardReady=NO; cleanup(); }
       guest.failure=[NSString stringWithFormat:@"Linux stopped (%d). Reopen Aglit to restart this preview.",result];
       if (guest.control>=0) shutdown(guest.control,SHUT_RDWR);
@@ -114,7 +132,7 @@ RCT_REMAP_METHOD(exchange, exchangeHandle:(NSString *)handle message:(NSString *
       NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:180];
       while (!guest.failure && deadline.timeIntervalSinceNow>0) {
         int fd=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un address={0}; address.sun_family=AF_UNIX; strlcpy(address.sun_path,guest.controlPath.fileSystemRepresentation,sizeof(address.sun_path));
-        if (connect(fd,(struct sockaddr *)&address,sizeof(address))==0) { guest.control=fd; int yes=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes)); struct timeval timeout={240,0}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout)); break; }
+        if (connect(fd,(struct sockaddr *)&address,sizeof(address))==0) { guest.control=fd; AglitLinuxDiagnostic(@"guest-control-connected"); int yes=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes)); struct timeval timeout={240,0}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout)); break; }
         close(fd); [NSThread sleepForTimeInterval:0.2];
       }
     }
@@ -130,7 +148,7 @@ RCT_REMAP_METHOD(exchange, exchangeHandle:(NSString *)handle message:(NSString *
       [reply appendBytes:buffer length:(NSUInteger)count];
     }
     NSString *response=complete?[[NSString alloc] initWithData:reply encoding:NSUTF8StringEncoding]:nil;
-    if (!response) { close(guest.control); guest.control=-1; guest.failure=@"Linux control channel closed or timed out. Reopen Aglit to recover this preview."; reject(@"channel",guest.failure,nil); return; }
+    if (!response) { close(guest.control); guest.control=-1; reject(@"channel",@"Linux control channel closed or timed out. Reopen Aglit to recover terminal access.",nil); return; }
     resolve(response);
   });
 }

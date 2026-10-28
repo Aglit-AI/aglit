@@ -208,7 +208,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   }
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     vitreDelegate?.webView?(webView, didFinish: navigation)
-    if let previewNavigation, navigation === previewNavigation, localWebsite && website.admits(webView.url) { finishPreview(nil) }
+    if let previewNavigation, navigation === previewNavigation, (localWebsite && website.admits(webView.url)) || (boundScope?.admitsLoopback(webView.url) ?? false) { finishPreview(nil) }
     changed()
   }
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -238,6 +238,19 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       self.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
     }
     localWebsite = true; previewNavigation = web.load(URLRequest(url: url))
+  }
+  func navigateLoopback(_ address: String, completion: @escaping (Error?) -> Void) throws {
+    guard let web, Self.tab(tabId) === self, let url = URL(string: address), boundScope?.admitsLoopback(url) == true else {
+      throw NSError(domain: "MobileVitre", code: 1, userInfo: [NSLocalizedDescriptionKey: "This computer does not own that local endpoint"])
+    }
+    finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+    let id = UUID(); previewCompletion = (id, completion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+      guard let self, self.previewCompletion?.id == id else { return }
+      self.web?.stopLoading(); self.localWebsite = self.committedLocalWebsite
+      self.finishPreview(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
+    }
+    localWebsite = false; previewNavigation = web.load(URLRequest(url: url))
   }
   func back() {
     guard let web, Self.tab(tabId) === self, let item = web.backForwardList.backItem else { return }

@@ -57,6 +57,9 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onDiagnostic, compu
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
+      {!showDesktop && !configured && <View style={{ alignItems: 'flex-end', paddingHorizontal: 20, paddingVertical: 8 }}>
+        <Pressable accessibilityRole="button" onPress={() => setDesktop(true)} style={s.link}><Text style={s.linkText}>Open computer</Text></Pressable>
+      </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
       <View ref={desktopView} collapsable={false} onLayout={event => {
         const { width, height } = event.nativeEvent.layout;

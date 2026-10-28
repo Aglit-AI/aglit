@@ -24,13 +24,20 @@ export class LinuxComputer {
   private preparation: Promise<void> = Promise.resolve();
   ready() { return this.preparation; }
   async previewReady() {
-    await this.preparation;
-    // The agent and web service start independently. Wait for the guest HTTP
-    // socket before asking the existing native browser to load its first page.
-    const command = `python3 - <<'PY'\nimport socket,time\nend=time.monotonic()+30\nwhile True:\n try:\n  socket.create_connection(('127.0.0.1',8000),1).close(); break\n except OSError:\n  if time.monotonic()>=end: raise RuntimeError('Start a web server on guest port 8000 before opening Browser')\n  time.sleep(.25)\nPY`;
-    const result = await this.execute(command, '/home/mobile');
-    if (result.exitCode !== 0) throw new Error('Start a web server on guest port 8000 before opening Browser');
+    const deadline = Date.now() + 240000;
+    while (Date.now() < deadline) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      try {
+        const response = await fetch(this.origin + '/', { method: 'HEAD', signal: controller.signal });
+        if (response.ok) return;
+      } catch { /* The guest web service can start after the computer opens. */ }
+      finally { clearTimeout(timeout); }
+      await new Promise<void>(resolve => setTimeout(resolve, 250));
+    }
+    throw new Error('The Linux web server is not ready. Start a server on guest port 8000, then press Go.');
   }
+
   prepare(snapshot: WorkspaceSnapshot, imported: () => Promise<boolean>, commit: () => Promise<void>) {
     this.preparation = (async () => {
       // The first request waits for this same app's guest agent to boot.

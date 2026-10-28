@@ -19,6 +19,20 @@ encryption, backing files or external data files. It does not mount native app
 or provider directories. One guest may run per app process; switching owners or
 recovering a failed guest currently requires an app restart.
 
+The native host offers **Open computer** before AI-provider setup is complete.
+Manual Terminal, Files and Browser use remains inside the authenticated computer;
+AI turns still require their existing provider setup. Browser startup checks the
+owned loopback HTTP server independently of the guest command channel, allowing
+up to four minutes for the current development image's cold boot.
+
+Owned HTTP navigation uses a native preview method that validates the live
+Linux handle, tab scope and exact loopback origin before loading the page. The
+general Vitre MCP navigator retains its HTTPS-only policy. Navigation delegates
+continue to check every destination; browser click/input approvals are unchanged.
+Development lifecycle stages are capped to 80 entries in the app cache, without
+account/provider/command data. Guest serial boot diagnostics use a separate cache
+file; neither diagnostic redirects the app process's stdin/stdout.
+
 The preview frontend is the actual `packages/web-app` build, served inside the
 guest by `scripts/mobile/linux-preview-server.cjs`. Build it with
 `VITE_PUBLIC_API_BASE_URL=/__aglit-prod/api` and
