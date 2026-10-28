@@ -64,15 +64,16 @@ func input() throws -> Data {
     throw EngineFailure.input
 }
 func requirement(_ identifier: String) throws -> SecRequirement {
-    // Apple re-signs MAS distributions. Signed app/team entitlements remain the
-    // authority; ad-hoc copies and a caller-supplied identifier never qualify.
-    let text = "anchor apple generic and identifier \"\(identifier)\" and entitlement[\"com.apple.developer.team-identifier\"] = \"JXF6MR68Q8\" and entitlement[\"com.apple.application-identifier\"] = \"JXF6MR68Q8.ai.aglit.desktop.store\" and entitlement[\"com.apple.security.app-sandbox\"] exists and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
+    // Apple re-signs App Store and TestFlight distributions with distinct leaf
+    // markers. Signed app/team entitlements remain authoritative; ad-hoc
+    // copies and a caller-supplied identifier never qualify.
+    let text = "anchor apple generic and identifier \"\(identifier)\" and entitlement[\"com.apple.developer.team-identifier\"] = \"JXF6MR68Q8\" and entitlement[\"com.apple.application-identifier\"] = \"JXF6MR68Q8.ai.aglit.desktop.store\" and entitlement[\"com.apple.security.app-sandbox\"] exists and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
     var result: SecRequirement?; try require(SecRequirementCreateWithString(text as CFString,[],&result) == errSecSuccess,.context)
     guard let result else { throw EngineFailure.context }; return result
 }
 func helperContext() throws {
     var code: SecCode?, rule: SecRequirement?, staticCode: SecStaticCode?, information: CFDictionary?
-    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store.vm-engine\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
+    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store.vm-engine\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
     try require(SecCodeCopySelf([],&code) == errSecSuccess,.context)
     guard let code else { throw EngineFailure.context }
     try require(SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
@@ -257,7 +258,7 @@ func verifyOAuthLibrary() throws {
     try require(url.resolvingSymlinksInPath().path == url.path,.custody)
     var before = stat(); try require(lstat(url.path,&before) == 0 && before.st_mode & S_IFMT == S_IFREG && before.st_nlink == 1 && [uid_t(0),getuid()].contains(before.st_uid) && before.st_mode & 0o022 == 0 && before.st_size > 0 && before.st_size <= 268_435_456,.custody)
     var code: SecStaticCode?, rule: SecRequirement?, information: CFDictionary?
-    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store.oauth-library\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
+    let text = "anchor apple generic and identifier \"ai.aglit.desktop.store.oauth-library\" and (certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.25.1] exists or certificate leaf[subject.OU] = \"JXF6MR68Q8\")"
     try require(SecStaticCodeCreateWithPath(url as CFURL,[],&code) == errSecSuccess && SecRequirementCreateWithString(text as CFString,[],&rule) == errSecSuccess,.context)
     guard let code,let rule else { throw EngineFailure.context }
     try require(SecStaticCodeCheckValidity(code,[],rule) == errSecSuccess && SecCodeCopySigningInformation(code,SecCSFlags(rawValue:kSecCSSigningInformation),&information) == errSecSuccess,.context)
