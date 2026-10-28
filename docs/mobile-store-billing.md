@@ -102,3 +102,23 @@ Source retirement does not cancel already-running Stripe subscriptions, close th
 - [Apple Server API](https://developer.apple.com/documentation/appstoreserverapi) and [Apple's maintained server client](https://github.com/apple/app-store-server-library-node) define the current production/sandbox hosts and subscription-status response.
 - [Google Play subscription state and account identifiers](https://developers.google.com/android-publisher/api-ref/rest/v3/purchases.subscriptionsv2).
 - [Apple introductory offers](https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-up-introductory-offers-for-auto-renewable-subscriptions).
+
+## App Review purchase-screen completeness
+
+The mobile gate's Close action returns to a limited welcome page with a way to
+reopen subscription options, restore, switch accounts, manage billing and read
+policies. It never mounts paid remote-access children without verified access.
+Mac billing remains inside dismissible Settings. Both surfaces explain the
+subscription requirement and link Apple's Standard EULA alongside Aglit terms
+and privacy. Store prices and eligibility still determine checkout.
+
+The iOS review submitter now resolves the configured subscription and group
+versions before replacing a review, rejects incomplete product metadata, and
+attaches all required versions to the app's review submission. It also preserves
+every localized description while appending the required Standard EULA link.
+`apple-subscription-review.cjs` supports both configured Apple app identities;
+Mac review operators must include its product/group versions with the binary.
+Neither source changes nor a ready-state check supply the actual native purchase
+screenshot or requested screen recording. Capture those from the corrected build
+and include the recording in App Review Information before resubmission. The
+October 28 rejection was iOS 1.3.15618 (403), with only one app-version item.
