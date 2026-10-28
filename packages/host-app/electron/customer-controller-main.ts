@@ -167,10 +167,17 @@ async function recordStartupFailure(error: unknown, retry = false) {
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
  * Static setup HTML is deliberately public and carries no identity or user metadata. */
 async function startController() {
+  const signedMacSource=getMacDevelopmentSourceCapability();
+  // The source compiler runs in development; its admitted native Host keeps
+  // the production controller's profile and lifecycle semantics.
+  if(signedMacSource)process.env.NODE_ENV='production';
+  const controllerPackage=isCustomerControllerPackage(process.resourcesPath);
   // Signed source acquisition is asynchronous and can finish after Electron is
   // ready. Only its sealed native capability admits that development timing.
-  if (!app.isPackaged || app.isReady() && !getMacDevelopmentSourceCapability() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
-      !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
+  if (!app.isPackaged || app.isReady() && !signedMacSource || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' || !controllerPackage){
+    if(signedMacSource)console.error(JSON.stringify({kind:'aglit-source-host-package-admission-v1',packaged:app.isPackaged,ready:app.isReady(),controllerPackage}));
+    throw new Error('Installed customer controller required');
+  }
   process.env.NODE_ENV = 'production';
   const nativeWindowAction=customerHostWindowArguments(process.argv);
   const sourceSelector=customerWindowsOriginalSourceSelector(process.argv);
