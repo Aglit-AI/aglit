@@ -28,7 +28,9 @@ import {
 
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
-import { COMPUTER_PREVIEW, HERO_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
+import { HomeHeroDepth } from './HomeHeroDepth';
+import { HomeSectionDepth } from './HomeSectionDepth';
+import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
   APP_CHAT_BASE_URL,
@@ -2447,6 +2449,7 @@ function MarketingHomePage() {
 
   return (
     <div className="home-page home-redesign safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-white text-black">
+      <HomeSectionDepth />
       <div className="home-ambient" aria-hidden="true">
         <div className="home-ambient-grid" />
         <div className="home-ambient-plane home-ambient-plane-left" />
@@ -2502,17 +2505,10 @@ function MarketingHomePage() {
                 {customerDownloadCaption(customerDownload)}
               </div>
             )}
-            <nav className="home-operations-nav" aria-label="Explore Aglit">
-              <a href="#pipelines">Code pipelines</a>
-              <a href="#teams">Teams</a>
-            </nav>
           </div>
 
           <div className="home-product-hero-wrap w-full">
-            <ProductPreview
-              priority
-              image={HERO_PREVIEW}
-            />
+            <HomeHeroDepth />
           </div>
         </section>
 
