@@ -20,7 +20,7 @@ function options(args, env = process.env) {
   }
   if (!result.compileOnly) {
     if (!result.request || !path.isAbsolute(result.request) || path.resolve(result.request) !== result.request) {
-      throw Error('Native source development requires --request /absolute/private/request.json (or AGLIT_MAC_STORE_SOURCE_REQUEST). First complete setup in the signed sandboxed Host using the original Development Profile; base sandbox profiles and incomplete provider sign-in cannot use this adapter. See docs/agent-guidance/native-mac-development.md.');
+      throw Error('Native source development requires --request /absolute/private/request.json (or AGLIT_MAC_STORE_SOURCE_REQUEST). First complete setup in the signed sandboxed Host using its original base or Development Profile. See docs/agent-guidance/native-mac-development.md.');
     }
     const stat = fs.lstatSync(result.request);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid() ||
