@@ -28,6 +28,10 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
   !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||
   [validateHostPid,onStarted,onRestartRequested].some(value=>typeof value!=='function'))throw Error('An owned Host source transport session is required');
  privateDirectory(output);
+ const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
+ const desktopWaiters=new Map();let desktopSnapshot,desktopRevision=0;
+ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});promise.catch(()=>{});return{promise,resolve,reject}};
+ const cancelDesktopGeneration=()=>{for(const w of desktopWaiters.values()){w.staged.reject(Error('Desktop source session closed'));w.ready.reject(Error('Desktop source session closed'));}desktopWaiters.clear();desktopSnapshot=undefined;};
  const pair=crypto.generateKeyPairSync('ed25519'),publicKey=pair.publicKey.export({type:'spki',format:'der'}).toString('base64');
  let stopping=false,closedTransport=false,readyStamp,readyHash,files,cached,invalidated=true;
  const envelope=()=>{
@@ -69,6 +73,13 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
    if(closedTransport)return reject(response,503,'Host source session has closed');
    const raw=request.rawHeaders.map((_,index)=>index%2===0?request.rawHeaders[index].toLowerCase():undefined).filter(Boolean);
    if(raw.some((name,index)=>raw.indexOf(name)!==index)||Object.hasOwn(request.headers,'origin')||Object.keys(request.headers).some(name=>name.startsWith('access-control-'))||request.headers['x-aglit-host-source-session']!==id)return reject(response,403,'This local Host source session is required');
+   if(request.method==='GET'&&request.url==='/desktop-source'){
+    if(Object.hasOwn(request.headers,'transfer-encoding')||Number(request.headers['content-length']||0)!==0)return reject(response,400,'Source reads do not accept a request body');
+    if(!desktopSnapshot||stopping)return reject(response,404,'No Desktop generation has been published');
+    const headers={'Cache-Control':'no-store','ETag':desktopSnapshot.etag,'X-Content-Type-Options':'nosniff'};
+    if(request.headers['if-none-match']===desktopSnapshot.etag){response.writeHead(304,headers);response.end();return;}
+    response.writeHead(200,{...headers,'Content-Type':'application/json; charset=utf-8','Content-Length':desktopSnapshot.body.length});response.end(desktopSnapshot.body);return;
+   }
    if(request.method==='GET'&&request.url==='/source'){
     if(Object.hasOwn(request.headers,'transfer-encoding')||Number(request.headers['content-length']||0)!==0)return reject(response,400,'Source reads do not accept a request body');
     const selected=snapshot();
@@ -81,10 +92,18 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
    const chunks=[];let size=0;
    for await(const chunk of request){size+=chunk.length;if(size>1024)return reject(response,413,'Host status messages must be at most 1024 bytes');chunks.push(chunk);}
    let status;try{status=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{return reject(response,400,'A valid Host status message is required');}
-   if(!closed(status,['kind','pid'])||!['started','restart-requested'].includes(status.kind)||!Number.isSafeInteger(status.pid)||status.pid<2||status.pid>2147483647)return reject(response,400,'A closed Host status message is required');
+   const desktopStatus=['desktop-source-staged','desktop-source-ready','desktop-source-failed'].includes(status?.kind);
+   if(!(desktopStatus?closed(status,['kind','pid','generationSha256'])&&typeof status.generationSha256==='string'&&/^[a-f0-9]{64}$/.test(status.generationSha256):closed(status,['kind','pid'])&&['started','restart-requested'].includes(status.kind))||!Number.isSafeInteger(status.pid)||status.pid<2||status.pid>2147483647)return reject(response,400,'A closed Host status message is required');
    try{if(await validateHostPid(status.pid)===false)throw Error();}catch{return reject(response,403,'The selected running development Host is required');}
    if(closedTransport)return reject(response,503,'Host source session has closed');
-   if(status.kind==='started')await onStarted(status.pid);else if(!stopping)await onRestartRequested(status.pid);
+   if(desktopStatus){
+    const pending=desktopWaiters.get(status.generationSha256);
+    if(!pending||desktopSnapshot?.generationSha256!==status.generationSha256||stopping)return reject(response,409,'The current Desktop source generation is required');
+    const staged={entryPath:'packages/desktop-app/dist-dev-electron/host-builds/'+status.generationSha256+'/desktop-app/electron/main.js',generationId:status.generationSha256};
+    if(status.kind==='desktop-source-staged')pending.staged.resolve(staged);
+    else if(status.kind==='desktop-source-ready'){pending.staged.resolve(staged);pending.ready.resolve(staged);}
+    else{pending.staged.reject(Error('Desktop source staging or readiness failed; the existing runtime is preserved'));pending.ready.reject(Error('Desktop source staging or readiness failed; the existing runtime is preserved'));}
+   }else if(status.kind==='started')await onStarted(status.pid);else if(!stopping)await onRestartRequested(status.pid);
    response.writeHead(204,{'Cache-Control':'no-store'});response.end();
   }catch{return reject(response,503,'A complete compiled Host source snapshot is not available yet');}
  });
@@ -97,6 +116,19 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
  }catch(error){server.close();throw error;}
  const port=server.address().port;
  let closing;
- return{port,publicKey,requestStop(){if(closedTransport)return;stopping=true;cached=undefined;},close(){if(closing)return closing;closedTransport=true;watcher.close();closing=new Promise(resolve=>{server.close(()=>resolve());server.closeAllConnections?.();});return closing;}};
+ return{port,publicKey,
+  publishDesktopGeneration(value,{initial=false}={}){
+   if(closedTransport||stopping)throw Error('Desktop source session closed');
+   const generation=parseDevelopmentGeneration(value),payload=JSON.stringify({kind:'aglit-host-desktop-source-snapshot-v1',session:id,revision:++desktopRevision,initial:initial===true,generation});
+   if(Buffer.byteLength(payload)>64*1024**2)throw Error('Bounded Desktop generation transfer required');
+   const body=Buffer.from(JSON.stringify({payload,signature:crypto.sign(null,Buffer.from(payload),pair.privateKey).toString('base64')}));
+   if(body.length>72*1024**2)throw Error('Bounded Desktop generation envelope required');
+   for(const previous of desktopWaiters.values()){previous.staged.reject(Error('Desktop generation publication was replaced'));previous.ready.reject(Error('Desktop generation publication was replaced'));}desktopWaiters.clear();
+   const pending={staged:deferred(),ready:deferred()};desktopWaiters.set(generation.generationSha256,pending);
+   desktopSnapshot={generationSha256:generation.generationSha256,etag:'"'+digest(payload)+'"',body};return pending.staged.promise;
+  },
+  waitForDesktopGeneration(generationId){const pending=desktopWaiters.get(generationId);if(!pending)return Promise.reject(Error('The original Desktop source generation is unavailable'));return pending.ready.promise;},
+  cancelDesktopGeneration,
+  requestStop(){if(closedTransport)return;stopping=true;cached=undefined;cancelDesktopGeneration();},close(){if(closing)return closing;closedTransport=true;cancelDesktopGeneration();watcher.close();closing=new Promise(resolve=>{server.close(()=>resolve());server.closeAllConnections?.();});return closing;}};
 }
 module.exports={createHostSourceTransport,sourceNames};
