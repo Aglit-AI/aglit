@@ -619,7 +619,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         matchesSessionConversationScope(initialSession, deviceId, agentId)
           ? initialSession
           : null;
-      if (!terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
+      if (!force && !terminal && matchingInitialSession && !hydratedSessionsRef.current.has(targetSessionId)) {
         // RemoteChatPage already owns the concrete route preload. Adopt that bounded message
         // window synchronously instead of fetching the same offset again when ChatDialog mounts.
         hydratedSessionsRef.current.add(targetSessionId);
