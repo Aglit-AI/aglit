@@ -1,3 +1,4 @@
+import {runCustomerWindowsVerification} from '../electron/customer-windows-private-custody';
 import {startWindowsDesktopSourceReceiver} from '../electron/customer-windows-development-receiver';
 import {getWindowsDevelopmentSourceCapability} from '../electron/customer-windows-development-capability';
 import type {WindowsSourceEnvelope} from '../electron/customer-windows-development-contract';
@@ -157,13 +158,17 @@ async function start() {
     loader:windowsDevelopmentEntry,
     envelope:async():Promise<WindowsSourceEnvelope>=>{
       const base=path.join(path.dirname(hostDevelopmentRoot()),'windows-store-development','desktop-shell');
-      if(!isPrivateCustomerProfile(base))throw Error('Private native Dev envelope required');
+      const verifyDirectory=async(directory:string)=>{
+        const result=await runCustomerWindowsVerification(String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$i=Get-Item -LiteralPath $r.path -Force;$a=Get-Acl -LiteralPath $r.path;if(!$i.PSIsContainer -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$a.AreAccessRulesProtected -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Private source directory required'};foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private source directory required'}};[Console]::Write('private')`,{path:directory});
+        if(result!=='private'||fs.realpathSync.native(directory).toLowerCase()!==directory.toLowerCase())throw Error('Private native Dev envelope required');
+      };
+      await verifyDirectory(base);
       const file=path.join(base,'envelope.json'),st=fs.lstatSync(file);
       if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>65536||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Fixed native Dev envelope required');
       const v=JSON.parse(fs.readFileSync(file,'utf8'));
       if(!v||Object.keys(v).sort().join(',')!=='archivePath,bytes,electronVersion,executable,files,kind,nodeModuleVersion,sha256'||v.kind!=='aglit-windows-dev-native-envelope-v1'||v.executable!=='electron.exe'||!/^\d+\.\d+\.\d+$/.test(v.electronVersion)||!/^\d{2,4}$/.test(v.nodeModuleVersion)||!Number.isSafeInteger(v.bytes)||v.bytes<1||v.bytes>1024**3||!/^[a-f0-9]{64}$/.test(v.sha256)||!Array.isArray(v.files)||v.files.length<10||v.files.length>500)throw Error('Closed native Dev envelope required');
-      if(typeof v.archivePath!=='string'||path.dirname(path.dirname(v.archivePath)).toLowerCase()!==base.toLowerCase()||!/^[a-f0-9]{64}$/.test(path.basename(path.dirname(v.archivePath)))||path.basename(v.archivePath)!=='native.zip'||!isPrivateCustomerProfile(path.dirname(v.archivePath)))throw Error('Original native Dev envelope path required');
-      return v;
+      if(typeof v.archivePath!=='string'||path.dirname(path.dirname(v.archivePath)).toLowerCase()!==base.toLowerCase()||!/^[a-f0-9]{64}$/.test(path.basename(path.dirname(v.archivePath)))||path.basename(v.archivePath)!=='native.zip')throw Error('Original native Dev envelope path required');
+      await verifyDirectory(path.dirname(v.archivePath));return v;
     },
     waitForReady:async(owner:Parameters<NonNullable<typeof sourceReceiver>['waitForReady']>[0],signal:AbortSignal)=>{
       if(!sourceReceiver)throw Error('Native Windows source receiver unavailable');
