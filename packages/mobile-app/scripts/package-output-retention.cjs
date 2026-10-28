@@ -473,7 +473,12 @@ async function collect({ sourceRoot, platform = 'ios', home = os.homedir(), appl
   // One IPA per pass; later normal builds continue the bounded collector.
   for (const item of eligible.slice(0, 3)) observations.push(await observeStore(client, item));
   const item = eligible[2];
-  need(observations.slice(0, 2).every(row => Date.parse(row.uploadedDate) > Date.parse(observations[2].uploadedDate) && BigInt(row.build) > BigInt(observations[2].build)), 'Two newer verified internal builds required');
+  const { compareVersion } = require('../../../scripts/deploy/ios-release-window.cjs');
+  need(observations.slice(0, 2).every(row => {
+    const versionOrder = compareVersion(row.version, observations[2].version);
+    return Date.parse(row.uploadedDate) > Date.parse(observations[2].uploadedDate) &&
+      (versionOrder > 0 || versionOrder === 0 && BigInt(row.build) > BigInt(observations[2].build));
+  }), 'Two newer verified internal builds required');
   const pinned = localPins(item, sourceRoot);
   originalSource.git(['cat-file', '-e', `${item.built.source}^{commit}`]);
   nativeClosed(item.directory, item.groups);

@@ -130,6 +130,10 @@ only one superseded `AglitAI.ipa` per pass, after all of these checks:
   `IN_BETA_TESTING` internal availability. There is no App Store version association
   and no beta-review association. Two newer retained internal outputs have their
   own exact successful original receipts and fresh verified later Apple uploads.
+  Their verified marketing-version/native-build pairs must be strictly newer:
+  compare marketing versions first, then native builds within the same version.
+  Native build allocation is scoped to a marketing version, so a later version
+  can legitimately reuse a native build number.
   No Store state, groups, review, expiry or publication is changed.
 - The committed original source and available historical commit match. Complete
   bounded local selection/direct-QA state protects current/rollback and unknown
