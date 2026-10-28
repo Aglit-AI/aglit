@@ -195,14 +195,15 @@ async function collect(capsule,allocationSha256,selected){
  const rotated=poolIds.slice().sort(),offset=lastId===null?0:rotated.findIndex(id=>id>lastId),ordered=[...rotated.slice(offset<0?0:offset),...rotated.slice(0,offset<0?0:offset)];
  if(!selection)for(const id of ordered){const candidate=byId.get(id);if(candidate&&sameRootEpoch(candidate.allocation,trigger.allocation)&&pendingExpandedApp(candidate,hintBudget))pendingIds.push(id);if(pendingIds.length>=MAX_VISITS||hintBudget.bytes===0)break;}
  const schedule=selection?{visited:[selection.operationId]}:visitSchedule(poolIds,lastId,pendingIds),visitIds=schedule.visited;
- let newest;
- for(const v of candidates){if(v.current.value.state!=='built'||!sameRootEpoch(v.allocation,trigger.allocation))continue;try{groupClosure(v);if(await usable(v)){newest=v;break;}}catch{deferred.push({id:v.allocation.id,reason:'newest-usable-unconfirmed'});}}
- if(selection){const candidate=byId.get(selection.operationId);need(candidate&&sameRootEpoch(candidate.allocation,trigger.allocation)&&newest&&newest!==candidate&&Date.parse(candidate.original.value.createdAt)<Date.parse(newest.original.value.createdAt),'Selected expanded app requires an older original package and newer usable package');}
+ const retainedUsable=[];
+ for(const v of candidates){if(v.current.value.state!=='built'||!sameRootEpoch(v.allocation,trigger.allocation))continue;try{groupClosure(v);if(await usable(v)){retainedUsable.push(v);if(retainedUsable.length===2)break;}}catch{deferred.push({id:v.allocation.id,reason:'newest-usable-unconfirmed'});}}
+ const newest=retainedUsable[0];
+ if(selection){const candidate=byId.get(selection.operationId);need(candidate&&sameRootEpoch(candidate.allocation,trigger.allocation)&&newest&&!retainedUsable.includes(candidate)&&Date.parse(candidate.original.value.createdAt)<Date.parse(newest.original.value.createdAt),'Selected expanded app requires an older original package outside the newest two usable packages');}
  const logs=path.join(capsule,'collection-runs');try{files.exclusiveDirectory(logs);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(logs,true);}
  const runId=crypto.randomUUID(),recordPath=path.join(logs,runId+'.json'),rows=[];
  for(const id of visitIds){
   const candidate=byId.get(id);if(!candidate)continue;
-  if(candidate===newest){rows.push({id:candidate.allocation.id,disposition:'preserved-newest-usable'});continue;}
+  if(retainedUsable.includes(candidate)){rows.push({id:candidate.allocation.id,disposition:'preserved-newest-usable'});continue;}
   let lock;
   try{
    lock=use.lock(candidate.allocation.capsule);const absence=observePayloadAbsence(candidate,trigger,lock);if(absence){rows.push({id:candidate.allocation.id,...absence});continue;}
@@ -219,7 +220,7 @@ async function collect(capsule,allocationSha256,selected){
    }
   }catch(error){deferred.push({id:candidate.allocation.id,reason:'native-custody-or-admission-unavailable',...(error.custodyDeferral?{custodyDeferral:error.custodyDeferral}:{})});}finally{if(lock)try{lock.close();}catch{deferred.push({id:candidate.allocation.id,reason:'original-admission-close-unconfirmed'});}}
  }
- const result={kind:'aglit-normal-package-output-collection-v1',version:1,id:runId,triggerId:trigger.allocation.id,newestUsableId:newest?.allocation.id||null,...(selection?{selection}:{}),rows,deferred,visited:visitIds,legacyOrOtherPoolMetadata:legacyOrOtherPool,metadataEntries:names.length,nativeDescendantClosureVerified:false,finishedAt:new Date().toISOString()};files.exclusive(recordPath,json(result));
+ const result={kind:'aglit-normal-package-output-collection-v1',version:1,id:runId,triggerId:trigger.allocation.id,newestUsableId:newest?.allocation.id||null,retainedUsableIds:retainedUsable.map(v=>v.allocation.id),...(selection?{selection}:{}),rows,deferred,visited:visitIds,legacyOrOtherPoolMetadata:legacyOrOtherPool,metadataEntries:names.length,nativeDescendantClosureVerified:false,finishedAt:new Date().toISOString()};files.exclusive(recordPath,json(result));
  if(!selection&&visitIds.length)files.replace(cursorPath,json({kind:'aglit-normal-package-output-cursor-v1',version:1,packageName:trigger.allocation.packageName,artifactRoot:trigger.allocation.artifactRoot,operationRoot,lastId:schedule.lastId,visited:visitIds,updatedAt:new Date().toISOString()}),cursorOriginal);
  return {disposition:rows.some(v=>v.disposition==='retired')?'retired':'preserved',evidence:recordPath};
 }
