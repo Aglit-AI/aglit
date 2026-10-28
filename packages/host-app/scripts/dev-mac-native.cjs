@@ -71,7 +71,8 @@ async function main(args = process.argv.slice(2)) {
     console.info('Native Mac source adapter compilation passed; no VM or runtime was started');
     return;
   }
-  const env = { ...process.env, NODE_ENV: 'development' };
+  const env = { ...process.env, NODE_ENV: 'development',
+    PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || '/usr/bin:/bin') };
   delete env.ELECTRON_RUN_AS_NODE;
   // The adapter independently validates the original profile, signed native
   // engine, held disk, enrollment, provider receipt and guest SSH identity.
