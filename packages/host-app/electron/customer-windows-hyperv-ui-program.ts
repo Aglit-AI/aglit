@@ -61,6 +61,11 @@ if($guestUiPath.path -isnot [string]){throw 'Native original guest UI path requi
 $guestUiFile=[string]$guestUiPath.path
 [Console]::Error.WriteLine('HyperVUiStage=guest-file-ready')
 `;
+/** The same admitted original VM/credential stream, with one fixed source helper. */
+export function customerWindowsHyperVDevelopmentStreamAdmission():string {
+ return admission.replace("if($r.action -cne 'ui')", "if($r.action -cne 'development-source')")
+  .replace("(Join-Path $PSScriptRoot 'guest-ui.ps1')", "(Join-Path $PSScriptRoot 'guest-development-forward.ps1')");
+}
 const scope=String.raw` $proof=$reader.ReadLine();if(!$proof -or $proof.Length -gt 16384){throw 'Bounded original guest UI proof required'};$scope=@{proof=($proof|ConvertFrom-Json);guestUiFile=$guestUiFile}|ConvertTo-Json -Compress -Depth 8;[Console]::Error.WriteLine('HyperVUiStage=private-proof-ready')`;
 export const customerWindowsHyperVUiProgram=String.raw`
 $session=$null;$ps=$null;$credential=$null;$secret=$null

@@ -31,9 +31,18 @@ this path refuses activation until an authorized normal handoff closes them.
 The implementation is not end-to-end acceptance evidence. On the original Windows
 VM, verify the fixed shell actually launches, its native dependencies are ABI
 compatible, the backend returns ready, and an edited action uses the new generation.
-Also verify the original guest reaches the physical local Public API through an
-owned loopback forward. The source adapter currently has no such Windows guest
-forward; physical `55217`/`55218` proxy hints do not prove guest API routing. Do not
-replace this missing transport with production credentials, a second bootstrap or
-a physical Runtime API. Finish inference/computer/audio checks on the original
-native guest before reporting the shared Windows development stack as working.
+The source forward uses the original Host's admitted PowerShell Direct stream.
+Only guest loopback ports `8787` (Public API) and `5174` (renderer/HMR) are
+forwarded to those same physical-host loopback ports; no LAN listener is opened.
+Readiness checks guest `/health` and `/@vite/client` over the relay before source
+launch, and the fixed source entry repeats both checks before setting its origins.
+The Host joins the relay before stopping or suspending the original VM. Physical
+`55217`/`55218` proxy hints do not establish this guest transport.
+
+Actual Windows acceptance must prove the existing native Host execution context
+can open the original PowerShell Direct stream, the fixed Dev shell launches,
+native dependencies match its ABI, renderer edits use HMR, backend edits receive
+supervisor acknowledgement, and inference/computer/audio actions work. Compilation
+and HTTP readiness alone do not establish those product actions. Preserve native
+administrator/package-context guards and use the existing authorized execution
+workflow; do not weaken them to make a development probe pass.
