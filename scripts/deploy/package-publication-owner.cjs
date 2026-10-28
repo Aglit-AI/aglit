@@ -228,7 +228,7 @@ function authorizePackagePublication(authorityFile,inputFile,action='package-pub
  for(;;){
  const remaining=deadline-performance.now();if(contention&&remaining<=0)throw contention;
  try{
-  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.min(nativeTimeout,remaining)):nativeTimeout;
+  const timeout=action==='package-publication-latest-acquire'?Math.max(1,Math.floor(Math.min(nativeTimeout,remaining))):nativeTimeout;
   const raw=execFileSync(process.execPath,[__filename,flag,authorityFile,'--input',inputFile],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:4096,windowsHide:true});
   const value=JSON.parse(raw);closed(value,['authorized']);need(value.authorized===true);return value;
  }catch(error){
