@@ -8,6 +8,7 @@ import { isLocalWebAppHost, isLocalWebDevHost } from './config';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
 import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
+import AppWelcomePage from './pages/AppWelcomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
 import { resolveAppHostUnknownRouteRecoveryPath } from './utils/appRouteRecovery';
 import {
@@ -483,6 +484,7 @@ function SeoListener() {
 // Serves both aglit.ai (landing) and console.aglit.ai (authenticated app)
 // Domain separation is for OAuth cookie security only
 function App() {
+  if (typeof window !== 'undefined' && window.location.pathname === '/app-welcome') return <AppWelcomePage />;
   const nativeHost=typeof window!=='undefined'&&window.location.origin==='https://console.aglit.ai'&&
     getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
     new URLSearchParams(window.location.search).get('login')!=='1'&&

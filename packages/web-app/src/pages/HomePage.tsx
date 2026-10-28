@@ -29,6 +29,8 @@ import {
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
 import { HomeHeroDepth } from './HomeHeroDepth';
+import { ProductIntroduction } from '../../../host-setup-shared/src/ui/ProductIntroduction';
+import '../../../host-setup-shared/src/ui/product-introduction.css';
 import productIntro from '../../../host-setup-shared/src/ui/product-intro-copy.json';
 import { HomeSectionDepth } from './HomeSectionDepth';
 import { COMPUTER_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
@@ -2473,44 +2475,11 @@ function MarketingHomePage() {
           </section>
         ) : null}
 
-        <section
-          className="home-reference-hero w-full max-w-[1600px] lg:min-h-[calc(100vh-5rem)]"
-          data-analytics-section="hero"
-        >
-          <div className="home-reference-copy animate-fade-in-up">
-            <div className="home-reference-kicker">AGLIT / MINI COMPUTERS FOR AGENTS</div>
-            <h1>
-              {productIntro.titleLead}
-              <br />
-              <span>{productIntro.titleEnd}</span>
-            </h1>
-            <p>
-              {productIntro.description}
-            </p>
-            <div className="home-reference-cta">
-              <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
-              <button
-                type="button"
-                onClick={() => {
-                  void handleConsoleClick();
-                }}
-                data-analytics-skip="true"
-                className="home-reference-button"
-              >
-                Console
-              </button>
-            </div>
-            {customerDownloadCaption(customerDownload) && (
-              <div className="mt-3 text-xs text-black/55" role="status">
-                {customerDownloadCaption(customerDownload)}
-              </div>
-            )}
-          </div>
-
-          <div className="home-product-hero-wrap w-full">
-            <HomeHeroDepth />
-          </div>
-        </section>
+        <ProductIntroduction variant="marketing" details={false} preview={<HomeHeroDepth />} actions={<>
+          <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
+          <button type="button" onClick={() => { void handleConsoleClick(); }} data-analytics-skip="true" className="home-reference-button">Console</button>
+          {customerDownloadCaption(customerDownload) ? <div className="w-full text-xs text-black/55" role="status">{customerDownloadCaption(customerDownload)}</div> : null}
+        </>} />
 
         <section
           id="product-showcase"

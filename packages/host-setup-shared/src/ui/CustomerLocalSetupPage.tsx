@@ -12,6 +12,8 @@ import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLoca
 import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from './customerSetupFailureMessage';
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
+import productIntro from './product-intro-copy.json';
+import { ProductIntroduction, productIntroductionButton } from './ProductIntroduction';
 
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
@@ -48,6 +50,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [introDismissed, setIntroDismissed] = useState(false);
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
   const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
@@ -274,7 +277,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     void run(reconnecting ? 'Connecting to your mini computer…' : 'Preparing your mini computer…', () => bridge.activateVm());
   }, [embedded, initializing, bridge, step, busy, error, draftComplete, requiresConfigurationSave, state, reconnecting]);
   const steps = ['Set up your mini computer', 'Name your AI', 'Choose an AI provider', 'Getting your mini computer ready'];
-  const descriptions = ['Give your AI its own mini computer, separate from your personal apps and files.', 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
+  const descriptions = [productIntro.description, 'Choose how your agent appears in Aglit.', 'Connect the account your agent will use.', 'Your mini computer will appear here when the connection is ready.'];
   const nativeSetupFailed=state?.vm.configuration?.state==='error'||state?.vm.runtime?.state==='error';
   const centeredProgress=!embedded&&!nativeSetupFailed&&(progressing||step===3&&!error)&&(step===0||step===3);
   const nativePhase=state?.vm.phase;
@@ -291,6 +294,9 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     disabled={busy} onClick={() => setSelectedStep(step - 1)}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
   </button>;
+  if (!embedded && !accountsOnly && !initializing && !busy && !error && state?.vm.state === 'new' && !introDismissed) return <main className="min-h-screen bg-white text-neutral-950">
+    <ProductIntroduction actions={<button type="button" className={productIntroductionButton} onClick={() => setIntroDismissed(true)}>Continue setup</button>} />
+  </main>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <CustomerSetupStateHeader active={busy} title={<>{draft.employeeName || customerDefaultEmployeeName} is stopped</>}
@@ -328,14 +334,15 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   return (
     <main className={embedded ? `relative ${accountsOnly ? "w-full max-w-xl " : step > 0 ? "pt-16 " : ""}text-neutral-950` : "relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       {backNavigation}
+      {!embedded && !accountsOnly && step === 0 && state?.vm.state === 'new' && introDismissed ? <button type="button" aria-label="Back to introduction" className="absolute left-5 top-5 inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-700 hover:bg-neutral-100" disabled={busy} onClick={() => setIntroDismissed(false)}><span aria-hidden="true">‹</span></button> : null}
       <style>{`
         @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
       `}</style>
       <div className={embedded ? "space-y-6 text-center" : `w-full ${step === 2 ? "max-w-xl" : "max-w-[420px]"} space-y-8 text-center`}>
       {!embedded && <CustomerSetupStateHeader active={initializing || centeredProgress || busy || progressing && step !== 1}
-        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):steps[step]}
-        titleClassName="text-[28px] font-semibold leading-tight tracking-[-0.035em]"
+        title={centeredProgress?(step===0?'Setting up your mini computer':'Getting your mini computer ready'):step===0?`${productIntro.titleLead} ${productIntro.titleEnd}`:steps[step]}
+        titleClassName={step===0&&!centeredProgress?'text-4xl font-semibold leading-tight tracking-[-0.035em]':'text-[28px] font-semibold leading-tight tracking-[-0.035em]'}
         description={centeredProgress?progressLabel:descriptions[step]} descriptionRole={centeredProgress?'status':undefined}
         descriptionClassName="mx-auto max-w-[340px] text-[15px] leading-6 text-neutral-500" />}
       {!embedded && error && <SetupFailureAlert failure={error} />}
@@ -346,7 +353,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {embedded && !accountsOnly && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
 
       <section hidden={embedded || step !== 0} className="space-y-4" aria-label="Mini computer setup">
-        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>Set up your mini computer</h2>
+        <h2 className={embedded ? "text-lg font-semibold" : "sr-only"}>{productIntro.titleLead} {productIntro.titleEnd}</h2>
         {state && state.platform.supported === false && <p role="alert">{state.platform.reason === 'windows-11-pro-required' ? 'This existing Hyper-V mini computer requires its original Windows 11 Pro host.' : state.platform.reason === 'windows-hypervisor-unavailable' ? 'Windows virtualization could not be verified. Restart Windows and try again.' : 'Mini computer setup requires an Apple silicon Mac or a supported Windows 11 computer.'}</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">
           <p>{state.platform.preparation === 'enable-virtualization' ? 'Turn on virtualization in your computer’s startup settings, then reopen Aglit.' : state.platform.preparation === 'restart-windows' ? 'Restart Windows to finish preparing your mini computer, then reopen Aglit.' : state.platform.vmEngine === 'openvmm' ? 'Open Windows settings, choose More Windows features, and turn on Windows Hypervisor Platform. Windows may ask for administrator approval and a restart.' : 'This existing mini computer needs Hyper-V enabled on its original Windows host.'}</p>

@@ -11,12 +11,33 @@ const rules = Object.freeze([
   ['developer-profile', /(?:\/Users\/|[A-Z]:\\Users\\)[^\s/\\"'<>]+[\\/]/i],
 ]);
 
+function hasPrivateEmail(text, pattern) {
+  const localCharacter = /[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]/i;
+  const domainCharacter = /[A-Z0-9.-]/i;
+  const candidatePattern = new RegExp('^(?:' + pattern.source + ')', 'i');
+  // Starting at literal @ signs avoids repeatedly backtracking through long
+  // embedded image data which contains no address at all.
+  for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
+    let start = at, end = at + 1;
+    while (start > 0 && localCharacter.test(text[start - 1])) start--;
+    while (end < text.length && domainCharacter.test(text[end])) end++;
+    const match = candidatePattern.exec(text.slice(start, end + 1));
+    if (!match) continue;
+    const email = match[0], matchedEnd = start + email.length;
+    const complete = text[start - 1] !== '@' && (matchedEnd === text.length || /[\s"'<>()[\]{},;:!?]/.test(text[matchedEnd]));
+    if (!complete || email.toLowerCase() !== 'support@aglit.ai') return true;
+  }
+  return false;
+}
+
 function assertPublicHostBytes(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 1 || bytes.length > 33554432)
     throw new Error('Bounded host release bytes required');
   const text = bytes.toString('utf8');
   for (const [reason, pattern] of rules) {
-    if (pattern.test(text)) {
+    // The product explicitly publishes this company support contact. Match the
+    // entire email before allowing it; other contacts and lookalikes stay private.
+    if (reason === 'email-address' ? hasPrivateEmail(text, pattern) : pattern.test(text)) {
       // Do not echo the matched value, surrounding text or caller's local path.
       const error = new Error('Host release privacy check rejected: ' + reason);
       error.code = 'AGLIT_HOST_RELEASE_PRIVACY';
