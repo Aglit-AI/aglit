@@ -127,7 +127,7 @@ export async function existingMacStoreSourceDevelopment(requestFile: string, mod
     if(!cleanup){signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort()}
     const timeout=setTimeout(abort,cleanup?45000:Math.max(30000,request.leaseMinutes*60000));
     child.stdout.on('data',b=>{output+=b.toString();if(output.length>65536)abort()});child.stdin.on('error',abort);child.on('error',abort);
-    child.once('close',code=>{clearTimeout(timeout);if(kill)clearTimeout(kill);signal.removeEventListener('abort',abort);failed||code!==0?reject(unavailable()):resolve(output)});child.stdin.end(input);
+    child.once('close',(code,exitSignal)=>{clearTimeout(timeout);if(kill)clearTimeout(kill);signal.removeEventListener('abort',abort);if(failed||code!==0){console.info(JSON.stringify({kind:'aglit-development-guest-rpc-exit-v1',code,signal:exitSignal,aborted:failed}));reject(unavailable());}else resolve(output)});child.stdin.end(input);
   });
   const publicNode='"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
   const binding={installationId:record.owner.installationId,hostBinding:record.owner.hostBinding,vmId:record.vmId,enrollmentRevision:request.enrollmentRevision,guestUuid:request.guestUuid,accountId:request.accountId,model:request.model};
