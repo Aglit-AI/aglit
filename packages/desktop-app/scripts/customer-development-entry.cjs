@@ -79,7 +79,33 @@ if (digest(manifestBytes) !== generationSha256 ||
     !closed(manifest, ['kind', 'sourceCommit', 'sourceSha256', 'files']) || manifest.kind !== 'aglit-desktop-source-generation-manifest-v1' ||
     manifest.sourceCommit !== admission.sourceCommit || manifest.sourceSha256 !== admission.sourceSha256 ||
     !Array.isArray(manifest.files) || !manifest.files.length || manifest.files.length > 2048) throw denied();
-const entryBytes = read(entry, 64 * 1024 ** 2);
+// Only the two fixed source links created by the original Host handoff may
+// cross the private guest workspace boundary. Keep receipt reads canonical.
+const sharedRoot = path.join('/Volumes/My Shared Files/aglit-bootstrap/desktop-development', sourceSessionId, 'generations', generationSha256);
+const mounted = cp.execFileSync('/sbin/mount', [], {encoding:'utf8', timeout:5000, maxBuffer:65536});
+if (!mounted.split('\n').some(line => /^\/dev\/disk[0-9]+ on \/Volumes\/My Shared Files \(AppleVirtIOFS,/.test(line))) throw denied();
+function sourceBytes(relative, maximum = 64 * 1024 ** 2) {
+  if (typeof relative !== 'string' || !/^(?:desktop-app|types)\//.test(relative) || relative.split('/').some(p => !p || p === '.' || p === '..') || /[\\\r\n\0]/.test(relative)) throw denied();
+  const top = relative.split('/')[0], link = path.join(generationRoot, top), target = path.join(sharedRoot, top);
+  const linkStat = fs.lstatSync(link);
+  if (!linkStat.isSymbolicLink() || linkStat.uid !== uid || fs.readlinkSync(link) !== target || fs.realpathSync(link) !== target) throw denied();
+  const file = path.join(sharedRoot, relative);
+  if (fs.realpathSync(file) !== file) throw denied();
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() || before.nlink !== 1 || (before.mode & 0o022) || before.size < 1 || before.size > maximum) throw denied();
+    const bytes = fs.readFileSync(fd);
+    if (stamp(before) !== stamp(fs.fstatSync(fd)) || stamp(before) !== stamp(fs.lstatSync(file))) throw denied();
+    return bytes;
+  } finally { fs.closeSync(fd); }
+}
+for (const row of manifest.files) {
+  if (!closed(row, ['path','bytes','sha256']) || !Number.isSafeInteger(row.bytes) || row.bytes < 1 || row.bytes > 64 * 1024 ** 2 || !hash.test(row.sha256)) throw denied();
+  const bytes = sourceBytes(row.path);
+  if (bytes.length !== row.bytes || digest(bytes) !== row.sha256) throw denied();
+}
+const entryBytes = sourceBytes(path.relative(generationRoot, entry));
 const entryRows = manifest.files.filter(row => row.path === path.relative(generationRoot, entry));
 if (entryRows.length !== 1 || !closed(entryRows[0], ['path', 'bytes', 'sha256']) ||
     entryRows[0].bytes !== entryBytes.length || entryRows[0].sha256 !== digest(entryBytes)) throw denied();
@@ -108,6 +134,10 @@ Object.assign(process.env, {
   AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT: resources, AGLIT_ELECTRON_DIST_DIR: generationRoot,
   AGLIT_API_SDK_USE_XPC: '0', AGLIT_DISABLE_AUTO_UPDATER: '1', AGLIT_AUTO_INSTALL_UPDATES: '0',
   NODE_PATH: path.join(resources, 'app.asar.unpacked/node_modules'),
+  // Fixed loopback forwards owned by the original Host source transport.
+  // These addresses never affect public/TestFlight app entries.
+  AGLIT_PUBLIC_API_URL: 'http://127.0.0.1:8787', AGLIT_PUBLIC_API_BASE_URL: 'http://127.0.0.1:8787',
+  VITE_DEV_SERVER_URL: 'http://127.0.0.1:5174',
 });
 if (match[2] === 'runtime-supervisor.js') {
   Object.assign(process.env, { SERVER_PORT: '49117', REMOTE_ACCESS_SERVER_PORT: '49118', REMOTE_CHAT_PORT: '49119', REMOTE_WEBHOOK_PORT: '49120' });

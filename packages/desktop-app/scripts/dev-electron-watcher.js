@@ -159,7 +159,12 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
             if(pending)return;if(!waitingForDrain)log('Guest session owners are still draining; retaining the same compiled candidate.');waitingForDrain=true;
             await new Promise(resolve=>setTimeout(resolve,2000));}
         }
-        if(!closing)log('Guest Desktop generation ready; original session owners retain their drain guards.');return;
+        if(!closing){
+          // Readiness acknowledges the Host's independent immutable shared
+          // copy. The physical compiler no longer owns any live runtime bytes.
+          fs.rmSync(buildEnv.AGLIT_ELECTRON_DIST_DIR,{recursive:true,force:true});
+          log('Guest Desktop generation ready; original session owners retain their drain guards.');
+        }return;
       }
       if (strict && !prebuiltEntry) {
         const tsc = require.resolve('typescript/bin/tsc');

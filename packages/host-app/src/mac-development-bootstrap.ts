@@ -46,6 +46,11 @@ export function startMacDevelopmentController():boolean {
  // guard. No source process receives access to the Host's private container.
  let previous=snapshot(execFileSync('/usr/bin/curl',['--silent','--show-error','--fail','--max-time','10','--noproxy','*','-H','X-Aglit-Host-Source-Session: '+id,'http://127.0.0.1:'+port+'/source'],{stdio:['ignore','pipe','pipe'],timeout:12000,maxBuffer:32*1024**2}));
  if(previous.stop)throw Error('Development source session already stopped');install(previous);
+ // Only this sealed, signature-checked entry can grant the controller a source
+ // capability. A command-line selector or environment variable is insufficient.
+ Object.defineProperty(process,Symbol.for('aglit.signed-mac-host-source-v1'),{value:Object.freeze({
+  kind:'aglit-signed-mac-host-source-v1',sessionId:id,port,publicKey:transport[2],
+ })});
  let closing=false,timer:NodeJS.Timeout|undefined,reported=false;
  const request=(kind:'source'|'status',body?:object):Promise<{status:number;bytes:Buffer}>=>new Promise((resolve,reject)=>{
   const data=body?Buffer.from(JSON.stringify(body)):undefined;

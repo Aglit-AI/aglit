@@ -123,7 +123,7 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
               assertCurrent();
               selected = request.generationSha256;
             } catch {
-              error = 'The updated development runtime did not become ready; the previous runtime is retained';
+              error = 'The updated development runtime did not become ready';
             } finally { pending = false; replacement = undefined; }
           }
         }

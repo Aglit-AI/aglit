@@ -1,4 +1,7 @@
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
+import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
+import {ensureCustomerDesktopDevelopmentRuntime} from './customer-desktop-development-runtime';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
 import { createCustomerHostBeforeRequest } from './customer-host-before-request';
 import { customerWindowsConsommeMedia } from './customer-windows-consomme-media';
@@ -269,6 +272,9 @@ async function startController() {
   window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN && new URL(target).origin !== productOrigin() && !isCustomerConsoleSignInNavigation(window.webContents.getURL(), target)) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
+  let macSourceReceiver:ReturnType<typeof startCustomerDesktopSourceReceiver>;
+  const macSourceCancellation=new AbortController();
+  const macSourceTransports=new Set<{close():Promise<void>}>();
   startupPhase = 'managed-enrollment';
   const managed = process.platform==='darwin'&&!isCustomerMacStoreRuntime()&&customerHostNamespace().managedAdoption ? ManagedMacGuestAuthority.open(assertRuntime) : undefined;
   if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
@@ -494,7 +500,12 @@ async function startController() {
     startupPhase='customer-storage-admission';
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
-    setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}), qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
+    setup = mountCustomerSetup({ storage, accounts,...(macStoreRuntime?{macStoreRuntime}:{}),
+      ...(getMacDevelopmentSourceCapability()?{sourceDevelopment:{start:async(enrollment,_ssh,_destination,signal)=>{
+        if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
+        await macSourceReceiver.waitForReady(enrollment,signal);
+      }}}:{}),
+      qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'), openProduct:()=>showPrimary(),
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
         const current = await setup.custody.current(), active = controller.getStatus();
@@ -502,6 +513,12 @@ async function startController() {
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
     const originalSetup = setup;
+    macSourceReceiver=startCustomerDesktopSourceReceiver({signal:macSourceCancellation.signal,
+      resolveOriginalGuest:()=>originalSetup.originalDevelopmentGuest(),
+      startOriginalDevelopmentRuntime:async(staged,guest,signal)=>{
+        const transport=await ensureCustomerDesktopDevelopmentRuntime(staged,guest,signal);macSourceTransports.add(transport);
+      },
+    });
     if (isCustomerVendorPackage(process.resourcesPath)) {
       const original: CustomerMacComputerContext = { setup: originalSetup, connection: () => product,
         assertSelectionIdle: () => originalSetup.assertSelectionIdle(),
@@ -562,6 +579,8 @@ async function startController() {
   let cleanupStage='cleanup-producers';
   const cleanup = () => closing ??= (async () => {
     cleanupStage='cleanup-producers';
+    macSourceCancellation.abort();await macSourceReceiver?.close();
+    await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
     storeBilling.dispose();
     macStoreBilling?.dispose();

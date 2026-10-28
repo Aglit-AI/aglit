@@ -5433,7 +5433,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('A runtime transition is already in progress');
     }
     const buildRoot = path.resolve(path.dirname(this.options.developmentEntryPath), '../../..');
-    const resolvedEntry = await fs.promises.realpath(entryPath);
+    const signedSource = (process as any)[Symbol.for('aglit.signed-customer-development-v1')];
+    let resolvedEntry: string;
+    if (signedSource) {
+      // The sealed guest entry admits only a private original-owner receipt
+      // pointing at the fixed readonly VM share. Preserve its lexical path so
+      // the next signed Electron child can perform that same admission.
+      const held = holdDevelopmentCustomerWorker(entryPath);
+      try { signedSource.assertCurrent(); held.assertCurrent(); resolvedEntry = entryPath; }
+      finally { held.close(); }
+    } else resolvedEntry = await fs.promises.realpath(entryPath);
     const relative = path.relative(await fs.promises.realpath(buildRoot), resolvedEntry);
     if (
       relative.startsWith('..') ||

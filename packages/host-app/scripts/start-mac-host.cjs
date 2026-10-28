@@ -7,7 +7,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../../..');
 function options(args,env=process.env){
- const value={app:env.AGLIT_MAC_STORE_DEVELOPMENT_APP||path.join(os.homedir(),'Applications/Aglit Host Local Dev.app'),compileOnly:false};
+ const value={app:env.AGLIT_MAC_STORE_DEVELOPMENT_APP||path.join(os.homedir(),'Applications/Aglit Host Local Dev.app'),profileId:env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID||undefined,compileOnly:false};
  const seen=new Set();
  for(let i=0;i<args.length;i++){
   const flag=args[i];if(seen.has(flag))throw Error('Duplicate Host development option');seen.add(flag);
@@ -47,10 +47,10 @@ async function main(args=process.argv.slice(2)){
  fs.mkdirSync(base,{recursive:true,mode:0o700});const bs=fs.lstatSync(base);if(bs.isSymbolicLink()||bs.uid!==process.getuid()||(bs.mode&0o077)||fs.realpathSync(base)!==base)throw Error('Private Host source directory required');
  const id=randomUUID(),output=path.join(base,id),built=await compileHostSource(root,output,{watch:true});
  const executable=path.join(app,'Contents/MacOS',native('/usr/bin/plutil',['-extract','CFBundleExecutable','raw','-o','-',path.join(app,'Contents/Info.plist')]));
- let stopping=false,closed=false,timer,monitor,hostPid,restartAt,launchDeadline,observing=false,transport,started,launchSequence=0;
+ let stopping=false,closed=false,timer,monitor,hostPid,restartAt,launchDeadline,observing=false,transport,desktopWatcher,started,launchSequence=0;
  const initialStarted=new Promise(resolve=>{started=resolve});
  const alive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}};
- const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);clearInterval(monitor);for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);try{await transport?.close()}finally{await built.close()}};
+ const close=async()=>{if(closed)return;closed=true;clearTimeout(timer);clearInterval(monitor);for(const sig of ['SIGINT','SIGTERM','SIGHUP'])process.removeListener(sig,stop);try{await transport?.close();await desktopWatcher?.close()}finally{await built.close()}};
  const fail=error=>{console.error(error.message);process.exitCode=1;void close()};
  const stop=()=>{if(stopping)return;stopping=true;transport.requestStop();timer=setTimeout(()=>fail(Error('Host has not finished its normal shutdown; preserving the VM and source files')),45000)};
  try{
@@ -63,6 +63,11 @@ async function main(args=process.argv.slice(2)){
    },
    onStarted:pid=>{if(hostPid&&hostPid!==pid&&alive(hostPid))throw Error('Development Host already owns this source session');hostPid=pid;restartAt=undefined;launchDeadline=undefined;started();console.info(JSON.stringify({kind:'aglit-native-host-source-started-v1',pid,source}));},
    onRestartRequested:pid=>{if(pid!==hostPid||stopping)throw Error('Original live development Host required');restartAt=Date.now();}
+  });
+  const developmentEnv={...process.env,NODE_ENV:'development'};
+  delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
+  desktopWatcher=require('../../desktop-app/scripts/dev-electron-watcher.js').runDevElectronWatcher(developmentEnv,{
+   guestAdapter:require('../../desktop-app/scripts/customer-development-guest-adapter.cjs').createCustomerDevelopmentGuestAdapter({sourceTransport:transport}),
   });
   // LaunchServices starts a clean process. Never inherit the running Host's
   // private profile/SDK environment into its replacement.

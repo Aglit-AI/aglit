@@ -218,8 +218,18 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   const timer=setTimeout(abort,300000);combined.addEventListener('abort',abort,{once:true});
   child.stdout!.on('data',chunk=>{if(out.length+chunk.length>4096)abort();else out=Buffer.concat([out,chunk])});child.stderr!.on('data',chunk=>{if(diagnostic.length+chunk.length<=4096)diagnostic+=chunk.toString('utf8')});child.stdin!.on('error',()=>{});
   const ended=new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('close',resolve)});
-  const transfer=archive?pipeline(fs.createReadStream('',{fd:archive.fd,autoClose:false,start:0,end:archive.size-1}),child.stdin!,{signal:combined}):Promise.resolve(child.stdin!.end());
-  try{const settled=await Promise.allSettled([ended,transfer]);if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();await assertCurrent();return JSON.parse(out.toString('utf8'));}
+  try{
+   let transfer:Promise<unknown>;
+   if(archive){
+    // pipeline owns its reader descriptor. Its error/abort cleanup must never
+    // close the separate descriptor retaining native-resource admission.
+    const fd=fs.openSync(path.join(process.resourcesPath,archiveName),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    let reader:ReturnType<typeof fs.createReadStream>;
+    try{if(stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(fs.fstatSync(archive.fd,{bigint:true})))throw Error('Original runtime transfer identity changed');reader=fs.createReadStream('',{fd,autoClose:true,start:0,end:archive.size-1});}
+    catch(error){fs.closeSync(fd);throw error;}
+    transfer=pipeline(reader,child.stdin!,{signal:combined});
+   }else transfer=Promise.resolve(child.stdin!.end());
+   const settled=await Promise.allSettled([ended,transfer]);if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();await assertCurrent();return JSON.parse(out.toString('utf8'));}
   finally{clearTimeout(timer);if(kill)clearTimeout(kill);combined.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
  }
  signal.addEventListener('abort',onAbort,{once:true});
