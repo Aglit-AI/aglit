@@ -83,6 +83,7 @@ async function main() {
   const targets = selectors[0] === '--all' ? ['ios', 'android'] : [selectors[0]?.slice(2) || (action==='production'?await savedPackagePlatform(root):(process.platform === 'darwin' ? 'ios' : 'android'))];
   if (action === 'testflight' && targets.some(target => target !== 'ios') || action === 'internal' && targets.some(target => target !== 'android')) throw Error('TestFlight requires iOS; internal requires Android.');
   if (targets.includes('ios') && process.platform !== 'darwin') throw Error('iOS requires the native macOS builder.');
+  if (action === 'build') execFileSync(process.execPath, [path.join(root, 'scripts/mobile/build-product-welcome.cjs'), '--check'], { cwd: root, stdio: 'inherit' });
   if (action === 'build' && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) {
     const result = spawnSync(process.execPath, [path.join(root, 'scripts/deploy/with-heavy-deploy-lease.js'), '--label', 'mobile-package-build', '--', process.execPath, __filename, ...process.argv.slice(2)], { cwd: pkg, stdio: 'inherit', env: process.env });
     if (result.error || result.status !== 0) throw Error(`Mobile package build admission failed (${result.status ?? 'start failure'})`);

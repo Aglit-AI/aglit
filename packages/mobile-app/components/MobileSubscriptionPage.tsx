@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ActivityIndicator, Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import subscriptionCopy from '../../host-setup-shared/src/ui/subscription-copy.json';
+import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 
 type Props = {
   accountEmail: string | null;
@@ -35,6 +36,7 @@ export function MobileSubscriptionPage({ accountEmail, checking, busy, requiresS
     <View style={s.section}>
       <Text style={s.description}>{subscriptionCopy.description}</Text>
       <Text style={s.details}>Anywhere Access requires an active subscription after your 30-day account trial.</Text>
+      <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
     </View>
     <View style={s.section}>
       {price ? <>
@@ -61,6 +63,7 @@ export function MobileSubscriptionPage({ accountEmail, checking, busy, requiresS
       </View>
     </View>
     <Text style={s.details}>{subscriptionCopy.aiCredits}</Text>
+    <Text style={s.details}>{productIntro.enterpriseLabel} <Text accessibilityRole="link" style={s.legalLink} onPress={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>{productIntro.enterpriseEmail}</Text>.</Text>
     <Text style={s.details}>{subscriptionCopy.accountTrial} The account trial and any eligible store trial are separate.</Text>
     <TouchableOpacity accessibilityRole="link" style={s.action} onPress={() => void open(Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions')}><Text style={s.actionText}>Manage or cancel subscription</Text></TouchableOpacity>
     {Platform.OS === 'ios' ? <Text accessibilityRole="link" style={[s.legal, s.legalLink]} onPress={() => void open('https://www.apple.com/legal/internet-services/itunes/dev/stdeula/')}>Terms of Use (Apple Standard EULA)</Text> : null}

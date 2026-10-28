@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Platform } from 'react-native';
+import { AppState, BackHandler, Platform, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useIAP, getAvailablePurchases, isEligibleForIntroOfferIOS, type Purchase } from 'expo-iap';
 import type { PublicApiSchema } from '@aglit-ai/types';
@@ -183,13 +183,19 @@ export function MobileSubscriptionGate({ client, accountEmail, onSignOut, childr
     finally { if (mounted.current) setBusy(false); }
   };
   if (status?.entitled) return <>{children}</>;
-  if (dismissed) return <><StatusBar style="dark" /><MobileSubscriptionWelcome accountEmail={accountEmail}
+  return <><StatusBar style="dark" /><View style={{ flex: 1 }}>
+    <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: dismissed ? 1 : 0 }}
+      pointerEvents={dismissed ? 'auto' : 'none'} accessibilityElementsHidden={!dismissed}
+      importantForAccessibility={dismissed ? 'auto' : 'no-hide-descendants'}>
+    <MobileSubscriptionWelcome active={dismissed} accountEmail={accountEmail}
     checking={checking} busy={busy} canRestore={iap.connected} error={error}
-    onViewPlans={openPlans} onRestore={() => void restore()}
-    onCheckAccess={() => void refresh().catch(() => {})} onSwitchAccounts={onSignOut} /></>;
-  return <><StatusBar style="dark" /><MobileSubscriptionPage accountEmail={accountEmail}
+    onViewPlans={() => { if (dismissedRef.current) openPlans(); }} onRestore={() => void restore()}
+    onCheckAccess={() => void refresh().catch(() => {})} onSwitchAccounts={onSignOut} />
+    </View>
+    {!dismissed ? <MobileSubscriptionPage accountEmail={accountEmail}
     onClose={closePlans}
     checking={checking} busy={busy} requiresSignIn={requiresSignIn} canRestore={iap.connected} error={error}
     productTitle={product?.title} price={regularPrice} freePeriod={trial ? (Platform.OS === 'ios' ? '1 month' : '30 days') : undefined}
-    onSubscribe={() => void (status && product && regularPrice ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /></>;
+    onSubscribe={() => void (status && product && regularPrice ? subscribe() : retry())} onRestore={() => void restore()} onSwitchAccounts={onSignOut} /> : null}
+  </View></>;
 }
