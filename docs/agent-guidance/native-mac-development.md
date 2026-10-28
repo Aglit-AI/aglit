@@ -20,15 +20,28 @@ pnpm dev --compile-only
 ```
 
 The launcher compiles the real Host controller, preload and setup renderer into
-a private source session inside the Host's sandbox container. A fixed selector
-allows only an actual signed Apple Development Host to load those owned,
-hash-checked source outputs. Distribution apps reject source mode. The signed
-native engine, installed package resources, account/profile and all native
-custody checks remain unchanged.
+a private source session under the owned checkout's `.dev` directory. Its
+read-only server binds an ephemeral IPv4 loopback port and serves only the five
+fixed compiled files and their closed hash manifest. A per-session Ed25519 key
+signs each snapshot; its private key stays in compiler-process memory. The
+signed Apple Development Host verifies that session and public key, pulls the
+snapshot and writes its own sandbox container. The external compiler needs no
+access to Host enrollment, account files or protected app data. Distribution
+apps reject source mode.
+
+The transport rejects browser origins, CORS preflights and other routes. Its
+only status messages identify a started Host or a requested restart; the
+launcher verifies the actual process owner, selected executable and exact source
+session arguments before acting. This source channel grants no VM control or
+account authority. The signed Host retains the native engine, installed package
+resources, account/profile and all native custody checks.
 
 Esbuild watches imported source. Renderer changes reload the existing setup
-page; controller/preload changes request normal Host relaunch. The Host uses
-its normal shutdown/save and reconnect lifecycle, preserving its VM. These
+page; controller/preload changes request normal Host shutdown. After the
+verified Host process exits, the launcher reopens the same app and profile
+through LaunchServices with its original source-launcher environment. It does
+not inherit SDK/bootstrap variables mutated inside the prior Host. The Host
+uses its normal save and reconnect lifecycle, preserving its VM. These
 are renderer reload and controller restart, not guest Desktop API HMR. Guest
 Desktop changes still require their own supported development or update path.
 Compilation alone does not prove either reload or VM preservation: exercise a
@@ -69,10 +82,11 @@ node packages/host-app/scripts/start-mac-host.cjs
 ```
 
 Run the source launcher from the existing authorized Terminal or SSH session.
-Native signing uses its existing GUI Keychain job separately; that job does not
-establish permission for a source compiler to write the Host container. If macOS
-denies container access, use the normal Terminal launch and its scoped app-data
-consent flow, then retry the exact failed write. Preserve existing permissions.
+Native signing uses its existing GUI Keychain job separately. Source compilation
+stays in the task checkout; the Host owns container ingestion, so the old
+external-compiler app-data permission failure is not a setup prerequisite.
+Preserve existing permissions and verify the actual signed Host starts its
+source session before beginning VM setup.
 
 Each physical development Mac needs its own source checkout, local source
 session and Host profile. The signed shell may be reused across Macs only
