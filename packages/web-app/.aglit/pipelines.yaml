@@ -6,6 +6,8 @@ inputs:
   - ../../patches
   - ../../scripts
   - ../host-setup-shared
+  - ../store-screenshots/images
+  - ../store-screenshots/scripts/prepare.cjs
 stages:
   - id: build
     name: Build

@@ -11,7 +11,11 @@
       "images": [
         {
           "file": "apple/iphone/01-markets.png",
-          "caption": "Stock updates, live previews, and saved files."
+          "caption": "Stock updates, live previews, and saved files.",
+          "web": {
+            "file": "apple/iphone/01-markets.webp",
+            "sourceSha256": "0a0ef4c8e7e3931a13f1346a14ef9d9fb44d002cff8d94fb93850386506a56db"
+          }
         },
         {
           "file": "apple/iphone/02-finances.png",
@@ -23,7 +27,11 @@
         },
         {
           "file": "apple/iphone/04-computers.png",
-          "caption": "Select this phone or a remote Mac/Windows employee from the same interface."
+          "caption": "Select this phone or a remote Mac/Windows employee from the same interface.",
+          "web": {
+            "file": "apple/iphone/04-computers.webp",
+            "sourceSha256": "0b6aff9aec64e31375df7e00d69b11fecafc60946a01e548ff3ba3e52627bc15"
+          }
         },
         {
           "file": "apple/iphone/05-desktop-controls.png",
@@ -32,6 +40,22 @@
         {
           "file": "apple/iphone/06-multiple-chats.png",
           "caption": "Keep markets, money, and website projects in separate chat windows."
+        },
+        {
+          "file": "apple/iphone/07-tasks.png",
+          "caption": "Track tasks on your phone with status filters and readable task cards.",
+          "web": {
+            "file": "apple/iphone/07-tasks.webp",
+            "sourceSha256": "2cf4e0be8c63c01b877252a8cb0f5c4456e404797962ebd4e75c39ad848d3f32"
+          }
+        },
+        {
+          "file": "apple/iphone/08-notifications.png",
+          "caption": "See unread conversations and new replies on your phone.",
+          "web": {
+            "file": "apple/iphone/08-notifications.webp",
+            "sourceSha256": "94c936bf93f35db40a602dfeaca41699d2faefa02f99c03f2da5ae050cfbdcf2"
+          }
         }
       ]
     },
@@ -45,6 +69,14 @@
         {
           "file": "apple/ipad/01-monthly-budget.png",
           "caption": "Organize monthly spending in a useful dashboard on your mini computer."
+        },
+        {
+          "file": "apple/ipad/07-tasks.png",
+          "caption": "Follow planned, active, waiting, completed and recurring tasks on your tablet."
+        },
+        {
+          "file": "apple/ipad/08-notifications.png",
+          "caption": "Keep conversations, saved results and new replies in view on your tablet."
         }
       ]
     },
@@ -57,11 +89,75 @@
       "images": [
         {
           "file": "apple/mac/01-multiple-chats.png",
-          "caption": "Open separate mini chats for markets, monthly finances and a website, each with a preview, conversation, saved files and composer."
+          "caption": "Open separate mini chats for markets, monthly finances and a website, each with a preview, conversation, saved files and composer.",
+          "web": {
+            "file": "apple/mac/01-multiple-chats.webp",
+            "sourceSha256": "4465c25011b462f383a2095dcab4e4ae2085dbbe2837472e49a439ccc9da0cfa"
+          }
         },
         {
           "file": "apple/mac/02-desktop-controls.png",
-          "caption": "Open the desktop. Click, type, and take over."
+          "caption": "Open the desktop. Click, type, and take over.",
+          "web": {
+            "file": "apple/mac/02-desktop-controls.webp",
+            "sourceSha256": "043a668f25bf718afe6ddf6528e46abdc6e139c5b0ede571ea9f54fb89c3edca"
+          }
+        },
+        {
+          "file": "apple/mac/03-recent-chats.png",
+          "caption": "Return to recent conversations with previews and saved results.",
+          "web": {
+            "file": "apple/mac/03-recent-chats.webp",
+            "sourceSha256": "2b249106e0befb22045f9c983789dac73fe55495f9006d7561a5f0d26cbcdf4f"
+          }
+        },
+        {
+          "file": "apple/mac/04-computers.png",
+          "caption": "Switch between your employees and their computers from one workspace.",
+          "web": {
+            "file": "apple/mac/04-computers.webp",
+            "sourceSha256": "1b548358f88bd7f41825a9d812fb9e5deb5b5d080be88def67dc487f6d0920e5"
+          }
+        },
+        {
+          "file": "apple/mac/05-files.png",
+          "caption": "Open a saved market brief and its CSV in the file editor.",
+          "web": {
+            "file": "apple/mac/05-files.webp",
+            "sourceSha256": "6ec5132f8f22bed847a9988a0a434bbd7b478654112ee43259c171f81a47ff60"
+          }
+        },
+        {
+          "file": "apple/mac/06-terminal.png",
+          "caption": "Inspect a completed local chess-engine command and its recorded output.",
+          "web": {
+            "file": "apple/mac/06-terminal.webp",
+            "sourceSha256": "28e0dc07bec77a7e13e02d8eabc4a352cd3cc7e653c72214957f16f51617c0f9"
+          }
+        },
+        {
+          "file": "apple/mac/07-task-board.png",
+          "caption": "Track planned, active, waiting, completed and recurring work on the task board.",
+          "web": {
+            "file": "apple/mac/07-task-board.webp",
+            "sourceSha256": "be717c8b0ffa64731c3aa1cc66498262b40745f4ad39e82d53613f6c9efdf32c"
+          }
+        },
+        {
+          "file": "apple/mac/08-notifications.png",
+          "caption": "Find unread conversations and new replies in your workspace.",
+          "web": {
+            "file": "apple/mac/08-notifications.webp",
+            "sourceSha256": "828f3d9e1bb82b24df922b4fb537135ee2c298d11a48ac28676271c054cf31bf"
+          }
+        },
+        {
+          "file": "apple/mac/09-wide-chat.png",
+          "caption": "Use a wide conversation beside the desktop stream and its control rail.",
+          "web": {
+            "file": "apple/mac/09-wide-chat.webp",
+            "sourceSha256": "26f67d0e32ed6871da20ba5b79892795267cc1ed6de5bd6299881a6d904b65ff"
+          }
         }
       ]
     },
@@ -91,6 +187,14 @@
         {
           "file": "google-play/phone/01-markets.png",
           "caption": "Stock updates, live previews, and saved files."
+        },
+        {
+          "file": "google-play/phone/07-tasks.png",
+          "caption": "Track tasks on your phone with status filters and readable task cards."
+        },
+        {
+          "file": "google-play/phone/08-notifications.png",
+          "caption": "See unread conversations and new replies on your phone."
         }
       ]
     },
@@ -108,6 +212,14 @@
         {
           "file": "google-play/tablet/06-multiple-chats.png",
           "caption": "Keep markets, money, and website projects in separate chat windows."
+        },
+        {
+          "file": "google-play/tablet/07-tasks.png",
+          "caption": "Follow planned, active, waiting, completed and recurring tasks on your tablet."
+        },
+        {
+          "file": "google-play/tablet/08-notifications.png",
+          "caption": "Keep conversations, saved results and new replies in view on your tablet."
         }
       ]
     },
@@ -125,6 +237,14 @@
         {
           "file": "google-play/tablet/06-multiple-chats.png",
           "caption": "Keep markets, money, and website projects in separate chat windows."
+        },
+        {
+          "file": "google-play/tablet/07-tasks.png",
+          "caption": "Follow planned, active, waiting, completed and recurring tasks on your tablet."
+        },
+        {
+          "file": "google-play/tablet/08-notifications.png",
+          "caption": "Keep conversations, saved results and new replies in view on your tablet."
         }
       ]
     },
@@ -142,6 +262,34 @@
         {
           "file": "windows/02-desktop-controls.png",
           "caption": "Expand the remote desktop and use the collapse, typing, lock and audio controls."
+        },
+        {
+          "file": "windows/03-recent-chats.png",
+          "caption": "Return to recent conversations with previews and saved results."
+        },
+        {
+          "file": "windows/04-computers.png",
+          "caption": "Switch between your employees and their computers from one workspace."
+        },
+        {
+          "file": "windows/05-files.png",
+          "caption": "Open a saved market brief and its CSV in the file editor."
+        },
+        {
+          "file": "windows/06-terminal.png",
+          "caption": "Inspect a completed local chess-engine command and its recorded output."
+        },
+        {
+          "file": "windows/07-task-board.png",
+          "caption": "Track planned, active, waiting, completed and recurring work on the task board."
+        },
+        {
+          "file": "windows/08-notifications.png",
+          "caption": "Find unread conversations and new replies in your workspace."
+        },
+        {
+          "file": "windows/09-wide-chat.png",
+          "caption": "Use a wide conversation beside the desktop stream and its control rail."
         }
       ]
     }

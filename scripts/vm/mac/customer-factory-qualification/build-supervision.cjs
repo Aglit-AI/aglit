@@ -61,17 +61,17 @@ async function reportBuildFailure(error,stage,component) {
 }
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
-const sourcePins = Object.freeze({
-  'scripts/deploy/with-heavy-deploy-lease.js': '32c53e5ade7a086f722aca02c44f23b6d4ea6509a2994b735f8aa751b1d28bd1',
-  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs': 'b1c7c0f3779ea091fdbd084b1c9729c845d8a0dd8b45d3f26f61a1cf40a6c3c3',
-  'scripts/deploy/package-output-lifecycle.cjs': '396147bd4ca275f5b073a1f964ee0304fe47cea5345613d7bc059e76a91dc9c3',
-  'scripts/deploy/package-output-native-group.cjs': '764df1cc7f175e068694a133f544eb1bb1fee2a6f23224eef9ab54dca74e8f8d',
-  'scripts/deploy/package-output-native-occurrence.py': 'f081db4359a759c0dd557a40eb0f18005ffe2acc8d05fa338a8a1db8406d7ba0',
-  'scripts/deploy/package-receipt-files.cjs': '9b6094eb795a8cf5a4d799f9808d1ec467e12680c81d37b4949a2c960bce5580',
-  'scripts/dev/low-resource-run.js': 'e047a5dc74594f5a1470e585ec904b0f9b5458821664221738e8d3bc0abcd7cf',
-  'scripts/dev/cpu-work-capacity.js': 'b1cba33cdba39493faeeaf153e2ea673c042f56443ad6da79b7854c587dfb537',
-  'scripts/dev/process-owner-watchdog.js': 'ecb97f451b61dbdaa694d2c14b8b881ab3b5e8a6b19147d6fc67c933b5295b5c',
-});
+const sourcePaths = Object.freeze([
+  'scripts/deploy/with-heavy-deploy-lease.js',
+  'scripts/deploy/heavy-deploy-lease-disk-admission.cjs',
+  'scripts/deploy/package-output-lifecycle.cjs',
+  'scripts/deploy/package-output-native-group.cjs',
+  'scripts/deploy/package-output-native-occurrence.py',
+  'scripts/deploy/package-receipt-files.cjs',
+  'scripts/dev/low-resource-run.js',
+  'scripts/dev/cpu-work-capacity.js',
+  'scripts/dev/process-owner-watchdog.js',
+]);
 const uid = () => { need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0 && process.getuid() === process.geteuid()); return process.getuid(); };
 const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -84,6 +84,30 @@ function ownedBytes(file, maximum = 1048576) {
     need(stamp(fs.fstatSync(fd)) === stamp(before)); const bytes = fs.readFileSync(fd);
     need(bytes.length === before.size && stamp(fs.fstatSync(fd)) === stamp(before) && stamp(fs.lstatSync(file)) === stamp(before)); return bytes;
   } finally { fs.closeSync(fd); }
+}
+const loadedSourceHash = process.platform==='darwin'&&process.arch==='arm64'?hash(ownedBytes(__filename)):null;
+let frozenSources;
+function sourcePins() {
+  const git = args => {
+    try { return execFileSync('/usr/bin/git',['--no-optional-locks','-c','core.fsmonitor=false','-C',root,...args],{
+      env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LANG:'C',LC_ALL:'C',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_SYSTEM:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',GIT_TERMINAL_PROMPT:'0'},
+      stdio:['ignore','pipe','pipe'],timeout:5000,maxBuffer:1048576}); } catch { throw failure(); }
+  };
+  const head=()=>git(['rev-parse','--verify','HEAD^{commit}']).toString('utf8').trim();
+  const source=head();need(/^[a-f0-9]{40}$/.test(source));
+  if(!frozenSources){
+    need(git(['rev-parse','--show-toplevel']).toString('utf8').trim()===root);
+    const self='scripts/vm/mac/customer-factory-qualification/build-supervision.cjs',pins={};
+    for(const relative of [...sourcePaths,self]){
+      const row=/^100(?:644|755) blob [a-f0-9]{40}\t(.+)$/.exec(git(['ls-tree',source,'--',relative]).toString('utf8').trim());
+      need(row&&row[1]===relative);
+      const bytes=git(['show',source+':'+relative]);need(bytes.length>0&&bytes.length<=1048576);pins[relative]=hash(bytes);
+    }
+    need(pins[self]===loadedSourceHash&&hash(ownedBytes(__filename))===loadedSourceHash&&head()===source);
+    frozenSources=Object.freeze({source,pins:Object.freeze(pins)});
+  }
+  need(frozenSources.source===source&&hash(ownedBytes(__filename))===loadedSourceHash);
+  return frozenSources.pins;
 }
 function directory(file, sharedTemporary = false) {
   const before = fs.lstatSync(file); need(before.isDirectory() && !before.isSymbolicLink() && fs.realpathSync(file) === file &&
@@ -113,25 +137,26 @@ function scriptOf(pid) {
   const file = path.isAbsolute(parts[1]) ? parts[1] : path.resolve(nativeCwd(pid), parts[1]); need(!/\s/.test(file)); return file;
 }
 function canonicalWrapper(pid, relative) {
+  const pins=sourcePins();need(sourcePaths.includes(relative));
   const before = processRecord(pid); const file = scriptOf(pid); need(path.basename(file) === path.basename(relative));
-  need(hash(ownedBytes(file)) === sourcePins[relative] && hash(ownedBytes(path.join(root, relative))) === sourcePins[relative]);
+  need(hash(ownedBytes(file)) === pins[relative] && hash(ownedBytes(path.join(root, relative))) === pins[relative]);
   if (relative === 'scripts/deploy/with-heavy-deploy-lease.js') {
     const helper = 'scripts/deploy/heavy-deploy-lease-disk-admission.cjs';
-    need(hash(ownedBytes(path.join(path.dirname(file), path.basename(helper)))) === sourcePins[helper] &&
-      hash(ownedBytes(path.join(root, helper))) === sourcePins[helper]);
+    need(hash(ownedBytes(path.join(path.dirname(file), path.basename(helper)))) === pins[helper] &&
+      hash(ownedBytes(path.join(root, helper))) === pins[helper]);
   }
   if (process.env.AGLIT_PACKAGE_OUTPUT_OPERATION !== undefined) {
     const deploy = relative.endsWith('low-resource-run.js') ? path.resolve(path.dirname(file),'../deploy') : path.dirname(file);
     for (const helper of ["scripts/deploy/package-output-lifecycle.cjs", "scripts/deploy/package-output-native-group.cjs", "scripts/deploy/package-output-native-occurrence.py", "scripts/deploy/package-receipt-files.cjs"]) {
-      need(hash(ownedBytes(path.join(deploy,path.basename(helper)))) === sourcePins[helper] &&
-        hash(ownedBytes(path.join(root,helper))) === sourcePins[helper]);
+      need(hash(ownedBytes(path.join(deploy,path.basename(helper)))) === pins[helper] &&
+        hash(ownedBytes(path.join(root,helper))) === pins[helper]);
     }
   }
   const dev = path.basename(path.dirname(file)) === 'dev' ? path.dirname(file) : path.join(path.dirname(file),'../dev');
   for (const leaf of ['cpu-work-capacity.js', ...(relative.endsWith('low-resource-run.js') ? ['process-owner-watchdog.js'] : [])]) {
-    const expected = 'scripts/dev/' + leaf; need(hash(ownedBytes(path.resolve(dev,leaf))) === sourcePins[expected] && hash(ownedBytes(path.join(root,expected))) === sourcePins[expected]);
+    const expected = 'scripts/dev/' + leaf; need(hash(ownedBytes(path.resolve(dev,leaf))) === pins[expected] && hash(ownedBytes(path.join(root,expected))) === pins[expected]);
   }
-  need(sameProcess(before, processRecord(pid))); return before;
+  need(sameProcess(before, processRecord(pid)));sourcePins();return before;
 }
 function lease(file) {
   const bytes = ownedBytes(file,65536); const text = bytes.toString();
@@ -172,6 +197,7 @@ function admitCanonicalQueues(repo) {
     canonicalWrapper(heavy.pid,'scripts/deploy/with-heavy-deploy-lease.js');
     canonicalWrapper(process.ppid,'scripts/dev/low-resource-run.js');
     need(ownedBytes(ownerFile,65536).equals(ownerBytes) && sameProcess(jobProcess,processRecord(owner.pid)));
+    sourcePins();
     return Object.freeze({heavyPid:heavy.pid,finitePid:process.ppid,finiteRoot:null,heavyRoot});
   }
   need(process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1');
@@ -199,7 +225,7 @@ function admitCanonicalQueues(repo) {
     // Never decode another queue owner's command arguments.
     if (ancestors.has(candidate)) { canonicalWrapper(candidate,'scripts/dev/low-resource-run.js'); finitePid = candidate; break; }
   }
-  need(finitePid); return Object.freeze({ heavyPid: heavy.pid, finitePid, finiteRoot, heavyRoot });
+  need(finitePid);sourcePins();return Object.freeze({ heavyPid: heavy.pid, finitePid, finiteRoot, heavyRoot });
 }
 function nativeEnvironment(notary) {
   const info = os.userInfo(); uid(); need(process.env.HOME === undefined || process.env.HOME === info.homedir);
@@ -291,7 +317,7 @@ function cacheFailure(reason) {
 }
 function cacheOccurrence(pid) {
   const helper = path.join(root,'scripts/deploy/package-output-native-occurrence.py');
-  need(hash(ownedBytes(helper)) === sourcePins['scripts/deploy/package-output-native-occurrence.py']);
+  need(hash(ownedBytes(helper)) === sourcePins()['scripts/deploy/package-output-native-occurrence.py']);
   let value;
   try { value=JSON.parse(native('/usr/bin/python3',['-I','-S',helper,String(pid)])); }
   catch(error) {

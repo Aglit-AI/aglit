@@ -28,6 +28,7 @@ import {
 
 import { Footer } from '../components/Footer';
 import { HomeOperationsSections } from './HomeOperationsSections';
+import { COMPUTER_PREVIEW, HERO_PREVIEW, PRODUCT_SCENES, ProductPreview, type ProductScene } from './HomeProductPreviews';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
   APP_CHAT_BASE_URL,
@@ -723,116 +724,6 @@ const isPublicApiClientError = (
   );
 };
 
-type ProductPreviewImage = {
-  src: string;
-  alt: string;
-  width: number;
-  height: number;
-  portrait?: boolean;
-};
-
-type ProductScene = {
-  id: string;
-  title: string;
-  shortTitle: string;
-  caption: string;
-  preview?: ProductPreviewImage;
-  mode: 'new-chat' | 'tasks' | 'chat';
-  visual: 'browser' | 'terminal' | 'updates' | 'board' | 'drive' | 'email' | 'mobile';
-};
-
-const PRODUCT_SCENES: ProductScene[] = [
-  {
-    id: 'new-chat',
-    preview: {
-      src: '/product-previews/desktop-controls.webp',
-      alt: 'Aglit desktop preview with a budget dashboard and controls for typing and taking over the computer.',
-      width: 1600,
-      height: 1000,
-    },
-    title: 'An agent with its own mini computer',
-    shortTitle: 'Computer work',
-    caption: 'It opens apps, browses, runs terminal commands, and shows progress as it works.',
-    mode: 'new-chat',
-    visual: 'browser',
-  },
-  {
-    id: 'terminal-apps',
-    title: 'Terminal and native Mac apps',
-    shortTitle: 'Computer control',
-    caption:
-      'Run commands, manipulate files, and operate the same native applications your team uses.',
-    mode: 'new-chat',
-    visual: 'terminal',
-  },
-  {
-    id: 'live-updates',
-    preview: {
-      src: '/product-previews/mobile-markets.webp',
-      alt: 'Aglit on a phone showing a dated market snapshot, browser preview, and saved research files.',
-      width: 851,
-      height: 1847,
-      portrait: true,
-    },
-    title: 'Updates while the work happens',
-    shortTitle: 'Live supervision',
-    caption:
-      'Follow progress, receive notifications, intervene when needed, and review every important decision.',
-    mode: 'chat',
-    visual: 'updates',
-  },
-  {
-    id: 'tasks',
-    title: 'A board for accountable work',
-    shortTitle: 'Task tracking',
-    caption:
-      'Plan recurring work and track every assignment in a familiar Jira or Linear-style operating view.',
-    mode: 'tasks',
-    visual: 'board',
-  },
-  {
-    id: 'drive',
-    preview: {
-      src: '/product-previews/mobile-finances.webp',
-      alt: 'Aglit phone preview showing an illustrative monthly budget, dashboard, and useful files.',
-      width: 851,
-      height: 1848,
-      portrait: true,
-    },
-    title: 'Files you can open and use',
-    shortTitle: 'Documents and data',
-    caption:
-      'Turn research and numbers into documents, dashboards, and files you can open and review.',
-    mode: 'new-chat',
-    visual: 'drive',
-  },
-  {
-    id: 'email',
-    title: 'An inbox that can finish the thread',
-    shortTitle: 'Email operations',
-    caption:
-      'Triage messages, prepare researched replies, attach the right files, and respond inside explicit policy.',
-    mode: 'chat',
-    visual: 'email',
-  },
-  {
-    id: 'mobile',
-    preview: {
-      src: '/product-previews/mobile-computers.webp',
-      alt: 'Aglit phone computer selector showing this phone alongside remote Mac and Windows computers.',
-      width: 851,
-      height: 1848,
-      portrait: true,
-    },
-    title: 'The workforce in your pocket',
-    shortTitle: 'Mobile command',
-    caption:
-      'Watch live work, approve sensitive actions, reply to the employee, and open exact task results from mobile.',
-    mode: 'chat',
-    visual: 'mobile',
-  },
-] as const;
-
 const WORKFLOW_CARDS = [
   {
     title: 'Delegate operational work',
@@ -850,38 +741,6 @@ const WORKFLOW_CARDS = [
     stat: '03',
   },
 ] as const;
-
-function ProductPreview({
-  image,
-  priority = false,
-}: {
-  image: ProductPreviewImage;
-  priority?: boolean;
-}) {
-  return (
-    <figure
-      className={`home-product-preview${image.portrait ? ' home-product-preview-portrait' : ''}`}
-    >
-      <a
-        href={image.src}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`View full-size preview: ${image.alt}`}
-      >
-        <img
-          src={image.src}
-          alt={image.alt}
-          width={image.width}
-          height={image.height}
-          loading={priority ? 'eager' : 'lazy'}
-          fetchPriority={priority ? 'high' : 'auto'}
-          decoding="async"
-        />
-      </a>
-      <figcaption>Edited product preview · Open image for a closer look</figcaption>
-    </figure>
-  );
-}
 
 function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
   const labels: Record<ProductScene['visual'], string> = {
@@ -2652,12 +2511,7 @@ function MarketingHomePage() {
           <div className="home-product-hero-wrap w-full">
             <ProductPreview
               priority
-              image={{
-                src: '/product-previews/desktop-workspace.webp',
-                alt: 'Aglit workspace preview with a browser dashboard, completed files, and separate chats for markets, finances, and a website.',
-                width: 1920,
-                height: 1080,
-              }}
+              image={HERO_PREVIEW}
             />
           </div>
         </section>
@@ -2668,7 +2522,7 @@ function MarketingHomePage() {
           data-analytics-section="product_showcase"
         >
           <div className="home-section-index">
-            SYSTEM CAPABILITIES <span>007</span>
+            SYSTEM CAPABILITIES <span>{String(PRODUCT_SCENES.length).padStart(3, '0')}</span>
           </div>
           <div className="home-capabilities-list">
             {PRODUCT_SCENES.map((scene, index) => (
@@ -2676,7 +2530,7 @@ function MarketingHomePage() {
                 key={scene.id}
                 className={scene.preview ? 'home-capability-with-preview' : undefined}
               >
-                <span>0{index + 1}</span>
+                <span>{String(index + 1).padStart(2, '0')}</span>
                 <div>
                   <small>{scene.shortTitle}</small>
                   <h2>{scene.title}</h2>
@@ -2770,30 +2624,7 @@ function MarketingHomePage() {
                 work—each with its own machine, permissions, tasks, and audit trail.
               </p>
             </div>
-            <div className="home-workforce-stack" aria-hidden="true">
-              {[
-                ['RESEARCH', 'Market intelligence', 'Browsing 18 sources'],
-                ['OPERATIONS', 'Revenue operations', 'Updating pipeline'],
-                ['SUPPORT', 'Customer response', '3 replies ready'],
-              ].map(([role, title, status], index) => (
-                <article key={role} style={{ '--worker-index': index } as CSSProperties}>
-                  <header>
-                    <span>{role}</span>
-                    <i /> ONLINE
-                  </header>
-                  <div>
-                    <small>AGENT</small>
-                    <strong>{title}</strong>
-                    <p>{status}</p>
-                  </div>
-                  <footer>
-                    <span>COMPUTER</span>
-                    <span>TASKS</span>
-                    <span>PROOF</span>
-                  </footer>
-                </article>
-              ))}
-            </div>
+            <ProductPreview image={COMPUTER_PREVIEW} />
           </div>
         </section>
 
