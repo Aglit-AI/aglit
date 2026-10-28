@@ -28,6 +28,12 @@ After pnpm lockfile changes, check native autolinking against `Podfile.lock`. De
 Windows Desktop imports the Host metadata in `packages/host-app/windows-store-identity.json`. Keep that exact file in its Windows release input scope and exercise the actual Electron compiler metafiles; a clean checkout alone cannot prove complete source coverage.
 
 Unsigned Windows branding must use the pinned builder's actual resource editor.
+The pinned app-builder-lib 26.15.3 needs the reviewed NSIS archive-filter backport
+in its existing patch. Its bundled extractor silently omitted six ARM64-filtered
+files in Desktop 15941 even though installer exit and ZIP/archive inspection
+passed. Preserve the collector/uninstaller patches and matching lock/provenance
+hashes. Qualify actual installed files against the complete admitted ZIP; use the
+bundled Node filesystem verifier for long paths rather than changing OS settings.
 Electron-builder 26.15.3 removed builder-util's executeAppBuilder export and uses
 app-builder-lib/out/util/resEdit internally. Call that same editor directly with
 the app's build/product versions, product strings and original icon; keep certificate
