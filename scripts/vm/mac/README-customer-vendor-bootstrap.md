@@ -1,5 +1,11 @@
 # Fresh vendor image: local customer bootstrap
 
+The historical vendor-consumer sections describe the separate Developer ID/Tart
+path. Current Mac Store provisioning imports its pinned OCI disk through the
+native Virtualization engine; it does not install or invoke Tart. The
+[native 128 GB template procedure](#native-128-gb-template-production) below is
+build-only Apple tooling and adds no Tart runtime or producer fallback.
+
 The customer Host downloads an immutable official Cirrus **base** image into its
 own private Tart home and bootstraps it locally on the original Mac. No Aglit
 factory, employee image, factory export, root host installation or image
@@ -64,3 +70,82 @@ and [native OpenDirectory password change](https://developer.apple.com/documenta
 Apple's [Security tool implementation](https://github.com/apple-oss-distributions/SecurityTool/blob/main/keychain_set_settings.c)
 and [native ABI declaration](https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_keychain/lib/SecKeychainPriv.h)
 describe the keychain rotation call.
+
+## Native 128 GB template production
+
+New customer VMs are intended to use **128,000,000,000 bytes** of virtual disk
+capacity. The existing catalog remains unchanged until a real image qualifies;
+its current 50 GB images and all already-enrolled VMs retain their original
+identity, partitions and data. Changing a catalog number or enlarging an ASIF
+file does not enlarge the main APFS filesystem behind its trailing Recovery
+partition. Never resize or remove that Recovery partition to manufacture proof.
+
+The build-only `customer-native-template-producer.swift` uses Apple's
+`VZMacOSInstaller` with a **new blank 128 GB ASIF disk created before installing
+macOS**. It has no Tart dependency, imports no employee/template disk and never
+boots an existing VM. Supply an already downloaded, independently reviewed Apple
+Golden Gate IPSW; `VZMacOSRestoreImage` checks host compatibility and the Apple
+installer performs installation. The producer leaves the new machine stopped,
+then attaches only that new disk read-only to inspect GPT and APFS. It requires:
+
+- Exactly 128 GB of guest-visible logical disk capacity.
+- One main APFS container of at least 100 GB, with System and Data volumes and at
+  least 64 GB free immediately after Apple installation.
+- A separate, preserved Recovery partition; no partition move/resize operation.
+- Hashes of the actual stopped disk, auxiliary storage, configuration and source
+  IPSW. The receipt remains `bootstrapQualified:false`, `runtimeReady:false` and
+  `distributionEligible:false`.
+
+Compile the producer once on the original developer Mac and sign it through the
+existing Keychain/GUI signing workflow. Do not export keys or install it in a
+customer Host. The producer is factory tooling; customer App Store apps continue
+using their admitted sandbox/native engine and immutable catalog.
+
+```sh
+xcrun swiftc -O -target arm64-apple-macos26.0 \
+  scripts/vm/mac/customer-native-template-producer.swift \
+  -o /absolute/owned-tools/customer-native-template-producer
+codesign --force --options runtime --timestamp \
+  --identifier ai.aglit.customer.native-template-producer-v1 \
+  --entitlements scripts/vm/mac/customer-native-template.entitlements.plist \
+  --sign 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)' \
+  /absolute/owned-tools/customer-native-template-producer
+```
+
+Create a private mode-0600 input matching `customer-native-template.schema.json`
+`$defs.input`, including the actual helper hash and IPSW size/hash. The output must
+be a new `aglit-native-mac-template-<UUID>` directly inside the existing private
+`~/.aglit-ai/purgeable-artifacts` directory. The source-fixed capacity is 128 GB;
+the input cannot choose a different size or adopt an existing destination.
+
+```sh
+node scripts/vm/mac/prepare-customer-native-template.cjs --input /absolute/private-input.json
+node scripts/vm/mac/prepare-customer-native-template.cjs --input /absolute/private-input.json --create
+```
+
+The first command prints a plan only. The second verifies the virtualization-only
+signed helper and full IPSW digest, then joins the native installation. Preserve
+partial output on failure. Cancellation uses `VZMacOSInstaller.progress.cancel()`
+and waits for its completion; never force-stop a VM during Apple installation.
+The conservative capacity guard requires 128 GB plus a 10 GB physical-host reserve
+before creation, independently of the sparse disk's eventual allocation. This
+producer does not promise that a 76 GB-free host can reserve a 128 GB disk.
+
+`capacity.json` is **filesystem capacity proof**, not a catalog publication gate.
+A pristine Apple installation lacks the existing vendor admin/auto-login and
+guest RPC/bootstrap environment. Before admitting an image for new customer VMs,
+qualify the actual native first boot/account setup, original-owner bootstrap,
+normal cold restart, Desktop installation/update peak, inference, computer tools
+and audio. Package its stopped disk/config/NVRAM into the existing verified image
+format and independently verify its compressed/uncompressed layer hashes. Review
+the exact repository/source and immutable digest through the closed catalog
+admission path; the present parser admits only its reviewed vendor repositories.
+Do not add an arbitrary registry, runtime flag or an unqualified placeholder digest.
+Only then update `customer-mac-vendor-image-catalog.json`, its native compiled
+pins and the default for **future** creations. Existing records keep their pinned
+image digest. Packaging/upload success alone does not establish usable 128 GB
+APFS capacity or product readiness.
+
+Apple references: [VZMacOSInstaller installation](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine),
+[VZ disk image storage](https://developer.apple.com/documentation/virtualization/vzdiskimagestoragedeviceattachment),
+and [DiskImageKit filesystem boundary](https://developer.apple.com/documentation/DiskImageKit).
