@@ -1556,7 +1556,7 @@ def upgrade_customer_capture_permissions():
     print(json.dumps({'success': True, 'mode': 'customer-capture-upgrade', 'changed': True}))
 
 
-def bootstrap_customer_guest_permissions():
+def bootstrap_customer_guest_permissions(development=False):
     owner_file, owner_bytes, app, requirement = customer_guest_capture_scope()
     ensure_guest_keepawake()
     # Same guest power policy as bootstrap-remote-mac-vm.sh. Never apply it to
@@ -1577,6 +1577,13 @@ def bootstrap_customer_guest_permissions():
     else:
         # Source launchd runs the real watcher under this pinned official Node.
         # TCC attributes children to that launcher, not the requested helper.
+        node, node_requirement = customer_development_launcher()
+        grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
+    if development:
+        # The original signed app still owns permission migration while source
+        # runs beside it. Admit the pinned source launcher as an additional client.
+        if not app.is_dir():
+            raise RuntimeError('Original installed customer app required for source migration')
         node, node_requirement = customer_development_launcher()
         grants += [(service, str(node), node_requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)]
     grants += native_codex_grants(required=True)
@@ -1829,6 +1836,7 @@ def customer_vendor_policy_accessibility(assert_owner, progress=lambda phase: No
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
+    parser.add_argument("--customer-development-bootstrap", action="store_true")
     parser.add_argument("--customer-capture-upgrade", action="store_true")
     parser.add_argument("--guest-keepawake-only", action="store_true")
     parser.add_argument("--resolve-customer-capture-prompts-only", action="store_true")
@@ -1894,10 +1902,10 @@ def main():
             raise RuntimeError("Customer capture enrollment changed")
         print(json.dumps({"success": True, **result}))
         return
-    if args.customer_guest_bootstrap:
+    if args.customer_guest_bootstrap or args.customer_development_bootstrap:
         if len(sys.argv) != 2:
             parser.error("customer guest bootstrap requires its own fixed mode")
-        bootstrap_customer_guest_permissions()
+        bootstrap_customer_guest_permissions(development=args.customer_development_bootstrap)
         return
     if args.install_native_browser_host_only:
         if any((args.native_codex_only, args.require_native_codex, args.verify_only, args.grant_system_services,

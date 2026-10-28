@@ -10,6 +10,10 @@ import { probeDevelopmentSourceRuntime, developmentSourceIdleSource } from './so
 import { captureSignedContainer } from '../../desktop-app/scripts/customer-development-electron.cjs';
 import type {SourceDevelopmentDiagnostics} from './source-diagnostics';
 
+// The installed Desktop retains custody of OS permission migration and prompts
+// while its original VM is temporarily running a source runtime beside it.
+const customerPermissionNode='"$HOME/Library/Application Support/Aglit Customer Guest/Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node"';
+
 const stageSource = developmentSourceIdleSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 process.stderr.write(JSON.stringify({kind:'aglit-development-source-progress-v1',phase:'stage-input'})+'\n');
@@ -84,7 +88,8 @@ process.stdin.on('end',()=>{let incoming,phase='stage-input';try{
  }
  const helper=path.join(workspace,'packages/desktop-app/dist-dev-electron/desktop-app/bin/screen-capture-helper.app');
  phase='stage-signature';cp.execFileSync('/usr/bin/codesign',['--verify','--strict','-R','=identifier \"ai.aglit.desktop.screen-capture-helper\" and anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"',helper]);
- phase='stage-permissions';cp.execFileSync('/usr/bin/python3',[path.join(workspace,'scripts/deploy/managed-macos-tcc.py'),'--customer-guest-bootstrap'],{stdio:['ignore','ignore','pipe']});
+ phase='stage-permissions';const permissionNode=path.join(profile,'../Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
+ cp.execFileSync(permissionNode,['-e',"const p=require('child_process').spawnSync('/usr/bin/python3',[process.argv[1],'--customer-development-bootstrap'],{stdio:'inherit'});if(p.error||p.status!==0)process.exit(1)",path.join(workspace,'scripts/deploy/managed-macos-tcc.py')],{stdio:['ignore','ignore','pipe']});
  process.stdout.write('staged');
 }catch(error){const detail=String(error?.stderr||'');if(error?.code==='ENOSPC'||detail.includes('No space left on device'))phase='stage-storage-full';else if(error?.code==='ENOBUFS')phase='stage-output-limit';process.stderr.write(JSON.stringify({kind:'aglit-development-source-failed-v1',phase})+'\n');process.exitCode=1}finally{if(incoming)fs.rmSync(incoming,{recursive:true,force:true})}});
 `;
@@ -156,7 +161,7 @@ process.stdin.on('end',async()=>{let phase='source';try{
    const alias=path.join(path.dirname(app),'Electron.app');try{if(!fs.lstatSync(alias).isSymbolicLink())throw Error('Original development executable alias required');fs.unlinkSync(alias)}catch(error){if(error.code!=='ENOENT')throw error;}
    fs.symlinkSync('Aglit AI (Dev).app',alias);
    notify('first-login-assistant');
-   run(node,['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
+   run(path.join(profile,'../Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node'),['-e','const p=require("node:child_process").spawnSync("/usr/bin/python3",[process.argv[1],"--settle-customer-first-login-only"],{stdio:"inherit"});if(p.error||p.status!==0)process.exit(1)',path.join(source,'scripts/deploy/managed-macos-tcc.py')],source);
    notify('browser-first-launch');
    const chrome=[path.join(home,'Applications/Google Chrome.app'),'/Applications/Google Chrome.app'].find(app=>fs.existsSync(app));
    if(!chrome)throw Error('Original canonical guest browser required');
@@ -266,7 +271,7 @@ async function startSourceCaptureConsent(deps: {
  await deps.assertLive();deps.signal.throwIfAborted();
  const script=['Library/Application Support/Aglit Host Development/sources',deps.vmId,'workspace/scripts/deploy/managed-macos-tcc.py'];
  const program='const file=require("node:path").join(require("node:os").homedir(),...'+JSON.stringify(script)+');const child=require("node:child_process").spawn("/usr/bin/python3",'+JSON.stringify(['-c',sourceCaptureConsent])+'.concat(file),{stdio:"inherit"});child.once("error",()=>{process.exitCode=1});child.once("close",code=>{process.exitCode=code??1});';
- const child=spawn('/usr/bin/ssh',[...deps.ssh,deps.destination,deps.node+' -e '+shellQuote(program)],{stdio:'pipe'});
+ const child=spawn('/usr/bin/ssh',[...deps.ssh,deps.destination,customerPermissionNode+' -e '+shellQuote(program)],{stdio:'pipe'});
  let stopped=false,ready=false,completed=false,exitCode:number|null=null,output='',rejectReady!:(error:Error)=>void,resolveReady!:()=>void;
  const readiness=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
  const settled=new Promise<void>(resolve=>child.once('close',code=>{
