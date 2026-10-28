@@ -25,6 +25,8 @@ Show the actual subscription title, duration, localized renewal price, eligible 
 
 Explain which features require payment before the purchase action. Provide an obvious Close/Back action even for an unpaid user. Dismiss to an existing non-paid surface or limited welcome screen with a way to reopen options, restore, read policies and access available support/account controls. Closing must not purchase, sign the user out unexpectedly or mount paid features. Keep the exit usable during store loading or errors. Show the dismissible unpaid surface before awaiting StoreKit catalog or network requests; paid features still require verified entitlement. Verify Android Back where applicable and Mac's actual containing Settings/window dismissal. Buying permanent access does not cancel an existing subscription; explain that before purchase.
 
+An icon-only exit is appropriate: use the standard back symbol to return through a navigation hierarchy and the standard close symbol to dismiss a modal/settings dialog. Give it the matching accessible name, a usable hit area and keyboard support; do not require a long visible text label. Match the actual destination, following [Apple's toolbar navigation guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars).
+
 ## Apple metadata and submission
 
 Inspect every configured localization, not just the primary English listing. Include a functional Standard EULA link in each App Description unless an authorized custom EULA is actually configured, and a functional privacy URL in each applicable Privacy Policy field. Preserve other localized copy and reviewer access instructions.
@@ -40,6 +42,8 @@ For 2.1(b)/3.1.2(c)/5.6 rejections, record the exact rejected version/build and 
 ## Acceptance and delivery
 
 Use bounded source compilation and actual product checks under repository policy; do not introduce automated runners. Exercise unpaid launch → close → reopen without paid access, store error/loading, eligible/ineligible trial, cancellation/pending, verified purchase, restore/relaunch, wrong-account rejection, expiry/refund and permanent ownership surviving subscription expiry where applicable. Distinguish browser fixtures from native StoreKit/sandbox proof. Bind native evidence to the live executable path and build: Buddy's single-instance lock can redirect a launch of a corrected app to an older running preview. Preserve active work and verify the actual process before capturing proof.
+
+Capture the complete purchase page and its destination at readable scale, including below-fold offers, restoration and legal links. Source previews must retain a visible preview label and remain excluded from App Review uploads. Inspect the actual image signature/MIME instead of assuming a `.png` filename contains PNG bytes. In screenshot galleries, load embedded images before capture and inspect each saved result for blank or truncated content; preserve the original captures.
 
 Follow existing package Pipelines and authorization boundaries for builds, uploads and review/publication. This skill grants no permission to start a manual release, replace an unrelated queued submission, change pricing or make a real purchase. Report source changes, saved live metadata, product submission, uploaded/selected binary, native evidence and public availability separately. If native build/evidence or account access is unavailable, name the exact remaining gate; do not resubmit the same incomplete binary.
 
