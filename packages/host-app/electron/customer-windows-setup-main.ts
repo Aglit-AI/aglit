@@ -1,3 +1,4 @@
+import {customerWindowsStoreMode} from './customer-host-package';
 import type { CustomerModelAccountView } from '../../host-setup-shared/src/contracts/customer-oauth-account';
 import {createCustomerWindowsQualificationMedia} from './customer-windows-qualification-media';
 import {CUSTOMER_DOWNLOAD_DRAIN_PENDING_SCHEMA} from './customer-download-guest-observation';
@@ -578,6 +579,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     readDownloadObservation,
     refreshDevelopmentProductUi:async(connection:CustomerHostProductConnection)=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development application required');if(!await setup.refreshDevelopmentApplication(()=>connection.detach()))return connection;return (await setup.getConnection()).openProductUi();},
     readDevelopmentRuntimeDiagnostics:(identityOnly=false,detail:'complete'|'native-tabs'='complete')=>{if(!deps.developmentApplication||app.isPackaged)throw Error('Original development runtime required');return setup.readDevelopmentRuntimeDiagnostics(identityOnly,false,false,false,detail);},
+    reloadDevelopmentRuntime:(input:import('../../host-setup-shared/src/contracts/customer-windows-original-source-request').CustomerWindowsRuntimeReload)=>{assertRuntime();assertNoQualificationOwner();if(customerWindowsStoreMode()!=='local-test')throw Error('Original local-test Host required');return setup.reloadDevelopmentRuntime(input);},
     inspectCurrentCustomerUpdate:() => { assertNoQualificationOwner();return setup.inspectCurrentCustomerUpdate(); },
     readHostUpdateIdentity:async()=>{assertRuntime();assertNoQualificationOwner();const preservation=await setup.inspectCurrentCustomerUpdate();if(preservation.powerState!=='running')throw Error('Original running customer guest required');const connection=await setup.getConnection();return{preservation,guest:connection.enrollment};},
     prepareCurrentCustomerUpdate:(producerSourceCommit:string,detach:() => Promise<void>) => { assertNoQualificationOwner();return setup.prepareCurrentCustomerUpdate(async () => {

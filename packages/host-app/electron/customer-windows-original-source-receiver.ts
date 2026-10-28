@@ -11,7 +11,7 @@ import { isPrivateCustomerProfile } from './customer-host-package';
 import { runCustomerWindowsVerification } from './customer-windows-private-custody';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { customerWindowsSourceLocalPath, customerWindowsSourceRequestUuid,
-  parseCustomerWindowsOriginalSourceRequest, type CustomerWindowsOriginalSourceStage, type CustomerWindowsOriginalSourceFailure } from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
+  parseCustomerWindowsOriginalSourceRequest, type CustomerWindowsRuntimeReload, type CustomerWindowsRuntimeReloadResult, type CustomerWindowsOriginalSourceStage, type CustomerWindowsOriginalSourceFailure } from '../../host-setup-shared/src/contracts/customer-windows-original-source-request';
 
 /** Native activation carries only this UUID, never a path or executable. The
  * main entry must dispatch only in an already-running single-instance Host. */
@@ -134,14 +134,16 @@ export function customerWindowsOriginalSourceCheckoutVerifier(sourceRoot:string,
 }
 export type CustomerWindowsOriginalSourceResponse = Readonly<{
   kind:'aglit-windows-original-source-response-v1';requestId:string;
-  status:'renderer-source-ready'|'stopped'|'rejected';backendReload:'unavailable';
+  status:'renderer-source-ready'|'stopped'|'rejected'|'runtime-ready'|'runtime-reload-unavailable';backendReload:'unavailable'|'signed-runtime';
+  generationId?:string;sourceCommit?:string;supervisorPid?:number;incomingArchiveRetained?:boolean;
   leaseId?:string;sourceSha256?:string;expiresAt?:number;
 }>;
 
 /** No profile is borrowed by a launcher. This receiver runs inside the original
- * admitted local-test Store process and changes only its renderer document. */
+ * admitted local-test Store process. Guest reload delegates to its existing
+ * native transport and the signed guest generation supervisor. */
 export function createCustomerWindowsOriginalSourceReceiver(deps:
-  Parameters<typeof admitLease>[0] & {restore():Promise<void>}) {
+  Parameters<typeof admitLease>[0] & {restore():Promise<void>;reloadRuntime?:(input:CustomerWindowsRuntimeReload)=>Promise<CustomerWindowsRuntimeReloadResult>}) {
   let disposed = false, pending: Promise<CustomerWindowsOriginalSourceResponse> | undefined;
   let current: {lease:Lease;producer:Producer;renderer:Renderer;close():Promise<void>} | undefined;
   const consumed = new Set<string>();
@@ -177,7 +179,17 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
     let response:CustomerWindowsOriginalSourceResponse;
     let failureStage:CustomerWindowsOriginalSourceStage='lease';
     try{
-      if(request.action==='stop'){
+      if(request.action==='reload-runtime'){
+        failureStage='runtime';
+        if(!deps.reloadRuntime)response={kind:'aglit-windows-original-source-response-v1',requestId,status:'runtime-reload-unavailable',backendReload:'unavailable'};
+        else{
+          // Signed guest runtime admission owns code validity and generation drain.
+          // Reload does not depend on a renderer lease or its checkout HEAD.
+          await admitPath(request.archivePath,false,false);
+          const result=await deps.reloadRuntime({requestId,archivePath:request.archivePath,archiveSha256:request.archiveSha256,sourceCommit:request.sourceCommit});
+          response={kind:'aglit-windows-original-source-response-v1',requestId,status:'runtime-ready',backendReload:'signed-runtime',...result};
+        }
+      }else if(request.action==='stop'){
         failureStage='stop';
         if(!current||current.lease.id!==request.leaseId)throw Error('Exact active source lease required');
         await current.close();response={kind:'aglit-windows-original-source-response-v1',requestId,status:'stopped',backendReload:'unavailable',leaseId:request.leaseId};
@@ -251,7 +263,7 @@ export function createCustomerWindowsOriginalSourceReceiver(deps:
     }catch{
       // A response write or final owner/disposal failure cannot orphan a source
       // presentation. This only closes the owned source lease/producer.
-      await current?.close();throw Error('Private original source response unavailable');
+      if(request.action!=='reload-runtime')await current?.close();throw Error('Private original source response unavailable');
     }
     return Object.freeze(response);
   };
