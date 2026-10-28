@@ -176,6 +176,9 @@ export class CustomerMacStoreConsumer {
     await this.scope(record);this.configuration(record);
     if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
     if(!record.configurationSha256)throw denied();
+    // Earlier releases retained image layers after enrollment. The first stopped
+    // reopen verifies and retires them; subsequent opens skip missing blobs.
+    if(record.state==='enrolled')await this.retireImageSource(record,await this.scope(record));
     if(record.state!=='enrolled'&&!record.bootstrapStarted&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
     await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',imageDigest:record.imageDigest,signal:this.signal(),onOwnedChild:this.owned});
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
