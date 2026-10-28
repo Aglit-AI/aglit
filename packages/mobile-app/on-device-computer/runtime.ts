@@ -5,9 +5,10 @@ import {
   type ConfigureOnDeviceComputerInput, type ExecuteOnDeviceComputerToolInput,
   type OnDeviceComputerState, type OnDeviceComputerDesktopState, type ControlOnDeviceComputerWindowInput, type OnDeviceComputerToolResult, type RuntimeApiTransport,
 } from '@aglit-ai/types/generated/runtime-api-types';
-import { MobileWorkspace, type WorkspaceSnapshot } from './workspace';
+import { MobileWorkspace, type WorkspaceSnapshot, type ComputerWorkspace } from './workspace';
 import { MiniComputerMcp } from './mcp';
 import { MobileTerminal, tokenizeCommand } from './terminal';
+import { LinuxComputer, LinuxTerminal } from './linuxComputer';
 import { validateNativeInput } from './schemaValidation';
 import { bindNativeCodexAccount, MobileCodexAdapter, type AgentEvent, type MobileCodexSession } from './provider';
 import type { LoginChallenge } from './provider';
@@ -20,6 +21,8 @@ export type ComputerPersistence = {
   platform: OnDeviceComputerState['platform'];
   loadWorkspace(): Promise<unknown>;
   saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void>;
+  loadLinuxMigration(): Promise<boolean>;
+  saveLinuxMigration(): Promise<void>;
   loadConfiguration(): Promise<ConfigureOnDeviceComputerInput | null>;
   saveConfiguration(input: ConfigureOnDeviceComputerInput): Promise<void>;
 };
@@ -28,9 +31,14 @@ export type ComputerEvent = AgentEvent | { role: 'system'; text: string };
 
 export class OnDeviceComputer {
   readonly client;
-  readonly terminal: MobileTerminal;
+  terminal: MobileTerminal | LinuxTerminal;
+  private linux: LinuxComputer | null = null;
+  get browserHome() { return this.linux?.origin; }
+  waitForLinux() { return this.linux?.previewReady() ?? Promise.resolve(); }
+  get browserLinuxHandle() { return this.linux?.handle; }
+  cachedFile(path: string) { return this.linux ? this.linux.cachedFile(path) : (this.workspace as MobileWorkspace).read(path); }
   private readonly mcp: MiniComputerMcp;
-  readonly workspace: MobileWorkspace;
+  workspace: ComputerWorkspace;
   private configuration: ConfigureOnDeviceComputerInput | null;
   private providerConnected = false;
   private selectedProvider: MobileOAuthProvider = 'codex';
@@ -50,7 +58,7 @@ export class OnDeviceComputer {
   private constructor(private readonly storage: ComputerPersistence, saved: unknown, configuration: ConfigureOnDeviceComputerInput | null) {
     this.configuration = configuration; this.selectedProvider = configuration?.provider ?? 'codex';
     this.workspace = new MobileWorkspace(saved, snapshot => storage.saveWorkspace(snapshot), () => this.workspaceListeners.forEach(listener => listener()));
-    this.terminal = new MobileTerminal(this.workspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
+    this.terminal = new MobileTerminal(this.workspace as MobileWorkspace, async url => (await this.browserAction({ action: 'browser_navigate', url })).text);
     this.mcp = new MiniComputerMcp((input, signal) => this.performTool(input, signal));
     this.adapter = new MobileCodexAdapter((input, signal, execution) => this.executeTool(input, signal, execution), event => this.emit(event), undefined, () => ({ namespace: storage.providerNamespace, provider: this.selectedProvider }));
     // The closure is the native capability. No HTTP server, IDs, or web-page messages grant access.
@@ -82,6 +90,13 @@ export class OnDeviceComputer {
     if (configuration) validateNativeInput(RUNTIME_API_ROUTE_DEFS.configureOnDeviceComputer.requestBodySchema!, configuration);
     bindNativeCodexAccount(storage.providerNamespace, configuration?.provider ?? 'codex');
     const computer = new OnDeviceComputer(storage, await storage.loadWorkspace(), configuration);
+    computer.linux = await LinuxComputer.open(storage.providerNamespace, storage.deviceId, () => computer.workspaceListeners.forEach(listener => listener()), text => computer.appendTerminal(text));
+    if (computer.linux) {
+      computer.linux.prepare((computer.workspace as MobileWorkspace).exportSnapshot(), storage.loadLinuxMigration, storage.saveLinuxMigration);
+      computer.workspace = computer.linux.workspace;
+      computer.terminal = new LinuxTerminal(computer.linux, async url => (await computer.browserAction({ action: 'browser_navigate', url })).text);
+      computer.appendTerminal('Starting this computer’s ARM64 Linux guest. Its port 8000 is available at ' + computer.linux.origin + '\n');
+    }
     try { computer.providerConnected = await computer.adapter.connected(); }
     catch (error) { computer.emit({ role: 'system', text: `Provider is unavailable: ${(error as Error).message}` }); }
     return computer;
@@ -188,10 +203,10 @@ export class OnDeviceComputer {
     if (signal?.aborted) throw new Error('Stopped');
     switch (input.action) {
       case 'files_list': {
-        const entries = this.workspace.list(input.path);
+        const entries = await this.workspace.list(input.path);
         return { text: entries.map(entry => `${entry.kind === 'directory' ? 'directory' : 'file'} ${entry.path}`).join('\n'), entries };
       }
-      case 'files_read': return { text: this.workspace.read(input.path), path: input.path };
+      case 'files_read': return { text: await this.workspace.read(input.path), path: input.path };
       case 'files_write': await this.workspace.write(input.path, input.content, input.expected_content); return { text: `Saved ${input.path}`, path: input.path };
       case 'files_edit': await this.workspace.edit(input.path, input.old_text, input.new_text); return { text: `Edited ${input.path}`, path: input.path };
       case 'files_mkdir': await this.workspace.mkdir(input.path); return { text: `Created ${input.path}` };
@@ -214,7 +229,7 @@ export class OnDeviceComputer {
             this.activeTerminal = null;
             text = await this.run(words[2], controller.signal);
           } else text = await this.terminal.execute(input.command, controller.signal);
-          this.appendTerminal(`${text}\n`, input.command.trim() === 'clear');
+          this.appendTerminal(this.linux && !/^(help|open|codex)(?:\s|$)/.test(input.command.trim()) ? '' : `${text}\n`, input.command.trim() === 'clear');
           return { text };
         } catch (error) { this.appendTerminal(`${(error as Error).message}\n`); throw error; }
         finally { signal?.removeEventListener('abort', cancel); if (this.activeTerminal === controller) this.activeTerminal = null; this.publishDesktop(); }

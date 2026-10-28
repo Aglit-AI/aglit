@@ -53,7 +53,7 @@ export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDevic
       <Text style={s.body}>Give your assistant a small workspace on this device, or connect to your existing computers.</Text>
       <View style={[s.panel, s.selected]}><Text style={s.heading}>This {Platform.OS === 'ios' ? 'iPhone' : Platform.OS === 'android' ? 'phone' : 'device'}</Text>
         <Text style={s.body}>On-device computer</Text>
-        <Text style={s.small}>Files, terminal and a browser. Runs while Aglit is open. No desktop or VM download needed.</Text>
+        <Text style={s.small}>{computer.browserHome ? 'Files, Linux tools and a browser. Runs locally while Aglit is open.' : 'Files, terminal and a browser. Runs while Aglit is open. No desktop or VM download needed.'}</Text>
       </View>
       <View><Text style={s.label}>Computer name</Text><InputTextField key="computer-name" accessibilityLabel="Computer name" style={s.input} value={name} onChangeText={setName} maxLength={80} secureTextEntry={false} /></View>
       <Pressable accessibilityRole="button" style={s.link} onPress={onClose}><Text style={s.linkText}>Connect to an existing computer instead</Text></Pressable>
@@ -89,7 +89,7 @@ export function ComputerSetup({ computer, onDone, onClose }: { computer: OnDevic
         <Text style={s.heading}>{name || 'This phone'}</Text>
         <Text style={s.body}>On-device computer</Text>
         <Text style={s.body}>{connected ? `OpenAI · ${model}` : 'Provider can be connected later'}</Text>
-        <Text style={s.small}>Your files persist on this phone. Browser actions stay in this workspace; “Open in browser” opens the page in your system browser. This workspace does not install or boot another operating system.</Text>
+        <Text style={s.small}>{computer.browserHome ? 'Your Linux files persist on this phone. Browser opens your local web server in this workspace.' : 'Your files persist on this phone. Browser actions stay in this workspace; “Open in browser” opens the page in your system browser. This workspace does not install or boot another operating system.'}</Text>
       </View>
     </>}
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}

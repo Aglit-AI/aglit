@@ -79,6 +79,13 @@ private final class WorkspaceWebsite: NSObject, WKURLSchemeHandler {
  * Tabs share it; another Browser scope can never adopt this instance by ID. */
 private final class MobileVitreBrowserScope: UIView {
   let dataStore = WKWebsiteDataStore.nonPersistent()
+  @objc var linuxHandle: String = ""
+  func admitsLoopback(_ url: URL?) -> Bool {
+    guard let url, let origin = AglitLinuxOriginForHandle(linuxHandle), let admitted = URL(string: origin),
+      url.scheme == "http", url.host == admitted.host, url.port == admitted.port,
+      url.user == nil, url.password == nil, url.absoluteString.count <= 2048 else { return false }
+    return true
+  }
 }
 
 private final class WeakVitreTab {
@@ -131,6 +138,9 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
   private var calls: [String: Int64] = [:]
   #endif
 
+  private func admittedWebsite(_ url: URL?) -> Bool {
+    mobileWebsite(url) || (boundScope?.admitsLoopback(url) ?? false)
+  }
   override init(frame: CGRect) {
     website = WorkspaceWebsite()
     super.init(frame: frame)
@@ -165,7 +175,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     #endif
     web.navigationDelegate = self
     registerTab()
-    web.load(URLRequest(url: URL(string: "https://example.com/")!))
+    if scope.linuxHandle.isEmpty { web.load(URLRequest(url: URL(string: "https://example.com/")!)) }
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
   override func didMoveToSuperview() { super.didMoveToSuperview(); prepareBrowser() }
@@ -182,7 +192,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
       guard website.admits(action.request.url) else { decisionHandler(.cancel); return }
       decisionHandler(.allow); return
     }
-    guard mobileWebsite(action.request.url) else { decisionHandler(.cancel); return }
+    guard admittedWebsite(action.request.url) else { decisionHandler(.cancel); return }
     if let delegate = vitreDelegate, delegate.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
       delegate.webView?(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
     } else { decisionHandler(.allow) }
@@ -242,7 +252,7 @@ final class MobileVitreView: UIView, WKNavigationDelegate {
     // Only the trusted native MCP caller can leave a project for a remote website.
     if let data = message.data(using: .utf8), let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       request["method"] as? String == "tools/call", let params = request["params"] as? [String: Any], params["name"] as? String == "navigate",
-      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, mobileWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
+      let args = params["arguments"] as? [String: Any], let url = args["url"] as? String, admittedWebsite(URL(string: url)) { localWebsite = false; remoteNavigation = true }
     var finished = false
     let call = host.exchange(message: message, completion: { [weak self] result, error in
       finished = true

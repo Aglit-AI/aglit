@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        A61900012E5500010044C1D9 /* MobileLinuxModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61900022E5500010044C1D9 /* MobileLinuxModule.m */; };
 		A61C00012E5500010044C1D9 /* MobileComputerExecutionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61C00022E5500010044C1D9 /* MobileComputerExecutionController.swift */; };
 		A61C00032E5500010044C1D9 /* MobileComputerExecutionModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61C00042E5500010044C1D9 /* MobileComputerExecutionModule.swift */; };
 		A61C00052E5500010044C1D9 /* MobileComputerExecutionModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A61C00062E5500010044C1D9 /* MobileComputerExecutionModule.m */; };
@@ -81,6 +82,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+        A61900022E5500010044C1D9 /* MobileLinuxModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = MobileLinuxModule.m; path = AglitAI/MobileLinuxModule.m; sourceTree = "<group>"; };
 		A61C00022E5500010044C1D9 /* MobileComputerExecutionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileComputerExecutionController.swift; sourceTree = "<group>"; };
 		A61C00042E5500010044C1D9 /* MobileComputerExecutionModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AglitAI/MobileComputerExecutionModule.swift; sourceTree = "<group>"; };
 		A61C00062E5500010044C1D9 /* MobileComputerExecutionModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AglitAI/MobileComputerExecutionModule.m; sourceTree = "<group>"; };
@@ -177,6 +179,7 @@
 				F11748582D0B89120044C1D9 /* MobileVoiceSessionModule.swift */,
                 A61800022E5500010044C1D9 /* MobileProviderProxyModule.swift */,
                 A61800042E5500010044C1D9 /* MobileProviderProxyModule.m */,
+                A61900022E5500010044C1D9 /* MobileLinuxModule.m */,
                 A61700022E5500010044C1D9 /* MobileCodexModule.swift */,
                 A61700062E5500010044C1D9 /* MobileVitreModule.swift */,
                 A61700042E5500010044C1D9 /* MobileCodexModule.m */,
@@ -625,6 +628,7 @@
 				F11748592D0B89120044C1D9 /* MobileVoiceSessionModule.swift in Sources */,
                 A61800012E5500010044C1D9 /* MobileProviderProxyModule.swift in Sources */,
                 A61800032E5500010044C1D9 /* MobileProviderProxyModule.m in Sources */,
+                A61900012E5500010044C1D9 /* MobileLinuxModule.m in Sources */,
                 A61700012E5500010044C1D9 /* MobileCodexModule.swift in Sources */,
                 A61700052E5500010044C1D9 /* MobileVitreModule.swift in Sources */,
                 A61700032E5500010044C1D9 /* MobileCodexModule.m in Sources */,

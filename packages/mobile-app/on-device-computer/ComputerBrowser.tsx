@@ -7,9 +7,12 @@ import { InputPressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
 import { workspaceWebsitePreview } from './websitePreview';
 
-export function computerBrowserUrl(raw: string): string {
-  const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string {
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?([/?#]|$)/.test(raw);
+  const url = new URL(raw.includes('://') ? raw : `${local ? 'http' : 'https'}://${raw}`);
+  if (loopbackOrigin && url.protocol === 'http:' && url.hostname === 'localhost') url.hostname = '127.0.0.1';
   if (url.protocol === 'aglit-workspace:' && url.host === 'preview' && !url.username && !url.password && !url.search && !url.hash && url.href.length <= 2048) return url.href;
+  if (loopbackOrigin && url.protocol === 'http:' && !url.username && !url.password && url.href.length <= 2048 && url.origin === loopbackOrigin) return url.href;
   if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 2048) throw new Error('Enter an HTTPS website address');
   return url.href;
 }
@@ -17,7 +20,7 @@ export function computerBrowserUrl(raw: string): string {
 const MAX_TABS = 4;
 type BrowserTab = { id: string; address: string; url: string; title: string; error: string };
 type BrowserState = { tabs: BrowserTab[]; activeId: string };
-const newTab = (): BrowserTab => ({ id: `tab-${randomUUID()}`, address: 'https://example.com/', url: '', title: 'New tab', error: '' });
+const newTab = (address = 'https://example.com/'): BrowserTab => ({ id: `tab-${randomUUID()}`, address, url: '', title: 'New tab', error: '' });
 type BrowserChange = { tabId: string; ready: boolean; url: string; title: string; error: string };
 const native = NativeModules.MobileVitreModule as undefined | {
   available: boolean; exchangeForTab(tabId: string, id: string, message: string): Promise<string>; cancelForTab(tabId: string, id: string): void;
@@ -28,10 +31,10 @@ const NativeBrowser = Platform.OS === 'ios' && native ? requireNativeComponent<V
   tabId: string; onChange: (event: NativeSyntheticEvent<BrowserChange>) => void;
 }>('MobileVitreView') : null;
 
-const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps>('MobileVitreBrowserScope') : null;
+const NativeBrowserScope = Platform.OS === 'ios' && native ? requireNativeComponent<ViewProps & { linuxHandle?: string }>('MobileVitreBrowserScope') : null;
 
 export function ComputerBrowser({ computer, active, onActivate }: { computer: OnDeviceComputer; active: boolean; onActivate: () => void }) {
-  const [state, setState] = useState<BrowserState>(() => { const tab = newTab(); return { tabs: [tab], activeId: tab.id }; });
+  const [state, setState] = useState<BrowserState>(() => { const tab = newTab(computer.browserHome); return { tabs: [tab], activeId: tab.id }; });
   const current = useRef(state);
   const sequence = useRef(0), mounted = useRef(true);
   const initialized = useRef(new Map<string, Promise<void>>());
@@ -90,7 +93,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     for (const finish of [...waiting.current.get(tabId) ?? []]) finish(new Error('Browser tab closed'));
     waiting.current.delete(tabId); initialized.current.delete(tabId); registered.current.delete(tabId);
     let tabs = current.current.tabs.filter(tab => tab.id !== tabId);
-    if (!tabs.length) tabs = [newTab()];
+    if (!tabs.length) tabs = [newTab(computer.browserHome)];
     update({ tabs, activeId: current.current.activeId === tabId ? tabs[0].id : current.current.activeId });
   };
   const listing = () => ({ active_tab_id: current.current.activeId, max_tabs: MAX_TABS, tabs: current.current.tabs.map(tab => ({ tab_id: tab.id, url: tab.url, title: tab.title, active: tab.id === current.current.activeId })) });
@@ -98,21 +101,22 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     if (AppState.currentState !== 'active') throw new Error('Return to Aglit to continue browser work.');
     if (signal?.aborted || !mounted.current) throw new Error('Stopped');
     if ('tab_id' in action && action.tab_id !== undefined) owned(action.tab_id);
-    if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) computerBrowserUrl(action.url!);
+    if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) computerBrowserUrl(action.url!, computer.browserHome);
     if (action.action === 'browser_tab_open' && current.current.tabs.length >= MAX_TABS) throw new Error(`Close a tab before opening another (maximum ${MAX_TABS})`);
+    if ((action.action === 'browser_navigate' || action.action === 'browser_tab_open') && action.url && computer.browserHome && computerBrowserUrl(action.url, computer.browserHome).startsWith(computer.browserHome + '/')) await computer.waitForLinux();
     onActivate();
     if (action.action === 'browser_tabs_list') return { text: JSON.stringify(listing()) };
     if (action.action === 'browser_tab_close') { close(action.tab_id); await waitForView(current.current.activeId, signal); return { text: JSON.stringify(listing()) }; }
     if (action.action === 'browser_tab_select') { select(action.tab_id); await waitForView(action.tab_id, signal); return { text: JSON.stringify(listing()) }; }
     let tabId: string;
     if (action.action === 'browser_tab_open') {
-      const tab = newTab(); update({ tabs: [...current.current.tabs, tab], activeId: tab.id }); tabId = tab.id;
+      const tab = newTab(computer.browserHome); update({ tabs: [...current.current.tabs, tab], activeId: tab.id }); tabId = tab.id;
       if (!action.url) { await waitForView(tabId, signal); return { text: JSON.stringify(listing()) }; }
     } else { tabId = action.tab_id ?? current.current.activeId; select(tabId); }
     owned(tabId);
     if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') {
       const address = action.url!;
-      const preview = workspaceWebsitePreview(computer.workspace, address);
+      const preview = await workspaceWebsitePreview(computer.workspace, address);
       if (preview) {
         if (!native?.previewForTab) throw new Error('This build needs native workspace website previews');
         await waitForView(tabId, signal);
@@ -127,7 +131,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     if (action.action === 'browser_back') { await native!.backForTab(tabId); return { text: `Requested back navigation in tab ${tabId}. Inspect after it loads.` }; }
     const names = { browser_navigate: 'navigate', browser_tab_open: 'navigate', browser_inspect: 'snapshot', browser_click: 'click', browser_type: 'type' } as const;
     const args: Record<string, unknown> = { session: 'browser' };
-    if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') args.url = computerBrowserUrl(action.url!);
+    if (action.action === 'browser_navigate' || action.action === 'browser_tab_open') args.url = computerBrowserUrl(action.url!, computer.browserHome);
     if (action.action === 'browser_click' || action.action === 'browser_type') args.ref = action.ref;
     if (action.action === 'browser_type') args.text = action.text;
     if (action.action === 'browser_inspect') args.max_nodes = 150;
@@ -186,14 +190,16 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Back" onPress={() => uiAction({ action: 'browser_back', tab_id: tab.id })}><Text style={s.linkText}>‹</Text></InputPressable>
       <InputTextField inputVisible={active} maxLength={2048} style={[s.input, { flex: 1, minWidth: 0, paddingHorizontal: 8, fontSize: 13 }]} value={tab.address} onChangeText={address => edit(tab.id, { address })} autoCapitalize="none" autoCorrect={false} keyboardType="url" selectTextOnFocus clearButtonMode="while-editing" returnKeyType="go" onSubmit={navigate} accessibilityLabel="Website address" />
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></InputPressable>
-      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { const url = computerBrowserUrl(tab.address); if (!url.startsWith('https:')) throw new Error('Workspace previews stay in the on-device browser'); void Linking.openURL(url); } catch (failure) { edit(tab.id, { error: (failure as Error).message }); } }}><Text style={s.linkText}>↗</Text></InputPressable>
+      <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { const url = computerBrowserUrl(tab.address, computer.browserHome); if (!url.startsWith('https:')) throw new Error('Workspace previews stay in the on-device browser'); void Linking.openURL(url); } catch (failure) { edit(tab.id, { error: (failure as Error).message }); } }}><Text style={s.linkText}>↗</Text></InputPressable>
     </View>
     {tab.error ? <Text style={s.error}>{tab.error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}
-    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
+    {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
       const change = event.nativeEvent;
       if (change.tabId !== item.id || !current.current.tabs.some(value => value.id === item.id)) return;
+      const firstReady = change.ready && !registered.current.has(item.id);
       if (change.ready) registered.current.add(item.id);
+      if (firstReady && computer.browserHome && item.address === computer.browserHome) uiAction({ action: 'browser_navigate', url: computer.browserHome, tab_id: item.id });
       for (const finish of [...waiting.current.get(item.id) ?? []]) finish(change.ready ? undefined : new Error(change.error || 'Browser tab unavailable'));
       edit(item.id, { ...(change.url ? { address: change.url, url: change.url } : {}), title: change.title.slice(0, 256), error: change.error });
     }} /></View>)}</NativeBrowserScope> : <Text style={s.small}>The on-device browser is available in the iOS app.</Text>}

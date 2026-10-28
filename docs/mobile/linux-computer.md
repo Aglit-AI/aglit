@@ -1,9 +1,36 @@
 # Linux on the mobile computer
 
-Status: draft implementation; the shipped mobile computer still uses just-bash.
-This change adds the shared **guest** process/file backend and a reproducible,
-version-specific diagnostic workerd workaround. It does not bundle a QEMU core,
-change the default computer, or establish Android/GUI acceptance.
+Status: development-only integration; normal builds still use just-bash.
+The existing mobile computer now has an optional iOS guest adapter, asynchronous
+file tools and Linux command execution. Its existing Browser icon opens the
+owned phone-loopback forward to guest port 8000. The real app compiled, bundled
+and development-signed on the original VM with a local SDK26 compatibility
+fallback. The development copy was installed on the original physical iPhone.
+The complete Browser-icon journey remains an acceptance gate; source changes
+and the separate evaluation app do not establish that journey.
+
+`scripts/mobile/prepare-linux-preview.py` stages a separate development-signed
+copy of the real app with a pinned evaluation core and firmware. It refuses
+non-development provisioning profiles. Normal builds do not bundle that core
+or enable `AGLIT_LINUX_PREVIEW`. The development seed is installed at
+`Documents/LinuxBootstrap/debian.qcow2`; first open copies it into a private,
+backup-excluded account/computer directory. The adapter accepts QCOW2 v3 without
+encryption, backing files or external data files. It does not mount native app
+or provider directories. One guest may run per app process; switching owners or
+recovering a failed guest currently requires an app restart.
+
+The preview frontend is the actual `packages/web-app` build, served inside the
+guest by `scripts/mobile/linux-preview-server.cjs`. Build it with
+`VITE_PUBLIC_API_BASE_URL=/__aglit-prod/api` and
+`VITE_PUBLIC_CHAT_BASE_URL=/__aglit-prod`. This fixed-origin development proxy
+uses the remote production backend and retains its authentication. It is not
+an on-phone Public API implementation. The server rejects foreign Host headers;
+API WebSockets/HMR and a full authenticated journey are not qualified.
+Provision a fresh development image with
+`scripts/mobile/install-linux-preview.sh agent.py linux-preview-server.cjs dist-app`
+inside the guest. It requires the existing `mobile` user, Python 3 and
+`/usr/local/bin/node`; it enables the two services without starting a control
+agent outside the actual app's private virtio transport.
 
 ## Architecture to ship
 
@@ -66,8 +93,11 @@ core on an iPhone 14 Pro with iOS 26.5.2. One virtual CPU and 768 MiB guest RAM:
 - The new shared guest backend was also exercised through its explicit stdio
   development channel on this phone: uid 1000 execution, Node child_process, cwd
   return, file read/list/write, stale-save rejection, unknown-field rejection with
-  no created file, and cancellation of a running process group. The native virtio
-  transport is not yet integrated into the Aglit app.
+  no created file, and cancellation of a running process group. The iOS adapter
+  now uses virtio transport, but its installed-app acceptance is still pending.
+- The actual built Aglit web frontend also returned HTTP 200 inside this guest.
+  Its fixed-origin proxy uses the remote production API; full authentication,
+  API WebSockets and the existing mobile Browser icon remain unverified.
 - The full Aglit Public API and complete agent turn have not been qualified inside
   this guest. The installed production Aglit app was preserved.
 
@@ -93,7 +123,7 @@ for other binaries/instructions and must not become a generic release patch.
    distribution before bundling: [QEMU is GPLv2](https://www.qemu.org/docs/master/about/license.html).
    Copying frameworks from an unrelated signed app is evaluation evidence, not
    a reproducible release input.
-2. Add native adapters that own serial/QMP sockets and image handles. Do not copy
+2. Complete native adapters that own serial/QMP sockets and image handles. Do not copy
    the evaluation app's process-global stdin/stdout redirection or chdir: those
    interfere with the native Codex harness in the same process. Do not allow an
    embedded QEMU fatal error to call exit on the Aglit process. Verify clean
@@ -103,15 +133,16 @@ for other binaries/instructions and must not become a generic release patch.
    ownership are resolved. Store disks per authenticated account/computer, exclude
    them from backups, and provision/migrate existing workspace files once with
    recovery preserved. Do not dual-write two authoritative filesystems.
-4. Connect terminal execution and cancellation, asynchronous file access and tool
-   activity previews to the guest. Support progressive output and persistent cwd.
+4. Qualify the connected terminal execution/cancellation, asynchronous file access
+   and cached tool activity previews. Verify progressive output and persistent cwd.
    Add PTY input/resize for interactive terminal programs. Keep the existing
    generated runtime API contracts and receipt/approval path.
 5. Admit explicit guest ports through QMP, bind each forward to 127.0.0.1, and
    release them with their guest owner. The browser may visit only forwards owned
    by its computer. Do not broadly allow localhost: that exposes unrelated app
    control endpoints. Confirm redirects, WebSockets/HMR, stop/restart and account
-   switching. The current browser admits HTTPS and workspace previews only.
+   switching. The prototype additionally admits only its live native guest's
+   exact HTTP loopback origin; unrelated localhost endpoints remain denied.
 6. Exercise the same terminal/editor/browser journey on a physical Android device.
    Native Codex and Vitre currently have iOS-specific boundaries; a common Linux
    guest alone does not establish Android product parity.
