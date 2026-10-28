@@ -2,7 +2,9 @@
 
 Use the root `pnpm dev` entry for the shared local journey: local Public API and
 HTTPS proxy, local Console, and the native application owner. It selects the
-existing tmux composition on macOS and Windows service supervisor on Windows.
+existing tmux composition on interactive macOS sessions, a direct Node supervisor
+when tmux is absent or stdin is noninteractive, and the Windows service supervisor
+on Windows. Use `pnpm dev --headless` to select the Mac Node composition explicitly.
 Do not start a second Public API, Console or runtime against an active owner's
 ports or profile. Inspect and reuse that owner's session first.
 
@@ -145,3 +147,24 @@ origins, then exercise this sequence:
 
 Keep incomplete gates explicit. No native build, stack launch, guest mutation,
 chat inference or audio verification follows from command-selection diagnostics.
+
+## Noninteractive Mac composition
+
+`pnpm dev --headless --app /absolute/Aglit.app` uses the prepared workspace's
+existing Public API `dev-local.js --local`, renderer Vite on 5174, Console Vite
+on 6173, then the genuine signed `start-mac-host.cjs` entry. It requires the
+approved `.env.development`, existing local HTTPS/DNS setup and prepared Node
+dependencies. It installs no dependencies, starts no standalone physical Desktop,
+and creates no external VM adapter. On a machine with Corepack but no pnpm
+shim, `corepack pnpm dev --headless --app /absolute/Aglit.app` is the same entry.
+
+Occupied ports are reused only when their process ancestry and working directory
+match the exact workspace service entry and application readiness passes. Unknown
+or partial stacks fail before new services start. Reused services remain owned by
+their original session. SIGINT/SIGTERM/SIGHUP request normal native Host shutdown
+and wait for its launcher (including its VM join), then terminate and join only
+service children created by this invocation. No port sweep or forced termination
+is used. A stalled native shutdown must be investigated through its original Host
+controls; do not start a second owner. Local service readiness alone does not prove
+source admission, guest activation, authenticated API routing or audio. Those
+require the same-app acceptance actions above.

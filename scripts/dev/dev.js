@@ -14,9 +14,12 @@ function selectDevCommands({ platform = process.platform, args = [] } = {}) {
       command: process.execPath,
       args: [
         path.join('packages', 'host-app', 'scripts', 'start-mac-host.cjs'),
-        ...args.filter(argument => !argument.startsWith('--preset=') && argument !== '--print-command-selection' && argument !== '--'),
+        ...args.filter(argument => !argument.startsWith('--preset=') && argument !== '--print-command-selection' && argument !== '--headless' && argument !== '--'),
       ],
     };
+  }
+  if (platform === 'darwin' && (args.includes('--headless') || !process.stdin.isTTY || spawnSync('tmux', ['-V'], {stdio: 'ignore'}).status !== 0)) {
+    return {command: process.execPath, args: [path.join('scripts', 'dev', 'dev-mac-native-stack.cjs')]};
   }
   const isWin = platform === 'win32';
   return {
@@ -78,9 +81,9 @@ function main() {
   // starts the Host app and never needs a separate VM preflight.
   if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
   const selection = selectDevCommands({ args: process.argv.slice(2) });
-  if (process.platform === 'darwin' && selection.command === 'bash') {
+  if (process.platform === 'darwin' && (selection.command === 'bash' || selection.args[0] === path.join('scripts', 'dev', 'dev-mac-native-stack.cjs'))) {
     const hostArguments = process.argv.slice(2).filter(value => !value.startsWith('--preset=') &&
-      value !== '--print-command-selection' && value !== '--');
+      value !== '--print-command-selection' && value !== '--headless' && value !== '--');
     const selected = require('../../packages/host-app/scripts/start-mac-host.cjs').options(hostArguments);
     process.env.AGLIT_MAC_STORE_DEVELOPMENT_APP = selected.app;
     if (selected.profileId) process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID = selected.profileId;
@@ -113,6 +116,10 @@ function main() {
     windowsHide: true,
   });
 
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => { if (child.exitCode === null && child.signalCode === null) child.kill(signal); });
+  }
+  child.once('error', error => { console.error(error.message); process.exitCode = 1; });
   child.on('exit', code => {
     process.exit(code ?? 1);
   });
