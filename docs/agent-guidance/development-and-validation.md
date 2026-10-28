@@ -80,11 +80,20 @@ employee identity, managed device, production profile or model proxy. Enrolled
 and managed runtimes retain their existing authorization. Environment flags,
 routing IDs and HTTP headers cannot enable the source operator by themselves.
 
-A successful SDK request does not prove model readiness. Direct Codex development
-account routing currently uses the original Host-approved guest account adapter;
-a fresh standalone physical-host profile does not have that account handoff.
-Report that missing supported adapter instead of copying account tokens, enrolling
-a fabricated owner or disabling production proxy enforcement.
+A successful SDK request does not prove model readiness. When the user requests
+proxy-backed validation, use the existing approved proxy identity on its original
+host through the canonical signed proxy helper. Verify native Codex discovery and
+an actual completed response, then explicitly configure the source API's
+`AGLIT_LOCAL_MODEL_PROXY_BASE_URL` and `AGLIT_PROXY_DUMMY_TOKEN`. The dummy value
+selects the local signer; the signer's existing identity authenticates upstream.
+Do not copy a private key, mint a fake registration or substitute personal OAuth.
+
+Keep a task-owned diagnostic signer independent of the SSH connection, record its
+PID and output, and stop it only after the exact chat's provider/tool work is
+terminal. Native discovery and a health response alone do not establish chat
+execution. Inspect the session provider config and correlate the real tool calls
+with the signer requests. A standalone direct Codex account run still requires
+the supported original Host-approved account handoff; it is not a proxy fallback.
 
 ### Explicit lean desktop preset
 

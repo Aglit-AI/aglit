@@ -5543,7 +5543,7 @@ export class SystemToolsProvider {
 
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
-      .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
+      .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle, renameChatTask: true })
       .catch(error => {
         console.warn('[SystemTools] Failed to sync chat task title:', error);
         return null;

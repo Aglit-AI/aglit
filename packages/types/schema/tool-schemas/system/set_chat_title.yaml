@@ -16,7 +16,9 @@ $defs:
             resolvedToolId: p1_system
       title:
         type: string
-        description: Short descriptive task title for the session.
+        description: >-
+          Short descriptive title for the session. Also updates the name of an automatically
+          generated chat task; existing workspace task names are preserved.
       cover_image:
         type: [string, 'null']
         minLength: 1
