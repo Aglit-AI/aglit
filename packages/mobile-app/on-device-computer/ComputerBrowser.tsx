@@ -5,6 +5,7 @@ import type { BrowserAction, OnDeviceComputer } from './runtime';
 import { computerStyles as s } from './styles';
 import { InputPressable } from './DesktopInputSurface';
 import { InputTextField } from './InputTextField';
+import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 import { workspaceWebsitePreview } from './websitePreview';
 
 export function computerBrowserUrl(raw: string, loopbackOrigin?: string): string {
@@ -40,6 +41,8 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
   const sequence = useRef(0), mounted = useRef(true);
   const initialized = useRef(new Map<string, Promise<void>>());
   const registered = useRef(new Set<string>());
+  const homeRequested = useRef(new Set<string>());
+  const [startingLocal, setStartingLocal] = useState(false);
   const waiting = useRef(new Map<string, Set<(error?: Error) => void>>());
   const activeRequests = useRef(new Map<string, string>());
   const update = (next: BrowserState) => { current.current = next; setState(next); };
@@ -92,7 +95,7 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     owned(tabId);
     for (const [id, target] of activeRequests.current) if (target === tabId) native?.cancelForTab(tabId, id);
     for (const finish of [...waiting.current.get(tabId) ?? []]) finish(new Error('Browser tab closed'));
-    waiting.current.delete(tabId); initialized.current.delete(tabId); registered.current.delete(tabId);
+    waiting.current.delete(tabId); initialized.current.delete(tabId); registered.current.delete(tabId); homeRequested.current.delete(tabId);
     let tabs = current.current.tabs.filter(tab => tab.id !== tabId);
     if (!tabs.length) tabs = [newTab(computer.browserHome)];
     update({ tabs, activeId: current.current.activeId === tabId ? tabs[0].id : current.current.activeId });
@@ -104,7 +107,11 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     if ('tab_id' in action && action.tab_id !== undefined) owned(action.tab_id);
     if (action.action === 'browser_navigate' || (action.action === 'browser_tab_open' && action.url !== undefined)) computerBrowserUrl(action.url!, computer.browserHome);
     if (action.action === 'browser_tab_open' && current.current.tabs.length >= MAX_TABS) throw new Error(`Close a tab before opening another (maximum ${MAX_TABS})`);
-    if ((action.action === 'browser_navigate' || action.action === 'browser_tab_open') && action.url && computer.browserHome && computerBrowserUrl(action.url, computer.browserHome).startsWith(computer.browserHome + '/')) await computer.waitForLinux();
+    if ((action.action === 'browser_navigate' || action.action === 'browser_tab_open') && action.url && computer.browserHome && computerBrowserUrl(action.url, computer.browserHome).startsWith(computer.browserHome + '/')) {
+      setStartingLocal(true);
+      try { await computer.waitForLinux(); }
+      finally { if (mounted.current) setStartingLocal(false); }
+    }
     onActivate();
     if (action.action === 'browser_tabs_list') return { text: JSON.stringify(listing()) };
     if (action.action === 'browser_tab_close') { close(action.tab_id); await waitForView(current.current.activeId, signal); return { text: JSON.stringify(listing()) }; }
@@ -121,7 +128,9 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       if (computer.browserHome && new URL(url).origin === computer.browserHome) {
         if (!native?.loopbackForTab) throw new Error('This build needs native local web previews');
         await waitForView(tabId, signal);
+        linuxPreviewDiagnostic('browser-loopback-requested');
         await native.loopbackForTab(tabId, url);
+        linuxPreviewDiagnostic('browser-loopback-loaded');
         owned(tabId); if (signal?.aborted) throw new Error('Stopped');
         edit(tabId, { address: url });
         return { text: `Opened ${url} in tab ${tabId}. Inspect after the page loads.` };
@@ -185,6 +194,12 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
     const targetId = action.action === 'browser_tab_open' ? current.current.activeId : originId;
     void task.catch(failure => edit(targetId, { error: failure.message }));
   };
+  useEffect(() => {
+    const tab = current.current.tabs.find(item => item.id === current.current.activeId);
+    if (!active || !computer.browserHome || !tab || tab.address !== computer.browserHome || tab.url || !registered.current.has(tab.id) || homeRequested.current.has(tab.id)) return;
+    homeRequested.current.add(tab.id);
+    uiAction({ action: 'browser_navigate', url: computer.browserHome, tab_id: tab.id });
+  }, [active, state, computer]);
   const navigate = () => uiAction({ action: 'browser_navigate', url: tab.address, tab_id: tab.id });
   return <View style={active ? s.flex : s.hidden}>
     <View style={[s.row, { paddingHorizontal: 6, backgroundColor: '#dfe7ef' }]}>
@@ -202,14 +217,13 @@ export function ComputerBrowser({ computer, active, onActivate }: { computer: On
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 36, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} onPress={navigate}><Text style={s.linkText}>Go</Text></InputPressable>
       <InputPressable inputVisible={active} accessibilityRole="button" style={{ minWidth: 28, minHeight: 44, justifyContent: 'center', alignItems: 'center' }} accessibilityLabel="Open in Safari" onPress={() => { try { const url = computerBrowserUrl(tab.address, computer.browserHome); if (!url.startsWith('https:')) throw new Error('Workspace previews stay in the on-device browser'); void Linking.openURL(url); } catch (failure) { edit(tab.id, { error: (failure as Error).message }); } }}><Text style={s.linkText}>↗</Text></InputPressable>
     </View>
+    {startingLocal && <Text accessibilityLiveRegion="polite" style={s.small}>Starting Linux and opening the local web app…</Text>}
     {tab.error ? <Text style={s.error}>{tab.error}</Text> : null}
     {!native?.available ? <Text style={s.small}>Browser MCP requires the native Vitre build. Open the address in your browser with ↗.</Text> : null}
     {NativeBrowser && NativeBrowserScope ? <NativeBrowserScope linuxHandle={computer.browserLinuxHandle ?? ''} style={s.flex} collapsable={false}>{state.tabs.map(item => <View key={item.id} style={item.id === tab.id ? s.flex : s.hidden}><NativeBrowser tabId={item.id} style={{ flex: 1 }} onChange={event => {
       const change = event.nativeEvent;
       if (change.tabId !== item.id || !current.current.tabs.some(value => value.id === item.id)) return;
-      const firstReady = change.ready && !registered.current.has(item.id);
       if (change.ready) registered.current.add(item.id);
-      if (firstReady && computer.browserHome && item.address === computer.browserHome) uiAction({ action: 'browser_navigate', url: computer.browserHome, tab_id: item.id });
       for (const finish of [...waiting.current.get(item.id) ?? []]) finish(change.ready ? undefined : new Error(change.error || 'Browser tab unavailable'));
       edit(item.id, { ...(change.url ? { address: change.url, url: change.url } : {}), title: change.title.slice(0, 256), error: change.error });
     }} /></View>)}</NativeBrowserScope> : <Text style={s.small}>The on-device browser is available in the iOS app.</Text>}

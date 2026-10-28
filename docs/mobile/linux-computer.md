@@ -22,8 +22,8 @@ recovering a failed guest currently requires an app restart.
 The native host offers **Open computer** before AI-provider setup is complete.
 Manual Terminal, Files and Browser use remains inside the authenticated computer;
 AI turns still require their existing provider setup. Browser startup checks the
-owned loopback HTTP server independently of the guest command channel, allowing
-up to four minutes for the current development image's cold boot.
+owned loopback HTTP server through the native adapter, independently of the guest command channel, allowing
+up to six minutes for the current development image's cold boot.
 
 Owned HTTP navigation uses a native preview method that validates the live
 Linux handle, tab scope and exact loopback origin before loading the page. The

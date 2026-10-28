@@ -7,6 +7,7 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 const native = NativeModules.MobileLinuxModule as undefined | {
   available: boolean;
   open(namespace: string, computer: string): Promise<{ handle: string; origin: string }>;
+  waitForPreview(handle: string): Promise<void>;
   exchange(handle: string, message: string): Promise<string>;
 };
 
@@ -24,18 +25,7 @@ export class LinuxComputer {
   private preparation: Promise<void> = Promise.resolve();
   ready() { return this.preparation; }
   async previewReady() {
-    const deadline = Date.now() + 240000;
-    while (Date.now() < deadline) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 2000);
-      try {
-        const response = await fetch(this.origin + '/', { method: 'HEAD', signal: controller.signal });
-        if (response.ok) return;
-      } catch { /* The guest web service can start after the computer opens. */ }
-      finally { clearTimeout(timeout); }
-      await new Promise<void>(resolve => setTimeout(resolve, 250));
-    }
-    throw new Error('The Linux web server is not ready. Start a server on guest port 8000, then press Go.');
+    await native!.waitForPreview(this.handle);
   }
 
   prepare(snapshot: WorkspaceSnapshot, imported: () => Promise<boolean>, commit: () => Promise<void>) {

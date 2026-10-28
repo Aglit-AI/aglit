@@ -123,6 +123,35 @@ RCT_REMAP_METHOD(open, openNamespace:(NSString *)namespace computer:(NSString *)
     resolve(@{@"handle":guest.handle,@"origin":guest.origin});
   }
 }
+RCT_REMAP_METHOD(waitForPreview, waitForPreviewHandle:(NSString *)handle resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  AglitLinuxGuest *guest=Guest;
+  if (!handle.length || ![guest.handle isEqual:handle] || guest.failure) { reject(@"scope",@"Invalid or expired Linux computer capability",nil); return; }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+    AglitLinuxDiagnostic(@"preview-waiting");
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:360];
+    while (!guest.failure && deadline.timeIntervalSinceNow>0) {
+      int fd=socket(AF_INET,SOCK_STREAM,0);
+      if (fd>=0) {
+        int yes=1; setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes));
+        struct timeval timeout={2,0}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+        struct sockaddr_in address={0}; address.sin_family=AF_INET; address.sin_port=htons(18976); address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        BOOL ready=NO;
+        if (guest.forwardReady && connect(fd,(struct sockaddr *)&address,sizeof(address))==0) {
+          const char request[]="HEAD / HTTP/1.1\r\nHost: 127.0.0.1:18976\r\nConnection: close\r\n\r\n";
+          if (send(fd,request,sizeof(request)-1,0)==sizeof(request)-1) {
+            char response[128]; ssize_t count=recv(fd,response,sizeof(response),0);
+            ready=count>=12 && (!memcmp(response,"HTTP/1.1 ",9) || !memcmp(response,"HTTP/1.0 ",9)) && response[9]=='2';
+          }
+        }
+        close(fd);
+        if (ready) { AglitLinuxDiagnostic(@"preview-http-ready"); resolve(nil); return; }
+      }
+      [NSThread sleepForTimeInterval:0.25];
+    }
+    AglitLinuxDiagnostic(@"preview-wait-failed");
+    reject(@"preview",guest.failure ?: @"The Linux web server is not ready. Start a server on guest port 8000, then press Go.",nil);
+  });
+}
 RCT_REMAP_METHOD(exchange, exchangeHandle:(NSString *)handle message:(NSString *)message resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   AglitLinuxGuest *guest=Guest;
   if (!handle.length || ![guest.handle isEqual:handle] || guest.failure || message.length>8*1024*1024 || [message containsString:@"\n"]) { reject(@"scope",@"Invalid or expired Linux computer capability",nil); return; }
