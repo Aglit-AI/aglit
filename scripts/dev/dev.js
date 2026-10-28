@@ -6,8 +6,10 @@ const path = require('path');
 const root = path.join(__dirname, '..', '..');
 
 function selectDevCommands({ platform = process.platform, args = [] } = {}) {
-  const combinedStack = args.includes('--preset=all') || process.env.AGLIT_DEV_WITH_MOBILE === '1';
-  if (platform === 'darwin' && !combinedStack && !args.includes('--preset=web')) {
+  const hostOnly = args.includes('--preset=lean') || args.includes('--compile-only');
+  const combinedStack = args.some(value => ['--preset=default', '--preset=all', '--preset=web'].includes(value)) ||
+    ['AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_MOBILE'].some(name => process.env[name] === '1');
+  if (platform === 'darwin' && (hostOnly || !combinedStack)) {
     return {
       command: process.execPath,
       args: [
@@ -76,12 +78,15 @@ function main() {
   // starts the Host app and never needs a separate VM preflight.
   if (process.platform === 'darwin') process.env.AGLIT_SKIP_LEAN_VM = '1';
   const selection = selectDevCommands({ args: process.argv.slice(2) });
-  if (process.platform === 'darwin' && selection.command === 'bash' &&
-      process.argv.some(value => ['--app', '--profile-id', '--compile-only'].includes(value))) {
-    throw Error('Use dev:host for native app/profile/compile options; combined stacks use AGLIT_MAC_STORE_DEVELOPMENT_APP.');
+  if (process.platform === 'darwin' && selection.command === 'bash') {
+    const hostArguments = process.argv.slice(2).filter(value => !value.startsWith('--preset=') &&
+      value !== '--print-command-selection' && value !== '--');
+    const selected = require('../../packages/host-app/scripts/start-mac-host.cjs').options(hostArguments);
+    process.env.AGLIT_MAC_STORE_DEVELOPMENT_APP = selected.app;
+    if (selected.profileId) process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID = selected.profileId;
   }
   if (process.argv.includes('--print-command-selection')) {
-    process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ...selection, environment: Object.fromEntries(['AGLIT_DEV_LEAN', 'AGLIT_DEV_WITH_PUBLIC_API', 'AGLIT_DEV_WITH_WEB', 'AGLIT_DEV_WITH_ELECTRON', 'AGLIT_DEV_WITH_MOBILE', 'AGLIT_DEV_WATCH_WORKSPACES', 'AGLIT_DEV_WATCH_INTERFACES', 'AGLIT_DEV_WATCH_PUBLIC_CHAT', 'AGLIT_DEV_BUILD_NATIVE_HELPERS', 'AGLIT_DEV_BOOT_MOBILE_SIMULATOR', 'AGLIT_MAC_STORE_DEVELOPMENT_APP', 'AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID'].map(name => [name, process.env[name]])) }, null, 2)}\n`);
     return;
   }
 

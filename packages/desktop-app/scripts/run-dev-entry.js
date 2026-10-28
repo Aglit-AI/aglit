@@ -4,7 +4,10 @@
 // Mac development starts the actual signed Host, which owns VM setup and lifecycle.
 // Keep the legacy/Windows composition unreachable from ordinary Mac startup.
 if (process.platform === 'darwin' && process.env.AGLIT_DEV_WITH_ELECTRON !== '0') {
-  require('../../host-app/scripts/start-mac-host.cjs').main(process.argv.slice(2).filter(value => !/^--preset=(?:default|all|lean)$/.test(value))).catch(error => {
+  const hostArguments = process.argv.slice(2).filter(value => !/^--preset=(?:default|all|lean)$/.test(value));
+  if (process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID && !hostArguments.includes('--profile-id'))
+    hostArguments.push('--profile-id', process.env.AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID);
+  require('../../host-app/scripts/start-mac-host.cjs').main(hostArguments).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

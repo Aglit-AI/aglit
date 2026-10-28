@@ -133,8 +133,9 @@ cleanup_opt_out_services() {
 
 desktop_pane_command() {
   local native_environment
-  printf -v native_environment 'AGLIT_MAC_STORE_SOURCE_REQUEST=%q AGLIT_SKIP_LEAN_VM=%q AGLIT_DEV_WITH_ELECTRON=%q' \
-    "${AGLIT_MAC_STORE_SOURCE_REQUEST:-}" "${AGLIT_SKIP_LEAN_VM:-}" "${AGLIT_DEV_WITH_ELECTRON:-1}"
+  printf -v native_environment 'AGLIT_MAC_STORE_SOURCE_REQUEST=%q AGLIT_SKIP_LEAN_VM=%q AGLIT_DEV_WITH_ELECTRON=%q AGLIT_MAC_STORE_DEVELOPMENT_APP=%q AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID=%q' \
+    "${AGLIT_MAC_STORE_SOURCE_REQUEST:-}" "${AGLIT_SKIP_LEAN_VM:-}" "${AGLIT_DEV_WITH_ELECTRON:-1}" \
+    "${AGLIT_MAC_STORE_DEVELOPMENT_APP:-}" "${AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID:-}"
   printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && $native_environment AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev:lean"
 }
 
@@ -492,7 +493,7 @@ done
 
 # Native development admission belongs to this session, not a stale tmux server
 # or another session. Empty values intentionally mask any global request path.
-for env_name in AGLIT_MAC_STORE_SOURCE_REQUEST AGLIT_SKIP_LEAN_VM AGLIT_DEV_WITH_ELECTRON; do
+for env_name in AGLIT_MAC_STORE_SOURCE_REQUEST AGLIT_SKIP_LEAN_VM AGLIT_DEV_WITH_ELECTRON AGLIT_MAC_STORE_DEVELOPMENT_APP AGLIT_MAC_STORE_DEVELOPMENT_PROFILE_ID; do
   tmux set-environment -t "$SESSION_NAME" "$env_name" "${!env_name:-}"
 done
 
