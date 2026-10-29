@@ -250,7 +250,9 @@ def read_source_input(raw, source):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
         expected = set(owned_source_paths())
-        optional = set(oauth_proxy().SOURCE_PATHS) if TARGET_PLATFORM == 'mac' else set()
+        optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
+        if TARGET_PLATFORM == 'mac':
+            optional.update(oauth_proxy().SOURCE_PATHS)
         need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
              value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
@@ -294,6 +296,14 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
         builder_patch = release_source_blob(source, 'patches/app-builder-lib@26.15.3.patch', 65536) if TARGET_PLATFORM == 'win' else None
         owned_blobs = {name: release_source_blob(source, name, 2 * 1024**2)
                        for name in owned_source_paths()}
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        for name in public_renderer.OPTIONAL_SOURCE_PATHS:
+            found = subprocess.run(['git', '--no-replace-objects', '-C', str(repo),
+                'ls-tree', '-z', source, '--', name], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+            need(found.returncode == 0, 'source-blob-proof')
+            if found.stdout:
+                owned_blobs[name] = release_source_blob(source, name, 2 * 1024**2)
         if TARGET_PLATFORM == 'mac':
             repo = pathlib.Path(__file__).resolve().parents[2]
             for name in oauth_proxy().SOURCE_PATHS:
@@ -342,7 +352,9 @@ def configure_source(source, lock_bytes=None, owned_blobs=None, builder_patch=No
     if owned_blobs is not None and all(name in owned_blobs for name in public_renderer.SOURCE_PATHS):
         try:
             RENDERER_LITERAL_PROVENANCE = public_renderer.Provenance(
-                source, {name: owned_blobs[name] for name in public_renderer.SOURCE_PATHS})
+                source, {name: owned_blobs[name] for name in
+                         public_renderer.SOURCE_PATHS + public_renderer.OPTIONAL_SOURCE_PATHS
+                         if name in owned_blobs})
         except Exception:
             raise Rejected('source-renderer-literal-proof') from None
     if TARGET_PLATFORM == 'win':
