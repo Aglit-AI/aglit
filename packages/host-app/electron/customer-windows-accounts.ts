@@ -1,3 +1,4 @@
+import {parseOAuthProxyCredential} from '../../model-proxy-service/src/oauth-proxy-library';
 import { readCodexAccountModels } from '../../model-proxy-service/src/codex-account-models';
 import {loginCustomerWindowsCodex} from './customer-windows-codex-login';
 import { resolveCustomerWindowsCodexLoginCommand } from './customer-windows-codex-command';
@@ -10,8 +11,8 @@ import {isPrivateCustomerProfile} from './customer-host-package';
 import {loginCustomerCodex} from './customer-codex-login';
 import {windowsRecordStorage,type CustomerWindowsStorage} from './customer-windows-record-storage';
 
-type Provider='codex'|'claude'|'grok';
-const providers:readonly Provider[]=['codex','claude','grok'];
+type Provider='codex'|'claude'|'grok'|'muse'|'antigravity';
+const providers:readonly Provider[]=['codex','claude','grok','muse','antigravity'];
 const historicalProviders:readonly string[]=[...providers,'gemini'];
 // Other OAuth providers currently have a qualified Mac helper only. Keep the
 // Windows account flow scoped to its actual supported credential adapter.
@@ -50,6 +51,11 @@ function normalize(provider:Provider,input:Buffer):Buffer {
   const v=JSON.parse(input.toString('utf8'));
   const token=(value:unknown):value is string=>typeof value==='string'&&Boolean(value.trim())&&value.length<=65536;
   if(!v||typeof v!=='object'||Array.isArray(v))throw new Error('Provider account unavailable');
+  if(provider!=='codex'&&v.kind==='aglit-oauth-library-credential-v1'){
+    if(provider==='antigravity')throw Error('OAuth provider unavailable');
+    parseOAuthProxyCredential(input,provider);return Buffer.from(input);
+  }
+  if(provider==='muse'||provider==='antigravity')throw Error('Provider OAuth login required');
   if(provider==='codex'){
     if((v.auth_mode!=null&&v.auth_mode!=='chatgpt')||v.OPENAI_API_KEY||v.agent_identity||v.personal_access_token||v.bedrock_api_key||v.bedrock_access_keys||
       !token(v.tokens?.access_token)||!token(v.tokens?.refresh_token)||!token(v.tokens?.id_token)||
@@ -92,6 +98,7 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
   const file=async(provider:Provider)=>{
     await live();
     if(!path.win32.isAbsolute(deps.home)||(await fs.promises.realpath(deps.home)).toLowerCase()!==deps.home.toLowerCase())throw new Error('Native user home required');
+    if(provider==='muse'||provider==='antigravity')throw Error('Provider OAuth login required');
     const parent=path.win32.join(deps.home,{codex:'.codex',claude:'.claude',grok:'.grok'}[provider]);
     const target=path.win32.join(parent,provider==='claude'?'.credentials.json':'auth.json');
     const st=await fs.promises.lstat(target);
@@ -227,6 +234,32 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
       }
       return result;
       }finally{importing=false;}
+    },
+    async existingReference(vmId:string,provider:Provider):Promise<CustomerWindowsAccountReference|null>{
+      if(!uuid.test(vmId)||!providers.includes(provider))throw Error('Original provider selection required');
+      await deps.assertEnrolledVm(vmId);const accountId=(await readIndex(vmId)).accounts[provider];return accountId?{provider,accountId,vmId}:null;
+    },
+    async hasProviderSelection(vmId:string,provider:Provider){
+      if(!uuid.test(vmId)||!providers.includes(provider))throw Error('Original provider selection required');
+      return Boolean((await readIndex(vmId)).accounts[provider]);
+    },
+    async importOAuth(provider:Exclude<Provider,'codex'>,accountId:string,vmId:string,credential:Buffer,signal:AbortSignal):Promise<CustomerWindowsAccountReference>{
+      if(!['grok','claude','muse'].includes(provider)||!uuid.test(accountId)||!uuid.test(vmId))throw Error('Selected OAuth account required');
+      const normalized=normalize(provider,credential);
+      try{
+        signal.throwIfAborted();await live();await deps.assertEnrolledVm(vmId);
+        if(importing)throw Error('Provider import already pending');importing=true;
+        try{
+          await ensureCustomerWindowsPrivateDirectory(directory);const index=await readIndex(vmId);
+          const reference={provider,accountId,vmId};
+          if(index.accounts[provider]){if(index.accounts[provider]!==accountId)throw Error('Existing guest provider preserved');const previous=await api.credential(reference);previous.fill(0);return reference;}
+          await deps.assertImportConsent([provider],vmId);const owner=await live();await deps.assertEnrolledVm(vmId);signal.throwIfAborted();
+          if(JSON.stringify(await readIndex(vmId))!==JSON.stringify(index))throw Error('Selected account index changed');
+          const encoded=storage.encodeString(JSON.stringify({kind:'customer-windows-account-v1',...owner,provider,accountId,vmId,credential:normalized.toString('base64')}));
+          try{await fs.promises.writeFile(path.win32.join(directory,accountId+'.dpapi'),encoded,{flag:'wx'});}finally{encoded.fill(0);}
+          index.accounts[provider]=accountId;await writeIndex(index);return reference;
+        }finally{importing=false;}
+      }finally{normalized.fill(0);}
     },
     /** A new official OAuth login is enrolled only when no preserved login exists. */
     async signInCodex(vmId:string,signal:AbortSignal,assertOwner:()=>Promise<unknown>):Promise<void>{

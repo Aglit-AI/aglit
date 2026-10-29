@@ -3,6 +3,7 @@
 // existing app review can be replaced; this helper never purchases or releases.
 const EULA = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
 const PRIVACY = 'https://aglit.ai/privacy/';
+const releasePolicy = require('../../packages/host-setup-shared/src/billing/release-policy.json');
 const products = {
   '6754395814': { group: '22505646', subscription: '6826048181', product: 'ai.aglit.anywhere.monthly' },
   '6826745396': { group: '22511758', subscription: '6826746381', product: 'ai.aglit.desktop.monthly' },
@@ -23,6 +24,9 @@ async function list(request, route) {
 async function subscriptionReviewPlan(request, appId) {
   const config = products[appId];
   if (!config) throw Error('Configured Aglit app required');
+  // The bundled free release exposes no purchase path or paid feature. Keep the
+  // first-subscription website admission unchanged for a future paid release.
+  if (!releasePolicy.paidAccessEnabled) return [];
   const groups = await list(request, `/apps/${appId}/subscriptionGroups?limit=200`);
   if (!groups.some(row => row.id === config.group)) throw Error('Subscription group belongs to another app');
   const subscriptions = await list(request, `/subscriptionGroups/${config.group}/subscriptions?limit=200`);

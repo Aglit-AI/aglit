@@ -38,7 +38,7 @@ export interface CustomerGuestRuntimeWorkerLease {
   readonly source: string;
   readonly workerExports: Readonly<Record<string, unknown>>;
   assertCurrent(): void;
-  release(): void;
+  release(): Promise<void>;
 }
 export interface CustomerGuestServiceCapabilities {
   acquireRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease>;
@@ -54,8 +54,8 @@ export type CustomerGuestRuntimeJobObservation = Readonly<
 export type CustomerGuestWorkerProvider = 'codex' | 'grok' | 'claude' | 'muse' | 'antigravity';
 /** Syntax admission only. Native owner/VM/account custody still authorizes use. */
 export function isCustomerGuestWorkerProvider(value: unknown, platform: 'mac' | 'windows'): value is CustomerGuestWorkerProvider {
-  return typeof value === 'string' && (['codex', 'grok', 'claude'].includes(value) ||
-    platform === 'mac' && ['muse', 'antigravity'].includes(value));
+  return typeof value === 'string' && (['codex', 'grok', 'claude', 'muse'].includes(value) ||
+    platform === 'mac' && value === 'antigravity');
 }
 export interface CustomerGuestWorkerBinding {
   installationId: string; vmId: string; enrollmentRevision: string;

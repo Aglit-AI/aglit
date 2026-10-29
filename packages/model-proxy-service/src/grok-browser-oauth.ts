@@ -90,6 +90,28 @@ export async function startGrokBrowserOAuth(deps: {
     const send = (code: number, message: string) => {
       if (!response.destroyed && !response.writableEnded) { response.writeHead(code); response.end(message); }
     };
+    // The official account page completes login with a loopback fetch. Its
+    // private-network preflight must succeed without allowing arbitrary sites
+    // to read the callback or expanding this listener beyond loopback.
+    const origin = request.headers.origin;
+    if (origin !== undefined && !['https://accounts.x.ai', 'https://auth.x.ai'].includes(origin)) {
+      send(403, 'OAuth origin unavailable'); return;
+    }
+    if (origin) {
+      response.setHeader('access-control-allow-origin', origin);
+      response.setHeader('vary', 'Origin');
+    }
+    if (request.method === 'OPTIONS') {
+      if (!active || !origin || request.headers.host !== new URL(redirectUri).host ||
+          request.headers['access-control-request-method'] !== 'GET' ||
+          request.headers['access-control-request-headers'] !== undefined) {
+        send(403, 'OAuth preflight unavailable'); return;
+      }
+      response.setHeader('access-control-allow-methods', 'GET');
+      if (request.headers['access-control-request-private-network'] === 'true')
+        response.setHeader('access-control-allow-private-network', 'true');
+      send(204, ''); return;
+    }
     let callback: URL;
     try { callback = new URL(request.url ?? '/', redirectUri); }
     catch { send(400, 'Invalid OAuth callback'); return; }
@@ -158,6 +180,13 @@ export async function startGrokBrowserOAuth(deps: {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state, nonce,
       referrer: 'aglit' }).toString();
     await live(); starting = false;
-    return { url: url.toString(), status: () => status, close };
+    return { url: url.toString(), status: () => status, close,
+      async completeCode(code:string){
+        await live();if(submitted||! /^[A-Za-z0-9_-]{1,8192}$/.test(code))throw failure();
+        const callback=new URL(redirectUri);callback.search=new URLSearchParams({state,code}).toString();
+        const result=await fetch(callback,{redirect:'error',signal:AbortSignal.any([deps.signal,lifetime.signal,AbortSignal.timeout(30000)])});
+        await result.body?.cancel();if(!result.ok||status!=='connected')throw failure();
+      },
+    };
   } catch { starting = false; await close(); throw failure(); }
 }

@@ -55,7 +55,7 @@ def main():
     need(set(request) == {'version', 'id', 'root', 'source', 'cwd', 'operation',
          'args', 'pm', 'node', 'inputs', 'projection', 'configPath', 'writerRoots'}
          and request.get('version') == 1 and request.get('id') == args.attempt_id
-         and request.get('operation') == 'install'
+         and request.get('operation') in ('install', 'prune')
          and re.fullmatch(r'[a-f0-9]{40}', request.get('source', '')),
          'Original retained install required')
     # Reuse the exact original custody implementation, not a newer interpretation.
@@ -65,27 +65,63 @@ def main():
     inputs = {row['path']: row['sha256'] for row in request['inputs']}
     need(len(inputs) == len(request['inputs']), 'Unique original frozen inputs required')
     digest = lambda value: hashlib.sha256(value).hexdigest()
-    for file in [core_file, native_file]:
-        need(inputs.get(str(Path(request['root']) / file.relative_to(ROOT)))
-             == digest(native.raw(file)), 'Original native protocol bytes required')
+    need(inputs.get(str(Path(request['root']) / core_file.relative_to(ROOT)))
+         == digest(native.raw(core_file)), 'Original native custody bytes required')
+    expected_native = inputs.get(str(Path(request['root']) / native_file.relative_to(ROOT)))
+    native_bytes = native.raw(native_file)
+    if digest(native_bytes) != expected_native:
+        # The controller may advance while a retained predecessor stays frozen.
+        # Load that request's exact committed protocol, never reinterpret its
+        # records using a newer native helper or alter the retained source.
+        historical = core.capture(['/usr/bin/git', '--no-optional-locks', '-C',
+            str(ROOT), 'show', request['source'] + ':scripts/deploy/native-pnpm-store.py'],
+            10, 1024**2, env={**os.environ, 'GIT_NO_LAZY_FETCH': '1',
+                             'GIT_OPTIONAL_LOCKS': '0'})
+        need(historical.returncode == 0 and not historical.stderr
+             and digest(historical.stdout) == expected_native,
+             'Exact committed original native protocol required')
+        spec = importlib.util.spec_from_file_location('retained_pnpm_frozen_protocol', native_file)
+        native = importlib.util.module_from_spec(spec)
+        exec(compile(historical.stdout, str(native_file), 'exec'), native.__dict__)
+        native.core = core
     owner_raw = native.raw(attempt / 'owner.json')
     owner = core.strict(owner_raw)
     need(set(owner) == {'kind', 'version', 'id', 'pid', 'parent', 'source',
                        'operation', 'requestSha256'}
          and owner['kind'] == 'aglit-native-pnpm-store-owner-v1'
          and owner['version'] == 1 and owner['id'] == args.attempt_id
-         and owner['operation'] == 'install' and owner['source'] == request['source']
+         and owner['operation'] == request['operation'] and owner['source'] == request['source']
          and owner['requestSha256'] == digest(request_raw),
          'Original retained owner binding required')
-    expected_args = [
-        ['--version'], ['store', 'path'], ['config', 'list', '--json'], request['args'],
-    ]
-    need(request['args'] == ['install', '--filter', '@aglit-ai/desktop-app...',
-         '--filter', '@aglit-ai/model-proxy-service...', '--frozen-lockfile',
-         '--ignore-scripts', '--package-import-method=clone'],
-         'Original Desktop install grammar required')
+    if request['operation'] == 'install':
+        common = ['--frozen-lockfile', '--ignore-scripts', '--package-import-method=clone']
+        ordinary = [['install', '--filter', '@aglit-ai/' + name + '...', *common]
+                    for name in ('public-api', 'web-app')]
+        desktop = ['install', '--filter', '@aglit-ai/desktop-app...', '--filter',
+                   '@aglit-ai/model-proxy-service...', *common]
+        model = ['install', '--workspace-packages', 'packages/host-setup-shared',
+                 '--workspace-packages', 'packages/model-proxy-service', '--filter',
+                 '@aglit-ai/model-proxy-service...', '--node-linker=isolated', *common]
+        need((request['args'] in [*ordinary, desktop] and request['cwd'] == request['root'])
+             or (request['args'] == model and request['cwd'] ==
+                 str(Path(request['root']) / 'packages/model-proxy-service')),
+             'Original frozen install grammar required')
+        expected_args = [['--version'], ['store', 'path'], ['config', 'list', '--json']]
+        if (attempt / '4.intent.json').exists():
+            # These exact producers can retain their namespace after all four
+            # joined commands succeed. Other install grammars remain protected.
+            need(request['args'] in (desktop, model),
+                 'Original Desktop or Model install recovery only')
+            expected_args.append(request['args'])
+    else:
+        # This exact interrupted idle visit closed discovery before starting
+        # either its writer-root query or pnpm prune. No store payload changed.
+        need(request['args'] == [] and request['configPath'] ==
+             str(home / '.aglit-ai/package-cd/config.json'),
+             'Original idle prune selector required')
+        expected_args = [['--version'], ['store', 'path'], ['config', 'list', '--json']]
     original_names = {'request.json', 'owner.json'}
-    for index in range(1, 5):
+    for index in range(1, len(expected_args) + 1):
         original_names.update(str(index) + '.' + kind + '.json'
                               for kind in ['intent', 'child', 'closed'])
     intent_file = attempt / 'namespace-recovery-intent.json'
@@ -116,7 +152,7 @@ def main():
                  and closed['ownedNativeGroupClosed'] is True
                  and closed['nativeDescendantClosureVerified'] is False
                  and child['guardian'] == intent['guardian'],
-                 'Four original successful joined commands required')
+                 'Original successful joined commands required')
             guardian = guardian or intent['guardian']
             need(intent['guardian'] == guardian and guardian['pid'] == owner['pid']
                  and guardian['ppid'] == owner['parent']['pid']
@@ -131,6 +167,30 @@ def main():
             (store_parent, '.aglit-native-sharing-lock'),
             (attempt.parent, '.metadata-lock'),
         ]
+        lock_bytes = {}
+        if request['operation'] == 'prune':
+            config_raw = native.raw(home / '.aglit-ai/pipeline/config.json')
+            config = core.strict(config_raw)
+            pipeline = Path(config.get('releasePipelineDirectory',
+                                       str(home / 'Projects/aglit-ai-release-pipeline')))
+            need(pipeline.is_absolute() and pipeline.resolve() == pipeline
+                 and pipeline != home and pipeline != Path(request['root']),
+                 'Original legacy store root required')
+            legacy_parent, legacy_name = pipeline / 'shared', '.package-store-lock'
+            legacy_claim = legacy_parent / ('.retained-closed-' + args.attempt_id
+                                            + '-package-store-lock')
+            legacy_path = legacy_claim if legacy_claim.exists() else legacy_parent / legacy_name
+            legacy_raw = native.raw(legacy_path / 'owner.json')
+            legacy = core.strict(legacy_raw)
+            need(set(legacy) == {'version', 'jobId', 'pid', 'nonce', 'startedAt'}
+                 and legacy['version'] == 1
+                 and legacy['jobId'] == 'package-cd-native-pnpm-retention'
+                 and legacy['pid'] == owner['parent']['pid']
+                 and UUID.fullmatch(legacy['nonce'])
+                 and type(legacy['startedAt']) is int and legacy['startedAt'] > 0,
+                 'Exact abandoned outer retention owner required')
+            locks.insert(1, (legacy_parent, legacy_name))
+            lock_bytes[(str(legacy_parent), legacy_name)] = legacy_raw
         snapshots = {name: value for name, (_, value) in held.items()}
         old_intent = core.strict(native.raw(intent_file)) if intent_file.exists() else None
         if old_intent:
@@ -146,14 +206,17 @@ def main():
         for parent, name in locks:
             original = parent / name
             claimed = parent / ('.retained-closed-' + args.attempt_id + '-' + name.lstrip('.'))
+            expected_owner = lock_bytes.get((str(parent), name), owner_raw)
             current = claimed if claimed.exists() else original
             identity = native.directory(current)
             need(not identity['mode'] & 0o077, 'Private retained namespace required')
             need(sorted(os.listdir(current)) == ['owner.json']
-                 and native.raw(current / 'owner.json') == owner_raw,
+                 and native.raw(current / 'owner.json') == expected_owner,
                  'Original retained namespace owner required')
             row = {'parent': str(parent), 'name': name, 'claimed': str(claimed),
                    'identity': identity}
+            if name == '.package-store-lock':
+                row['ownerSha256'] = digest(expected_owner)
             lock_rows.append(row)
         if old_intent:
             need(old_intent['locks'] == lock_rows, 'Original recovery namespace changed')
@@ -163,6 +226,9 @@ def main():
                  | ({intent_file.name} if intent_file.exists() else set())
                  | ({complete_file.name} if complete_file.exists() else set()),
                  'Retained evidence membership changed')
+            if request['operation'] == 'prune':
+                need(native.raw(home / '.aglit-ai/pipeline/config.json') == config_raw,
+                     'Original legacy selector changed')
             for name, (fd, expected) in held.items():
                 need(native.member_snapshot(attempt / name, fd) == expected,
                      'Retained command evidence changed')
@@ -185,7 +251,9 @@ def main():
                 need(not re.search(r'(?:^|/)(?:pnpm(?:\.cjs|\.mjs)?|npm-cli\.js|'
                      r'npx-cli\.js|corepack(?:\.cjs)?)(?:\s|$)', parts[2]),
                      'Package-manager writer is still present')
-            core.native_closed([store_parent, home / 'Library/Caches/pnpm', attempt],
+            core.native_closed([store_parent, home / 'Library/Caches/pnpm', attempt,
+                                *[Path(row['parent']) / row['name'] for row in lock_rows],
+                                *[Path(row['claimed']) for row in lock_rows]],
                                held=tuple(fd for fd, _ in held.values()),
                                command_pids=(os.getpid(),))
             unchanged()
@@ -206,6 +274,7 @@ def main():
             native.write(intent_file, proof)
         for row in lock_rows:
             original, claimed = Path(row['parent']) / row['name'], Path(row['claimed'])
+            expected_owner = lock_bytes.get((row['parent'], row['name']), owner_raw)
             if claimed.exists():
                 continue
             # Keep the original metadata lock through release of the store lock.
@@ -213,11 +282,11 @@ def main():
             idle()
             need(native.directory(original) == row['identity']
                  and sorted(os.listdir(original)) == ['owner.json']
-                 and native.raw(original / 'owner.json') == owner_raw,
+                 and native.raw(original / 'owner.json') == expected_owner,
                  'Original namespace changed before release')
             native.rename_exclusive(Path(row['parent']), row['name'], claimed.name)
             need(native.directory(claimed) == row['identity']
-                 and native.raw(claimed / 'owner.json') == owner_raw,
+                 and native.raw(claimed / 'owner.json') == expected_owner,
                  'Retained namespace claim changed')
         result = {'kind': 'aglit-native-pnpm-namespace-recovery-complete-v1',
                   'version': 1, 'id': args.attempt_id,

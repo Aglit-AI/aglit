@@ -1,3 +1,4 @@
+import productCopy from '../types/src/product-copy.json';
 import react from '@vitejs/plugin-react-swc';
 import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { defineConfig, loadEnv } from 'vite';
@@ -78,7 +79,7 @@ export default defineConfig(({ mode, command }) => {
   return {
   ...worktreeViteConfig,
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
+  plugins: [{ name: 'shared-product-headline', transformIndexHtml: { order: 'pre', handler: (html: string) => html.replaceAll('%AGLIT_PRODUCT_HEADLINE%', productCopy.headline) } }, ...(operatorEnvPlugin ? [operatorEnvPlugin] : []),buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',

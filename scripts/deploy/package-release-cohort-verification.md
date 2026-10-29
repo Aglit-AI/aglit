@@ -26,8 +26,14 @@ Every member of the matching platform's cohort is required:
 
 | Channel | Mac | Windows |
 | --- | --- | --- |
-| Canary | Agle, Mike, Miki | Eglit |
-| Stable / production | Milly, Brian | Iris |
+| Canary | Miki | Joe |
+| Stable / production | Agle, Mike, Milly, Brian | Eglit, Iris |
+
+Miki and Joe are reserved for installer acceptance and carry the `canary` tag.
+Do not run local source development, development services or development Hosts
+on either physical device or its guests. Miki uses the submitted TestFlight app;
+Joe uses the released Windows installer. Other development sessions use separate
+profiles on their authorized original devices and preserve employee workloads.
 
 The reviewed registry supplies device IDs, original host/VM assignment and RSA
 fingerprints. By default the package reads `~/.aglit-ai/package-cd/verification.json`

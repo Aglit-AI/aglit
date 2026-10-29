@@ -55,7 +55,10 @@ Defaults must be members of that catalog. Free ChatGPT accounts prefer
 Other providers use their preferred available model or the first admitted model.
 Saving and guest inference recheck availability; catalog failures never authorize
 bundled model guesses. Existing valid explicit choices stay selected. Antigravity
-remains unavailable, and Windows setup continues to support Codex only.
+remains unavailable. Windows exposes the same provider choices as Mac: OpenAI,
+Grok and Claude sign-in, plus Muse for an existing admitted account. Windows
+uses the same pinned OAuth helper and protected account handoff. Connect OpenAI
+for browser access when selecting another provider for AI.
 
 On macOS, an older full-runtime profile can start a separate controller store only
 after a visible native confirmation and read-only proof that every fixed setup

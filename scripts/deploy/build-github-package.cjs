@@ -44,7 +44,7 @@ function buildInside(packageName,platform,policy,reservation){
  process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
  try{
   if(packageName==='desktop-app'){
-   if(platform==='mac'){
+   if(['mac','win'].includes(platform)){
     env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
     run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
    }
@@ -87,7 +87,7 @@ function buildInside(packageName,platform,policy,reservation){
   if(platform==='win')Object.assign(env,{AGLIT_CUSTOMER_WINDOWS_SIGNED:unsigned?'0':'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
   else env.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
   run(['packages/host-app/scripts/build.cjs',controller],env);
-  if(platform==='mac'){
+  if(['mac','win'].includes(platform)){
    env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY=path.join(workspace,'oauth-proxy');
    run(['scripts/dev/stage-oauth-proxy.mjs',env.AGLIT_CUSTOMER_OAUTH_PROXY_DIRECTORY],env);
   }

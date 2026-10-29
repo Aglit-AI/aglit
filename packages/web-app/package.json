@@ -3,7 +3,7 @@
   "version": "0.3.6",
   "private": true,
   "type": "module",
-  "aglitPipeline": { "retryScripts": ["deploy:verify-production"] },
+  "aglitPipeline": { "retryScripts": ["build", "deploy:verify-production"] },
   "scripts": {
     "preinstall": "node ../../scripts/install/ensure-pnpm.js",
     "predev": "node ./scripts/cleanup-dev-ports.mjs 5173 6173",

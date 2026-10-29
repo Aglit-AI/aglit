@@ -98,6 +98,37 @@ def run(command, timeout=15):
     return subprocess.run(command, capture_output=True, text=True, check=True, timeout=timeout)
 
 
+def customer_native_hardware_model():
+    """Read the kernel's bounded hw.model directly, under the current sandbox.
+
+    Native consent services need no shell utility to prove VM hardware. A
+    denied kernel read remains a denial; enrollment or environment cannot
+    substitute for this observation.
+    """
+    import ctypes
+    import errno
+    try:
+        native = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+        query = native.sysctlbyname
+        query.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        query.restype = ctypes.c_int
+        capacity = 256
+        data = ctypes.create_string_buffer(capacity)
+        length = ctypes.c_size_t(capacity)
+        if query(b'hw.model', data, ctypes.byref(length), None, 0) != 0:
+            code = ctypes.get_errno()
+            reason = 'denied' if code in (errno.EPERM, errno.EACCES) else 'unavailable'
+            raise RuntimeError('Native customer hardware proof ' + reason)
+        if not 2 <= length.value <= capacity or data.raw[length.value - 1] != 0:
+            raise RuntimeError('Native customer hardware proof malformed')
+        model = data.raw[:length.value - 1].decode('ascii')
+        if not re.fullmatch(r'[A-Za-z0-9,._-]{1,127}', model):
+            raise RuntimeError('Native customer hardware proof malformed')
+        return model
+    except (AttributeError, OSError, UnicodeError):
+        raise RuntimeError('Native customer hardware proof unavailable') from None
+
+
 def bundle_identifier(bundle_path):
     info_path = bundle_path / "Contents" / "Info.plist"
     with info_path.open("rb") as handle:
@@ -704,7 +735,7 @@ def customer_automation_prompt(texts, button_labels, app_name="Aglit AI"):
 def resolve_customer_native_prompts(names, probe_only=False, settle_first_login=False):
     """Use existing AX consent to resolve only enrolled native startup prompts."""
     import ctypes
-    if os.getuid() != 501 or not run(['/usr/sbin/sysctl', '-n', 'hw.model']).stdout.strip().startswith('VirtualMac'):
+    if os.getuid() != 501 or not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError('Original customer desktop VM required')
     owner_file = Path.home() / 'Library/Application Support/Aglit Customer Guest/profile/native-local-owner.json'
     info = owner_file.lstat()
@@ -1346,7 +1377,7 @@ def watch_native_capture_prompts(tcc_db, max_wait_seconds):
 
 def ensure_guest_keepawake():
     """Same login agent as managed VM bootstrap; never changes lock policy."""
-    if os.getuid() != 501 or not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+    if os.getuid() != 501 or not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError("Original VM desktop user required for keep-awake setup")
     directory = Path.home() / "Library/LaunchAgents"
     for candidate in (Path.home(), directory.parent):
@@ -1408,7 +1439,7 @@ def customer_capture_tcc_database():
 
 def customer_guest_capture_scope(home=None, uid=None):
     """The native enrollment, fixed paths and publisher signatures own this scope."""
-    if not run(["/usr/sbin/sysctl", "-n", "hw.model"]).stdout.strip().startswith("VirtualMac"):
+    if not re.fullmatch(r'VirtualMac[0-9,]+', customer_native_hardware_model()):
         raise RuntimeError("Customer permission bootstrap requires the original VM")
     home, uid = home or Path.home(), os.getuid() if uid is None else uid
     profile = home / "Library/Application Support/Aglit Customer Guest/profile"

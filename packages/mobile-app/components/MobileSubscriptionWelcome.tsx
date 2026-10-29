@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Linking, Platform, SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import productCopy from '../../types/src/product-copy.json';
 import productIntro from '../../host-setup-shared/src/ui/product-intro-copy.json';
 import { MobilePublicWelcomeWebView } from './MobilePublicWelcomeWebView';
 
@@ -26,7 +27,7 @@ export function MobileSubscriptionWelcome({ active, accountEmail, busy, canResto
     <MobilePublicWelcomeWebView active={active} onViewPlans={onViewPlans} onContactEnterprise={() => void open(`mailto:${productIntro.enterpriseEmail}`)}>
     <ScrollView contentContainerStyle={s.content}>
     <View style={s.hero}>
-      <Text accessibilityRole="header" style={s.title}>{productIntro.titleLead}{"\n"}{productIntro.titleEnd}</Text>
+      <Text accessibilityRole="header" style={s.title}>{productCopy.headline}</Text>
       <Text style={s.description}>{productIntro.description}</Text>
       <Text style={s.details}>{productIntro.personalPlanNotice}</Text>
       <TouchableOpacity accessibilityRole="button" style={s.primary} onPress={onViewPlans}><Text style={s.primaryText}>View Pro plans</Text></TouchableOpacity>

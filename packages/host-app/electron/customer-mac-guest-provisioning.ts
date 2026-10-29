@@ -250,11 +250,19 @@ if idle:
  override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
  if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original guest invocation registry required')
  jobs=os.path.join(root,'runtime/active-provider-invocations')
- try:
+ if os.path.lexists(jobs):
   directory(os.path.dirname(jobs));directory(jobs)
+  identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_mtime_ns,s.st_ctime_ns)
+  before=identity(os.lstat(jobs))
   with os.scandir(jobs) as entries:
-   if next(entries,None) is not None: raise RuntimeError('Guest provider work must finish before repair')
- except FileNotFoundError: pass
+   for entry in entries:
+    # Released provider claims leave this fixed directory, never claim files.
+    if entry.name!='launch-claims': raise RuntimeError('Guest provider work must finish before repair')
+    directory(entry.path);claim=identity(os.lstat(entry.path))
+    with os.scandir(entry.path) as claims:
+     if next(claims,None) is not None: raise RuntimeError('Guest provider work must finish before repair')
+    if identity(os.lstat(entry.path))!=claim: raise RuntimeError('Original invocation registry changed')
+  if identity(os.lstat(jobs))!=before: raise RuntimeError('Original invocation registry changed')
  if json.loads(read('native-local-owner.json',4096))!=owner: raise RuntimeError('Original guest owner changed')
  print(' '.join(str(pid) for pid in pids))
 `;

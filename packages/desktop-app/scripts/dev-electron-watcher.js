@@ -305,6 +305,14 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   // The physical compiler consumes SDK source and copies the live JSON schemas.
   // Their existing dist watchers do not observe edits to those inputs.
   if(guestAdapter)roots.push('../sdk/src','../types/schema');
+  const declaredRoots = roots.map(root => path.resolve(cwd, root));
+  const isDeclaredPath = file => {
+    const absolute = path.resolve(cwd, file);
+    return declaredRoots.some(root => {
+      const relative = path.relative(root, absolute);
+      return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+    });
+  };
   if (typeof path.matchesGlob !== 'function')
     throw new Error('Electron development requires Node.js 22.5+ (path.matchesGlob).');
   const ignores = [...config.ignore, 'dist-dev-electron/**/*', '**/_electron-tmp-*/**/*'].flatMap(
@@ -325,7 +333,7 @@ function runDevElectronWatcher(env, { strict = false, guestAdapter = null } = {}
   });
   const extensions = new Set(config.ext.split(','));
   watcher.on('all', (event, file) => {
-    if (['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
+    if (isDeclaredPath(file) && ['add', 'change', 'unlink'].includes(event) && extensions.has(path.extname(file).slice(1)))
       schedule(file);
   });
   watcher.on('error', error => log(`Watch error: ${error.message}`));

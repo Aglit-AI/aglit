@@ -4,7 +4,7 @@ import { customerGuestServiceCustody } from './customer-guest-service-custody';
 import { customerGuestBrowserHealthPath } from './customer-guest-service-contract';
 import type { CustomerGuestModelWorker, CustomerGuestRuntimeWorkerLease, CustomerGuestService, CustomerGuestServiceCapabilities, CustomerGuestModelWorkerFactory, CustomerGuestRuntimeJobObservation } from './customer-guest-service-contract';
 
-type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; closing?: Promise<void> };
+type Handle = { worker: CustomerGuestModelWorker; lease: CustomerGuestRuntimeWorkerLease; active: number; jobs: number; retired: boolean; workerClosed?: boolean; closing?: Promise<void> };
 type Affinity = { jobId: string; generationId: string; handle: Handle };
 /** Private closed diagnostics: never log exception messages, requests or accounts. */
 function workerCleanupFailure(phase: 'worker-close' | 'lease-release' | 'startup-worker-close' | 'failed-start-worker-close', error: unknown): void {
@@ -73,8 +73,8 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     throw new Error('Native verified-runtime capabilities required');
   const lifetime = new AbortController(), custody = customerGuestServiceCustody(lifetime.signal);
   let closed = false, closing: Promise<void> | undefined, current: Handle | undefined, acquiring: Promise<Handle | null> | undefined;
-  const handles = new Set<Handle>(), retirements = new Set<Promise<void>>(), retirementFailures: unknown[] = [], permits = new WeakMap<http.IncomingMessage, Handle>();
-  const failedStarts = new Set<{ lease: CustomerGuestRuntimeWorkerLease; worker: CustomerGuestModelWorker | null }>();
+  const handles = new Set<Handle>(), retirements = new Set<Promise<void>>(), permits = new WeakMap<http.IncomingMessage, Handle>();
+  const failedStarts = new Set<{ lease: CustomerGuestRuntimeWorkerLease; worker: CustomerGuestModelWorker | null; workerClosed: boolean; closing?: Promise<void> }>();
   const pendingStarts = new Set<Promise<Handle | null>>();
   const affinities = new Map<string, Affinity>();
   const token = randomBytes(32).toString('hex'), authorization = Buffer.from('Bearer ' + token), connectionId = randomUUID();
@@ -96,10 +96,14 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     handle.retired = true; if (handle.active || handle.jobs || handle.closing) return;
     const promise = handle.closing = (async () => {
       let phase: 'worker-close' | 'lease-release' = 'worker-close';
-      try { await handle.worker.close(); phase = 'lease-release'; handle.lease.release(); handles.delete(handle); }
+      try {
+        if (!handle.workerClosed) { await handle.worker.close(); handle.workerClosed = true; }
+        phase = 'lease-release'; await handle.lease.release(); handles.delete(handle);
+      }
       catch (error) { workerCleanupFailure(phase, error); throw error; }
     })();
-    retirements.add(promise); void promise.catch(error => retirementFailures.push(error)).finally(() => retirements.delete(promise));
+    // Keep failed custody in handles, but permit a later owned close to retry.
+    retirements.add(promise); void promise.catch(() => { if (handle.closing === promise) handle.closing = undefined; }).finally(() => retirements.delete(promise));
   };
   const refresh = async (): Promise<Handle | null> => {
     if (acquiring) return acquiring;
@@ -137,7 +141,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
         phase = 'revalidate'; await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
-        if (!worker) { lease.release(); lease = undefined; return null; }
+        if (!worker) { await lease.release(); lease = undefined; return null; }
         phase = 'binding'; const selected = custody.selection(), binding = worker.binding;
         if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
             typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
@@ -147,11 +151,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       } catch (error) {
         workerStartupFailure(phase, error);
         if (lease) {
-          let phase: 'startup-worker-close' | 'lease-release' = 'startup-worker-close';
+          let phase: 'startup-worker-close' | 'lease-release' = 'startup-worker-close', workerClosed = false;
           try {
             if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); }
-            phase = 'lease-release'; lease.release();
-          } catch (error) { workerCleanupFailure(phase, error); failedStarts.add({ lease, worker }); }
+            workerClosed = true;
+            phase = 'lease-release'; await lease.release();
+          } catch (error) { workerCleanupFailure(phase, error); failedStarts.add({ lease, worker, workerClosed }); }
         }
         throw new Error('Verified guest worker unavailable');
       }
@@ -307,7 +312,9 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       // Unknown/conflicting/active preserve the exact old lease; no TTL guess.
     })).then(() => undefined).finally(() => { jobPoll = undefined; });
   }, 1000); idle.unref();
-  const close = () => closing ??= (async () => {
+  const close = () => {
+    if (closing) return closing;
+    const attempt = closing = (async () => {
     closed = true; lifetime.abort(); clearInterval(idle); signal.removeEventListener('abort', abort);
     await bounded(Promise.resolve(listenCompletion?.catch(() => undefined)), 30000);
     for (const response of responses) response.destroy(); server.closeAllConnections();
@@ -320,15 +327,26 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     await new Promise<void>((resolve, reject) => { let deadline: ReturnType<typeof setTimeout>; const check = setInterval(() => { if ([...handles].every(handle => handle.active === 0)) { clearInterval(check); clearTimeout(deadline); resolve(); } }, 25); deadline = setTimeout(() => { clearInterval(check); reject(new Error('Original worker response did not settle')); }, 30000); });
     await bounded(Promise.all([...retirements]), 30000);
     for (const start of failedStarts) {
-      if (!start.worker || typeof start.worker.close !== 'function') throw new Error('Original failed worker preserved');
-      try { await bounded(start.worker.close(), 30000); }
+      if (!start.workerClosed && (!start.worker || typeof start.worker.close !== 'function')) throw new Error('Original failed worker preserved');
+      try {
+        if (!start.workerClosed) {
+          if (!start.closing) {
+            const attempt = start.closing = Promise.resolve().then(() => start.worker!.close());
+            void attempt.catch(() => { if (start.closing === attempt) start.closing = undefined; });
+          }
+          await bounded(start.closing, 30000); start.workerClosed = true;
+        }
+      }
       catch (error) { workerCleanupFailure('failed-start-worker-close', error); throw error; }
-      try { start.lease.release(); }
+      try { await start.lease.release(); }
       catch (error) { workerCleanupFailure('lease-release', error); throw error; }
       failedStarts.delete(start);
     }
-    if (handles.size || retirementFailures.length) throw new Error('Original guest worker cleanup failed'); custody.retireConnection(); authorization.fill(0);
-  })();
+    if (handles.size) throw new Error('Original guest worker cleanup failed'); custody.retireConnection(); authorization.fill(0);
+    })();
+    void attempt.catch(() => { if (closing === attempt) closing = undefined; });
+    return attempt;
+  };
   signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
   server.on('error', () => { if (!closed) abort(); });
   try {

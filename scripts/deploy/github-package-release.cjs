@@ -288,7 +288,7 @@ function sourceInspectionInput(source,platform) {
     const optional=optionalSourceBlob(source,name,2*1024**2);
     if(optional)owned[name]=optional.toString('base64');
   }
-  if(platform==='mac'){
+  if(['mac','win'].includes(platform)){
     const name='packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
     const contract=optionalSourceBlob(source,name,65536);
     if(contract)owned[name]=contract.toString('base64');
