@@ -32,6 +32,16 @@ allowlist; unknown stderr remains a generic refusal. Exception text, argv,
 environment, input payloads and file contents are never diagnostic fields.
 Diagnostics do not bypass or weaken any admission predicate.
 
+The heavy wrapper's owner.json is ordinary owned control data, written with its
+supported 0644 mode; it is not private custody evidence. A dedicated read-only
+reader admits only exact 0600 or 0644 regular, singly linked, unflagged original
+UID controls in the canonical heavy namespace. Held source-root and parent
+descriptors bind native device/volume, original directory birth/invariants and
+access metadata across reads. Each atomic file observation binds its complete
+native stamp/birth/metadata and bytes. Only heartbeat changes are omitted from
+the final owner comparison; native process occurrence remains exact. Private
+0600 evidence readers and the native core's global context stay unchanged.
+
 pnpm 12.6 writes `pendingBuilds` for dependency scripts deliberately deferred by
 the normal `--ignore-scripts` producer, including after a successful install.
 Those entries are admitted only as bounded, unique dependency subjects in the
