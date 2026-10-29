@@ -34,6 +34,23 @@ Identify the original VM engine and profile before choosing a resume command.
 An enrolled guest with no configured model account or saved model is not ready
 for inference, even when the source shell launches and exits successfully.
 
+Original Windows Host source requests must come from its interactive session;
+an SSH session can leave a request unacknowledged. Use a bounded Limited
+interactive task, retain its response and diagnostic, and remove the owned task
+after settlement. `response-pending` is not source readiness. If the renderer's
+closed snapshot rejects hardlinked authored inputs, diagnose the exact files.
+Only replace proven byte-identical inputs with independent files while preserving
+their full ACL, owner, group and bytes, retaining recovery copies and verifying
+Git remains clean. Do not weaken the single-link guard or purge pnpm caches.
+
+Keep Windows source paths short. Iris's nested mini-computer profile produced a
+294-character Codex worker path: PowerShell listed the file but `-File` could not
+open it. The worker must execute its verified closed program without resolving
+that long filename, and its temporary download must fit the native path limit.
+A successful download is not dependency readiness: the vendor's moving URL can
+serve bytes that fail the pinned size/hash checks. Preserve those checks and
+report the pin mismatch separately from path or login failures.
+
 ## Squad development access
 
 Mike, Agle and Eglit use `allen@aglit.ai` for development.

@@ -22,7 +22,7 @@ if($r.mode -ceq 'automatic'){
 }
 $package=Join-Path $r.root 'official.msix'
 if(!(Test-Path -LiteralPath $package)){
- $temporary=Join-Path $r.root ('download-'+[guid]::NewGuid().ToString()+'.msix')
+ $temporary=Join-Path $r.root ('d-'+[guid]::NewGuid().ToString('N')+'.msix')
  try{
   if($null -ne $r.packagePath){
    # The installed Host supplies only its independently pinned resource path.
