@@ -35,6 +35,17 @@ and workspace lifecycle entries remain protected. The original manifest remains 
 run deferred scripts or qualify any native dependency as built.
 The upstream behavior is defined in [pnpm 12.6 lifecycle handling](https://github.com/pnpm/pnpm/blob/v12.6.0/pnpm/crates/package-manager/src/install/modules_state/merge_metadata.rs#L203-L214).
 
+Hoisted location metadata omits empty scope containers and some direct workspace
+links. An additional scope must be an actually empty, owned, real directory.
+An additional workspace link must resolve by its exact relative link to a
+declared original source package with a matching manifest name. All workspace
+manifests join the native observer's original HEAD verification. Entry native
+identities, link text and directory membership are checked again before pnpm.
+Unknown nonempty scopes and scoped hidden payloads still block the transition.
+In particular, pnpm's `.ignored_*` backups can contain previous or foreign
+payloads; a whole-scope purge would remove them. They require their own original
+data-preserving custody resolution before this installer may proceed.
+
 Ordinary development and other platform installers retain their existing entry
 until their own native ownership is qualified; an environment value alone does
 not admit this PackageCD transition.
