@@ -135,7 +135,8 @@ if(!(Test-Path -LiteralPath $startupLog)){
 }
 [AglitPrivateGuestFile]::Verify($startupLog,$sid.Value,$false)
 $existing=@(Get-CimInstance Win32_Process -Filter "Name='Aglit AI.exe'"|Where-Object {$_.ExecutablePath -eq $exe})
-if($existing.Count -eq 0){
+ # Ensure the shortcut's task also exists when setup observes an already-running
+ # original app. Updating its next action does not stop the current task/process.
  # Guestcontrol runs as an elevated noninteractive service token. The app must
  # start in this account's real logged-in desktop, with its normal user token.
  $taskName='Aglit Mini Computer '+$r.owner.installationId
@@ -157,8 +158,7 @@ if($existing.Count -eq 0){
   $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
   Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
  }
- Start-ScheduledTask -TaskName $taskName
-}
+ if($existing.Count -eq 0){Start-ScheduledTask -TaskName $taskName}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=desktop-start:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 [pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `; }
