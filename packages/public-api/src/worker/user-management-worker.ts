@@ -5919,7 +5919,7 @@ app.post('/refresh-token', async c => {
       expiresIn: result.expiresIn,
       scopes: result.scopes,
       success: true,
-      user: user ? withoutAccountTrialPolicy(user) : null, // Retain public userId migration without internal trial policy.
+      user: user ? withoutAccountTrialPolicy(user) : user, // Retain public userId migration without internal trial policy.
     });
   } catch (error) {
     console.error('Token refresh error:', error);
