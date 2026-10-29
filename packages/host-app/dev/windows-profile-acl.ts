@@ -6,6 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {app} from 'electron';
 import {windowsProfileAcl as original} from '../electron/customer-windows-profile-acl';
+export {prepareWindowsProfileAclBinding} from '../electron/customer-windows-profile-acl';
 import {ensureCustomerWindowsPrivateDirectory} from '../electron/customer-windows-private-custody';
 import {customerWindowsPowerShell,customerWindowsPowerShellEnvironment} from '../electron/customer-windows-native';
 import source from './windows-profile-acl.ps1';
