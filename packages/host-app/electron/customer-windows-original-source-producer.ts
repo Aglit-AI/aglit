@@ -38,9 +38,13 @@ process.on('message',message=>{void(async()=>{
   const loaded=await vite.loadConfigFromFile({command:'serve',mode:'development'},configFile,path.join(root,'packages/desktop-app'),'silent');
   if(!loaded)throw Error();configDependencies=[configFile,...loaded.dependencies];
   const configured=loaded.config;
-  server=await vite.createServer({...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
+  const inlineConfig={...configured,configFile:false,root:path.join(root,'packages/desktop-app'),cacheDir:path.join(root,'packages/desktop-app/.cache/vite/desktop'),
    clearScreen:false,logLevel:'silent',plugins:[onlySource,...(configured.plugins||[])],server:{...configured.server,proxy:{},host:'127.0.0.1',port,strictPort:true,open:false,allowedHosts:['127.0.0.1'],
-   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{...configured.server?.fs,strict:true}}});
+   hmr:{host:'127.0.0.1',protocol:'ws',port,clientPort:port,path:'/__vite_hmr_desktop'},fs:{...configured.server?.fs,strict:true}}};
+  // A cold transform can name optimized modules before their cache commit.
+  // The public optimizer resolves only after those generated inputs exist.
+  await vite.optimizeDeps(await vite.resolveConfig(inlineConfig,'serve'));
+  server=await vite.createServer(inlineConfig);
   await server.listen();
   // Finish the ordinary entry's cold transforms/optimized inputs before the
   // first admitted graph capture. This starts no backend or guest generation.
