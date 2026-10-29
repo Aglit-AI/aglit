@@ -802,6 +802,10 @@ function profileHasNfcTagReading(xml) {
   return /<string>TAG<\/string>/.test(formats);
 }
 
+function profileHasCommunicationNotifications(xml) {
+  return /<key>com\.apple\.developer\.usernotifications\.communication<\/key>\s*<true\/>/.test(xml);
+}
+
 function findProvisioningProfileDirectories() {
   return [
     path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'UserData', 'Provisioning Profiles'),
@@ -838,7 +842,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       // profiles for another installed distribution identity remain available.
       if (pinnedCertificate && !profileCertificates.includes(pinnedCertificate)) continue;
       const name = readProvisioningProfileValue(profileXml, 'Name');
-      const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
+      const expirationRaw = profileXml.match(/<key>ExpirationDate<\/key>\s*<date>([^<]+)<\/date>/)?.[1];
       const applicationIdentifier = readProvisioningProfileValue(
         profileXml,
         'application-identifier'
@@ -862,6 +866,11 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
           log('Ignoring app profile without the requested NFC tag-reading capability.');
           continue;
         }
+        if (appEntitlements.includes('<key>com.apple.developer.usernotifications.communication</key>') &&
+            !profileHasCommunicationNotifications(profileXml)) {
+          log('Ignoring app profile without the requested communication-notifications capability.');
+          continue;
+        }
       }
       if (isXcodeManagedProvisioningProfile(profileXml, name)) {
         log(
@@ -869,8 +878,8 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
         );
         continue;
       }
-      const expirationTime = expirationRaw ? Date.parse(expirationRaw) : Number.POSITIVE_INFINITY;
-      if (Number.isFinite(expirationTime) && expirationTime <= now) {
+      const expirationTime = Date.parse(expirationRaw);
+      if (!Number.isFinite(expirationTime) || expirationTime <= now) {
         continue;
       }
       const existing = profiles[bundleId];
@@ -2136,7 +2145,10 @@ async function ensureImportedArchiveDistributionProfiles() {
   for (const bundleId of Object.values(resolveIosBundleIds('ai.aglit.mobile'))) {
     const exact = (bundles.data || []).filter(b=>b.attributes?.identifier===bundleId);
     if (exact.length !== 1) throw new Error('Exact provisioning bundle is required');
-    const name = `Aglit retained ${getCurrentBuildNumber()} ${certificate.id} ${bundleId}`;
+    const targetName = { 'ai.aglit.mobile':'AglitAI', 'ai.aglit.mobile.NotificationServiceV2':'NotificationService', 'ai.aglit.mobile.VoiceLiveActivityV2':'VoiceLiveActivity' }[bundleId];
+    const sourceEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH,targetName,targetName+'.entitlements'));
+    const entitlementHash = crypto.createHash('sha256').update(sourceEntitlements).digest('hex').slice(0,12);
+    const name = 'Aglit retained ' + getCurrentBuildNumber() + ' ' + certificate.id + ' ' + bundleId + ' ' + entitlementHash;
     const prior = (existing.data || []).filter(p=>p.attributes?.name===name);
     if (prior.length>1 || prior.some(p=>p.attributes.profileState!=='ACTIVE')) throw new Error('Retained profile requires inspection');
     await authorizePipelineRelease();
@@ -2153,6 +2165,7 @@ async function ensureImportedArchiveDistributionProfiles() {
     const xml = decodeProvisioningProfile(file);
     if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`JXF6MR68Q8.${bundleId}`) throw new Error('Downloaded profile validation failed');
     if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !profileHasNfcTagReading(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
+    if (bundleId==='ai.aglit.mobile' && sourceEntitlements.includes('<key>com.apple.developer.usernotifications.communication</key>') && !profileHasCommunicationNotifications(xml)) throw new Error('Downloaded app profile lacks requested communication notifications');
   }
   log('Exact App Store profiles verified against the existing local distribution identity.');
 }
@@ -3796,6 +3809,14 @@ async function main() {
     await validateImportedUnsignedArchive(importedArchive,output,getCurrentVersion(),getCurrentBuildNumber());
     if (!isDryRun) {
       await ensureImportedArchiveNfcCapability();
+      await ensureImportedArchiveDistributionProfiles();
+    }
+  }
+  if (!importedArchive && !isDryRun && !uploadOnly && !submitOnly) {
+    const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+    if (require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(repoRoot, source)) {
+      // Device-product archives use the same exact local distribution profiles
+      // as imported archives. Refresh those receipts before compiler admission.
       await ensureImportedArchiveDistributionProfiles();
     }
   }
