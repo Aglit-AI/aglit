@@ -40,8 +40,8 @@ if(session.kind!=='aglit-desktop-development-session-v1'||session.sourceSessionI
 const initial=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',data.generationSha256,'desktop-app/electron/runtime-supervisor.js');
 const socketDirectory='/private/tmp/aglit-desktop-'+uid+'-'+sha(data.vmId+'\0'+data.sourceSessionId).slice(0,24),socket=path.join(socketDirectory,'control.sock');
 function current(){if(!read(ownerPath).equals(ownerBytes)||!read(sessionPath).equals(sessionBytes))throw Error('Original guest owner changed')}
-function inspectIdle(){
- try{return command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile])}
+function inspectIdle(closedRuntime=false){
+ try{return command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile,...(closedRuntime?['closed-runtime']:[])])}
  catch(error){
   // Only authored terminal validation reasons cross this boundary. Never
   // expose execFile's command, embedded Python, private paths or traceback.
@@ -50,6 +50,8 @@ function inspectIdle(){
    ['Guest viewers must drain before initial source activation','Guest viewers are still connected. Close your viewers and retry.','AGLIT_GUEST_VIEWERS_ACTIVE'],
    ['Guest sessions must drain before initial source activation','Finish active mini computer sessions and retry.','AGLIT_GUEST_SESSIONS_ACTIVE'],
    ['Guest provider work must finish before initial source activation','Wait for mini computer tasks to finish and retry.','AGLIT_GUEST_PROVIDER_WORK_ACTIVE'],
+   ['Closed guest database exceeds inspection budget','The mini computer database is too large to verify safely. Existing work was preserved.','AGLIT_GUEST_DATABASE_TOO_LARGE'],
+   ['Closed guest database snapshot unavailable','The closed mini computer database could not be verified. Existing work was preserved.','AGLIT_GUEST_IDLE_UNAVAILABLE'],
   ];
   const reason=reasons.find(([message])=>terminal==='RuntimeError: '+message);
   throw Object.assign(Error(reason?.[1]??'Mini computer idle state could not be verified. Existing work was preserved.'),
@@ -115,6 +117,20 @@ async function run(){
  if(specification.Label!==label||!Array.isArray(specification.ProgramArguments)||!specification.ProgramArguments[0]?.startsWith(path.join(root,'Aglit AI.app/Contents/MacOS')+'/')||fs.realpathSync(specification.ProgramArguments[0])!==specification.ProgramArguments[0])throw Error('Original guest supervisor required');
  const originalProcesses=()=>command('/bin/ps',['-axo','uid=,comm=']).split('\n').some(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===specification.ProgramArguments[0]});
  const waitOriginalGone=async()=>{const deadline=Date.now()+45000;while(originalProcesses()){if(Date.now()>deadline)throw Error('Original supervisor shutdown remains unconfirmed');await delay(200)}};
+ const inspectRuntimeIdle=()=>{
+  const closed=()=>{
+   const dev=inspectLabel(devLabel,true);if(inspectLabel(label,true)!==undefined||appProcesses()||originalProcesses())return false;
+   if(dev===undefined)return true;if(dev!==0)return false;
+   const bytes=read(devPlist,65536);admittedLauncher(bytes);
+   const spec=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),loaded=command('/bin/launchctl',['print','gui/'+uid+'/'+devLabel]);
+   const block=/^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(loaded),args=block?.[1].trim().split('\n').map(line=>line.trim());
+   if(!/^\tstate = (?:not running|exited)\s*$/m.test(loaded)||!loaded.split('\n').includes('\tpath = '+devPlist)||!loaded.split('\n').includes('\tprogram = '+exe)||JSON.stringify(args)!==JSON.stringify(spec.ProgramArguments)||!read(devPlist,65536).equals(bytes)||inspectLabel(devLabel,true)!==0)throw Error('Original inactive source launcher changed');
+   return true;
+  };
+  current();const stopped=closed();inspectIdle(stopped);
+  if(stopped&&!closed())throw Error('Original runtime changed during closed database inspection');
+  current();
+ };
  const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
  const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
  const admittedLauncher=bytes=>{const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||bytes.toString('utf8')!==launcherXml(entry))throw Error('Original development launcher required');};
@@ -128,7 +144,7 @@ async function run(){
   const viewerDeadline=Date.now()+70000;
   while(true){
    if(cancelled)throw Error('Source shutdown cancelled');
-   try{inspectIdle();break}
+   try{inspectRuntimeIdle();break}
    catch(error){
     // The Host just navigated away from its viewer. Wait only for a normal
     // disconnect notification; never clear IDs or exempt another viewer.
@@ -145,12 +161,12 @@ async function run(){
   if(stopped!==0&&stopped!==undefined||!read(devPlist,65536).equals(launcher)||inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original development shutdown remains unconfirmed');
   if(stopped===0)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);
   if(inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Original development children remain active');
-  inspectIdle();current();
+  inspectRuntimeIdle();current();
   // The Host records issuance before sending the fixed confirmation. Losing
   // SSH after that point may only join this native VM, never replay shutdown.
   await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({state:'prepared',sourceSessionId:data.sourceSessionId})+'\n',error=>error?reject(error):resolve()));
   await new Promise((resolve,reject)=>{let bytes=Buffer.alloc(0);const timer=setTimeout(()=>reject(Error('Original shutdown confirmation unavailable')),15000);process.stdin.on('data',chunk=>{bytes=Buffer.concat([bytes,chunk]);if(bytes.length>256){clearTimeout(timer);reject(Error('Bounded shutdown confirmation required'));return;}if(!bytes.includes(10))return;clearTimeout(timer);try{const value=JSON.parse(bytes.toString('utf8'));if(Object.keys(value).sort().join(',')!=='kind,sourceSessionId'||value.kind!=='aglit-development-shutdown-v1'||value.sourceSessionId!==data.sourceSessionId)throw Error('Original shutdown confirmation required');resolve()}catch(error){reject(error)}});process.stdin.once('end',()=>{clearTimeout(timer);reject(Error('Original shutdown confirmation ended'))});});
-  current();inspectIdle();
+  current();inspectRuntimeIdle();
   command('/usr/bin/sudo',['-n','/sbin/shutdown','-h','now']);return;
  }
  let migrated;
@@ -181,7 +197,7 @@ async function run(){
    if(purpose!=='Aglit needs to control other apps for desktop automation workflows.')throw Error('Development runtime automation purpose required');
    current();assertActivationCapacity();
    if(installed){
-    inspectIdle();current();
+    inspectRuntimeIdle();current();
     const pid=inspectLabel(devLabel,true);let productionPid=inspectLabel(label,true);
     if(pid!==undefined&&productionPid===0){
      // An older Host resume may have re-registered the dormant production job
@@ -221,7 +237,7 @@ async function run(){
  if(appProcesses())throw Error('Existing development executable preserved');
  const oldPid=inspectLabel(label,true);
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
- inspectIdle();current();
+ inspectRuntimeIdle();current();
  assertActivationCapacity();
  const registered=inspectLabel(devLabel,true);
  if(registered!==undefined){
@@ -334,7 +350,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
  print('verified')
 `;
 const idleInspection=String.raw`
-import os,sys,json,sqlite3,stat,re
+import os,sys,json,sqlite3,stat,re,tempfile
 root=sys.argv[1];uid=os.getuid()
 def directory(p):
  s=os.lstat(p)
@@ -346,12 +362,61 @@ def regular(p):
 directory(root);file=os.path.join(root,'storage-v2.sqlite');before=regular(file)
 for suffix in ['-wal','-shm']:
  if os.path.lexists(file+suffix): regular(file+suffix)
-db=sqlite3.connect('file:'+file+'?mode=ro',uri=True,timeout=1)
+closed=len(sys.argv)==3 and sys.argv[2]=='closed-runtime'
+if len(sys.argv) not in [2,3] or len(sys.argv)==3 and not closed: raise RuntimeError('Original idle inspection mode required')
+snapshot=None;source=None;copy_fd=None;db=None
+identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+def no_sidecars():
+ if any(os.path.lexists(file+suffix) for suffix in ['-wal','-shm']): raise RuntimeError('Closed guest database snapshot unavailable')
 try:
+ uri='file:'+file+'?mode=ro'
+ if closed:
+  # The caller has positively joined both original runtime containers. Never
+  # mark the original WAL database immutable or create its missing sidecars.
+  if not 0<before.st_size<=256*1024**2: raise RuntimeError('Closed guest database exceeds inspection budget')
+  if before.st_mode&0o077: raise RuntimeError('Closed guest database snapshot unavailable')
+  no_sidecars();source=os.open(file,os.O_RDONLY|os.O_NOFOLLOW)
+  if identity(os.fstat(source))!=identity(before): raise RuntimeError('Closed guest database snapshot unavailable')
+  snapshot=tempfile.TemporaryDirectory(prefix='aglit-closed-guest-db-')
+  os.chmod(snapshot.name,0o700);copy=os.path.join(snapshot.name,'snapshot.sqlite')
+  target=os.open(copy,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+  try:
+   remaining=before.st_size
+   while remaining:
+    chunk=os.read(source,min(1024**2,remaining))
+    if not chunk: raise RuntimeError('Closed guest database snapshot unavailable')
+    view=memoryview(chunk)
+    while view:
+     written=os.write(target,view)
+     if written<=0: raise RuntimeError('Closed guest database snapshot unavailable')
+     view=view[written:]
+    remaining-=len(chunk)
+   if os.read(source,1): raise RuntimeError('Closed guest database snapshot unavailable')
+  finally: os.close(target)
+  no_sidecars()
+  if identity(os.fstat(source))!=identity(before) or identity(regular(file))!=identity(before): raise RuntimeError('Closed guest database snapshot unavailable')
+  copy_before=regular(copy);copy_fd=os.open(copy,os.O_RDONLY|os.O_NOFOLLOW)
+  if identity(os.fstat(copy_fd))!=identity(copy_before): raise RuntimeError('Closed guest database snapshot unavailable')
+  uri='file:'+copy+'?mode=ro&immutable=1'
+ db=sqlite3.connect(uri,uri=True,timeout=1)
  db.execute('BEGIN');row=db.execute('SELECT CASE WHEN length(CAST(value AS BLOB))<=4194304 THEN value ELSE NULL END FROM storage_entries WHERE namespace=? AND key=? AND deleted=0',('deploy','runtime-generations')).fetchone()
  if not row or not isinstance(row[0],str) or not 0<len(row[0].encode())<=4194304: raise RuntimeError('Original runtime state required')
  state=json.loads(row[0])
-finally: db.close()
+ if closed:
+  no_sidecars()
+  if identity(os.fstat(copy_fd))!=identity(copy_before) or identity(regular(copy))!=identity(copy_before): raise RuntimeError('Closed guest database snapshot unavailable')
+  if identity(os.fstat(source))!=identity(before) or identity(regular(file))!=identity(before): raise RuntimeError('Closed guest database snapshot unavailable')
+finally:
+ try:
+  if db is not None: db.close()
+ finally:
+  try:
+   if source is not None: os.close(source)
+  finally:
+   try:
+    if copy_fd is not None: os.close(copy_fd)
+   finally:
+    if snapshot is not None: snapshot.cleanup()
 after=regular(file)
 if (before.st_dev,before.st_ino,before.st_uid,before.st_mode)!=(after.st_dev,after.st_ino,after.st_uid,after.st_mode): raise RuntimeError('Guest database changed')
 if not isinstance(state,dict) or any(k not in ['rollbackGenerationId','activeGenerationId','generations','lastPromotedGeneration','sessionPins','updatedAt','revision'] for k in state) or state.get('sessionPins')!={}: raise RuntimeError('Guest sessions must drain before initial source activation')
