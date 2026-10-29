@@ -17,6 +17,7 @@ import type { CustomerGuestConsolePrincipal } from '../../../sdk/customer-guest-
 import {focusWindowsCodexChromeTab} from '../../../provider/adapters/windows-codex-chrome-focus';
 import {resolveNativeWindowsApp} from '../../../core/window/windows-native-app';
 import {ensureCustomerWindowsNativePublicAssets} from '../../../core/browser/customer-windows-native-public-assets';
+import { SystemPromptService } from '../../../core/system-prompt/system-prompt-service';
 
 const activeProviders = new Set<CodexComputerProvider>();
 export async function disposeAllCodexComputerProviders(): Promise<void> {
@@ -29,12 +30,14 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
   private service = new CodexComputerService();
   private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
+  private systemPrompts = new SystemPromptService();
   private knownStreams = new Map<string, Set<string>>();
   private scopes = new Set<string>();
   private streams = new Map<string, { abort: AbortController; timer?: NodeJS.Timeout; streamId?: string;
     inFlight?: Promise<any>; removeAbort?: () => void }>();
   constructor() { activeProviders.add(this); }
   async dispose(): Promise<void> {
+    this.systemPrompts.close();
     try {
       await Promise.all([...this.scopes].map(async key => {
         const [name, agentId, sessionId] = key.split('/');
@@ -118,6 +121,9 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       };
       // Cleanup remains possible after access is revoked. It grants no new UI action.
       if (args.action === 'close' || args.action === 'stop_stream') {
+        if (name === 'p1_codex_computer' && args.action === 'close') {
+          this.systemPrompts.close({ agentId: context.agentId, sessionId: context.sessionId });
+        }
         await stop();
         if (args.action === 'close') {
           try { await service.close(context.agentId, context.sessionId); }
@@ -133,15 +139,11 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       }
       await this.authorize(name, context);
       if (args.action === 'inspect_system_prompt' || args.action === 'respond_system_prompt') {
-        if (args.action === 'respond_system_prompt' &&
-          (typeof args.challenge_id !== 'string' ||
-           !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(args.challenge_id) ||
-           !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
-        // Shared contract only. Platform handlers must be admitted and verified
-        // before this interface may interact with any operating-system prompt.
-        const result = { success: false, supported: false,
-          platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'unsupported',
-          reason: process.platform === 'win32' ? 'secure_desktop_unavailable' : 'system_prompt_handler_unavailable' };
+        const result = await this.systemPrompts.execute(
+          { agentId: context.agentId, sessionId: context.sessionId },
+          args.action === 'inspect_system_prompt' ? { action: args.action } :
+            { action: args.action, challenge_id: args.challenge_id, response: args.response },
+          () => this.authorize(name, context), context.abortSignal);
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
       }
       if(process.platform==='win32'&&process.env.AGLIT_LOCAL_GUEST==='1'){
