@@ -20,7 +20,7 @@ export class OriginalAsifDisk {
   private readonly tables=new Map<number,Buffer>();private readonly bitmaps=new Map<number,Buffer>();
   constructor(readonly fd:number){
     this.header=read(fd,512,0);
-    need(this.header.subarray(0,4).toString('ascii')==='shdw'&&this.header.readUInt32BE(4)===1&&this.header.readUInt32BE(8)===512&&this.header.readUInt32BE(12)===0&&this.header.readUInt16BE(70)===0&&this.header.readBigUInt64BE(72)===0xffffffffffffffffn);
+    need(this.header.subarray(0,4).toString('ascii')==='shdw'&&this.header.readUInt32BE(4)===1&&this.header.readUInt32BE(8)===512&&this.header.readUInt32BE(12)===0&&this.header.readUInt16BE(70)===0&&this.header.readBigUInt64BE(72)===0xffffffffn);
     this.sectorBytes=this.header.readUInt16BE(68);this.chunkBytes=this.header.readUInt32BE(64);
     need(this.sectorBytes===512&&this.chunkBytes===1024**2);
     this.diskBytes=integer(this.header.readBigUInt64BE(48))*this.sectorBytes;this.maximumBytes=integer(this.header.readBigUInt64BE(56))*this.sectorBytes;
