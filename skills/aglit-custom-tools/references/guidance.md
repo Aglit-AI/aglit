@@ -77,3 +77,8 @@ Preserve local edits and unrelated tools, retain the original backup, and verify
 the original action on the authorized product surface without duplicate sends.
 
 Native acceptance readers must follow the actual generated response and audit writer contracts: canonical task identity is `task.id`, and ordinary audit metadata need not repeat the execution filename or session-directory identity. Validation rejected before tool admission has no executed tool audit; retain its actual authenticated SDK response separately and preserve the original request binding. Source and type checks cannot establish a dynamic wire contract: verify the first real read-only audited call before proceeding to mutations.
+
+
+## macOS system prompt validation
+
+Use the shared computer tool's inspected challenge and its allowed_responses. Real Keychain dialogs can add a Help button and require authentication even when the keychain is unlocked. Apple ignores the old ACL password-exemption selector on current macOS; a modified fixture flag does not prove password-free Allow. Preserve existing dialogs, never read or type secure-field values, and verify Deny against an owned temporary item plus the original request's failure. Run prompt-generating fixtures in the original logged-in GUI session; SSH-only requests can fail before showing UI. See [the prompt-control contract](../../../docs/architecture/system-prompt-control.md).

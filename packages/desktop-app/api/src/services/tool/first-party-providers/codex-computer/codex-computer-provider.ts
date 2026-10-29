@@ -1,3 +1,4 @@
+import { SystemPromptService } from '../../../core/desktop/system-prompt-service';
 import { container, singleton } from 'tsyringe';
 import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -27,6 +28,7 @@ export async function disposeAllCodexComputerProviders(): Promise<void> {
 export class CodexComputerProvider implements FirstPartyToolProvider {
   name = 'codex-computer'; requiresAuth = false;
   private service = new CodexComputerService();
+  private systemPrompts = new SystemPromptService();
   private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
   private knownStreams = new Map<string, Set<string>>();
@@ -40,7 +42,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         const [name, agentId, sessionId] = key.split('/');
         await this.executeTool(name, { action: 'close' }, { agentId, sessionId } as ToolExecutionContext);
       }));
-    } finally { this.mobileService.dispose(); activeProviders.delete(this); }
+    } finally { this.systemPrompts.close(); this.mobileService.dispose(); activeProviders.delete(this); }
   }
   getTools(): ProviderTool[] {
     return ['p1_codex_computer', 'p1_codex_browser'].flatMap(id => {
@@ -120,6 +122,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       if (args.action === 'close' || args.action === 'stop_stream') {
         await stop();
         if (args.action === 'close') {
+          this.systemPrompts.close(key);
           try { await service.close(context.agentId, context.sessionId); }
           finally {
             for (const streamId of this.knownStreams.get(key) ?? []) {
@@ -137,10 +140,17 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
           (typeof args.challenge_id !== 'string' ||
            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(args.challenge_id) ||
            !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
-        // Shared contract only. Platform handlers must be admitted and verified
-        // before this interface may interact with any operating-system prompt.
+        if (process.platform === 'darwin') {
+          this.scopes.add(key);
+          const native = await this.systemPrompts.execute(args, key, () => this.authorize(name, context), context.abortSignal);
+          const success = ['pending', 'no_prompt', 'responded'].includes(native.status);
+          const result = { ...native, success, platform: 'mac',
+            supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),
+            ...(!success ? { reason: native.status } : {}) };
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+        }
         const result = { success: false, supported: false,
-          platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'unsupported',
+          platform: process.platform === 'win32' ? 'windows' : 'unsupported',
           reason: process.platform === 'win32' ? 'secure_desktop_unavailable' : 'system_prompt_handler_unavailable' };
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
       }

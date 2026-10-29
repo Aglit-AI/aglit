@@ -1,6 +1,6 @@
 p1_codex_computer:
   displayName: Codex Computer
-  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Platform handlers are not yet available; these actions return success false with an explicit unavailable reason and do not interact with OS prompts. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac supports one-time Keychain access prompts through short-lived session-bound challenges. Only Allow or Deny is available; password-required prompts permit Deny and return authentication_required for Allow. Windows returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
@@ -163,6 +163,31 @@ p1_codex_computer:
     type: object
     additionalProperties: true
     properties:
+      status:
+        type: string
+        enum: [pending, no_prompt, responded, unsupported_prompt, ambiguous_prompt, accessibility_unavailable, stale_challenge, invalid_input, native_unavailable, native_busy, response_unconfirmed, authentication_required]
+      challenge_id:
+        type: string
+        format: uuid
+      expires_at:
+        type: string
+        format: date-time
+      response:
+        type: string
+        enum: [allow_once, deny]
+      prompt:
+        type: object
+        additionalProperties: false
+        properties:
+          pid: { type: integer }
+          window_id: { type: integer }
+          text: { type: string, maxLength: 4096 }
+          buttons: { type: array, items: { type: string } }
+          requires_authentication: { type: boolean }
+          allowed_responses:
+            type: array
+            items: { type: string, enum: [allow_once, deny] }
+        required: [pid, window_id, text, buttons, requires_authentication, allowed_responses]
       success:
         type: boolean
       streamId:
