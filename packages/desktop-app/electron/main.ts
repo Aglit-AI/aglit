@@ -2366,25 +2366,13 @@ const pendingDisplayMediaTargetsByWebContentsId = new Map<number, PendingDisplay
 let displayMediaRequestHandlerConfigured = false;
 
 const getDisplayMediaRequestWebContentsId = (request: any): number | null => {
-  const frame = request?.frame;
-  const candidates = [
-    frame?.top?.hostWebContents,
-    frame?.hostWebContents,
-    frame?.webContents,
-    request?.webContents,
-  ];
-  for (const candidate of candidates) {
-    const id =
-      typeof candidate?.id === 'number'
-        ? candidate.id
-        : typeof candidate?.id === 'function'
-          ? candidate.id()
-          : null;
-    if (typeof id === 'number' && Number.isFinite(id)) {
-      return id;
-    }
-  }
-  return null;
+  try {
+    const frame = request?.frame;
+    if (!frame || frame.detached) return null;
+    const contents = require('electron').webContents.fromFrame(frame);
+    return contents && !contents.isDestroyed() && Number.isSafeInteger(contents.id) && contents.id > 0
+      ? contents.id : null;
+  } catch { return null; }
 };
 
 const cleanupPendingDisplayMediaTargets = (): void => {
