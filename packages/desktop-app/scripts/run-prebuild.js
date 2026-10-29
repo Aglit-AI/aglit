@@ -74,6 +74,7 @@ if (process.env.AGLIT_CLEAN_BUILD_CACHE === '1') {
 }
 run('node scripts/ensure-sharp-deps.js');
 run('pnpm run install:electron');
+run('node scripts/prepare-windows-system-prompt-identity.cjs');
 
 if (serial) {
   // Serial mode avoids random SIGKILL (137) failures on 16GB machines under memory pressure.

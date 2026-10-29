@@ -104,6 +104,7 @@ public static class AglitSystemPrompt {
   if(dialogs.Count!=1)throw new ArgumentException(dialogs.Count==0?"unsupported_prompt":"ambiguous_prompt");
   return dialogs[0];
  }
+ public static Func<bool> MayRespond;
  public static AglitPromptObservation Execute(string operation,string expected,string response,string executable){
   try{
    Stage="desktop_access";
@@ -116,7 +117,7 @@ public static class AglitSystemPrompt {
    if(dialog==null||dialog.identity!=expected||!Interactive())return AglitPromptObservation.Unavailable("prompt_changed");
    var button=response=="allow_once"?dialog.yes:dialog.no;
    object pattern;if(!button.TryGetCurrentPattern(InvokePattern.Pattern,out pattern))return AglitPromptObservation.Unavailable("unsupported_prompt");
-   Stage="invoke";((InvokePattern)pattern).Invoke();
+   Stage="invoke";if(MayRespond!=null&&!MayRespond())return AglitPromptObservation.Unavailable("prompt_changed");((InvokePattern)pattern).Invoke();
    Stage="dismissal";
    var deadline=Stopwatch.StartNew();
    while(deadline.ElapsedMilliseconds<2000){

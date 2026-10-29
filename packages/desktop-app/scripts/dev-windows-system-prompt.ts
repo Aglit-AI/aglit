@@ -3,6 +3,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import os from 'node:os';
+import { initializeWindowsSystemPromptRuntime } from '../api/src/services/core/system-prompt/windows-system-prompt-runtime';
 import { SystemPromptService } from '../api/src/services/core/system-prompt/system-prompt-service';
 import { admitWindowsSystemPromptBroker, requestWindowsSystemPromptBroker,
   closeWindowsSystemPromptBroker } from '../api/src/services/core/system-prompt/windows-system-prompt-broker';
@@ -12,8 +14,9 @@ import { admitWindowsSystemPromptBroker, requestWindowsSystemPromptBroker,
 const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const executable = path.resolve(process.argv[2] ?? '');
 const provisioned = process.argv[3] === '--provisioned';
-const commandDirectory = provisioned && process.argv[4] ? path.resolve(process.argv[4]) : undefined;
-if (process.argv.length > (provisioned ? 5 : 3) || (process.argv[3] && !provisioned)) throw new Error('Closed development options required.');
+const installedMode = process.argv[3] === '--installed';
+const commandDirectory = (provisioned || installedMode) && process.argv[4] ? path.resolve(process.argv[4]) : undefined;
+if (process.argv.length > (provisioned || installedMode ? 5 : 3) || (process.argv[3] && !provisioned && !installedMode)) throw new Error('Closed development options required.');
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
 function shellArgs(code: string): string[] {
@@ -53,10 +56,16 @@ async function main(): Promise<void> {
   if (process.platform !== 'win32' || !executable.endsWith('PromptBroker.exe') || !fs.statSync(executable).isFile()) {
     throw new Error('Built Windows prompt broker required.');
   }
+  const expires = Date.now() + 300000;
+  if (installedMode) {
+    const profile = path.join(os.homedir(), 'AppData', 'Local', 'Aglit Customer Guest', 'profile');
+    const state = await initializeWindowsSystemPromptRuntime(profile, path.dirname(path.dirname(executable)));
+    write({ stage: 'installed_runtime_readiness', ...state });
+    if (state.state !== 'ready') throw Error('Installed runtime unavailable.');
+  } else {
   const identity = JSON.parse(native(`$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$p=Get-Process -Id $r.pid;
 @{sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;birth=$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();session=$p.SessionId}|ConvertTo-Json -Compress`, { pid: process.pid }));
   const key = randomBytes(32);
-  const expires = Date.now() + 300000;
   const plan = { id, ownerPid: process.pid, birth: identity.birth, sid: identity.sid, session: identity.session,
     expires: new Date(expires).toISOString(), key: key.toString('hex'),
     sourceSha256: createHash('sha256').update(fs.readFileSync(executable)).digest('hex') };
@@ -119,6 +128,7 @@ try{$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$r.executable;$in
   }
   if (!ready) throw new Error('Administrator-admitted broker did not become ready.');
   fs.unlinkSync(sourceFile); fs.rmdirSync(sourceDirectory); sourceFile = undefined; sourceDirectory = undefined;
+  }
   write({ stage: 'ready', admissionId: id });
   async function* commands() {
     if (!commandDirectory) {

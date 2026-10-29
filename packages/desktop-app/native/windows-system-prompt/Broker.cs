@@ -16,7 +16,7 @@ using Microsoft.Win32.SafeHandles;
 
 // Development custody only: an administrator admits one original backend
 // process for five minutes. There is no arbitrary process/desktop/code action.
-internal static class PromptBroker {
+internal static partial class PromptBroker {
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=16};
  static readonly SecurityIdentifier SystemSid=new SecurityIdentifier("S-1-5-18");
  static readonly SecurityIdentifier AdminSid=new SecurityIdentifier("S-1-5-32-544");
@@ -38,10 +38,10 @@ internal static class PromptBroker {
   if(owner!=AdminSid.Value&&owner!=SystemSid.Value)throw new UnauthorizedAccessException();
   foreach(FileSystemAccessRule rule in acl.GetAccessRules(true,true,typeof(SecurityIdentifier))){
    var sid=rule.IdentityReference.Value;if(rule.AccessControlType!=AccessControlType.Allow)throw new UnauthorizedAccessException();
-   if(sid!=AdminSid.Value&&sid!=SystemSid.Value&&(sid!=ownerSid||((long)rule.FileSystemRights&~(long)FileSystemRights.ReadAndExecute)!=0))throw new UnauthorizedAccessException();
+   if(sid!=AdminSid.Value&&sid!=SystemSid.Value&&(sid!=ownerSid||((long)rule.FileSystemRights&~(long)(FileSystemRights.ReadAndExecute|FileSystemRights.Synchronize))!=0))throw new UnauthorizedAccessException();
   }
  }
- static PipeSecurity PipeAcl(string owner){var acl=new PipeSecurity();acl.SetOwner(WindowsIdentity.GetCurrent().User);acl.SetAccessRuleProtection(true,false);acl.AddAccessRule(new PipeAccessRule(SystemSid,PipeAccessRights.FullControl,AccessControlType.Allow));if(owner!=SystemSid.Value)acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(owner),PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize,AccessControlType.Allow));return acl;}
+ static PipeSecurity PipeAcl(string owner){var acl=new PipeSecurity();acl.SetOwner(WindowsIdentity.GetCurrent().User);acl.SetAccessRuleProtection(true,false);acl.AddAccessRule(new PipeAccessRule(SystemSid,PipeAccessRights.FullControl,AccessControlType.Allow));if(owner!=SystemSid.Value)acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(owner),PipeAccessRights.ReadWrite|PipeAccessRights.Synchronize|PipeAccessRights.ReadPermissions,AccessControlType.Allow));return acl;}
  [StructLayout(LayoutKind.Sequential)]struct SecurityAttributes{public int length;public IntPtr descriptor;public bool inherit;}
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern SafePipeHandle CreateNamedPipe(string name,uint access,uint mode,uint instances,uint output,uint input,uint timeout,ref SecurityAttributes attributes);
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint pid);
@@ -136,7 +136,7 @@ internal static class PromptBroker {
     try{for(int i=0;i<144;i++)Marshal.WriteByte(limits,i,0);Marshal.WriteInt32(limits,16,0x2000);if(job==IntPtr.Zero||!SetInformationJobObject(job,9,limits,144)||!AssignProcessToJobObject(job,process.process))throw new IOException();}finally{Marshal.FreeHGlobal(limits);}
     NativeStage="connect";
     var connected=pipe.WaitForConnectionAsync();ResumeThread(process.thread);if(!connected.Wait(7000))throw new TimeoutException();
-    Client(pipe,(int)process.pid,SystemSid.Value);WriteLine(pipe,request);
+    Client(pipe,(int)process.pid,SystemSid.Value);WriteLine(pipe,Json.Serialize(new{request=Object(request),ownerPid=plan["ownerPid"],birth=plan["birth"],session=plan["session"]}));
     NativeStage="result";
     var result=Task.Run(()=>ReadLine(pipe));if(!result.Wait(8000))throw new TimeoutException();
     return Object(result.Result);
@@ -186,12 +186,14 @@ internal static class PromptBroker {
   if(!WindowsIdentity.GetCurrent().IsSystem||!System.Text.RegularExpressions.Regex.IsMatch(name,"^aglit-prompt-worker-[a-f0-9-]{36}$"))throw new UnauthorizedAccessException();
   using(var pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification)){
    pipe.Connect(5000);uint actual;if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out actual)||actual!=server)throw new UnauthorizedAccessException();
-   var request=Object(ReadLine(pipe));Validate(request);string executable=Path.Combine(Environment.SystemDirectory,"consent.exe");
+   var frame=Object(ReadLine(pipe));Closed(frame,"birth,ownerPid,request,session");Owner(frame);
+   var request=(Dictionary<string,object>)frame["request"];Validate(request);string executable=Path.Combine(Environment.SystemDirectory,"consent.exe");
+   AglitSystemPrompt.MayRespond=()=>{try{Owner(frame);return true;}catch{return false;}};
    object result=MicrosoftConsent(executable)?(object)AglitSystemPrompt.Execute(Text(request,"operation",16),request.ContainsKey("expected")?Text(request,"expected",16000):null,request.ContainsKey("response")?Text(request,"response",16):null,executable):Failure("native_helper_unavailable");
    var observation=result as AglitPromptObservation;
    if(observation!=null){var receipt=new Dictionary<string,object>{{"status",observation.status}};if(observation.status=="unavailable"){receipt["reason"]=observation.reason;if(observation.stage!=null)receipt["stage"]=observation.stage;}if(observation.status=="prompt"){receipt["identity"]=observation.identity;receipt["kind"]=observation.kind;receipt["summary"]=observation.summary;}result=receipt;}
    WriteLine(pipe,Json.Serialize(result));return 0;
   }
  }
- [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return args.Length>0&&args[0]=="--install"?InstallStage:1;}}
+ [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install-runtime")return InstallRuntime(args[1],args[2]);if(args.Length==1&&args[0]=="--runtime")return Runtime();if(args.Length==1&&args[0]=="--runtime-client")return RuntimeClient();if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return args.Length>0&&args[0].StartsWith("--install")?InstallStage:1;}}
 }

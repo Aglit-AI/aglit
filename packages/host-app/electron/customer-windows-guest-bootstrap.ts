@@ -1,5 +1,6 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
 import {customerWindowsHiddenGuestTaskPrelude} from './customer-windows-hidden-guest-task';
+import {windowsSystemPromptInstallPrelude} from '../../host-setup-shared/src/contracts/windows-system-prompt-install';
 const windowsGuestApplicationOwnerPrelude=customerWindowsHiddenGuestTaskPrelude+String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
@@ -41,6 +42,24 @@ try{foreach($item in $expected){
  $stream=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
  try{$digest=([BitConverter]::ToString($applicationHash.ComputeHash($stream))).Replace('-','').ToLowerInvariant();if($digest -cne $item.sha256){throw 'Shared application payload changed'}}finally{$stream.Dispose()}
 }}finally{$applicationHash.Dispose()}
+# The admitted Desktop owns the helper bytes and its versioned migration. Host
+# supplies only the existing elevated original-guest provisioning transport.
+$promptResources=Join-Path $resources 'windows-system-prompt'
+if(Test-Path -LiteralPath $promptResources){
+ ${windowsSystemPromptInstallPrelude}
+ $promptExpectedExeSha=$null
+ foreach($leaf in @('PromptBroker.exe','resource.json')){
+  $entry=@($expected|Where-Object{$_.name.Replace('\','/') -ceq ('resources/windows-system-prompt/'+$leaf)})
+  if($entry.Count -ne 1 -or (Get-FileHash -LiteralPath (Join-Path $promptResources $leaf) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry[0].sha256){throw 'Prompt helper missing from admitted Desktop roster'}
+  if($leaf -ceq 'PromptBroker.exe'){$promptExpectedExeSha=[string]$entry[0].sha256}
+ }
+ $promptManifest=Get-Content -LiteralPath (Join-Path $promptResources 'resource.json') -Raw|ConvertFrom-Json
+ if((@($promptManifest.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'kind,sha256,sourceSha256,version' -or $promptManifest.kind -cne 'aglit-windows-system-prompt-resource-v1' -or $promptManifest.version -ne 1 -or $promptManifest.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $promptManifest.sourceSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Admitted Desktop prompt helper required'}
+ $promptExe=Join-Path $promptResources 'PromptBroker.exe'
+ if($promptManifest.sha256 -cne $promptExpectedExeSha){throw 'Admitted Desktop prompt helper changed'}
+ $promptExit=Invoke-AglitPromptRuntimeInstall -Executable $promptExe -Profile $profile -Sha256 $promptExpectedExeSha
+ if($promptExit -ne 0){[Console]::Error.WriteLine('AglitGuestSystemPrompt=unavailable:'+ $promptExit)}
+}
 ${development?"[Console]::Error.WriteLine('AglitDevelopmentBootstrapStage=payload:'+ $aglitBootstrapTimer.ElapsedMilliseconds)":''}
 
 

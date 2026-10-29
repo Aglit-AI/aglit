@@ -1,5 +1,6 @@
 import { createConnection } from 'node:net';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { requestInstalledWindowsSystemPrompt } from './windows-system-prompt-runtime';
 
 type Request = { operation: 'inspect' } | { operation: 'respond'; expected: string; response: 'allow_once' | 'deny' };
 type Admission = { id: string; key: Buffer; expires: number };
@@ -58,7 +59,7 @@ async function send(request: Request | { operation: 'close' }, signal?: AbortSig
 }
 
 export async function requestWindowsSystemPromptBroker(request: Request, signal?: AbortSignal): Promise<unknown> {
-  if (!admitted || admitted.expires <= Date.now()) return undefined;
+  if (!admitted || admitted.expires <= Date.now()) return requestInstalledWindowsSystemPrompt(request, signal);
   return send(request, signal);
 }
 
