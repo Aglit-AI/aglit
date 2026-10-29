@@ -36,7 +36,8 @@ hit, signed release or recovered disk bytes.
 ## Required native components
 
 Before reserving compiler storage, both producers read the selected Xcode and
-device SDK plus CoreSimulator's runtime inventory. At least one available iOS
+device SDK. When asset compilation is needed, they also read CoreSimulator's
+runtime inventory. At least one available iOS
 runtime must have an existing canonical bundle and runtime root. Its version,
 build and paths, plus a matching image UUID when available, are recorded in a private
 `required-components.json` beside unsigned output or in signed-build logs. These
@@ -45,7 +46,14 @@ discard warm compiler storage. There is no SDK/runtime version-equality rule,
 automatic installation, latest-version selection or runtime cleanup. A bundled
 runtime need not have a separately registered disk image to qualify.
 
-This is a necessary component check, not proof that asset compilation succeeded.
+A compiled-resource receipt is revalidated against the exact source checkout and
+cache before reservation. That device build records the receipt instead of a
+runtime inventory, because it copies the already compiled image and launch
+resources. An absent receipt retains runtime admission; a changed receipt fails
+before creating compiler storage. This does not skip final archived-resource
+verification.
+
+The runtime check is necessary for asset compilation, not proof it succeeded.
 An actual device-product build failed in `actool` when CoreSimulator reported no
 available runtimes. Physical-phone QA and an idle Simulator app do not make its
 required runtime disposable: preserve runtimes needed by current or pending
@@ -81,9 +89,9 @@ use the ordinary release commands. This path installs or boots no runtime.
 
 ```mermaid
 flowchart LR
-  Command[Normal mobile release command] --> Lock[Existing compiler lock]
-  Lock --> Cache[Validate existing compiled image and launch resources]
-  Cache --> Build[Build and sign device archive]
+  Command[Normal mobile release command] --> Cache[Validate existing compiled image and launch resources]
+  Cache --> Lock[Existing compiler lock]
+  Lock --> Build[Build and sign device archive]
   Build --> Check[Verify archived resource hashes and restore generated inputs]
   Check --> Store[Existing scan, upload and review commands]
 ```
