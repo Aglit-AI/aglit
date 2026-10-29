@@ -85,6 +85,9 @@
         "packages/store-screenshots/images/apple/iphone/04-computers.webp"
       ],
       "publicApiRequiredSources": [
+        "packages/host-setup-shared/package.json",
+        "packages/host-setup-shared/tsconfig.native.json",
+        "packages/host-setup-shared/src",
         "packages/mobile-app/package.json",
         "packages/model-proxy-service/package.json",
         "packages/pipeline-app/workspaces/aglit/src/workspace-config.ts",
