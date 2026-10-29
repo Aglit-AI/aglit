@@ -187,6 +187,19 @@ a corrected retry. Diagnose the failed mechanism and pass public-only preflight
 before sending the allocated credential again; missing acknowledgement is not
 permission to replay the handoff.
 
+### Windows runtime paths beyond PowerShell's provider limit
+
+A real signed-runtime prepare wrote its files but native tree verification
+reported `Get-Item` `PathNotFound` on an existing 262-character JavaScript path.
+That result did not establish a missing payload or an ACL violation. Preserve
+the staged tree and inspect the exact failing relative path with the original
+bundled Node filesystem and native handles. Runtime metadata, ACL and enumeration
+checks must support extended Windows paths while retaining every owner/DACL,
+reparse, canonical-path, link-count, handle and tree-bound guard. Do not change
+machine long-path settings, shorten the signed hash directory, skip long files
+or loosen policy to make the probe pass. Qualify the corrected native verifier
+read-only against the original full staged tree, then normal prepare/promote.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
