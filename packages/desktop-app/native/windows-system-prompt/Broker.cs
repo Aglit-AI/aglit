@@ -47,7 +47,15 @@ internal static class PromptBroker {
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe,out uint pid);
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);
  static NamedPipeServerStream Pipe(string name,string owner){var descriptor=PipeAcl(owner).GetSecurityDescriptorBinaryForm();var pin=GCHandle.Alloc(descriptor,GCHandleType.Pinned);try{var attrs=new SecurityAttributes{length=Marshal.SizeOf(typeof(SecurityAttributes)),descriptor=pin.AddrOfPinnedObject()};var handle=CreateNamedPipe("\\\\.\\pipe\\"+name,0x40080003,8,1,65536,65536,0,ref attrs);if(handle.IsInvalid)throw new IOException();return new NamedPipeServerStream(PipeDirection.InOut,true,false,handle);}finally{pin.Free();}}
- static void Client(NamedPipeServerStream pipe,int expected,string sid){uint pid;if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid)||pid!=expected)throw new UnauthorizedAccessException();string actual=null;pipe.RunAsClient(()=>actual=WindowsIdentity.GetCurrent().User.Value);if(actual!=sid)throw new UnauthorizedAccessException();}
+ static void Client(NamedPipeServerStream pipe,int expected,string sid){
+  uint pid;if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out pid)||pid!=expected)throw new UnauthorizedAccessException();
+  // Identity must be established before input, including the worker channel
+  // where the server writes first. Pipe impersonation requires a prior read.
+  using(var process=Process.GetProcessById((int)pid)){
+   IntPtr token;if(!OpenProcessToken(process.Handle,8,out token))throw new UnauthorizedAccessException();
+   try{using(var identity=new WindowsIdentity(token))if(identity.User.Value!=sid)throw new UnauthorizedAccessException();}finally{CloseHandle(token);}
+  }
+ }
  static Dictionary<string,object> ParsePlan(string source){var value=Object(source);Closed(value,"birth,expires,id,key,ownerPid,session,sid,sourceSha256");Guid id;if(!Guid.TryParseExact(Text(value,"id",36),"D",out id)||!System.Text.RegularExpressions.Regex.IsMatch(Text(value,"key",64),"^[a-f0-9]{64}$")||!System.Text.RegularExpressions.Regex.IsMatch(Text(value,"sourceSha256",64),"^[a-f0-9]{64}$"))throw new InvalidDataException();new SecurityIdentifier(Text(value,"sid",190));return value;}
  static Dictionary<string,object> Plan(string source){return ParsePlan(File.ReadAllText(source));}
  static Process Owner(Dictionary<string,object> plan){var process=Process.GetProcessById(Convert.ToInt32(plan["ownerPid"]));if(process.HasExited||process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()!=Text(plan,"birth",30)||process.SessionId!=Convert.ToInt32(plan["session"])||process.SessionId<=0)throw new UnauthorizedAccessException();return process;}
@@ -164,10 +172,16 @@ internal static class PromptBroker {
  }
  static void Validate(Dictionary<string,object> request){string operation=Text(request,"operation",16);if(operation=="inspect")Closed(request,"operation");else if(operation=="respond"){Closed(request,"expected,operation,response");Text(request,"expected",16000);string response=Text(request,"response",16);if(response!="allow_once"&&response!="deny")throw new InvalidDataException();}else throw new InvalidDataException();}
 
- [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct TrustFile{public int size;public string path;public IntPtr file,subject;}
- [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct TrustData{public int size;public IntPtr policy,sip;public int ui,revocation,choice;public IntPtr file;public int state;public IntPtr stateData;public string url;public int flags,context;}
- [DllImport("wintrust.dll",CharSet=CharSet.Unicode)]static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData data);
- static bool MicrosoftConsent(string path){var file=new TrustFile{size=Marshal.SizeOf(typeof(TrustFile)),path=path};var memory=Marshal.AllocHGlobal(file.size);try{Marshal.StructureToPtr(file,memory,false);var data=new TrustData{size=Marshal.SizeOf(typeof(TrustData)),ui=2,choice=1,file=memory,flags=0x1000};var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");if(WinVerifyTrust(new IntPtr(-1),ref action,ref data)!=0)return false;using(var certificate=new X509Certificate2(X509Certificate.CreateFromSignedFile(path)))return System.Text.RegularExpressions.Regex.IsMatch(certificate.Subject,@"(^|,\s*)O=Microsoft Corporation(,|$)");}finally{Marshal.DestroyStructure(memory,typeof(TrustFile));Marshal.FreeHGlobal(memory);}}
+ static bool MicrosoftConsent(string path){
+  if(!String.Equals(path,Path.Combine(Environment.SystemDirectory,"consent.exe"),StringComparison.OrdinalIgnoreCase))return false;
+  // System consent.exe is catalog-signed on current Windows. The system
+  // Authenticode implementation verifies both catalog and embedded signatures;
+  // CreateFromSignedFile alone would incorrectly reject this OS executable.
+  const string code="$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$s=Get-AuthenticodeSignature -LiteralPath (Join-Path ([Environment]::SystemDirectory) 'consent.exe');if($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -match '(^|,\\s*)O=Microsoft Corporation(,|$)'){[Console]::Write('verified')}else{exit 1}";
+  var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell\\v1.0\\powershell.exe"),"-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(code))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+  start.EnvironmentVariables["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell\\v1.0\\Modules");
+  using(var verifier=Process.Start(start)){var output=verifier.StandardOutput.ReadToEndAsync();var errors=verifier.StandardError.ReadToEndAsync();if(!verifier.WaitForExit(5000)){verifier.Kill();return false;}return verifier.ExitCode==0&&output.Result=="verified"&&errors.Result.Length<1024;}
+ }
  static int Worker(string name,int server){
   if(!WindowsIdentity.GetCurrent().IsSystem||!System.Text.RegularExpressions.Regex.IsMatch(name,"^aglit-prompt-worker-[a-f0-9-]{36}$"))throw new UnauthorizedAccessException();
   using(var pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.None,TokenImpersonationLevel.Identification)){

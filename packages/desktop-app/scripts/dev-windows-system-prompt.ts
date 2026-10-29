@@ -69,7 +69,7 @@ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
   const hash = createHash('sha256').update(fs.readFileSync(sourceFile)).digest('hex');
   // Values are passed through stdin JSON, not interpreted as PowerShell source.
   const bootstrap = `$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;
-try{$p=Start-Process -FilePath $r.executable -ArgumentList @('--install',('"'+$r.plan+'"'),$r.sha256) -Verb RunAs -PassThru -Wait -WindowStyle Hidden;exit $p.ExitCode}catch{exit 1}`;
+try{$p=Start-Process -FilePath $r.executable -ArgumentList @('--install',('"'+$r.plan+'"'),$r.sha256) -Verb RunAs -PassThru -Wait -WindowStyle Hidden;exit $p.ExitCode}catch{$cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException};if($cause -is [ComponentModel.Win32Exception]){exit $cause.NativeErrorCode};exit 199}`;
   installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
   installer.stdin!.end(JSON.stringify({ executable, plan: sourceFile, sha256: hash }));
   installerDone = new Promise(resolve => installer!.once('close', code => { write({ stage: 'installer_exited', code }); resolve(code); }));
