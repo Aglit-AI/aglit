@@ -25,6 +25,9 @@ $application=Join-Path $parent 'application';Directory $application $false
 # Warm generations reuse that running shell and never repeat this full transaction.
 $originalNames=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($pin in @($b.files)){Relative $pin.path;if((@($pin.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'bytes,path,sha256' -or !$originalNames.Add($pin.path) -or $pin.bytes -lt 0 -or $pin.bytes -gt 8GB -or $pin.sha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Original baseline closure required'};$file=Join-Path $application $pin.path.Replace('/','\');[AglitPrivateGuestFile]::Verify($file,$sid.Value,$true);if((Get-Item -LiteralPath $file -Force).Length -ne $pin.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.sha256){throw 'Original installed resource changed'}}
+$archivePins=@($b.files|Where-Object {$_.path -ceq 'resources/app.asar'})
+if($archivePins.Count -ne 1 -or $archivePins[0].bytes -lt 1){throw 'Exact original dependency archive required'}
+$dependencies=[Text.UTF8Encoding]::new($false).GetBytes((([ordered]@{kind='aglit-windows-original-dependencies-v1';path='resources/app.asar';bytes=[long]$archivePins[0].bytes;sha256=[string]$archivePins[0].sha256})|ConvertTo-Json -Compress))
 $envelope=$r.envelope
 if($envelope.kind -cne 'aglit-windows-dev-native-envelope-v1' -or $envelope.electronVersion -cne $r.electronVersion -or $envelope.nodeModuleVersion -cne $r.nodeModuleVersion -or $envelope.executable -cne 'electron.exe' -or $envelope.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $envelope.bytes -lt 65536 -or $envelope.bytes -gt 1GB -or @($envelope.files).Count -lt 5 -or @($envelope.files).Count -gt 1000){throw 'Actual registered native Dev envelope required'}
 $envelopeFile=Join-Path $profile ('development\incoming-native-'+$envelope.sha256+'.zip');[AglitPrivateGuestFile]::Verify($envelopeFile,$sid.Value,$true)
@@ -39,6 +42,7 @@ foreach($entryFile in $zip.Entries){Relative $entryFile.FullName;if(!$names.Cont
 $nativeFingerprint=HashBytes ([Text.UTF8Encoding]::new($false).GetBytes($b.baselineFingerprint+[char]0+$envelope.sha256+[char]0+$r.loader.sha256))
 $package=[Text.UTF8Encoding]::new($false).GetBytes('{"name":"aglit-original-windows-development","version":"1.0.0","main":"index.cjs"}')
 $rows+=[ordered]@{path='resources/app/index.cjs';bytes=$entry.Length;sha256=$r.loader.sha256},[ordered]@{path='resources/app/package.json';bytes=$package.Length;sha256=(HashBytes $package)}
+$rows+=[ordered]@{path='resources/original-dependencies.json';bytes=$dependencies.Length;sha256=(HashBytes $dependencies)}
 $rows=@($rows|Sort-Object -Property path -CaseSensitive)
 $shell=[ordered]@{kind='aglit-windows-desktop-source-shell-v1';baselineFingerprint=$nativeFingerprint;electronVersion=$r.electronVersion;nodeModuleVersion=$r.nodeModuleVersion;arch='x64';executableSha256=$executable[0].sha256;files=$rows}
 $shellBytes=[Text.UTF8Encoding]::new($false).GetBytes(($shell|ConvertTo-Json -Depth 8 -Compress))
@@ -55,7 +59,7 @@ if(Test-Path -LiteralPath $target){VerifyShell $target}else{
  $incoming=Join-Path $base ($nativeFingerprint+'.incoming-'+[guid]::NewGuid().ToString());Directory $incoming $true
  try{
   foreach($row in $rows){$file=Join-Path $incoming $row.path.Replace('/','\');$d=$incoming;foreach($part in @($row.path.Split('/')|Select-Object -SkipLast 1)){$d=Join-Path $d $part;Directory $d $true}
-   if($row.path -ceq 'resources/app/index.cjs'){WritePrivate $file $entry}elseif($row.path -ceq 'resources/app/package.json'){WritePrivate $file $package}else{
+   if($row.path -ceq 'resources/app/index.cjs'){WritePrivate $file $entry}elseif($row.path -ceq 'resources/app/package.json'){WritePrivate $file $package}elseif($row.path -ceq 'resources/original-dependencies.json'){WritePrivate $file $dependencies}else{
     $entryFile=$entries[$row.path];if($entryFile.Length -ne $row.bytes){throw 'Native envelope length differs'};$stream=$entryFile.Open();try{$bytes=New-Object byte[] ([int]$row.bytes);$at=0;while($at -lt $bytes.Length){$count=$stream.Read($bytes,$at,$bytes.Length-$at);if($count -le 0){throw 'Complete native envelope required'};$at+=$count};if($stream.ReadByte() -ne -1 -or (HashBytes $bytes) -cne $row.sha256){throw 'Native Dev envelope hash differs'};WritePrivate $file $bytes}finally{$stream.Dispose()}
    }
   }
