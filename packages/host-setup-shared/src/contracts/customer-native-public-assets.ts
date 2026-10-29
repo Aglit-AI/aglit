@@ -64,24 +64,32 @@ function prepareCustomerNativePublicAssets(input) {
    if(run('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(app,'Contents/Info.plist')])!==native.version)fail();}};
  verifyVendor();
  customerNativePublicAssetsStage=2;
- const uid=process.getuid?.(),privatePaths=new Set(),createdWindowsPaths=new Set();
+ const uid=process.getuid?.(),privatePaths=new Set(),createdWindowsPaths=new Set(),pendingWindowsPaths=new Set();
  const inspect=(file,directory,privatePath)=>{const st=fs.lstatSync(file);if(st.isSymbolicLink()||!same(fs.realpathSync(file),file)||(directory?!st.isDirectory():!st.isFile()))fail();
   // Store public assets can be hardlinked into the native app cache. Their
   // signature, canonical Store scope and reviewed hashes remain authoritative.
   if(!directory&&((st.nlink!==1&&!(windows&&!privatePath&&file.toLowerCase().startsWith((resources+path.sep).toLowerCase())))||st.size>2*1024*1024*1024))fail();
   if(!windows&&privatePath&&(st.uid!==uid||(st.mode&0o077)))fail();if(privatePath)privatePaths.add(file);return st;};
  inspect(path.dirname(profile),true,true);inspect(profile,true,true);
- const protectWindows=paths=>{if(!windows||!paths.length)return;
+ const protectWindows=paths=>{if(!windows)return;
+  paths=Array.from(new Set([...pendingWindowsPaths,...paths]));if(!paths.length)return;
   const createdPaths=paths.filter(file=>createdWindowsPaths.has(file));
   powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'createdPaths,paths'){throw 'Closed native file protection required'};$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;foreach($p in $r.paths){$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Private guest assets required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest assets required'}};$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value;if($owner -cne $sid.Value){if($p -cnotin @($r.createdPaths) -or $owner -cne 'S-1-5-32-544'){throw 'Private guest assets required'};$acl.SetOwner($sid);Set-Acl -LiteralPath $p -AclObject $acl;if((Get-Acl -LiteralPath $p).GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Private guest assets required'}}}",{paths,createdPaths});
   for(const file of createdPaths)createdWindowsPaths.delete(file);
+  for(const file of paths)pendingWindowsPaths.delete(file);
  };
  protectWindows(Array.from(privatePaths));
+ // Read-only equality checks can share one fresh native ACL batch. Nothing
+ // deferred here grants authority to mutate files or register executable code.
+ const flushWindowsPaths=()=>protectWindows(Array.from(pendingWindowsPaths));
  const freshWindowsDirectory=file=>{if(windows)createdWindowsPaths.add(file);};
  const checkedDirectories=new Set([profile,path.dirname(profile)]);
- const directory=(root,relative)=>{inspect(root,true,true);let target=root;for(const segment of relative.split('/')){if(!segment||segment==='.'||segment==='..')fail();target=path.join(target,segment);
-  if(!fs.existsSync(target)){fs.mkdirSync(target,{mode:0o700});freshWindowsDirectory(target);}inspect(target,true,true);
-  if(!checkedDirectories.has(target)){if(!createdWindowsPaths.has(target))protectWindows([target]);checkedDirectories.add(target);}}return target;};
+ const directory=(root,relative)=>{inspect(root,true,true);let target=root;const unchecked=[];
+  const flush=()=>{protectWindows([...pendingWindowsPaths,...unchecked]);unchecked.length=0;};
+  for(const segment of relative.split('/')){if(!segment||segment==='.'||segment==='..')fail();target=path.join(target,segment);
+   if(!fs.existsSync(target)){flush();fs.mkdirSync(target,{mode:0o700});freshWindowsDirectory(target);}inspect(target,true,true);
+   if(!checkedDirectories.has(target)){if(!createdWindowsPaths.has(target))unchecked.push(target);checkedDirectories.add(target);}}
+  flush();return target;};
  const bytes=file=>{const before=inspect(file,false,false);if(before.size>16*1024*1024)fail();const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const held=fs.fstatSync(fd);if(held.ino!==before.ino||held.dev!==before.dev||held.size!==before.size)fail();const value=fs.readFileSync(fd),after=fs.fstatSync(fd),current=fs.lstatSync(file);
   if(value.length!==held.size||after.size!==held.size||after.mtimeMs!==held.mtimeMs||after.ctimeMs!==held.ctimeMs||current.ino!==held.ino||current.dev!==held.dev)fail();return value;}finally{fs.closeSync(fd);}};
  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
@@ -123,7 +131,7 @@ function prepareCustomerNativePublicAssets(input) {
    if(st.isDirectory()){result.push({relative,directory:true});walk(file,relative);}else{const value=bytes(file);if(privatePath)inspect(file,false,true);total+=value.length;result.push({relative,directory:false,value,executable:!windows&&Boolean(st.mode&0o111)});}
    if(result.length>4096||total>128*1024*1024)fail();}};walk(source,'');return result;};
  const equal=(file,value,privatePath=true,executable=false)=>{const st=inspect(file,false,privatePath);if(!windows&&Boolean(st.mode&0o100)!==executable)fail();if(!windows&&!privatePath&&(st.uid!==uid||(st.mode&0o022)))fail();return bytes(file).equals(value);};
- const write=(file,value,privatePath=true,executable=false)=>{if(fs.existsSync(file)){if(windows&&privatePath)protectWindows([file]);if(!equal(file,value,privatePath,executable))fail();return;}const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,executable?0o700:0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}inspect(file,false,privatePath);if(windows&&privatePath)createdWindowsPaths.add(file);};
+ const write=(file,value,privatePath=true,executable=false)=>{if(fs.existsSync(file)){if(windows&&privatePath)pendingWindowsPaths.add(file);if(!equal(file,value,privatePath,executable))fail();return;}flushWindowsPaths();const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,executable?0o700:0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}inspect(file,false,privatePath);if(windows&&privatePath)createdWindowsPaths.add(file);};
  const canonical=value=>JSON.stringify(value,(_,entry)=>entry&&!Array.isArray(entry)&&typeof entry==='object'?Object.fromEntries(Object.entries(entry).sort(([a],[b])=>a.localeCompare(b))):entry);
  // A prior generated path is a locator to reconcile, never executable authority.
  // Derive it without filesystem I/O: the old Store leaf may no longer exist.
@@ -149,7 +157,7 @@ function prepareCustomerNativePublicAssets(input) {
   const staged=file+'.aglit-'+crypto.randomUUID();try{write(staged,nextBytes);protectWindows([staged]);const now=inspect(file,false,true);
    if(now.ino!==before.ino||now.dev!==before.dev||now.mtimeMs!==before.mtimeMs||now.ctimeMs!==before.ctimeMs||!bytes(file).equals(oldBytes))fail();
    fs.renameSync(staged,file);privatePaths.delete(staged);privatePaths.add(file);
-  }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+  }finally{if(fs.existsSync(staged)){flushWindowsPaths();fs.unlinkSync(staged);}}
   if(!equal(file,nextBytes,true))fail();
  };
  const sameGeneratedMcp=(previous,next)=>{
@@ -176,13 +184,13 @@ function prepareCustomerNativePublicAssets(input) {
     }
     if(!equal(file,b.value,true,b.executable))fail();
    }}return destination;}
-  const stage=fs.mkdtempSync(path.join(parent,'.native-assets-'));fs.chmodSync(stage,0o700);freshWindowsDirectory(stage);try{inspect(stage,true,true);for(const leaf of leaves){const target=path.join(stage,leaf.relative);if(leaf.directory)directory(stage,leaf.relative);else{const rel=path.posix.dirname(leaf.relative);if(rel!=='.')directory(stage,rel);write(target,leaf.value,true,leaf.executable);}}
+  flushWindowsPaths();const stage=fs.mkdtempSync(path.join(parent,'.native-assets-'));fs.chmodSync(stage,0o700);freshWindowsDirectory(stage);try{inspect(stage,true,true);for(const leaf of leaves){const target=path.join(stage,leaf.relative);if(leaf.directory)directory(stage,leaf.relative);else{const rel=path.posix.dirname(leaf.relative);if(rel!=='.')directory(stage,rel);write(target,leaf.value,true,leaf.executable);}}
    protectWindows(Array.from(privatePaths));if(fs.existsSync(destination))fail();fs.renameSync(stage,destination);
    // Native ACL checks must follow the same owned files after exclusive staging.
    // Retaining removed staging names would reject every fresh second-tree install.
    for(const collection of [privatePaths,checkedDirectories])for(const file of Array.from(collection))if(file===stage||file.startsWith(stage+path.sep)){collection.delete(file);collection.add(destination+file.slice(stage.length));}
    inspect(destination,true,true);return destination;
-  }finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}};
+  }finally{if(fs.existsSync(stage)){flushWindowsPaths();fs.rmSync(stage,{recursive:true,force:true});}}};
  customerNativePublicAssetsStage=14;
  const root=directory(profile,'codex-home/.codex'),marketParent=directory(root,'.tmp/bundled-marketplaces'),cacheParent=directory(root,'plugins/cache/openai-bundled/unified-computer-use');
 
@@ -246,7 +254,7 @@ function prepareCustomerNativePublicAssets(input) {
     write(staged,target);protectWindows([staged]);const now=fs.lstatSync(manifestPath);
     if(now.ino!==before.ino||now.dev!==before.dev||now.mtimeMs!==before.mtimeMs||now.ctimeMs!==before.ctimeMs||!bytes(manifestPath).equals(oldBytes))fail();
     fs.renameSync(staged,manifestPath);privatePaths.delete(staged);privatePaths.add(manifestPath);
-   }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+   }finally{if(fs.existsSync(staged)){flushWindowsPaths();fs.unlinkSync(staged);}}
   }else write(manifestPath,target);
 
 
@@ -266,7 +274,7 @@ function prepareCustomerNativePublicAssets(input) {
    const current=inspect(previousRegistration,false,false),now=fs.lstatSync(cache);
    if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(previousRegistration).equals(previousBytes)||now.ino!==alias.ino||now.ctimeMs!==alias.ctimeMs||!same(fs.realpathSync(cache),resolved))fail();
   }
-  powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$old=$null;if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('')};if($old -cne $r.previous){throw 'Existing native Chrome registration preserved'};if($old -cne $r.path){New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath,previous:previousRegistration});
+  flushWindowsPaths();powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$key='HKCU:\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.openai.codexextension';$old=$null;if(Test-Path -LiteralPath $key){$old=(Get-Item -LiteralPath $key).GetValue('')};if($old -cne $r.previous){throw 'Existing native Chrome registration preserved'};if($old -cne $r.path){New-Item -Path $key -Force|Out-Null;Set-Item -LiteralPath $key -Value $r.path};if((Get-Item -LiteralPath $key).GetValue('') -cne $r.path){throw 'Native Chrome registration unavailable'}",{path:manifestPath,previous:previousRegistration});
  }else{
   let dir=home;for(const segment of ['Library','Application Support','Google','Chrome','NativeMessagingHosts']){dir=path.join(dir,segment);if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const st=inspect(dir,true,false);if(st.uid!==uid||(st.mode&0o022))fail();}
   manifestPath=path.join(dir,'com.openai.codexextension.json');
@@ -293,7 +301,7 @@ function prepareCustomerNativePublicAssets(input) {
     try{write(staged,target,false);const current=inspect(manifestPath,false,false);
      if(current.ino!==before.ino||current.dev!==before.dev||current.mtimeMs!==before.mtimeMs||current.ctimeMs!==before.ctimeMs||!bytes(manifestPath).equals(previousBytes)||fs.lstatSync(cache).ino!==alias.ino||fs.lstatSync(cache).ctimeMs!==alias.ctimeMs||fs.realpathSync(cache)!==versioned)fail();
      fs.renameSync(staged,manifestPath);
-    }finally{if(fs.existsSync(staged))fs.unlinkSync(staged);}
+    }finally{if(fs.existsSync(staged)){flushWindowsPaths();fs.unlinkSync(staged);}}
    }
   }else write(manifestPath,target,false);
  }
