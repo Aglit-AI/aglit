@@ -101,7 +101,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       window.webContents.send('customer-host-media-read:invalidated');}catch{/* A destroyed frame cannot retain this scope. */}
   };
   const readMediaScope=(event:Electron.IpcMainEvent)=>{
-    event.returnValue=null;
+    let reply:CustomerHostMediaReadScope|null=null;
     try{
       if(!ownsFrame(event))return;
       const connection=deps.currentConnection();
@@ -118,8 +118,10 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
       const binding=mediaBinding;
       if(!ownsFrame(event)||deps.state()!=='ready'||deps.currentConnection()!==binding.connection||
         !binding.connection.isLive?.()||binding.url!==binding.connection.url||binding.token!==binding.connection.token){invalidateMedia();return;}
-      event.returnValue={kind:'customer-host-media',namespace:binding.namespace,epoch:mediaEpoch} satisfies CustomerHostMediaReadScope;
+      reply={kind:'customer-host-media',namespace:binding.namespace,epoch:mediaEpoch};
     }catch{if(mediaBinding)invalidateMedia();}
+    // Electron sends the synchronous reply on assignment, including null.
+    finally{event.returnValue=reply;}
   };
   ipcMain.on('customer-host-media-read:scope',readMediaScope);
   const chatOwner=createCustomerHostChatReadOwner({
