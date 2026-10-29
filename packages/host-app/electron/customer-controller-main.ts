@@ -47,7 +47,7 @@ import { isCustomerConsoleSignInNavigation } from './customer-console-navigation
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
-import { app, BrowserWindow, dialog, Menu, powerMonitor, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, Menu, powerMonitor, ipcMain, systemPreferences } from 'electron';
 import { createCustomerHostComputers } from './customer-host-computers';
 import { openCustomerMacComputerContext, type CustomerMacComputerContext } from './customer-mac-computer-context';
 import { openCustomerWindowsComputerContext, type CustomerWindowsComputerContext } from './customer-windows-computer-context';
@@ -412,6 +412,27 @@ async function startController() {
     }:undefined,
     currentConnection:()=>selectedProduct()??null,connection:async()=>{const selected=selectedProduct();return selected&&selected.isLive?.()!==false&&(computers||process.platform!=='darwin'||controller.getStatus().state==='ready')?selected:null;},
     state:()=>computers?(selectedProduct()?.isLive?.()?'ready':selectedProduct()?'unavailable':'setup'):managedRecovery&&!managedRecovery.wanted()||managedWindowsRecovery&&!managedWindowsRecovery.wanted()?'disconnected':product?(product.isLive?.()===false||process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
+  window.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
+    // An explicit getUserMedia(audio-only) request in the original native SDK
+    // document is the sole trigger. Camera, display capture and subframes retain
+    // the default denial. The synchronous check stays denied so each actual
+    // capture reaches this fresh owner/connection admission rather than a cache.
+    if(permission!=='media'||!('mediaTypes' in details)||!Array.isArray(details.mediaTypes)||
+        details.mediaTypes.length!==1||details.mediaTypes[0]!=='audio'||details.isMainFrame!==true){callback(false);return;}
+    void (async()=>{
+      let admission:Awaited<ReturnType<typeof nativeSdk.admitMicrophoneCapture>>|undefined;
+      let granted=false;
+      try{
+        admission=await nativeSdk.admitMicrophoneCapture(contents,details);
+        if(process.platform==='darwin'){
+          const status=systemPreferences.getMediaAccessStatus('microphone');
+          granted=status==='granted'||status==='not-determined'&&await systemPreferences.askForMediaAccess('microphone');
+        }else granted=true;
+        granted=granted&&admission.current()&&!window.isDestroyed()&&!closing&&!quitting&&!updating;
+      }catch{granted=false;}
+      finally{admission?.close();callback(granted);}
+    })();
+  });
   const storeBilling = mountCustomerWindowsStoreBilling({ window: () => window.isDestroyed() ? null : window, assertOwner: assertHostOwner });
   const macStoreBilling = isCustomerMacStoreRuntime() ? mountCustomerMacStoreBilling({window:()=>window.isDestroyed()?null:window,assertOwner:assertHostOwner}) : undefined;
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{

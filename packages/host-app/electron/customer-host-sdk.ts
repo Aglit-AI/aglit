@@ -317,5 +317,24 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     });request.setTimeout(10000,()=>request.destroy(Error('Native SDK readiness timed out')));request.once('error',reject);});
     if(await deps.connection()!==connection||!connection.isLive()||deps.state()!=='ready'||(binding?await binding():JSON.stringify(await deps.identity!(connection)))!==identity)throw Error('Original native SDK connection changed');
   };
-  return {revoke,updateBusy,reserveUpdate,inspectReady,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-media-read:scope',readMediaScope);ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
+  const admitMicrophoneCapture=async(contents:Electron.WebContents,details:{requestingUrl:string;isMainFrame:boolean})=>{
+    // Electron supplies the real requesting document. No renderer flag, URL
+    // parameter or unrelated frame can turn an SDK connection into media access.
+    const event:FrameEvent={sender:contents,senderFrame:contents.mainFrame};
+    const connection=deps.currentConnection(),url=connection?.url,token=connection?.token;
+    let released=false;
+    const current=()=>!released&&details.isMainFrame===true&&event.senderFrame!==null&&
+      event.senderFrame===contents.mainFrame&&details.requestingUrl===event.senderFrame.url&&
+      ownsFrame(event)&&deps.state()==='ready'&&connection!==null&&
+      deps.currentConnection()===connection&&connection.url===url&&connection.token===token&&connection.isLive?.()===true;
+    if(!current())throw Error('Original native microphone frame required');
+    const admission=Symbol('microphone');admissions.add(admission);
+    const close=()=>{released=true;admissions.delete(admission);};
+    try{
+      await deps.assertOwner();
+      if(!current()||await deps.connection()!==connection||!current())throw Error('Original native microphone connection changed');
+      return {current,close};
+    }catch(error){close();throw error;}
+  };
+  return {revoke,updateBusy,reserveUpdate,inspectReady,admitMicrophoneCapture,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-media-read:scope',readMediaScope);ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }
