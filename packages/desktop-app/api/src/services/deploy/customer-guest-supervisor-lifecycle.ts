@@ -45,6 +45,7 @@ export class CustomerGuestSupervisorLifecycle {
   private readonly abort = new AbortController();
   private pending?: Promise<CustomerGuestSupervisorService>;
   private service?: CustomerGuestSupervisorService;
+  private ready = false;
   private closing?: Promise<void>;
   private disposed = false;
   private closeModelCatalog?: () => void;
@@ -59,8 +60,10 @@ export class CustomerGuestSupervisorLifecycle {
     if (this.disposed) throw new Error('Customer guest supervisor is closed');
     if (!this.pending) {
       this.pending = Promise.resolve().then(() => this.factory(this.abort.signal, this.capabilities)).then(async service => {
+        // Retain cleanup ownership before validation; this is not readiness.
+        this.service = service;
         if (this.disposed) {
-          await service.close();
+          await this.closeAcquiredService();
           throw new Error('Customer guest supervisor closed during startup');
         }
         try {
@@ -85,10 +88,10 @@ export class CustomerGuestSupervisorLifecycle {
           if (process.platform === 'darwin' && environment.AGLIT_LOCAL_MODEL_PROXY_BASE_URL)
             this.closeModelCatalog = mountCustomerModelCatalog({ environment: this.admittedEnvironment,
               signal: this.abort.signal, assertOwner: () => service.assertOwner() });
-          this.service = service;
+          this.ready = true;
           return service;
         } catch (error) {
-          await service.close();
+          await this.closeAcquiredService();
           throw error;
         }
       });
@@ -98,36 +101,47 @@ export class CustomerGuestSupervisorLifecycle {
 
   async environment(): Promise<Readonly<Record<string, string>>> {
     await this.start();
-    await this.service!.assertOwner();
-    if (this.disposed) throw new Error('Customer guest supervisor is closed');
+    const service = this.service;
+    if (!this.ready || !service || this.disposed) throw new Error('Customer guest supervisor is closed');
+    await service.assertOwner();
+    if (this.disposed || this.service !== service || !this.ready) throw new Error('Customer guest supervisor is closed');
     return this.admittedEnvironment;
   }
 
   async resolveCanaryAgent(): Promise<string> {
     await this.start();
-    await this.service!.assertOwner();
-    const agentId = await this.service!.resolveCanaryAgent();
+    const service = this.service;
+    if (!this.ready || !service || this.disposed) throw new Error('Customer guest supervisor is closed');
+    await service.assertOwner();
+    const agentId = await service.resolveCanaryAgent();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(agentId)) {
       throw new Error('Customer deploy canary requires its registered installation agent');
     }
-    await this.service!.assertOwner();
-    if (this.disposed) throw new Error('Customer guest supervisor is closed');
+    await service.assertOwner();
+    if (this.disposed || this.service !== service || !this.ready) throw new Error('Customer guest supervisor is closed');
     return agentId;
   }
 
+  private async closeAcquiredService(): Promise<void> {
+    const service = this.service;
+    this.ready = false;
+    if (!service) return;
+    await service.close();
+    if (this.service === service) this.service = undefined;
+  }
+
   close(): Promise<void> {
-    if (!this.closing) {
-      this.disposed = true;
-      this.closeModelCatalog?.(); this.closeModelCatalog = undefined;
-      this.abort.abort();
-      this.closing = (async () => {
-        // Startup owns late disposal. A rejected startup has already closed any acquired service.
-        if (this.pending) await this.pending.catch(() => undefined);
-        const service = this.service;
-        this.service = undefined;
-        if (service) await service.close();
-      })();
-    }
-    return this.closing;
+    if (this.closing) return this.closing;
+    this.disposed = true;
+    this.ready = false;
+    this.closeModelCatalog?.(); this.closeModelCatalog = undefined;
+    this.abort.abort();
+    const attempt = this.closing = (async () => {
+      // Join startup before retrying any retained, unconfirmed service closure.
+      if (this.pending) await this.pending.catch(() => undefined);
+      await this.closeAcquiredService();
+    })();
+    void attempt.catch(() => { if (this.closing === attempt) this.closing = undefined; });
+    return attempt;
   }
 }
