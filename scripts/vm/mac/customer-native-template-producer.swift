@@ -51,6 +51,7 @@ final class Producer {
  let input:[String:Any],source:Held,output:String,parent:String,parentPid:pid_t
  var machine:VZVirtualMachine?,installer:VZMacOSInstaller?,watch:Timer?,sources:[DispatchSourceSignal]=[]
  var cancelled=false,started=false,finished=false,configuration=Data(),restoreBuild="",phase="restore-image"
+ var reportedInstallationPercent = -1
  init(_ input:[String:Any]) throws {
   try require(Set(input.keys)==["kind","restoreImage","restoreSha256","restoreBytes","outputDirectory","helper","helperSha256","diskBytes"] && input["kind"] as? String == "aglit-native-mac-template-input-v1" && integer(input["diskBytes"])==diskBytes)
   guard let image=input["restoreImage"] as? String,let expected=input["restoreSha256"] as? String,let output=input["outputDirectory"] as? String,let helper=input["helper"] as? String,let helperHash=input["helperSha256"] as? String else {throw Rejected.guardFailed}
@@ -92,7 +93,18 @@ final class Producer {
   try writeNew(output+"/configuration.json",configuration);try source.unchanged();try capacity(output);try require(!cancelled)
   phase="installation";machine=VZVirtualMachine(configuration:config);installer=VZMacOSInstaller(virtualMachine:machine!,restoringFromImageAt:URL(fileURLWithPath:source.file));started=true
   watch=Timer.scheduledTimer(withTimeInterval:2,repeats:true){_ in
-   do {try directory(self.output);try self.source.unchanged();try require(getppid()==self.parentPid);var raw=statfs();try require(statfs(self.output,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes))}catch{self.cancel()}
+   do {
+    try directory(self.output);try self.source.unchanged();try require(getppid()==self.parentPid)
+    var raw=statfs();try require(statfs(self.output,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes))
+    if let fraction=self.installer?.progress.fractionCompleted,fraction.isFinite,fraction>=0,fraction<=1 {
+     let percent=Int(fraction*100)
+     // Monotonic presentation bounds this diagnostic to at most 101 lines.
+     if percent>self.reportedInstallationPercent {
+      self.reportedInstallationPercent=percent
+      FileHandle.standardError.write(Data(("{\"kind\":\"aglit-native-template-progress-v1\",\"phase\":\"installation\",\"percent\":"+String(percent)+"}\n").utf8))
+     }
+    }
+   }catch{self.cancel()}
   }
   installer!.install { result in
    self.watch?.invalidate();self.watch=nil
