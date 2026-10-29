@@ -54,8 +54,8 @@ function prepareCustomerNativePublicAssets(input) {
  // Reviewed Store 26.1023.6123.0 public components, observed under the original
  // enrolled guest. An unrecognized byte set still fails closed below.
  if(windows)versions['26.1023.6123.0']={plugin:'26.1023.50603',browser:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb',host:'e3e1f3bd7400f1f2e2be8cb1c7dfcea50c05ebdb20b38efcf2813f5701c69286',installManifest:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2',browserClient:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'};
- // The signed 6621 update retains the same native code/imports; its extension
- // host changes only CodeView/debug timestamps. Keep admission on exact bytes.
+ // The signed 6621 update retains the same native code/imports; its .rdata
+ // changes only CodeView/debug timestamps. Keep admission on exact bytes.
  // Review: docs/agent-guidance/windows-codex-native-component-review-26.1023.6621.md
  if(windows)versions['26.1023.6621.0']={plugin:'26.1023.51421',browser:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb',host:'d1ac4ef76e3c1604d69708725d27e77eb845073a31c9f45e25ad84df114b0acc',installManifest:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2',browserClient:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'};
  let reviewed=versions[native.version];
