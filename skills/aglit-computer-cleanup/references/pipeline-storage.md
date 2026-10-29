@@ -126,3 +126,10 @@ Agle retained 2.9 GB in Gradle 8.14.3 while the absent build-cache-1 made the
 entire original preview fail. Record absence in the reviewed plan, revalidate it
 at apply, and preserve all existing native owner, file, store and cache-tag
 guards. Never create a missing cache just to satisfy cleanup admission.
+
+When all old package components defer with zero matched references, inspect the
+bounded unknown reader families. Agle was held by the selected GitHub publisher
+revision after Windows publication changes; its Mac existing-input first-byte
+registration and helper were unchanged. Review those exact bytes and extend only
+that consumer compatibility set, then verify a real native collection and free
+bytes. Never treat an unrelated code revision as an active artifact reference.
