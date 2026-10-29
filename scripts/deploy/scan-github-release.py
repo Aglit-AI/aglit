@@ -57,10 +57,11 @@ MAX_ENTRIES = 150000
 RULES = (
     ('email-address', rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b"),
     ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'),
-    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|AKIA[A-Z0-9]{16})\b'),
+    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|(?:AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9_]{30,255}|glpat-[A-Za-z0-9_-]{20,255}|AIza[A-Za-z0-9_-]{30,100}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b'),
     ('credential-url', rb'\b(?:https?|ssh)://[^\s/"\'<>:@]{1,128}:[^\s/"\'<>@]{1,512}@'),
     ('private-network', rb'\b[a-z0-9.-]{1,128}\.tail[0-9a-z]+\.ts\.net\b'),
-    ('developer-profile', rb'(?:/Users/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
+    ('developer-profile', rb'(?:/Users/|/home/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
+    ('private-identity', rb'(?!)'),
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
 FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
@@ -76,6 +77,7 @@ PRIVATE_STATE_NAMES = {
 count = 0
 total = 0
 TARGET_PLATFORM = None
+PRIVATE_LITERALS = ()
 # Private structural observations; public release receipt remains its closed schema.
 # Header pre-sign metadata is never used as final unpacked-byte authority.
 ASAR_METADATA_OBSERVATIONS = []
@@ -253,9 +255,10 @@ def read_source_input(raw, source):
         optional = set(public_renderer.OPTIONAL_SOURCE_PATHS)
         if TARGET_PLATFORM in ('mac', 'win'):
             optional.update(oauth_proxy().SOURCE_PATHS)
-        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned'} and
-             value['kind'] == 'aglit-release-inspection-sources-v2' and value['sourceCommit'] == source and
+        need(type(value) is dict and set(value) == {'kind', 'sourceCommit', 'lock', 'builderPatch', 'owned', 'privacy'} and
+             value['kind'] == 'aglit-release-inspection-sources-v3' and value['sourceCommit'] == source and
              type(value['owned']) is dict and expected <= set(value['owned']) <= expected | optional, 'source-blob-proof')
+        configure_privacy(value['privacy'])
         def decode(text, maximum):
             need(type(text) is str and 0 < len(text) <= (maximum + 2) // 3 * 4, 'source-blob-proof')
             data = base64.b64decode(text, validate=True)
@@ -852,7 +855,26 @@ def run(args, timeout=120, input_bytes=None):
     need(result.returncode == 0, 'native-verification')
     return result.stdout
 
+def configure_privacy(value):
+    global PRIVATE_LITERALS, RULES
+    need(type(value) is dict and set(value) == {'version', 'privateLiterals'}
+         and value['version'] == 1 and type(value['privateLiterals']) is list
+         and 1 <= len(value['privateLiterals']) <= 128
+         and all(type(text) is str and 4 <= len(text) <= 256
+                 and not any(ord(c) < 32 for c in text) for text in value['privateLiterals'])
+         and len({text.casefold() for text in value['privateLiterals']}) == len(value['privateLiterals']),
+         'privacy-policy-required')
+    PRIVATE_LITERALS = tuple(text.casefold().encode('utf8') for text in value['privateLiterals'])
+    RULES = tuple((name, pattern) for name, pattern in RULES if name != 'private-identity') + (
+        ('private-identity', re.compile(b'|'.join(re.escape(text.encode('utf8'))
+                                               for text in value['privateLiterals']), re.I)),)
+
+
 def matches_private_data(view):
+    if PRIVATE_LITERALS:
+        normalized = view.decode('utf8', 'replace').casefold().encode('utf8')
+        if any(literal in normalized for literal in PRIVATE_LITERALS):
+            return 'private-identity'
     # An email regex over every position in megabytes of minified JavaScript is
     # needlessly expensive. Its bounded match must contain a literal @, so inspect
     # only those candidate windows while preserving the exact same rule.
@@ -865,10 +887,11 @@ def matches_private_data(view):
     lower = view.lower()
     markers = {
         'private-key': b'private key',
-        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia'),
+        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia', b'asia', b'npm_', b'glpat-', b'aiza', b'eyj'),
         'credential-url': b'://',
         'private-network': b'.ts.net',
-        'developer-profile': (b'/users/', b':\\users\\'),
+        'developer-profile': (b'/users/', b'/home/', b':\\users\\'),
+        'private-identity': PRIVATE_LITERALS,
     }
     for reason, pattern in RULES[1:]:
         candidates = markers[reason]
@@ -1501,7 +1524,7 @@ def main():
         lock_bytes, builder_patch, owned_blobs = read_source_input(source_input, source)
         configure_source(source, lock_bytes, owned_blobs, builder_patch)
     else:
-        configure_source(source)
+        raise Rejected('privacy-policy-required')
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)
