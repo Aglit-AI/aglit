@@ -125,7 +125,7 @@ async function run(){
   }catch(error){
    // Retain both candidates; rollback only the exact inactive owner we stopped.
    if(retired){if(swapped)fs.renameSync(app,path.join(container,'Aglit AI (Dev).failed-'+crypto.randomUUID()+'.app'));if(!exists(app))fs.renameSync(retired,app);}
-   if(stoppedDevelopment){current();if(appProcesses()||inspectLabel(devLabel,true)!==undefined||inspectLabel(label)!==undefined||!read(devPlist,65536).equals(previousLauncher))throw Error('Development rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
+   if(stoppedDevelopment){current();if(appProcesses()||inspectLabel(devLabel,true)!==undefined||inspectLabel(label)!==undefined||!read(devPlist,65536).equals(previousLauncher)||verifyApp()!==false)throw Error('Development rollback ownership changed');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
    throw error;
   }finally{fs.rmSync(incoming,{recursive:true,force:true})}
  }else verifyApp();
@@ -183,9 +183,10 @@ async function run(){
   if(migrated){
    current();
    if(appProcesses()||inspectLabel(devLabel,true)!==undefined||migrated.stoppedDevelopment&&inspectLabel(label)!==undefined||!verifyApp())throw Error('Development migration rollback remains unconfirmed');
-   if(migrated.stoppedDevelopment){const launcher=read(devPlist,65536);admittedLauncher(launcher);}
+   const rollbackLauncher=migrated.stoppedDevelopment?read(devPlist,65536):undefined;
+   if(rollbackLauncher)admittedLauncher(rollbackLauncher);
    fs.renameSync(app,path.join(container,'Aglit AI (Dev).failed-'+crypto.randomUUID()+'.app'));fs.renameSync(migrated.retired,app);if(verifyApp()!==false)throw Error('Original development shell rollback changed');
-   if(migrated.stoppedDevelopment){const next=devPlist+'.incoming-'+crypto.randomUUID();fs.writeFileSync(next,migrated.previousLauncher,{flag:'wx',mode:0o600});try{current();fs.renameSync(next,devPlist)}finally{if(exists(next))fs.unlinkSync(next)}command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
+   if(migrated.stoppedDevelopment){const next=devPlist+'.incoming-'+crypto.randomUUID();fs.writeFileSync(next,migrated.previousLauncher,{flag:'wx',mode:0o600});try{current();if(!read(devPlist,65536).equals(rollbackLauncher))throw Error('Development rollback launcher changed');fs.renameSync(next,devPlist)}finally{if(exists(next))fs.unlinkSync(next)}command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);}
   }
   throw error;
  }
