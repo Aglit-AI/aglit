@@ -114,3 +114,35 @@ Verify audio with independent evidence: a timed guest tone must raise decoded
 viewer audio and recover to silence; microphone mute/unmute must change a guest
 recording through the exact installed BlackHole output/input pair. Signing,
 device enumeration and connection status alone do not establish success.
+
+## Current source entry and capacity checks
+
+The signed Host owns VM lifecycle and source handoff. The guest Desktop owns its
+API entry, which serves the admitted source renderer on `/setup/local-employee`
+and forwards renderer HMR to the existing loopback Vite server on 5174. A running
+Vite process alone does not prove that this API route stopped serving bundled
+HTML: inspect the actual route response, renderer connection and a changed action
+inside the Host's original guest view.
+
+Before initial development activation or shell migration, the original guest
+checks its profile filesystem for at least 512 MiB available. A missing or
+outdated shell additionally requires the signed archive and expanded candidate
+sizes before staging begins. Capacity is checked again before displacement and
+launch. Existing ready runtime status remains readable at low disk space.
+Desktop generation replacement applies the same 512 MiB floor before calling
+replacement; failure returns a readable message and preserves the current
+runtime. Its control request allows 150 seconds, with a 180-second SSH deadline.
+These admission checks cannot reserve space against concurrent writers.
+
+Mike's existing 50 GB image has a constrained guest APFS filesystem; physical
+host free space and image capacity do not establish guest free space. Preserve
+its identity, data and Recovery partition. The future 128 GB native template
+producer is source implementation awaiting actual image qualification, not an
+in-place expansion or an already published default.
+
+Whole-journey acceptance remains unproven until the actual signed app completes
+setup, selects admitted renderer/backend source, preserves the original VM and
+active work across a measured edit, performs an authenticated local API action,
+and passes both audio directions. Verify a distribution/TestFlight package on a
+separate original device with no development services before App Store review;
+development build 113 is not that distribution proof.
