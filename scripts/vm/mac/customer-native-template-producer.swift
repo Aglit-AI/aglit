@@ -108,10 +108,15 @@ final class Producer {
   let sizeInfo=imageInfo["Size Info"] as? [String:Any],total=sizeInfo?["Total Bytes"] ?? imageInfo["Size"]
   try require(integer(total)==diskBytes)
   if let other=imageInfo["Size"] {try require(integer(other)==diskBytes)}
-  let attached=try plist(command("/usr/bin/hdiutil",["attach","-readonly","-nomount","-noverify","-plist",output+"/disk.img"]))
-  guard let entries=attached["system-entities"] as? [[String:Any]],let disk=entries.first(where:{$0["content-hint"] as? String == "GUID_partition_scheme"})?["dev-entry"] as? String,matches(disk,"^/dev/disk[0-9]+$") else{throw Rejected.guardFailed}
+  let attached=try plist(command("/usr/sbin/diskutil",["image","attach","--plist","--readOnly","--noMount",output+"/disk.img"]))
+  guard let entries=attached["system-entities"] as? [[String:Any]] else{throw Rejected.guardFailed}
+  let wholeDisks=entries.filter{entry in guard let device=entry["dev-entry"] as? String else{return false};return matches(device,"^(?:/dev/)?disk[0-9]+$")}
+  try require(wholeDisks.count==1)
+  let attachedRoot=wholeDisks[0],device=attachedRoot["dev-entry"] as! String
+  let disk=device.hasPrefix("/dev/") ? device : "/dev/"+device
   phase="partition-layout";var mainBytes:Int64=0,freeBytes:Int64=0,recoveryBytes:Int64=0
   do {
+   try require(attachedRoot["content-hint"] as? String == "GUID_partition_scheme")
    let listing=try plist(command("/usr/sbin/diskutil",["list","-plist",disk]))
    guard let roots=listing["AllDisksAndPartitions"] as? [[String:Any]],roots.count==1,let root=roots.first,let partitions=root["Partitions"] as? [[String:Any]],let physical=root["DeviceIdentifier"] as? String else{throw Rejected.guardFailed}
    try require("/dev/"+physical==disk && integer(root["Size"])==diskBytes)
@@ -125,8 +130,8 @@ final class Producer {
    mainBytes=try integer(c["CapacityCeiling"]);freeBytes=try integer(c["CapacityFree"]);recoveryBytes=try integer(recovery[0]["Size"])
    try require(mainBytes>=100_000_000_000 && mainBytes<=diskBytes && integer(main[0]["Size"])==mainBytes && freeBytes>=64_000_000_000 && freeBytes<=mainBytes && recoveryBytes>0 && recoveryBytes<=16_000_000_000)
    let roles=Set(volumes.flatMap{($0["Roles"] as? [String]) ?? []});try require(roles.contains("System") && roles.contains("Data"))
-  }catch{_ = try? command("/usr/bin/hdiutil",["detach",disk]);throw error}
-  _=try command("/usr/bin/hdiutil",["detach",disk]);try require(!cancelled);try source.unchanged();try directory(output)
+  }catch{_ = try? command("/usr/sbin/diskutil",["eject",disk]);throw error}
+  _=try command("/usr/sbin/diskutil",["eject",disk]);try require(!cancelled);try source.unchanged();try directory(output)
   phase="stopped-disk-hash";let diskFile=try Held(output+"/disk.img",maximum:diskBytes),auxiliary=try Held(output+"/nvram.bin",maximum:134_217_728)
   let result:[String:Any]=["kind":"aglit-native-mac-template-capacity-v1","diskBytes":diskBytes,"diskFileBytes":diskFile.original.st_size,"diskSha256":try diskFile.digest(),"restoreSha256":input["restoreSha256"]!,"restoreBytes":input["restoreBytes"]!,"restoreBuild":restoreBuild,"osMajor":osMajor,"mainContainerBytes":mainBytes,"mainContainerFreeBytes":freeBytes,"recoveryPartitionBytes":recoveryBytes,"configurationSha256":sha(configuration),"auxiliaryStorageSha256":try auxiliary.digest(),"capacityQualified":true,"bootstrapQualified":false,"runtimeReady":false,"distributionEligible":false]
   try source.unchanged();try require(getppid()==parentPid && !cancelled);let bytes=try json(result);try writeNew(output+"/capacity.json",bytes);finished=true;FileHandle.standardOutput.write(bytes+Data([10]));exit(0)
