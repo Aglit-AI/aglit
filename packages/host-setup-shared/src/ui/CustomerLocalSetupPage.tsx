@@ -13,8 +13,6 @@ import { customerSetupFailureDetails, type CustomerSetupFailureDetails } from '.
 import { computerSetupTerms } from '../contracts/customer-computer-setup';
 import { customerOAuthDeviceOnlyProviders, customerOAuthUnsupportedProviders, type CustomerModelAccountView, type CustomerOAuthProvider } from '../contracts/customer-oauth-account';
 import productIntro from './product-intro-copy.json';
-import subscriptionCopy from './subscription-copy.json';
-import { ProductIntroduction, productIntroductionButton } from './ProductIntroduction';
 
 const initialDraft: CustomerLocalDraft = { employeeName: customerDefaultEmployeeName, providers: [],
   primaryProvider: null, model: null, systemPrompt: '' };
@@ -50,7 +48,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [downloadedFactorySelected, setDownloadedFactorySelected] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
-  const [introDismissed, setIntroDismissed] = useState(false);
   const [creationResources, setCreationResources] = useState<ComputerSetupResources | null>(null);
   const creationAllocation = creationResources ?? state?.resourceOffer?.defaults;
   const allocationValid = (() => { try { if(creationAllocation) parseComputerSetupResources(creationAllocation,state?.resourceOffer); return true; } catch { return false; } })();
@@ -294,9 +291,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
     disabled={busy} onClick={() => setSelectedStep(step - 1)}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-5 w-5" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7" strokeLinecap="round" strokeLinejoin="round" /></svg>
   </button>;
-  if (!embedded && !accountsOnly && !initializing && !busy && !error && state?.vm.state === 'new' && !introDismissed) return <main className="min-h-screen bg-white text-neutral-950">
-    <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={() => setIntroDismissed(true)}>Continue setup</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.accountTrial} Nothing is charged unless you choose to purchase. Local mini computer use remains available.</p></div>} />
-  </main>;
   if (!embedded && !accountsOnly && state?.vm.manuallyStopped === true) return <main className="flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950">
     <div className="w-full max-w-sm space-y-6 text-center">
       <CustomerSetupStateHeader active={busy} title={<>{draft.employeeName || customerDefaultEmployeeName} is stopped</>}
@@ -334,7 +328,6 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
   return (
     <main className={embedded ? `relative ${accountsOnly ? "w-full max-w-xl " : step > 0 ? "pt-16 " : ""}text-neutral-950` : "relative flex min-h-screen items-center justify-center bg-white px-6 py-16 text-neutral-950"}>
       {backNavigation}
-      {!embedded && !accountsOnly && step === 0 && state?.vm.state === 'new' && introDismissed ? <button type="button" aria-label="Back to introduction" className="absolute left-5 top-5 inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-700 hover:bg-neutral-100" disabled={busy} onClick={() => setIntroDismissed(false)}><span aria-hidden="true">‹</span></button> : null}
       <style>{`
         @keyframes aglit-setup-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: no-preference) { .aglit-setup-step:not([hidden]) { animation: aglit-setup-enter 240ms ease-out both; } }
