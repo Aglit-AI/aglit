@@ -84,6 +84,10 @@ setup approvals. Unknown receipt versions or mismatched enrollment fail closed.
 
 `prepare-windows-system-prompt-identity.cjs` runs before API compilation;
 `after-pack.js` copies the same helper and descriptor before resource sealing.
+Both direct compiler entries prepare it, and Pipeline prepares it after interface
+cache restoration but before hashing API/Electron inputs. Native source, compiler
+recipe and installer transport participate in those inputs; cached interface
+outputs cannot supply or remove the identity used to select compiled artifacts.
 The installer logic and migrations belong to Desktop updates; Host only invokes
 the sealed Desktop installer during initial guest provisioning. Existing
 installations do not depend on reconnect rerunning guest tool bootstrap.
@@ -199,8 +203,9 @@ The final native source generation is
 with executable SHA-256
 `612a5a1844cb04fd3efa3e048a0db51c0f20512c6f7fdb728a067c3d93032be7`.
 The packaging resource helper was exercised against those bytes. The final
-generation repeated Allow/replay/no-prompt; Deny had passed before the final
-installer/source-identity changes, with unchanged native dialog handling.
+generation passed Allow and Deny, requester completion/cancellation, replay
+rejection and final `no_prompt`. A later pre-merge verification repeated Deny
+and its cancellation/replay/no-prompt checks after integrating current master.
 
 This establishes local component behavior, persistent enrollment, startup reuse,
 helper restart and versioned native migration. Activation through the normal
