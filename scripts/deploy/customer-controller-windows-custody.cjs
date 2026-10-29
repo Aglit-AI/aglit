@@ -159,14 +159,30 @@ if($r.operation -ceq 'file'){
  if($rows.Count -ne 2){throw 'Actual queue ancestors required'}
  [pscustomobject]@{kind='aglit-windows-build-queue-proof-v1';sid=$sid;processes=$rows;finiteRoot=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp');interpreter=$interpreter}|ConvertTo-Json -Depth 4 -Compress
 }else{throw 'Unknown native operation'}
-}catch{[Console]::Error.Write(('Windows build custody denied: '+$stage));exit 1}
+}catch{
+ $category=''
+ if($stage -cin @('native-detach-source','native-source-lease-file')){
+  $cause=$_.Exception;for($depth=0;$depth -lt 4 -and $cause.InnerException;$depth++){$cause=$cause.InnerException}
+  $code=if($cause -is [ComponentModel.Win32Exception]){$cause.NativeErrorCode}else{$cause.HResult -band 0xffff}
+  $category=if($code -eq 32){'sharing-violation'}elseif($code -eq 5){'access-denied'}elseif($code -in @(2,3)){'not-found'}else{'source-validation'}
+ }
+ [Console]::Error.Write(('Windows build custody denied: '+$stage+$(if($category){': '+$category}else{''})));exit 1
+}
 `;
 const sourcePreparationMethods=String.raw`
  // Only cold source preparation can read a multi-link inode. Ordinary
  // Metadata/Read admission remains single-link and is mandatory after replace.
  static Info LinkedSourceMetadata(SafeFileHandle handle){Info value;if(handle.IsInvalid||!GetFileInformationByHandle(handle,out value)||value.Links<2||(value.Attributes&0x410)!=0)throw new InvalidOperationException();return value;}
- static byte[] OwnerDacl(SafeFileHandle handle,string sid){IntPtr owner,group,dacl,sacl,descriptor;if(GetSecurityInfo(handle,1,5,out owner,out group,out dacl,out sacl,out descriptor)!=0||descriptor==IntPtr.Zero)throw new InvalidOperationException();try{uint length=GetSecurityDescriptorLength(descriptor);if(length<20||length>65536)throw new InvalidOperationException();byte[] bytes=new byte[length];Marshal.Copy(descriptor,bytes,0,(int)length);var acl=new RawSecurityDescriptor(bytes,0);if(acl.Owner==null||acl.Owner.Value!=sid)throw new InvalidOperationException();return bytes;}finally{LocalFree(descriptor);}}
+ static byte[] OwnerDacl(SafeFileHandle handle,string sid){IntPtr owner,group,dacl,sacl,descriptor;if(GetSecurityInfo(handle,1,7,out owner,out group,out dacl,out sacl,out descriptor)!=0||descriptor==IntPtr.Zero)throw new InvalidOperationException();try{uint length=GetSecurityDescriptorLength(descriptor);if(length<20||length>65536)throw new InvalidOperationException();byte[] bytes=new byte[length];Marshal.Copy(descriptor,bytes,0,(int)length);var acl=new RawSecurityDescriptor(bytes,0);if(acl.Owner==null||acl.Owner.Value!=sid)throw new InvalidOperationException();return bytes;}finally{LocalFree(descriptor);}}
  static bool EqualBytes(byte[] a,byte[] b){if(a.Length!=b.Length)return false;for(int i=0;i<a.Length;i++)if(a[i]!=b[i])return false;return true;}
+ // ReplaceFile can mark the preserved DACL auto-inherited without changing
+ // its owner, protection or any ACE. Compare every substantive field exactly.
+ static bool EqualReplacedOwnerDacl(byte[] before,byte[] after){
+  var a=new RawSecurityDescriptor(before,0);var b=new RawSecurityDescriptor(after,0);
+  if(a.Owner==null||b.Owner==null||!a.Owner.Equals(b.Owner)||!Object.Equals(a.Group,b.Group)||a.ResourceManagerControl!=b.ResourceManagerControl||
+   (a.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)!=(b.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)||a.DiscretionaryAcl==null||b.DiscretionaryAcl==null)return false;
+  var first=new byte[a.DiscretionaryAcl.BinaryLength];var second=new byte[b.DiscretionaryAcl.BinaryLength];a.DiscretionaryAcl.GetBinaryForm(first,0);b.DiscretionaryAcl.GetBinaryForm(second,0);return EqualBytes(first,second);
+ }
  public static Proof SourceLeaseFile(string file,string sid){string parent=Path.GetDirectoryName(file);using(SafeFileHandle held=CreateFile(parent,0x20080,1,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){Info before=Metadata(held);if((before.Attributes&0x10)==0||!String.Equals(NativePath(held),parent,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(held,sid,true);using(var database=CreateFile(file,0x20080,7,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){Info info=Metadata(database);long length=((long)info.HighSize<<32)|info.LowSize;if((info.Attributes&0x10)!=0||length<0||length>65536||!String.Equals(NativePath(database),file,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(database,sid,true,false,true);if(!Same(before,Metadata(held)))throw new InvalidOperationException();Access(held,sid,true);return new Proof{sid=sid,identity=info.Volume.ToString("x8")+":"+info.HighIndex.ToString("x8")+info.LowIndex.ToString("x8"),bytes=length,sha256=null,@private=true};}}}
  public static Proof DetachSource(string file,string sid,long maximum){
   var parents=new System.Collections.Generic.List<SafeFileHandle>();var names=new System.Collections.Generic.List<string>();
@@ -196,11 +212,13 @@ const sourcePreparationMethods=String.raw`
      // ReplaceFile preserves the original file owner/DACL. Close the staged
      // stream before replacement; its private canonical sibling is re-admitted.
      target.Dispose();target=null;
-     using(var staged=CreateFile(temporary,0x20081,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
+     // Metadata-only custody avoids conflicting with ReplaceFile's exclusive
+     // replacement open; retain the handle and deny data writes throughout.
+     using(var staged=CreateFile(temporary,0x20080,ReadAndDeleteShare,IntPtr.Zero,3,0x2200000,IntPtr.Zero)){
       Info value=Metadata(staged);if(value.Volume!=outputIdentity.Volume||value.HighIndex!=outputIdentity.HighIndex||value.LowIndex!=outputIdentity.LowIndex||!String.Equals(NativePath(staged),temporary,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException();Access(staged,sid,true);
       if(!Same(before,LinkedSourceMetadata(original)))throw new InvalidOperationException();
       File.Replace(temporary,file,null);
-      Info installed=Metadata(staged);if(!String.Equals(NativePath(staged),file,StringComparison.OrdinalIgnoreCase)||!EqualBytes(security,OwnerDacl(staged,sid)))throw new InvalidOperationException();Access(staged,sid,false);
+      Info installed=Metadata(staged);if(!String.Equals(NativePath(staged),file,StringComparison.OrdinalIgnoreCase)||!EqualReplacedOwnerDacl(security,OwnerDacl(staged,sid)))throw new InvalidOperationException();Access(staged,sid,false);
      }
     }
     Proof proof=Read(file,sid,false,maximum,false,true);if(proof.bytes!=size||proof.sha256!=BitConverter.ToString(digest).Replace("-","").ToLowerInvariant())throw new InvalidOperationException();return proof;
@@ -221,8 +239,9 @@ function native(operation,file,maximum,privacy,bytes){need(process.platform==='w
  let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',command],{input:(sourceOperation?Buffer.from(programScript,'utf8').toString('base64')+'\n':'')+JSON.stringify(request),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files','empty-files','detach-source'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files','empty-files','detach-source'].includes(operation)?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-write-private-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
-  throw Error(`Native Windows build custody unavailable (${code}${stage?': '+stage:''})`);
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-public-git-directories|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-empty-files|native-create-directory|native-write-private-file|native-detach-source|native-source-lease-file|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const sourceFailure=/^Windows build custody denied: (native-detach-source|native-source-lease-file): (sharing-violation|access-denied|not-found|source-validation)$/.exec(diagnostic);
+  throw Error(`Native Windows build custody unavailable (${code}${sourceFailure?': '+sourceFailure[1]+': '+sourceFailure[2]:stage?': '+stage:''})`);
  }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
 }
