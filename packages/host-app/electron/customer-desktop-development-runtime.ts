@@ -334,7 +334,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
  print('verified')
 `;
 const idleInspection=String.raw`
-import os,sys,json,sqlite3,stat
+import os,sys,json,sqlite3,stat,re
 root=sys.argv[1];uid=os.getuid()
 def directory(p):
  s=os.lstat(p)
@@ -370,15 +370,51 @@ if os.path.lexists(jobs):
  directory(os.path.dirname(jobs));directory(jobs)
  identity=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_mtime_ns,s.st_ctime_ns)
  before=identity(os.lstat(jobs))
+ history=[]
+ def require_native_closure(pid):
+  if type(pid) is not int or not 1<pid<2147483648: raise RuntimeError('Original invocation process required')
+  # Canonical provider retirement also checks the detached process group. A
+  # missing leader alone does not prove that its native children have exited.
+  for target in (pid,-pid):
+   try: os.kill(target,0)
+   except ProcessLookupError: continue
+   except OSError: raise RuntimeError('Original invocation process closure unavailable')
+   raise RuntimeError('Guest provider work must finish before initial source activation')
+ fields={'streamId','agentId','sessionId','taskId','sessionPath','startTime','pid','ownerProcessPid','status','provider','model','codexSessionId','grokSessionId','lastActivity','prewarm','hiddenUntilUserMessage','awaitingUserMessage','pausedByUser','finalized','hasPendingApproval','releasedAt','releaseReason'}
  with os.scandir(jobs) as entries:
-  for entry in entries:
-   # The provider launch contract leaves this directory after releasing its
-   # claims. Only its positively empty, original directory is idle history.
-   if entry.name!='launch-claims': raise RuntimeError('Guest provider work must finish before initial source activation')
-   directory(entry.path);claim=identity(os.lstat(entry.path))
-   with os.scandir(entry.path) as claims:
-    if next(claims,None) is not None: raise RuntimeError('Guest provider work must finish before initial source activation')
-   if identity(os.lstat(entry.path))!=claim: raise RuntimeError('Original invocation registry changed')
+  for index,entry in enumerate(entries):
+   if index>=128: raise RuntimeError('Bounded original invocation registry required')
+   # The provider launch contract leaves its directory after releasing claims.
+   # Its original, positively empty directory carries no remaining launch.
+   if entry.name=='launch-claims':
+    directory(entry.path);claim=identity(os.lstat(entry.path))
+    with os.scandir(entry.path) as claims:
+     if next(claims,None) is not None: raise RuntimeError('Guest provider work must finish before initial source activation')
+    if identity(os.lstat(entry.path))!=claim: raise RuntimeError('Original invocation registry changed')
+    continue
+   if not entry.name.endswith('.json'): raise RuntimeError('Original invocation registry required')
+   observed=regular(entry.path)
+   if stat.S_IMODE(observed.st_mode)!=0o600 or not 0<observed.st_size<=16384: raise RuntimeError('Original invocation record required')
+   fd=os.open(entry.path,os.O_RDONLY|os.O_NOFOLLOW)
+   try:
+    if identity(os.fstat(fd))!=identity(observed): raise RuntimeError('Original invocation record changed')
+    source=os.read(fd,16385)
+    if len(source)!=observed.st_size or identity(os.fstat(fd))!=identity(observed) or identity(os.lstat(entry.path))!=identity(observed): raise RuntimeError('Original invocation record changed')
+    record=json.loads(source)
+   finally: os.close(fd)
+   # Match the canonical supervisor's released/stopped/ended history contract,
+   # retaining unknown or held work. History is observed, never removed here.
+   if not isinstance(record,dict) or set(record)-fields or record.get('status') not in ('released','stopped','ended'): raise RuntimeError('Guest provider work must finish before initial source activation')
+   if record.get('pausedByUser') is not False or record.get('hasPendingApproval') is not False or type(record.get('finalized')) is not bool or any(record.get(key) is not None and record.get(key) is not False for key in ('prewarm','hiddenUntilUserMessage','awaitingUserMessage')): raise RuntimeError('Guest provider work must finish before initial source activation')
+   for key in ('streamId','agentId','sessionId'):
+    if not isinstance(record.get(key),str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',record[key]): raise RuntimeError('Original invocation session required')
+   if entry.name!=record['streamId']+'.json' or record.get('sessionPath')!=os.path.join(root,'agents',record['agentId'],'sessions',record['sessionId']): raise RuntimeError('Original invocation session required')
+   directory(record['sessionPath'])
+   for key in ('pid','ownerProcessPid'): require_native_closure(record.get(key))
+   history.append((entry.path,identity(observed),record['pid'],record['ownerProcessPid']))
+ for file,observed,pid,owner_pid in history:
+  require_native_closure(pid);require_native_closure(owner_pid)
+  if identity(regular(file))!=observed: raise RuntimeError('Original invocation record changed')
  if identity(os.lstat(jobs))!=before: raise RuntimeError('Original invocation registry changed')
 print('idle')
 `;
