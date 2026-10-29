@@ -85,9 +85,9 @@ function prepareCustomerNativePublicAssets(input) {
  const freshWindowsDirectory=file=>{if(windows)createdWindowsPaths.add(file);};
  const checkedDirectories=new Set([profile,path.dirname(profile)]);
  const directory=(root,relative)=>{inspect(root,true,true);let target=root;const unchecked=[];
-  const flush=()=>{protectWindows([...pendingWindowsPaths,...unchecked]);unchecked.length=0;};
+  const flush=()=>{if(unchecked.length)protectWindows(unchecked);unchecked.length=0;};
   for(const segment of relative.split('/')){if(!segment||segment==='.'||segment==='..')fail();target=path.join(target,segment);
-   if(!fs.existsSync(target)){flush();fs.mkdirSync(target,{mode:0o700});freshWindowsDirectory(target);}inspect(target,true,true);
+   if(!fs.existsSync(target)){flush();flushWindowsPaths();fs.mkdirSync(target,{mode:0o700});freshWindowsDirectory(target);}inspect(target,true,true);
    if(!checkedDirectories.has(target)){if(!createdWindowsPaths.has(target))unchecked.push(target);checkedDirectories.add(target);}}
   flush();return target;};
  const bytes=file=>{const before=inspect(file,false,false);if(before.size>16*1024*1024)fail();const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const held=fs.fstatSync(fd);if(held.ino!==before.ino||held.dev!==before.dev||held.size!==before.size)fail();const value=fs.readFileSync(fd),after=fs.fstatSync(fd),current=fs.lstatSync(file);
