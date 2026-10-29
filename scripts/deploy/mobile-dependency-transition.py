@@ -16,6 +16,9 @@ PHASE = 'bootstrap'
 REFUSALS = {'Original Darwin mobile owner required': 'platform-context', 'Bounded mobile admission required': 'request-bounds', 'Closed source admission required': 'request-shape', 'Original source and native ABI required': 'source-abi', 'Original mobile helper source required': 'source-root', 'Original mobile ancestry changed account': 'ancestry-account', 'Original native mobile build caller required': 'mobile-caller', 'Original heavy owner occurrence required': 'heavy-owner', 'Original inner mobile caller must be under its heavy owner': 'mobile-inner', 'Only the original matching waiting mobile outer caller is admitted': 'mobile-outer', 'Original mobile caller native working directory changed': 'caller-cwd', 'Original heavy invocation namespace required': 'lease-namespace', 'Original mobile lease changed': 'lease-fields', 'Closed frozen source control required': 'control-shape', 'Original authored source input required': 'control-path', 'Frozen source bytes changed': 'control-bytes', 'Original heavy wrapper source differs': 'wrapper-bytes', 'Original build HEAD differs': 'source-head', 'Original PackageCD selector missing': 'config-selector', 'Original PackageCD source selector differs': 'config-fields', 'Original configured target/ABI source required': 'config-target', 'Unique original PackageCD target required': 'config-unique', 'Original mobile ancestry changed': 'ancestry-recheck', 'Original target selector changed': 'config-recheck', 'Frozen mobile source changed': 'source-recheck', 'Original heavy owner changed': 'lease-recheck'}
 
 
+REFUSALS.update({code: code for code in ['lease-owned-namespace', 'lease-owned-volume', 'lease-owned-parent', 'lease-owned-file', 'lease-owned-mode', 'lease-owned-open', 'lease-owned-bytes', 'lease-owned-schema']})
+
+
 class AdmissionRefused(RuntimeError):
     def __init__(self, message):
         self.code = REFUSALS.get(message, 'predicate-refused')
@@ -82,7 +85,9 @@ def main():
           and re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', relative.parts[1])),
          'Original heavy invocation namespace required')
     lease_file = lease_root / 'build.lease/owner.json'
-    lease_raw, lease = core['held_record'](lease_file, 65536)
+    reader = runpy.run_path(str(root / 'scripts/deploy/package-dependency-heavy-lease.py'),
+                            run_name='mobile_owned_heavy_control')['OwnedHeavyLease'](core, root, lease_file, need)
+    lease_raw, lease = reader.read()
     need(set(lease) == {'pid', 'label', 'family', 'hostname', 'cwd', 'startedAt', 'heartbeatAt'}
          and lease['pid'] == heavy_pid and lease['family'] == 'build' and lease['hostname'] == os.uname().nodename,
          'Original mobile lease changed')
@@ -149,10 +154,11 @@ def main():
         need(core['held_record'](filename, 262144)[0] == original, 'Original target selector changed')
     for filename, expected in controls:
         need(hashlib.sha256(Path(filename).read_bytes()).hexdigest() == expected, 'Frozen mobile source changed')
-    latest_lease = core['held_record'](lease_file, 65536)[1]
+    latest_lease = reader.read()[1]
     need({k: v for k, v in latest_lease.items() if k != 'heartbeatAt'} ==
          {k: v for k, v in lease.items() if k != 'heartbeatAt'},
          'Original heavy owner changed')
+    need(core['occurrence'](heavy_pid) == heavy[0]['native'], 'Original heavy owner changed')
     print(json.dumps({'kind': 'aglit-mobile-dependency-transition-admission-v1', 'version': 1,
                       'sourceRoot': str(root), 'sourceCommit': request['source'], 'abi': request['abi'],
                       'target': configs[0], 'mobileOwner': mobile[0]['native'], 'heavyOwner': heavy[0]['native'],

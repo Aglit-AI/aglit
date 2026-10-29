@@ -17,6 +17,7 @@ inputs:
   - ../../scripts/deploy/mobile-release-version.cjs
   - ../../scripts/deploy/mobile-dependency-scope.cjs
   - ../../scripts/deploy/mobile-dependency-transition.py
+  - ../../scripts/deploy/package-dependency-heavy-lease.py
   - ../../scripts/deploy/package-build-dependencies.cjs
   - ../../scripts/deploy/native-package-manager.cjs
   - ../../scripts/deploy/package-release-version.cjs
