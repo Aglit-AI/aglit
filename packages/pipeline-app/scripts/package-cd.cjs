@@ -107,6 +107,10 @@ async function run(directory, args, sourceCommit, stateDirectory, onCommand, nat
   const command = nativePackageManager('pnpm');
   const env = { ...process.env, NX_DAEMON:'false', AGLIT_PACKAGE_CD_SOURCE_COMMIT: sourceCommit, AGLIT_PACKAGE_CD_STATE_DIRECTORY:stateDirectory };
   delete env[sourcePolicy.ENV];
+  // Scope generated branding to the package actually dispatched, rather than
+  // inheriting a stale launcher value through nested package lifecycles.
+  delete env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY;
+  if(args.length===4&&args[0]==='--dir'&&args[2]==='run'&&/^packages\/[a-z0-9-]+$/.test(args[1]))env.AGLIT_PACKAGE_CD_PACKAGE_DIRECTORY=args[1];
   delete env.AGLIT_PACKAGE_CD_NATIVE_BUILD_INPUT;
   delete env.AGLIT_PACKAGE_CD_EMPLOYEE_ID;
   delete env.AGLIT_PACKAGE_CD_QUALIFICATION_CHANNEL;

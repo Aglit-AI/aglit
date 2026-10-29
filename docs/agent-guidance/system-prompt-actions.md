@@ -6,8 +6,8 @@ desktop authorization. Browser-only execution cannot use these actions. Risk
 metadata is not authorization. Neither action accepts credentials, coordinates,
 window identifiers, scripts or an executable path.
 
-Inspection reports `no_prompt`, an explicit unavailable reason, or a supported
-prompt with a summary and an opaque UUID challenge. A challenge belongs to the
+Inspection reports `no_prompt`, an explicit unavailable reason, or `pending`
+with a summary and an opaque UUID challenge. A challenge belongs to the
 current agent/session, expires after 30 seconds, and is replaced by another
 inspection from that session. Response accepts `challenge_id` and `response`
 (`allow_once` or `deny`). The backend consumes the challenge before attempting
@@ -28,11 +28,9 @@ sequenceDiagram
     Provider-->>Agent: Result
 ```
 
-The Mac implementation targets only Apple's system-volume SecurityAgent and its
-English Keychain access dialog with exactly `Allow`, `Always Allow` and `Deny`.
-`allow_once` invokes only `Allow`. Any editable field causes
-`credential_required`; field contents are never read. Existing Accessibility
-permission is required and is not changed by inspection.
+Mac dispatch preserves the separately maintained `DesktopService` implementation
+for Keychain and Passwords prompts, including its existing device-credential
+handoff. The Windows service in this directory does not replace that handler.
 
 The Windows implementation verifies the system `consent.exe` Microsoft
 signature, original process creation time, interactive session and window. It
@@ -71,6 +69,23 @@ enrollment. A normal provider has no broker authority until its native bootstrap
 explicitly admits the current process. This development adapter does not install
 a permanent production service or qualify production packaging.
 
+For an already authorized Windows VM, invoke the development entry as
+`node driver.cjs <compiled-PromptBroker.exe> --provisioned <private-control-directory>`.
+It emits `provisioning_admission_pending` with the public plan pathname, plan
+hash and backend PID; the HMAC key stays in the private plan. The existing
+owner-bound elevated guest provisioning channel verifies the plan hash, original
+backend PID/birth/SID/interactive session and exact executable hash, then invokes
+`PromptBroker.exe --install <plan> <plan-sha256>` directly. This uses the channel's
+existing privilege and opens no bootstrap UAC prompt. It neither grants privilege
+to the limited backend nor makes an environment flag an authorization capability.
+
+The explicit development control directory must have a protected owner/SYSTEM-only
+DACL. The operator atomically publishes one closed interface request at a time as
+`command.json` and waits for its receipt before another request. `open_uac` remains
+the fixed `whoami.exe /?` request. `close` ends the original admission. Retain the
+normal six-minute task limit, observe actual child completion and remove only the
+exact completed operator tasks. No automatic response loop is provided.
+
 The native executable must also meet the host's existing Application Control
 signing policy. A UAC approval is not code-integrity admission. Windows launch
 error `4551` (`ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`) means the executable is
@@ -95,3 +110,28 @@ exercise the affected original action separately.
 Platform acceptance requires an actual supported prompt, both response choices,
 stale/replayed challenge rejection, and the original affected operation afterward.
 Syntax checks and a `no_prompt` result do not qualify prompt interaction.
+
+## Windows local guest verification
+
+On October 29, 2026, the original enrolled Windows VM on the developer PC admitted
+the helper through its existing elevated provisioning transport while a separate
+limited process in interactive session 1 called `SystemPromptService`, the same
+handler used by provider dispatch. A real secure-desktop `whoami.exe /?` UAC
+prompt was inspected, `allow_once` returned `responded`, the prompt disappeared
+and the requesting process exited successfully. Reusing its challenge returned
+`invalid_challenge`. A second real prompt was inspected and `deny` returned
+`responded`; that requester reported cancellation. A final inspection returned
+`no_prompt`. Neither setup nor response required a human click. These checks were
+repeated with the final shared `pending` status and `expires_at` receipt.
+
+The native UI/broker source generation was
+`e5ef1b082a3022f571a0ca1ff645cb428560fa9dced16c4f0b9972781fffc23e`.
+The guest and physical host have independent Application Control state: a blocked
+physical-host build does not establish the same block in its enrolled guest.
+Always inspect the actual target without changing either machine's policy.
+
+This establishes local native-handler behavior through the development adapter.
+It does not establish activation through the running Desktop API, permanent
+install-once service enrollment, versioned migration/update delivery, or packaged
+product acceptance. Those remain separate integration gates; do not advertise
+this finite development admission as a completed production installation.

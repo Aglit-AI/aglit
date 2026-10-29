@@ -90,6 +90,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
  const esbuild=require(resolve('esbuild'));
  const sourceUiDefine={__AGLIT_SOURCE_HOST_UI__:sharedDesktop?'true':'false'};
  const alias={'@aglit-ai/types':path.resolve(root,'../types/src/provider-types.ts'),'@aglit-ai/host-setup-shared/oauth-proxy-release':path.resolve(root,'../host-setup-shared/src/contracts/oauth-proxy-release.cjs')};
+ for(const name of ['account-model-default','customer-oauth-account','customer-mac-store-engine'])alias['@aglit-ai/host-setup-shared/contracts/'+name]=path.resolve(root,'../host-setup-shared/src/contracts/'+name+'.ts');
  if(process.platform==='win32'){
   const entry=await esbuild.build({entryPoints:[path.resolve(root,'../desktop-app/electron/customer-windows-development-entry.ts')],bundle:true,write:false,platform:'node',format:'cjs',target:'node22',external:['electron','original-fs'],loader:{'.cs':'text','.ps1':'text'},alias,nodePaths:[tooling]});
   const bytes=Buffer.from(entry.outputFiles[0].contents),source=path.join(output,'windows-development-entry-source.cjs');
@@ -124,6 +125,7 @@ const resolve=name=>require.resolve(name,{paths:[root,tooling]});
 
  if(compileOnly){esbuild.stop();console.log('Host development compilation passed');return;}
  if(process.platform==='win32'&&!sharedDesktop&&!accountsOnly&&!(openVmm&&setupArgument))await require('./prepare-development-console.cjs')();
+ if(process.platform==='win32'){const helper=path.join(resources,'cli-proxy-api');if(!fs.existsSync(helper)){const {stageOAuthProxy}=await import('../../../scripts/dev/stage-oauth-proxy.mjs');await stageOAuthProxy(helper);}}
  const electron=require(resolve('electron'));
  const env={...process.env,NODE_ENV:'development'};delete env.ELECTRON_RUN_AS_NODE;
  if(process.platform==='win32')for(const key of Object.keys(env))if(key.startsWith('AGLIT_')||['NODE_OPTIONS','NODE_EXTRA_CA_CERTS','ELECTRON_OVERRIDE_DIST_PATH'].includes(key))delete env[key];

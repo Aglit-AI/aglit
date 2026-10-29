@@ -347,7 +347,7 @@ const readManagedCredential = (
 };
 
 /** System credentials belong only to the executing employee's local VM. */
-const readManagedSystemCredential = async (
+export const readManagedSystemCredential = async (
   requestedUsername: string | null,
   context?: ToolExecutionContext
 ): Promise<{ username: string; password: string; source: string } | null> => {

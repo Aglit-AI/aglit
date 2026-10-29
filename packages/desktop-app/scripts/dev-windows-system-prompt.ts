@@ -11,6 +11,9 @@ import { admitWindowsSystemPromptBroker, requestWindowsSystemPromptBroker,
 // Build with esbuild --bundle --platform=node; pass the built native executable.
 const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
 const executable = path.resolve(process.argv[2] ?? '');
+const provisioned = process.argv[3] === '--provisioned';
+const commandDirectory = provisioned && process.argv[4] ? path.resolve(process.argv[4]) : undefined;
+if (process.argv.length > (provisioned ? 5 : 3) || (process.argv[3] && !provisioned)) throw new Error('Closed development options required.');
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
 function shellArgs(code: string): string[] {
@@ -41,7 +44,7 @@ async function close(): Promise<void> {
     for (const child of launchers) if (child.exitCode === null) write({ stage: 'pending_uac_request', pid: child.pid });
     if (sourceFile && fs.existsSync(sourceFile)) fs.unlinkSync(sourceFile);
     if (sourceDirectory && fs.existsSync(sourceDirectory)) fs.rmdirSync(sourceDirectory);
-    write({ stage: 'closed', nativeInstallerExited: installer?.exitCode !== null });
+    write({ stage: 'closed', nativeInstallerExited: installer ? installer.exitCode !== null : null });
   })();
   return closing;
 }
@@ -70,34 +73,41 @@ foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))
   // Values are passed through stdin JSON, not interpreted as PowerShell source.
   const bootstrap = `$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;
 try{$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$r.executable;$info.Arguments='--install "'+$r.plan+'" '+$r.sha256;$info.Verb='runas';$info.UseShellExecute=$true;$info.WindowStyle='Hidden';$p=[Diagnostics.Process]::Start($info);if(!$p){exit 198};$p.WaitForExit();exit $p.ExitCode}catch{$cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException};@{stage='setup_launch_failure';error_type=$cause.GetType().FullName;error_id=$_.FullyQualifiedErrorId}|ConvertTo-Json -Compress;if($cause -is [ComponentModel.Win32Exception]){exit $cause.NativeErrorCode};exit 199}`;
-  installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-  let launchOutput = '';
-  installer.stdout!.on('data', bytes => {
-    launchOutput += bytes;
-    if (launchOutput.length > 4096) return;
-    const end = launchOutput.indexOf('\n');
-    if (end < 0) return;
-    try {
-      const value = JSON.parse(launchOutput.slice(0, end));
-      if (value.stage === 'setup_launch_failure' && typeof value.error_type === 'string' &&
-          /^[A-Za-z0-9_.]{1,200}$/.test(value.error_type) && typeof value.error_id === 'string' && value.error_id.length < 200) {
-        write({ stage: value.stage, error_type: value.error_type, error_id: value.error_id });
-      }
-    } catch { /* Never forward raw launcher output or configuration. */ }
-    launchOutput = '';
-  });
-  installer.stdin!.end(JSON.stringify({ executable, plan: sourceFile, sha256: hash }));
-  installerDone = new Promise(resolve => installer!.once('close', code => {
-    write({ stage: 'installer_exited', code, reason: code === 4551 ? 'application_control_blocked' : undefined });
-    resolve(code);
-  }));
-  write({ stage: 'administrator_setup_pending', expires_in_seconds: 300,
-    backendPid: process.pid, installerPid: installer.pid, admissionId: id });
+  if (provisioned) {
+    // The existing owner-bound elevated guest provisioning channel launches
+    // --install directly. Never synthesize a click on the bootstrap's own UAC.
+    write({ stage: 'provisioning_admission_pending', plan: sourceFile, sha256: hash,
+      backendPid: process.pid, expires_in_seconds: 300 });
+  } else {
+    installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let launchOutput = '';
+    installer.stdout!.on('data', bytes => {
+      launchOutput += bytes;
+      if (launchOutput.length > 4096) return;
+      const end = launchOutput.indexOf('\n');
+      if (end < 0) return;
+      try {
+        const value = JSON.parse(launchOutput.slice(0, end));
+        if (value.stage === 'setup_launch_failure' && typeof value.error_type === 'string' &&
+            /^[A-Za-z0-9_.]{1,200}$/.test(value.error_type) && typeof value.error_id === 'string' && value.error_id.length < 200) {
+          write({ stage: value.stage, error_type: value.error_type, error_id: value.error_id });
+        }
+      } catch { /* Never forward raw launcher output or configuration. */ }
+      launchOutput = '';
+    });
+    installer.stdin!.end(JSON.stringify({ executable, plan: sourceFile, sha256: hash }));
+    installerDone = new Promise(resolve => installer!.once('close', code => {
+      write({ stage: 'installer_exited', code, reason: code === 4551 ? 'application_control_blocked' : undefined });
+      resolve(code);
+    }));
+    write({ stage: 'administrator_setup_pending', expires_in_seconds: 300,
+      backendPid: process.pid, installerPid: installer.pid, admissionId: id });
+  }
   // Keep the human approval window within the five-minute admission while
   // reserving at least one minute for native inspection/response and cleanup.
   const deadline = Math.min(Date.now() + 240000, expires - 60000);
   let ready = false;
-  while (Date.now() < deadline && installer.exitCode === null) {
+  while (Date.now() < deadline && (!installer || installer.exitCode === null)) {
     try {
       const receipt = await requestWindowsSystemPromptBroker({ operation: 'inspect' });
       if (receipt && typeof receipt === 'object' && 'status' in receipt) {
@@ -110,8 +120,25 @@ try{$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$r.executable;$in
   if (!ready) throw new Error('Administrator-admitted broker did not become ready.');
   fs.unlinkSync(sourceFile); fs.rmdirSync(sourceDirectory); sourceFile = undefined; sourceDirectory = undefined;
   write({ stage: 'ready', admissionId: id });
-  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-  for await (const line of input) {
+  async function* commands() {
+    if (!commandDirectory) {
+      const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+      try { for await (const line of input) yield line; } finally { input.close(); }
+      return;
+    }
+    // Explicit local developer control, separate from agent authorization. The
+    // original guest operator creates this private directory before launch.
+    native(`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$i=Get-Item -LiteralPath $r.directory -Force;$a=Get-Acl -LiteralPath $r.directory;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;if(!$i.PSIsContainer -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid -or !$a.AreAccessRulesProtected){throw 'Private operator directory required'};foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private operator directory required'}}`, { directory: commandDirectory });
+    const file = path.join(commandDirectory, 'command.json');
+    while (!closing && Date.now() < expires) {
+      if (fs.existsSync(file)) {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw new Error('Bounded developer command required.');
+        const line = fs.readFileSync(file, 'utf8'); fs.unlinkSync(file); yield line;
+      } else await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  for await (const line of commands()) {
     if (line.length > 4096) { write({ error: 'Bounded development command required.' }); continue; }
     try {
       const command = JSON.parse(line);
@@ -122,7 +149,7 @@ try{$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$r.executable;$in
         launcher.once('close', code => { launchers.delete(launcher); write({ stage: 'uac_request_exited', pid: launcher.pid, code }); });
         write({ stage: 'uac_requested', pid: launcher.pid });
       } else if (Object.keys(command).join(',') === 'action' && command.action === 'close') {
-        input.close(); break;
+        break;
       } else {
         const result = await service.execute(scope, command, async () => {
           if (closing || Date.now() >= expires) throw new Error('Original developer admission expired.');

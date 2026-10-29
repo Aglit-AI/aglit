@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '../../packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs';
+import {assertDirectory,assertFile,createPrivateDirectory} from '../../packages/host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 /** Dependency staging only. No build, signing, app launch, account or deployment. */
@@ -13,10 +14,9 @@ export async function stageOAuthProxy(directory, archiveFile) {
   const release = oauthProxyLibraryRelease.archive[`${process.platform}-${process.arch}`];
   if (!release || !path.isAbsolute(directory) || path.resolve(directory) !== directory || fs.existsSync(directory))
     throw new Error('New absolute OAuth helper directory on a supported platform required');
-  const parent = path.dirname(directory), entry = fs.lstatSync(parent);
-  if (!entry.isDirectory() || entry.isSymbolicLink() || entry.uid !== process.getuid?.() || (entry.mode & 0o022) || fs.realpathSync(parent) !== parent)
-    throw new Error('Owned canonical OAuth dependency parent required');
+  const parent = path.dirname(directory); assertDirectory(parent,false);
   const working = fs.mkdtempSync(path.join(parent, '.oauth-dependency-'));
+  const workingEntry=fs.lstatSync(working);
   try {
     let archive;
     if (archiveFile) {
@@ -37,26 +37,40 @@ export async function stageOAuthProxy(directory, archiveFile) {
       } finally { await reader.cancel().catch(() => undefined); }
     }
     if (hash(archive) !== release.sha256) throw new Error('Pinned vendor archive differs');
-    const archivePath = path.join(working, 'vendor.tar.gz'), staged = path.join(working, 'staged');
+    const windows=process.platform==='win32',executableName=windows?'cli-proxy-api.exe':'cli-proxy-api';
+    const archivePath = path.join(working, windows?'vendor.zip':'vendor.tar.gz'), staged = path.join(working, 'staged');
     fs.writeFileSync(archivePath, archive, { flag: 'wx', mode: 0o600 });
     fs.mkdirSync(staged, { mode: 0o700 });
-    await promisify(execFile)('/usr/bin/tar', ['-xzf', archivePath, '-C', staged, 'cli-proxy-api', 'LICENSE'],
+    if(windows){
+      const program=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;Add-Type -AssemblyName System.IO.Compression.FileSystem;$zip=[IO.Compression.ZipFile]::OpenRead($r.archive);try{foreach($name in @('cli-proxy-api.exe','LICENSE')){$matches=@($zip.Entries|Where-Object FullName -CEQ $name);if($matches.Count -ne 1 -or $matches[0].Length -gt 268435456){throw 'Fixed vendor entry required'};[IO.Compression.ZipFileExtensions]::ExtractToFile($matches[0],(Join-Path $r.destination $name),$false)}}finally{$zip.Dispose()}`;
+      await new Promise((resolve,reject)=>{
+        const child=execFile(path.win32.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',program],
+          {timeout:30000,maxBuffer:4096,windowsHide:true},error=>error?reject(Error('Pinned Windows OAuth extraction failed')):resolve());
+        child.stdin.end(JSON.stringify({archive:archivePath,destination:staged}));
+      });
+    }else await promisify(execFile)('/usr/bin/tar', ['-xzf', archivePath, '-C', staged, 'cli-proxy-api', 'LICENSE'],
       { timeout: 30000, maxBuffer: 4096 });
-    for (const name of ['cli-proxy-api', 'LICENSE']) {
+    for (const name of [executableName, 'LICENSE']) {
       const file = path.join(staged, name), stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || fs.realpathSync(file) !== file)
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || (!windows&&stat.uid !== process.getuid?.()) || fs.realpathSync(file) !== file)
         throw new Error('Original extracted vendor file required');
       const bytes = fs.readFileSync(file);
-      if (name === 'cli-proxy-api') {
+      if (name === executableName) {
         if (checkOAuthProxyExecutable(bytes, `${process.platform}-${process.arch}`) !== 'vendor') throw new Error('Original vendor executable required');
-      } else if (hash(bytes) !== oauthProxyLibraryRelease.licenseSha256) throw new Error('Pinned vendor license differs');
-      fs.chmodSync(file, name === 'LICENSE' ? 0o644 : 0o755);
+      } else if (hash(bytes) !== (windows?oauthProxyLibraryRelease.windowsLicenseSha256:oauthProxyLibraryRelease.licenseSha256)) throw new Error('Pinned vendor license differs');
+      if(!windows)fs.chmodSync(file, name === 'LICENSE' ? 0o644 : 0o755);
     }
-    fs.mkdirSync(directory, { mode: 0o700 });
-    for (const name of ['cli-proxy-api', 'LICENSE'])
+    createPrivateDirectory(directory);
+    for (const name of [executableName, 'LICENSE']) {
       fs.copyFileSync(path.join(staged, name), path.join(directory, name), fs.constants.COPYFILE_EXCL);
+      assertFile(path.join(directory,name),false);
+    }
     return { directory, version: oauthProxyLibraryRelease.version, sourceCommit: oauthProxyLibraryRelease.sourceCommit };
-  } finally { fs.rmSync(working, { recursive: true, force: true }); }
+  } finally {
+    const current=fs.lstatSync(working);
+    if(current.dev!==workingEntry.dev||current.ino!==workingEntry.ino||current.isSymbolicLink()||fs.realpathSync(working)!==working||path.dirname(working)!==parent)throw Error('Original OAuth staging directory required');
+    fs.rmSync(working, { recursive: true });
+  }
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   if (process.argv.length < 3 || process.argv.length > 4) throw new Error('Usage: stage-oauth-proxy.mjs new-absolute-directory [absolute-cached-vendor-archive]');

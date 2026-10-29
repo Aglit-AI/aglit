@@ -60,6 +60,7 @@ export type CustomerLocalSetupBridge = {
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
   connectProvider?(input: CustomerLocalProviderConnection): Promise<unknown>;
+  completeOAuthCode?(input: {provider:'grok';code:string}): Promise<unknown>;
   oauthProvider?(input: CustomerOAuthAccountRequest): Promise<CustomerOAuthAccountView>;
   chooseDownloadedFactory?(): Promise<{ selected: boolean }>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;

@@ -1,3 +1,5 @@
+import { DesktopService } from '../../../core/desktop-automation-service';
+import { readManagedSystemCredential } from '../system/tools/passwords-tool';
 import { container, singleton } from 'tsyringe';
 import { getToolSchema, DEFAULT_BROWSER_PROFILE_IDS, DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import type { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
@@ -28,6 +30,7 @@ export async function disposeAllCodexComputerProviders(): Promise<void> {
 export class CodexComputerProvider implements FirstPartyToolProvider {
   name = 'codex-computer'; requiresAuth = false;
   private service = new CodexComputerService();
+  private desktop?: DesktopService;
   private mobileService = new MobileComputerService(context => this.authorize('p1_codex_computer', context));
   private browserService = new CodexBrowserService();
   private systemPrompts = new SystemPromptService();
@@ -126,6 +129,7 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
         }
         await stop();
         if (args.action === 'close') {
+          this.desktop?.closeSystemPrompts({ agentId: context.agentId, sessionId: context.sessionId });
           try { await service.close(context.agentId, context.sessionId); }
           finally {
             for (const streamId of this.knownStreams.get(key) ?? []) {
@@ -139,6 +143,25 @@ export class CodexComputerProvider implements FirstPartyToolProvider {
       }
       await this.authorize(name, context);
       if (args.action === 'inspect_system_prompt' || args.action === 'respond_system_prompt') {
+        if (args.action === 'respond_system_prompt' &&
+          (typeof args.challenge_id !== 'string' ||
+           !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(args.challenge_id) ||
+           !['allow_once', 'deny'].includes(args.response))) throw Error('Invalid system prompt response.');
+        if (process.platform === 'darwin') {
+          this.scopes.add(key);
+          const desktop = this.desktop ??= container.resolve(DesktopService);
+          const scope = { agentId: context.agentId, sessionId: context.sessionId };
+          const authorize = () => this.authorize(name, context);
+          const native = args.action === 'inspect_system_prompt'
+            ? await desktop.inspectSystemPrompt(scope, authorize, context.abortSignal)
+            : await desktop.respondSystemPrompt(scope, args.challenge_id, args.response, authorize,
+                () => readManagedSystemCredential(null, context), context.abortSignal);
+          const success = ['pending', 'no_prompt', 'responded'].includes(native.status);
+          const result = { ...native, success, platform: 'mac',
+            supported: !['unsupported_prompt', 'ambiguous_prompt', 'accessibility_unavailable', 'native_unavailable', 'native_busy'].includes(native.status),
+            ...(!success ? { reason: native.status } : {}) };
+          return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result };
+        }
         const result = await this.systemPrompts.execute(
           { agentId: context.agentId, sessionId: context.sessionId },
           args.action === 'inspect_system_prompt' ? { action: args.action } :

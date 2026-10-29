@@ -2,9 +2,11 @@
   "title": "Aglit Pro",
   "description": "Personal use is free. Pro enables Anywhere Access so you can reach your mini computers from other devices.",
   "aiCredits": "AI credits are not included. Connect your own AI provider account; its usage limits and billing apply separately.",
-  "accountTrial": "New Aglit accounts include a 7-day free trial of Anywhere Access from account creation. Nothing is charged unless you choose to purchase Pro.",
+  "accountTrial": "New Aglit accounts include a 30-day free trial of Anywhere Access from account creation. Nothing is charged unless you choose to purchase Pro.",
   "requiredAccess": "After your free trial, Pro is required for Anywhere Access. Personal use of the app stays free.",
   "personalUse": "Free for personal use.",
   "proPlan": "Pro enables Anywhere Access.",
-  "enterprise": "Enterprise use requires a license. Contact support@aglit.ai for enterprise plans."
+  "enterprise": "Enterprise use requires a license. Contact support@aglit.ai for enterprise plans.",
+  "remoteLoginDescription": "Sign in to control your other computers.",
+  "remoteLoginRequirement": "Anywhere Access requires a subscription after your 30-day account trial."
 }

@@ -57,7 +57,7 @@ async function nativePnpm(config){
  return new Promise((resolve,reject)=>{
   // Same runner/all-package lanes remain held while the original global heavy
   // maintenance owner serializes legacy lanes, native CAS and metadata writers.
-  const child=spawn(process.execPath,[path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','pipeline-retention-native-pnpm','--wait-ms','0','--disk-mode','maintenance','--',process.execPath,path.join(sourceRoot,'scripts/deploy/native-pnpm-store.cjs'),'--prune',configPath],{env,stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,[path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','pipeline-retention-native-pnpm','--wait-ms','0','--disk-mode','maintenance','--',process.execPath,path.join(sourceRoot,'scripts/deploy/native-pnpm-maintenance.cjs'),'--prune',configPath],{env,stdio:['ignore','pipe','pipe']});
   let output='',failure;
   child.once('error',error=>{failure=error;});
   const capture=piece=>{if(Buffer.byteLength(output)+piece.length<=262144)output+=piece.toString('utf8');else failure ||= Error('Bounded native pnpm result required');};

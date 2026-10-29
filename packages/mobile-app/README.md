@@ -29,6 +29,10 @@ Mobile QA uses the attached physical phone. Check its connection and control rea
 
 When relaunching a physical iPhone dev client, the fresh Metro URL passed at launch takes precedence over the URL embedded in an earlier build. This lets a restarted host bridge proxy recover a stale development URL without reinstalling the app.
 
+Confirm that the phone requests the current Metro bundle before accepting its
+screenshots as proof. A development-signed embedded preview can launch
+successfully while continuing to run its older JavaScript.
+
 Use `pnpm --dir packages/mobile-app run ios:device:physical` only when native dependencies or native iOS project files changed and the physical-device app must be rebuilt. Use the workspace-pinned Node 20 for that native build path.
 
 ### On-device computer background work
@@ -53,6 +57,22 @@ once and assigns that same version to internal and production tracks in one Play
 edit, then requests review through the existing release adapter. Do not precede
 it with `deploy:internal`; the production stage already includes internal delivery.
 Store review and publication still follow the existing Play gates.
+
+### Startup and account access
+
+Signed-out launches open the device-local mobile computer setup. Its files and
+provider session stay in a separate native namespace from computers attached to
+signed-in accounts. The setup and local chat header offer optional Aglit sign-in;
+closing the local computer also exposes cloud login. Signed-out setup never
+adopts a legacy computer from an earlier account.
+
+The account icon opens the existing login screen; its Back button returns to
+the mobile computer. The login, shared product introduction and website read
+the headline from `packages/types/src/product-copy.json`.
+
+The on-device computer does not currently send completion or approval
+notifications. Remote-computer push notifications require Aglit sign-in and
+retain their account-bound encryption identity and verified sender enrollment.
 
 ### Resizable iOS windows and Duo acceptance
 
@@ -195,3 +215,9 @@ CocoaPods 1.16.2 lockfile preparation uses Ruby JSON 2.7.2. Pin that gem before
 loading CocoaPods; newer JSON serializers change generated podspec checksums.
 Validate with `pod install --deployment` from `ios/` under the actual Podfile
 configuration, rather than computing checksums with standalone `pod ipc spec`.
+
+### Mobile computer first-launch terms
+
+First launch shows the versioned Aglit Terms of Service and Privacy Policy before provider setup. The user must check acceptance and choose **Agree and continue**. Native code saves a device-only SecureStore receipt before mounting the computer or provider bridge; the host-opening boundary checks that receipt too. Later launches reuse the current receipt, while a terms-version change asks again. This acceptance grants no cloud or account access.
+
+The setup header keeps the account icon for optional sign-in. It does not offer **Open computer** before setup is complete. Desktop access after setup continues through the existing product controls. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.

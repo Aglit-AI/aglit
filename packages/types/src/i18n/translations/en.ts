@@ -1,3 +1,5 @@
+import productCopy from '../../product-copy.json';
+
 /**
  * English translations (base language)
  */
@@ -1242,7 +1244,7 @@ export const en = {
         titleSecondRest: 'agents.',
         titleThirdAccent: 'Real',
         titleThirdRest: 'results.',
-        subtitle: 'Give your agent a mini computer.',
+        subtitle: productCopy.headline,
       },
       tasks: {
         title: 'Tasks',
@@ -5866,17 +5868,17 @@ export const en = {
       brandName: 'Aglit AI',
       seo: {
         home: {
-          title: 'Aglit AI | Give your agent a mini computer',
+          title: `Aglit AI | ${productCopy.headline}`,
           description:
-            'Give your agent a mini computer with Aglit AI, explicit approvals, scoped permissions, and local-first control.',
+            `${productCopy.headline} with Aglit AI, explicit approvals, scoped permissions, and local-first control.`,
           keywords:
             'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent',
           ogImageAlt: 'Aglit AI secure computer agent platform',
         },
         app: {
-          title: 'Aglit AI App | Give your agent a mini computer',
+          title: `Aglit AI App | ${productCopy.headline}`,
           description:
-            'Give your agent a mini computer in the Aglit AI app with controlled access and approval workflows.',
+            `${productCopy.headline} in the Aglit AI app with controlled access and approval workflows.`,
           ogImageAlt: 'Aglit AI secure computer agent',
         },
         privacy: {
@@ -5957,7 +5959,7 @@ export const en = {
           titleSecondRest: 'agents.',
           titleThirdAccent: 'Real',
           titleThirdRest: 'results.',
-          tagline: 'Give your agent a mini computer.',
+          tagline: productCopy.headline,
           downloadMac: 'Download for Mac',
           downloadWindows: 'Download for Windows',
         },
@@ -6259,7 +6261,7 @@ export const en = {
         backToAglit: 'Back to Aglit',
         title: 'Security at Aglit AI',
         subtitle:
-          'Give your agent a mini computer. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
+          `${productCopy.headline}. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.`,
         sections: {
           approvalFirst: {
             title: 'Approval-first execution',

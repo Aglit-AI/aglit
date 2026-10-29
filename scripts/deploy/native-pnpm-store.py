@@ -8,6 +8,36 @@ import base64, ctypes, hashlib, importlib.util, json, os, pwd, re, signal, socke
 from pathlib import Path
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parents[2]
+DIAGNOSTIC_PHASE='request'
+REFUSAL_CODES={
+    'Original frozen producer arguments required':'producer-arguments',
+    'Original native helper inputs required':'helper-inputs',
+    'Original native pnpm image required':'package-manager-image',
+    'Owned bounded native pnpm image required':'package-manager-ownership',
+    'Original sparse input closure required':'input-projection',
+    'Original heavy ancestry unavailable':'heavy-ancestry',
+    'Original waiting Node image required':'waiting-node-image',
+    'Original native heavy wrapper required':'heavy-wrapper',
+    'Original heavy lease differs':'heavy-lease',
+    'lease-owned-namespace':'lease-owned-namespace',
+    'lease-owned-volume':'lease-owned-volume',
+    'lease-owned-parent':'lease-owned-parent',
+    'lease-owned-file':'lease-owned-file',
+    'lease-owned-mode':'lease-owned-mode',
+    'lease-owned-open':'lease-owned-open',
+    'lease-owned-bytes':'lease-owned-bytes',
+    'lease-owned-schema':'lease-owned-schema',
+    'Original native namespace required':'namespace-identity',
+    'Original pnpm source input changed':'source-input-changed',
+    'Original configured writer identity changed':'writer-root-changed',
+    'Unknown package-manager writer protects store':'native-writer-present',
+    'Native pnpm pin differs':'package-manager-version',
+    'Original native store path differs':'store-path',
+    'Unreviewed cache/hooks/global store protected':'cache-or-hook-config',
+    'Original pnpm command stopped':'command-stopped',
+    'Native pnpm closure uncertain; original locks/evidence preserved':'native-closure-unconfirmed',
+    'Native pnpm child unconfirmed; original locks/evidence preserved':'native-child-unconfirmed',
+}
 
 def need(value,message):
     if not value:raise RuntimeError(message)
@@ -132,7 +162,7 @@ def compact_records(records):
             for fd,_ in held.values():os.close(fd)
 
 def main():
-    global core
+    global core,DIAGNOSTIC_PHASE
     need(sys.platform=='darwin' and os.getuid()==os.geteuid() and os.getpgrp()==os.getpid(),'Original Darwin guardian required')
     core_path=ROOT/'scripts/deploy/package-output-native-custody.py';core_raw=raw(core_path)
     request_raw=sys.stdin.buffer.read(1024**2+1);need(len(request_raw)<=1024**2,'Bounded original request required');r=json.loads(request_raw)
@@ -151,6 +181,7 @@ def main():
     elif r['operation']=='mobile':need(r['args']==[] and r['cwd']==str(ROOT/'packages/mobile-app'),'Original mobile scope only')
     else:need(r['args']==[] and r['configPath']==str(Path(pwd.getpwuid(os.getuid()).pw_dir)/'.aglit-ai/package-cd/config.json'),'Canonical idle prune only')
     need(len(r['args'])<=64 and all(isinstance(v,str) and len(v)<=4096 and not any(c in v for c in '\0\r\n') for v in r['args']),'Bounded package-manager arguments required')
+    DIAGNOSTIC_PHASE='helper-inputs'
     inputs={Path(x['path']):x['sha256'] for x in r['inputs']};need(len(inputs)==len(r['inputs']) and inputs.get(core_path)==sha(core_raw) and inputs.get(Path(__file__).resolve())==sha(raw(Path(__file__).resolve())),'Original native helper inputs required')
     # Compile the exact held/hashed core bytes rather than importing by pathname
     # before admission or reopening it between verification and execution.
@@ -169,6 +200,7 @@ def main():
     # Inventory/Git children count too: a read-only exception is not evidence
     # that an original spawned child/group was positively joined.
     core.capture=observed_capture;core.N['capture']=observed_capture
+    DIAGNOSTIC_PHASE='package-manager-image'
     pm=Path(r['pm']);need(pm.is_absolute() and pm.resolve()==pm and pm.name=='pnpm','Original native pnpm image required')
     pm_fd=os.open(pm,os.O_RDONLY|os.O_NOFOLLOW);pm_stat=os.fstat(pm_fd)
     need(stat.S_ISREG(pm_stat.st_mode) and pm_stat.st_uid in (0,os.getuid()) and not pm_stat.st_mode&0o022
@@ -181,6 +213,7 @@ def main():
         os.lseek(pm_fd,0,os.SEEK_SET);h=hashlib.sha256()
         for block in iter(lambda:os.read(pm_fd,1024**2),b''):h.update(block)
         need(h.hexdigest()==pm_hash,'Original pnpm image bytes changed')
+    DIAGNOSTIC_PHASE='input-projection'
     projection=r['projection'];need(isinstance(projection,dict) and set(projection)=={'listingSha256','selectors','absent','controls'} and re.fullmatch('[a-f0-9]{64}',projection['listingSha256']) and isinstance(projection['selectors'],list) and 10<=len(projection['selectors'])<=64 and all(isinstance(v,str) and 0<len(v)<=256 and not any(c in v for c in '\0\r\n') for v in projection['selectors']) and isinstance(projection['absent'],list) and len(projection['absent'])<=512 and isinstance(projection['controls'],list) and len(projection['controls']) in (0,2),'Original sparse input closure required')
     def source_check():
         for p,h in inputs.items():need(p.is_relative_to(ROOT) and sha(raw(p))==h,'Original pnpm source input changed')
@@ -197,6 +230,7 @@ def main():
             need(path.returncode==0 and not path.stderr and set(row)=={'path','sha256'} and str((ROOT/path.stdout.decode().strip()).resolve())==row['path'] and sha(raw(row['path']))==row['sha256'],'Original sparse Git control changed')
         q=core.capture(['/usr/bin/git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(ROOT),'rev-parse','HEAD'],10,4096)
         need(q.returncode==0 and not q.stderr and q.stdout.decode().strip()==r['source'],'Original source advanced')
+    DIAGNOSTIC_PHASE='heavy-ancestry'
     parent=core.occurrence(os.getppid());ancestors=[];pid=os.getppid();owner_pid=int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','0'))
     for _ in range(24):
         argv,current=core.original_argv(pid);ancestors.append((current,argv))
@@ -208,6 +242,7 @@ def main():
     heavy_path=Path(ancestors[-1][1][1])
     need(ancestors[-1][0]['uid']==os.getuid() and heavy_path.name=='with-heavy-deploy-lease.js'
          and sha(raw(heavy_path))==inputs[ROOT/'scripts/deploy/with-heavy-deploy-lease.js'],'Original native heavy wrapper required')
+    DIAGNOSTIC_PHASE='heavy-lease'
     lease_root=Path(os.environ['AGLIT_HEAVY_DEPLOY_LOCK_ROOT']);lease_path=lease_root/'build.lease/owner.json'
     ns={};exec(compile(raw(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),str(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),'exec'),ns)
     lease_reader=ns['OwnedHeavyLease'](vars(core),ROOT,lease_path,need);_,lease=lease_reader.read();stable_lease={k:v for k,v in lease.items() if k!='heartbeatAt'}
@@ -227,11 +262,19 @@ def main():
             if len(argv)>=2 and Path(argv[1]).is_absolute() and Path(argv[1]).resolve()==ROOT/'packages/pipeline-app/scripts/package-cd.cjs':break
             pid=current['ppid']
         else:raise RuntimeError('Original normal PackageCD idle ancestry unavailable')
+    writer_bindings=[]
+    def writer_check():
+        for p,fd,identity in writer_bindings:
+            need(p.resolve()==p and core.same_named(fd,p.lstat()) and
+                 [os.fstat(fd).st_dev,core.stamp(os.fstat(fd)),core.birth(fd),core.metadata(fd),core.volume(fd)]==identity,
+                 'Original configured writer identity changed')
     def owner_check():
+        writer_check()
         need(core.occurrence(parent['pid'])==parent and os.getppid()==parent['pid'],'Original pnpm producer closed')
         for old,argv in [*ancestors,*prune_ancestors]:
             a,n=core.original_argv(old['pid']);need(n==old and a==argv,'Original waiting ancestor changed')
         _,v=lease_reader.read();need({k:x for k,x in v.items() if k!='heartbeatAt'}==stable_lease,'Original heavy owner changed')
+    DIAGNOSTIC_PHASE='native-namespaces'
     home=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve();directory(home/'Library');directory(home/'Library/pnpm',True);store_parent=home/'Library/pnpm/store';directory(store_parent,True)
     authority=home/'.aglit-ai';directory(authority);records=authority/'native-pnpm-store';directory(records,True)
     # Closed successes compact under their original private native evidence.
@@ -282,16 +325,21 @@ def main():
                     owned=core.occurrence(child['pid'])==child
                 need(int(parts[0]) in allowed or owned,'Unknown package-manager writer protects store')
     def native_idle(paths):
-        core.native_closed([str(p) for p in paths if p.exists()],command_pids=(os.getpid(),))
-        process_census()
+        writer_check()
+        roots=[str(p) for p in paths if p.exists()]+[str(p) for p,_,_ in writer_bindings]
+        core.native_closed(roots,held=tuple(fd for _,fd,_ in writer_bindings),command_pids=(os.getpid(),))
+        writer_check();process_census()
     try:
+        DIAGNOSTIC_PHASE='namespace-claims'
         locks.append(lock(records,'.metadata-lock',owner));locks.append(lock(store_parent,'.aglit-native-sharing-lock',owner))
         compact_records(records)
         attempt.mkdir(mode=0o700);write(attempt/'request.json',request_raw,raw_bytes=True);write(attempt/'owner.json',owner)
+        DIAGNOSTIC_PHASE='source-and-owner'
         source_check();owner_check()
         native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
         # All discovery commands may bootstrap the pinned manager, so even
         # --version runs inside both original CAS and metadata leases.
+        DIAGNOSTIC_PHASE='package-manager-qualification'
         version=command(['--version']);need(version.returncode==0 and not version.stderr and version.stdout.decode().strip()=='12.6.0','Native pnpm pin differs')
         selected=command(['store','path']);need(selected.returncode==0 and not selected.stderr and selected.stdout.decode().strip()==str(store_parent/'v11'),'Original native store path differs')
         response=command(['config','list','--json']);need(response.returncode==0 and not response.stderr,'Original pnpm configuration unavailable');config=json.loads(response.stdout)
@@ -300,7 +348,9 @@ def main():
         metadata=home/'Library/Caches/pnpm';directory(home/'Library/Caches')
         # Never infer another producer's namespace from a cache directory name.
         store=store_parent/'v11';store_identity=directory(store) if store.exists() else None;metadata_identity=directory(metadata) if metadata.exists() else None
+        DIAGNOSTIC_PHASE='native-idle'
         before_config=sha(encode(config));native_idle([store,metadata])
+        DIAGNOSTIC_PHASE='operation'
         if r['operation']=='prune':
             cfg_raw=raw(r['configPath']);cfg=json.loads(cfg_raw);need(cfg.get('report',{}).get('key')=='package-cd:agle' and cfg.get('branch')=='master','Original idle controller config required')
             need(lease_root==home/'.aglit-ai/deploy/aglit-ai/.deploy-locks' and lease['label']=='pipeline-retention-native-pnpm','Original global maintenance owner required')
@@ -311,13 +361,24 @@ def main():
             # the static config directory or a supplied source label.
             query=command(['-e',"process.stdout.write(JSON.stringify(require(process.argv[1]).writerRoots(process.argv[2])))",str(ROOT/'scripts/deploy/native-pnpm-store.cjs'),r['configPath']],1024**2,program=r['node'])
             need(query.returncode==0 and json.loads(query.stdout)==r['writerRoots'],'Current configured writer scope changed')
+            # Configured sources may be immutable retained predecessors. Inspect
+            # every original/current root with this frozen controller's native
+            # auditor; never execute or upgrade a retained source's old helpers.
             for root in r['writerRoots']:
-                for name in ['scripts/deploy/native-pnpm-store.cjs','scripts/deploy/native-pnpm-store.py','scripts/deploy/package-build-dependencies.cjs','scripts/deploy/mobile-dependency-scope.cjs']:
-                    p=Path(root)/name;need(sha(raw(p))==inputs[ROOT/name],'Unadopted configured writer stays protected')
+                p=Path(root);directory(p)
+                fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+                try:
+                    need(core.same_named(fd,p.lstat()),'Original configured writer changed')
+                    identity=[os.fstat(fd).st_dev,core.stamp(os.fstat(fd)),core.birth(fd),core.metadata(fd),core.volume(fd)]
+                    writer_bindings.append((p,fd,identity))
+                except Exception:os.close(fd);raise
+            native_idle([store,metadata])
             pruning.set()
             try:output=command(['store','prune','--store-dir',str(store_parent)],32*1024**2)
             finally:pruning.clear()
             need(raw(r['configPath'])==cfg_raw,'Original configured writer scope changed')
+            query=command(['-e',"process.stdout.write(JSON.stringify(require(process.argv[1]).writerRoots(process.argv[2])))",str(ROOT/'scripts/deploy/native-pnpm-store.cjs'),r['configPath']],1024**2,program=r['node'])
+            need(query.returncode==0 and json.loads(query.stdout)==r['writerRoots'],'Current configured writer scope changed')
         elif r['operation']=='mobile':output=command([str(ROOT/'scripts/deploy/mobile-dependency-scope.cjs')],32*1024**2,program=r['node'])
         else:output=command(r['args'],32*1024**2)
         source_check();owner_check();native_idle([store,metadata])
@@ -329,29 +390,36 @@ def main():
         write(attempt/'result.json',result);complete=True
         print(json.dumps({**result,'receipt':str(attempt/'result.json'),'stdout':base64.b64encode(output.stdout).decode(),'stderr':base64.b64encode(output.stderr).decode()},separators=(',',':')))
     finally:
-        stopped.set();thread.join(timeout=6);need(not thread.is_alive(),'Native owner monitor closure uncertain')
-        # Cancellation is not success. Only positive native group cleanup plus
-        # a fresh complete store/cache census can close this exact owner's locks.
-        if not mutating:
-            need(not unconfirmed,'Original preclaim child closure unavailable')
-            for check,_ in locks:check()
-            if attempt.exists():write(attempt/'preclaim-closed.json',{'kind':'aglit-native-pnpm-preclaim-closed-v1','commandStarted':False,'sourceRetirementAuthorized':False})
-            for _,close in reversed(locks):close()
-        elif all_closed and not unconfirmed:
-            core.STOP=False;core.DEADLINE=time.monotonic()+90
-            try:
-                native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
+        try:
+            stopped.set();thread.join(timeout=6);need(not thread.is_alive(),'Native owner monitor closure uncertain')
+            # Cancellation is not success. Only positive native group cleanup plus
+            # a fresh complete store/cache census can close this exact owner's locks.
+            if not mutating:
+                need(not unconfirmed,'Original preclaim child closure unavailable')
                 for check,_ in locks:check()
-                if not complete:write(attempt/'failed-closed.json',{'kind':'aglit-native-pnpm-failed-closed-v1','nativeGroupsClosed':True,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
+                if attempt.exists():write(attempt/'preclaim-closed.json',{'kind':'aglit-native-pnpm-preclaim-closed-v1','commandStarted':False,'sourceRetirementAuthorized':False})
                 for _,close in reversed(locks):close()
-            except Exception:raise RuntimeError('Native pnpm closure uncertain; original locks/evidence preserved')
-        else:raise RuntimeError('Native pnpm child unconfirmed; original locks/evidence preserved')
-        if not attempt.exists():print(json.dumps({'kind':'aglit-native-pnpm-preclaim-result-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':False,'originalNamespaceLeasesClosed':True},separators=(',',':')))
-        if attempt.exists():write(attempt/'closure.json',{'kind':'aglit-native-pnpm-store-closure-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':mutating,'nativeGroupsClosed':all_closed,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
-        if complete:write(attempt/'terminal-members.json',terminal_members(attempt))
-        os.close(pm_fd)
+            elif all_closed and not unconfirmed:
+                core.STOP=False;core.DEADLINE=time.monotonic()+90
+                try:
+                    native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
+                    for check,_ in locks:check()
+                    if not complete:write(attempt/'failed-closed.json',{'kind':'aglit-native-pnpm-failed-closed-v1','nativeGroupsClosed':True,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
+                    for _,close in reversed(locks):close()
+                except Exception:raise RuntimeError('Native pnpm closure uncertain; original locks/evidence preserved')
+            else:raise RuntimeError('Native pnpm child unconfirmed; original locks/evidence preserved')
+            if not attempt.exists():print(json.dumps({'kind':'aglit-native-pnpm-preclaim-result-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':False,'originalNamespaceLeasesClosed':True},separators=(',',':')))
+            if attempt.exists():write(attempt/'closure.json',{'kind':'aglit-native-pnpm-store-closure-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':mutating,'nativeGroupsClosed':all_closed,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
+            if complete:write(attempt/'terminal-members.json',terminal_members(attempt))
+        finally:
+            errors=[]
+            for fd in [*(fd for _,fd,_ in writer_bindings),pm_fd]:
+                try:os.close(fd)
+                except OSError as error:errors.append(error)
+            if errors:raise RuntimeError('Original native descriptor closure failed') from errors[0]
 
 if __name__=='__main__':
     try:main()
-    except Exception:
+    except Exception as error:
+        sys.stderr.write(json.dumps({'kind':'aglit-native-pnpm-refusal-v1','phase':DIAGNOSTIC_PHASE,'code':REFUSAL_CODES.get(str(error),'observation-unavailable')},separators=(',',':'))+'\n')
         sys.stderr.write('Original pnpm store custody deferred; preserve graph, locks and evidence.\n');sys.exit(75)

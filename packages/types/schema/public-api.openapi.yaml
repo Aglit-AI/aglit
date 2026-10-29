@@ -2173,11 +2173,11 @@ paths:
   /api/subscriptions/access:
     get:
       operationId: getSubscriptionAccess
-      summary: One account subscription shared across Mac, Windows, Android and iOS
+      summary: Account access and verified subscription shared across Mac, Windows, Android and iOS
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Verified Anywhere Access entitlement; never derived from Stripe
+          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:
@@ -2247,6 +2247,7 @@ paths:
                       billingPeriod: { type: string, enum: [year] }
         '400': { description: Invalid or unknown plan query }
         '401': { description: Authentication required }
+        '409': { description: Purchases are disabled by the bundled free-release policy }
         '503': { description: Microsoft Store service unavailable }
   /api/subscriptions/windows/verify:
     post:
@@ -2277,11 +2278,11 @@ paths:
   /api/subscriptions/mobile:
     get:
       operationId: getMobileSubscription
-      summary: Current 30-day account trial and verified store subscription for the authenticated account
+      summary: Bundled release access, account trial and verified store subscription for the authenticated account
       security: [{ sessionCookie: [] }, { bearerAuth: [] }]
       responses:
         '200':
-          description: Verified Anywhere Access entitlement; never derived from Stripe
+          description: Authenticated Anywhere Access eligibility under the bundled release policy; paid ownership remains store-verified
           content:
             application/json:
               schema:
@@ -3666,20 +3667,20 @@ components:
         minLength: 1
   schemas:
     SubscriptionAccessStatus:
-      description: Account entitlement shared across all platforms. Buying again on another platform is not required.
+      description: Authenticated account eligibility shared across platforms. The bundled free-release policy may grant access without a purchase; hasSubscription always describes verified store ownership.
       type: object
       additionalProperties: false
       required: [userId, hasSubscription, teamExempt, trialStartedAt, trialExpiresAt, trialActive, entitled, store, expiresAt, productId, appleAccountToken, googleAccountId]
       properties:
         userId: { type: string }
-        hasSubscription: { type: boolean }
+        hasSubscription: { type: boolean, description: Actual active store subscription; free-release access never creates paid ownership. }
         teamExempt: { type: boolean, const: false, deprecated: true, description: Team membership does not grant subscription access. }
         trialStartedAt: { type: [number, 'null'], description: Effective account trial start in Unix milliseconds; defaults to Aglit account creation. }
-        trialExpiresAt: { type: [number, 'null'], description: End of the 30-day account trial in Unix milliseconds. }
+        trialExpiresAt: { type: [number, 'null'], description: End of the persisted account trial in Unix milliseconds; existing grants remain unchanged. }
         trialActive: { type: boolean }
-        entitled: { type: boolean }
+        entitled: { type: boolean, description: Access eligibility under the bundled release policy or verified subscription and trial. Authentication and device/workspace authorization are still required. }
         store: { type: [string, 'null'], enum: [apple, google, microsoft, null] }
-        expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; the later of an active account trial and active subscription. }
+        expiresAt: { type: [number, 'null'], description: End of current access in Unix milliseconds; null for the bundled free release, otherwise the later of an active account trial and active subscription. }
         productId: { type: string }
         appleAccountToken: { type: string, format: uuid }
         googleAccountId: { type: string }

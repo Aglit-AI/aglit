@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { macSystemPromptProgram } from './mac-system-prompt-program';
 import { windowsSystemPromptProgram } from './windows-system-prompt-program';
 import { requestWindowsSystemPromptBroker } from './windows-system-prompt-broker';
 
@@ -21,18 +20,17 @@ const reasons = new Set(['secure_desktop_unavailable', 'accessibility_permission
  * from a tool call reach either interpreter. Native identity stays in this process. */
 async function nativeRequest(request: NativeRequest, signal?: AbortSignal): Promise<NativeResult> {
   signal?.throwIfAborted();
-  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+  if (process.platform !== 'win32') {
     return { status: 'unavailable', reason: 'unsupported_platform' };
   }
-  const mac = process.platform === 'darwin';
-  const executable = mac ? '/usr/bin/osascript' : 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
-  const args = mac ? ['-l', 'JavaScript', '-e', macSystemPromptProgram, JSON.stringify(request)] :
+  const executable = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const args =
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-STA', '-EncodedCommand',
       Buffer.from(windowsSystemPromptProgram, 'utf16le').toString('base64')];
   const env = { ...process.env };
   // A PowerShell 7 controller's module path cannot load the Windows PowerShell
   // signature module. Let the system interpreter select its own modules.
-  if (!mac) for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
   const raw = await new Promise<string>((resolve, reject) => {
     const child = execFile(executable, args, { timeout: 12000, maxBuffer: 32768,
       windowsHide: true, signal, env }, (error, stdout) => {
@@ -40,10 +38,10 @@ async function nativeRequest(request: NativeRequest, signal?: AbortSignal): Prom
       else resolve(String(stdout));
     });
     child.stdin?.on('error', () => {});
-    child.stdin?.end(mac ? undefined : JSON.stringify(request));
+    child.stdin?.end(JSON.stringify(request));
   });
   let value = JSON.parse(raw);
-  if (!mac && value?.status === 'unavailable' && value.reason === 'secure_desktop_unavailable') {
+  if (value?.status === 'unavailable' && value.reason === 'secure_desktop_unavailable') {
     value = await requestWindowsSystemPromptBroker(request, signal) ?? value;
   }
   const keys = Object.keys(value).sort().join(',');
@@ -140,8 +138,9 @@ export class SystemPromptService {
       if (this.challenges.size >= 128) return failure('system_prompt_capacity');
       const id = randomUUID();
       this.challenges.set(id, { scope: key, identity: result.identity, expires: performance.now() + 30000 });
-      return { success: true, platform, status: 'prompt', kind: result.kind, summary: result.summary,
-        challenge_id: id, expires_in_seconds: 30, responses: ['allow_once', 'deny'] };
+      return { success: true, platform, status: 'pending', kind: result.kind, summary: result.summary,
+        challenge_id: id, expires_at: new Date(Date.now() + 30000).toISOString(),
+        expires_in_seconds: 30, responses: ['allow_once', 'deny'] };
     } catch {
       return failure(signal?.aborted ? 'system_prompt_cancelled' :
         authorizationDenied ? 'authorization_denied' : 'native_helper_unavailable');

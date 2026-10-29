@@ -27,6 +27,7 @@ import { enumerateWindows, EnumeratedWindow } from '../../../../../core/window';
 import { PermissionManager } from '../../../../../../utils/permission-manager';
 import {
   dispatchMacWebRtcInput,
+  ensureMacGuardedSystemPromptInput,
   getMacWebRtcCursorSnapshot,
 } from '../../../../../core/desktop/macos-webrtc-input-worker';
 
@@ -76,7 +77,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   private async dispatchNativeInput(
     command: Parameters<typeof dispatchMacWebRtcInput>[0],
-    options?: { waitForResponse?: boolean }
+    options?: { waitForResponse?: boolean; sensitive?: boolean }
   ): Promise<void> {
     try {
       await dispatchMacWebRtcInput(command, undefined, options);
@@ -624,8 +625,10 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         processId !== undefined && processId !== target.ownerProcessId) return false;
     const script = macNativeWindowFocusScript({
       windowId, processId: target.ownerProcessId, appId,
-    });
-    return normalizeBoolean(await this.executeJXA(script, 7000));
+    }, true);
+    const result = JSON.parse(await this.executeJXA(script, 7000)) as { focused?: boolean; phase?: string };
+    if (!result.focused) console.warn('[MacOSDesktopAutomation] Native focus unavailable', { phase: result.phase });
+    return result.focused === true;
   }
 
   async setWindowBounds(
@@ -1522,6 +1525,49 @@ JSON.stringify(result);
       };
     }
 
+    let localAccount: { username: string; fullName: string } | undefined;
+    if (request.systemPrompt) {
+      const bounds = request.windowBounds;
+      const executable = ({
+        'com.apple.SecurityAgent': '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent',
+        'com.apple.Passwords': '/System/Applications/Passwords.app/Contents/MacOS/Passwords',
+      } as Record<string, string>)[appId];
+      if (!executable || !Number.isSafeInteger(request.processId) || !request.processId ||
+          !Number.isSafeInteger(request.windowId) || !request.windowId || !bounds ||
+          ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) {
+        return { success: false, message: 'Exact system prompt process/window required.' };
+      }
+      try {
+        const identity = JSON.parse(await this.executeJXA(`
+ObjC.import('AppKit');
+const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${request.processId});
+JSON.stringify(app ? {
+  bundle: ObjC.unwrap(app.bundleIdentifier),
+  executable: ObjC.unwrap(app.executableURL.path),
+  username: ObjC.unwrap($.NSUserName()),
+  fullName: ObjC.unwrap($.NSFullUserName())
+} : {});
+`, 3000));
+        if (identity.bundle !== appId || identity.executable !== executable ||
+            typeof identity.username !== 'string' || typeof identity.fullName !== 'string') {
+          return { success: false, message: 'Original Apple system process required.' };
+        }
+        localAccount = { username: identity.username, fullName: identity.fullName };
+      } catch { return { success: false, message: 'System prompt process identity unavailable.' }; }
+    }
+
+    if (request.systemPrompt && appId === 'com.apple.SecurityAgent') {
+      try {
+        const result = JSON.parse(await this.executeJXA(buildNativeSystemPromptTreeScript({
+          pid: request.processId!, windowId: request.windowId!, maxDepth: Math.max(1, Math.min(request.maxDepth ?? 7, 10)),
+        }), 6000)) as { windowId: number; tree: AccessibilityTreeNode };
+        if (result.windowId !== request.windowId || !result.tree) throw Error('Original system prompt unavailable');
+        return { success: true, appId, windowId: result.windowId, tree: result.tree, localAccount };
+      } catch {
+        return { success: false, message: 'Failed to inspect original system dialog.' };
+      }
+    }
+
     const processName = await this.resolveProcessName(appId, request.processName);
     if (!processName) {
       return {
@@ -1531,7 +1577,7 @@ JSON.stringify(result);
     }
 
     const windowId = typeof request.windowId === 'number' ? request.windowId : 0;
-    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, 5));
+    const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, request.systemPrompt ? 10 : 5));
     const includeAttributes = request.includeAttributes !== false;
 
     const script = buildAccessibilityTreeAppleScript({
@@ -1540,6 +1586,9 @@ JSON.stringify(result);
       windowId,
       maxDepth,
       includeAttributes,
+      systemPrompt: request.systemPrompt,
+      processId: request.processId,
+      windowBounds: request.windowBounds,
     });
 
     try {
@@ -1556,6 +1605,7 @@ JSON.stringify(result);
         appId,
         windowId: tree.windowId,
         tree: tree.node,
+        ...(localAccount ? { localAccount } : {}),
       };
     } catch (error) {
       return {
@@ -1890,10 +1940,15 @@ JSON.stringify(result);
   }
 
   /** Type text directly to a process without changing the system foreground app. */
+  async prepareSystemPromptInput(): Promise<void> {
+    this.ensureMacPlatform();
+    await ensureMacGuardedSystemPromptInput();
+  }
+
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number; sensitive?: boolean }
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
 
@@ -1902,7 +1957,7 @@ JSON.stringify(result);
     }
 
     try {
-      const delayMs = Math.max(0, options?.charDelayMs ?? 0);
+      const delayMs = options?.sensitive ? 0 : Math.max(0, options?.charDelayMs ?? 0);
       if (delayMs > 0) {
         for (const character of text) {
           await this.dispatchNativeInput({
@@ -1910,7 +1965,7 @@ JSON.stringify(result);
             pid,
             ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
             text: character,
-          });
+          }, { sensitive: options?.sensitive });
           await new Promise(resolve => setTimeout(resolve, delayMs));
         }
       } else {
@@ -1919,10 +1974,11 @@ JSON.stringify(result);
           pid,
           ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
           text,
-        });
+          ...(options?.sensitive ? { pressEnter: options.pressEnter === true } : {}),
+        }, { sensitive: options?.sensitive });
       }
-      if (options?.pressEnter) {
-        await this.dispatchNativeInput({ type: 'key', pid, keyCode: 36 });
+      if (options?.pressEnter && !options.sensitive) {
+        await this.dispatchNativeInput({ type: 'key', pid, windowNumber: options.windowNumber, keyCode: 36 });
       }
       return { success: true };
     } catch (error: any) {
@@ -2770,25 +2826,107 @@ function transformAppleScriptMenuStructure(result: string, maxDepth: number): Me
   return root;
 }
 
+
+/** System Events omits SecurityAgent's protected windows. Read the original CG window through native AX. */
+function buildNativeSystemPromptTreeScript(target: { pid: number; windowId: number; maxDepth: number }): string {
+  return String.raw`
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+ObjC.import('ApplicationServices');
+ObjC.bindFunction('_AXUIElementGetWindow', ['int', ['id', 'unsigned int*']]);
+ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'int', 'void*']]);
+ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
+ObjC.bindFunction('AXUIElementCopyAttributeValue', ['int', ['id', 'id', 'id*']]);
+ObjC.bindFunction('AXUIElementSetMessagingTimeout', ['int', ['id', 'float']]);
+const target = ${JSON.stringify(target)};
+const deadline = Date.now() + 3500;
+let visited = 0;
+function attribute(element, name) {
+  if (Date.now() > deadline) throw Error('System prompt inspection timed out');
+  const value = Ref();
+  return $.AXUIElementCopyAttributeValue(element, $(name), value) === 0 ? value[0] : null;
+}
+function text(value) {
+  if (value === null) return '';
+  const plain = ObjC.unwrap(value);
+  if (typeof plain !== 'string') return '';
+  if (plain.length > 4096) throw Error('Unsupported system prompt text');
+  return plain;
+}
+function children(value, maximum) {
+  if (value === null) return [];
+  const plain = ObjC.unwrap(value);
+  if (!Array.isArray(plain) || plain.length > maximum) throw Error('Unsupported system prompt tree');
+  return plain;
+}
+function frame(element) {
+  const position = attribute(element, 'AXPosition'), size = attribute(element, 'AXSize');
+  if (!position || !size) return null;
+  const bytes = $.NSMutableData.dataWithLength(16);
+  if (!$.AXValueGetValue(position, 1, bytes.mutableBytes)) return null;
+  const point = $.NSValue.valueWithBytesObjCType(bytes.bytes, '{CGPoint=dd}').pointValue;
+  if (!$.AXValueGetValue(size, 2, bytes.mutableBytes)) return null;
+  const dimensions = $.NSValue.valueWithBytesObjCType(bytes.bytes, '{CGSize=dd}').sizeValue;
+  const result = { x: point.x, y: point.y, width: dimensions.width, height: dimensions.height };
+  return Object.keys(result).every(key => Number.isFinite(result[key])) ? result : null;
+}
+function node(element, depth) {
+  if (++visited > 160 || Date.now() > deadline) throw Error('System prompt tree limit');
+  $.AXUIElementSetMessagingTimeout(element, 0.1);
+  const role = text(attribute(element, 'AXRole'));
+  const subrole = text(attribute(element, 'AXSubrole'));
+  // AXValue is read only for static labels, never for editable or secure elements.
+  const title = role === 'AXStaticText' ? text(attribute(element, 'AXValue')) :
+    text(attribute(element, 'AXTitle')) || text(attribute(element, 'AXDescription'));
+  const enabledValue = attribute(element, 'AXEnabled');
+  const enabled = enabledValue === null ? null : ObjC.unwrap(enabledValue);
+  return { role, subrole, title, identifier: text(attribute(element, 'AXIdentifier')),
+    enabled: typeof enabled === 'boolean' ? enabled : null, frame: frame(element),
+    children: depth >= target.maxDepth ? [] :
+      children(attribute(element, 'AXChildren'), 40).map(child => node(child, depth + 1)) };
+}
+function inspect() {
+  if (!$.AXIsProcessTrusted()) throw Error('Accessibility unavailable');
+  const identity = $.NSRunningApplication.runningApplicationWithProcessIdentifier(target.pid);
+  if (!identity || ObjC.unwrap(identity.bundleIdentifier) !== 'com.apple.SecurityAgent' ||
+      ObjC.unwrap(identity.executableURL.path) !== '/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent')
+    throw Error('Original SecurityAgent required');
+  const app = $.AXUIElementCreateApplication(target.pid);
+  $.AXUIElementSetMessagingTimeout(app, 0.1);
+  const matches = children(attribute(app, 'AXWindows'), 8).filter(window => {
+    const number = Ref();
+    return $._AXUIElementGetWindow(window, number) === 0 && Number(number[0]) === target.windowId;
+  });
+  if (matches.length !== 1) throw Error('Original system prompt window unavailable');
+  return { windowId: target.windowId, tree: node(matches[0], 1) };
+}
+JSON.stringify(inspect());
+`;
+}
+
 function buildAccessibilityTreeAppleScript(options: {
   appId: string;
   processName: string;
   windowId: number;
   maxDepth: number;
   includeAttributes: boolean;
+  systemPrompt?: boolean;
+  processId?: number;
+  windowBounds?: { x: number; y: number; width: number; height: number };
 }): string {
   const escapedProcess = escapeAppleScriptString(options.processName);
   const escapedBundle = escapeAppleScriptString(options.appId);
   const includeAttributes = options.includeAttributes ? 'true' : 'false';
 
   return [
-    'global maxDepth, includeAttributes',
+    'global maxDepth, includeAttributes, visitedCount',
     'using terms from application "System Events"',
     `set targetBundle to "${escapedBundle}"`,
     `set targetProcess to "${escapedProcess}"`,
     `set targetWindowId to ${options.windowId}`,
     `set maxDepth to ${options.maxDepth}`,
     `set includeAttributes to ${includeAttributes}`,
+    'set visitedCount to 0',
     'on escapeText(rawValue)',
     '  set textValue to rawValue as string',
     '  set textValue to my replaceText(textValue, character id 92, (character id 92) & (character id 92))',
@@ -2807,6 +2945,7 @@ function buildAccessibilityTreeAppleScript(options: {
     'end replaceText',
     'on serializeElement(elementRef, depth)',
     '  if depth > maxDepth then return ""',
+    ...(options.systemPrompt ? ['  set visitedCount to visitedCount + 1', '  if visitedCount > 160 then error "system_prompt_tree_limit"'] : []),
     '  set roleName to ""',
     '  set subroleName to ""',
     '  set titleValue to ""',
@@ -2866,11 +3005,28 @@ function buildAccessibilityTreeAppleScript(options: {
     '        end try',
     '      end repeat',
     '    end if',
-    '    if targetWindow is missing value then',
-    '      try',
-    '        set targetWindow to front window',
-    '      end try',
-    '    end if',
+    ...(options.systemPrompt ? [
+      `    if unix id is not ${options.processId ?? 0} then return "ERROR||process_changed"`,
+      '    if bundle identifier is not targetBundle then return "ERROR||process_changed"',
+      '    if targetWindow is missing value then',
+      '      set exactMatches to {}',
+      '      repeat with w in windows',
+      '        try',
+      '          set wp to position of w',
+      '          set ws to size of w',
+      `          if item 1 of wp is ${options.windowBounds?.x ?? 0} and item 2 of wp is ${options.windowBounds?.y ?? 0} and item 1 of ws is ${options.windowBounds?.width ?? 0} and item 2 of ws is ${options.windowBounds?.height ?? 0} then set end of exactMatches to w`,
+      '        end try',
+      '      end repeat',
+      '      if (count of exactMatches) is not 1 then return "ERROR||window_not_found"',
+      '      set targetWindow to item 1 of exactMatches',
+      '    end if',
+    ] : [
+      '    if targetWindow is missing value then',
+      '      try',
+      '        set targetWindow to front window',
+      '      end try',
+      '    end if',
+    ]),
     '    if targetWindow is missing value then',
     '      return "ERROR||window_not_found"',
     '    end if',
@@ -2878,6 +3034,7 @@ function buildAccessibilityTreeAppleScript(options: {
     '    try',
     '      set windowIdValue to id of targetWindow',
     '    end try',
+    ...(options.systemPrompt ? ['    set windowIdValue to targetWindowId'] : []),
     '    set serializedTree to my serializeElement(targetWindow, 1)',
     '    return "OK||" & windowIdValue & "\\n" & serializedTree',
     '  end tell',

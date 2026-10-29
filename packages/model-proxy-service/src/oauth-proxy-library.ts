@@ -1,3 +1,4 @@
+import {assertDirectoryAsync as assertOAuthDirectory, assertFileAsync as assertOAuthFile, createPrivateDirectoryAsync as createOAuthDirectory} from '../../host-setup-shared/src/native/oauth-proxy-filesystem.cjs';
 import {customerOAuthDeviceOnlyProviders} from '@aglit-ai/host-setup-shared/contracts/customer-oauth-account';
 import {parseMacStoreEngineEvent} from '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine';
 import { accountModelDefault } from '@aglit-ai/host-setup-shared/contracts/account-model-default';
@@ -116,12 +117,10 @@ export async function startOAuthProxyLibrary(deps: {
   if (!Object.hasOwn(providers, deps.provider)) throw failure();
   const expected = oauthProxyLibraryRelease.executableSha256[`${process.platform}-${process.arch}`];
   if (!expected || !path.isAbsolute(deps.executable) || !path.isAbsolute(deps.profileRoot)) throw failure();
-  const executable = fs.lstatSync(deps.executable), root = fs.lstatSync(deps.profileRoot);
+  const [executable, root] = await Promise.all([assertOAuthFile(deps.executable, false), assertOAuthDirectory(deps.profileRoot)]);
   if (!executable.isFile() || executable.isSymbolicLink() || executable.size > 256 * 1024 * 1024 ||
-      !(executable.mode & 0o111) || (executable.mode & 0o022) ||
-      ![0, process.getuid?.()].includes(executable.uid) || fs.realpathSync(deps.executable) !== deps.executable ||
-      !root.isDirectory() || root.isSymbolicLink() || root.uid !== process.getuid?.() || (root.mode & 0o077) ||
-      fs.realpathSync(deps.profileRoot) !== deps.profileRoot ||
+      (process.platform !== 'win32' && !(executable.mode & 0o111)) ||
+      !root.isDirectory() ||
       stamp(fs.lstatSync(deps.executable)) !== stamp(executable)) throw failure();
   const admission = checkOAuthProxyExecutable(fs.readFileSync(deps.executable), `${process.platform}-${process.arch}`);
   const mas = process.platform==='darwin'&&(process as typeof process&{readonly mas?:boolean}).mas===true;
@@ -140,16 +139,18 @@ export async function startOAuthProxyLibrary(deps: {
   await deps.assertOwner(); deps.signal.throwIfAborted();
   if (stamp(fs.lstatSync(deps.executable)) !== stamp(executable)) throw failure();
   const directory = fs.mkdtempSync(path.join(deps.profileRoot, 'oauth-library-'));
-  const directoryStamp = fs.lstatSync(directory);
-  const removeDirectory = () => {
+  // mkdtemp inherits the verified private parent DACL on Windows.
+  const directoryStamp = await assertOAuthDirectory(directory);
+  const removeDirectory = async () => {
     let current: fs.Stats;
     try { current = fs.lstatSync(directory); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
     if (current.dev !== directoryStamp.dev || current.ino !== directoryStamp.ino ||
-        current.isSymbolicLink() || current.uid !== process.getuid?.() || (current.mode & 0o077)) throw failure();
+        current.isSymbolicLink()) throw failure();
+    await assertOAuthDirectory(directory);
     fs.rmSync(directory, { recursive: true });
   };
-  const authDirectory = path.join(directory, 'auth'); fs.mkdirSync(authDirectory, { mode: 0o700 });
+  const authDirectory = path.join(directory, 'auth'); await createOAuthDirectory(authDirectory);
   const lifetime = new AbortController();
   const apiKey = randomBytes(32).toString('hex'), managementKey = randomBytes(32).toString('hex');
   let callbackServer: Server | undefined;
@@ -165,27 +166,25 @@ export async function startOAuthProxyLibrary(deps: {
     await deps.assertOwner();
     if (!active || lifetime.signal.aborted || deps.signal.aborted) throw failure();
     for (const directory of [deps.profileRoot, authDirectory]) {
-      const s = fs.lstatSync(directory);
-      if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() || (s.mode & 0o077) ||
-          fs.realpathSync(directory) !== directory) throw failure();
+      await assertOAuthDirectory(directory);
     }
   };
-  const privateCredential = (): Buffer | null => {
-    const parent = fs.lstatSync(authDirectory);
-    if (!parent.isDirectory() || parent.isSymbolicLink() || parent.uid !== process.getuid?.() ||
-        (parent.mode & 0o077) || fs.realpathSync(authDirectory) !== authDirectory) throw failure();
+  const privateCredential = async (): Promise<Buffer | null> => {
+    await assertOAuthDirectory(authDirectory);
     const entries = fs.readdirSync(authDirectory).filter(name => name.endsWith('.json'));
     if (!entries.length) return null;
     if (entries.length !== 1) throw failure();
-    const file = path.join(authDirectory, entries[0]), fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const file = path.join(authDirectory, entries[0]);
+    if(process.platform === 'win32')await assertOAuthFile(file);
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
       let before = fs.fstatSync(fd);
-      if (!before.isFile() || before.nlink !== 1 || before.uid !== process.getuid?.() || (before.mode & 0o022) ||
-          before.size < 1 || before.size > 1048576 || fs.realpathSync(file) !== file) throw failure();
+      if (!before.isFile() || before.nlink !== 1 || (process.platform !== 'win32' && (before.uid !== process.getuid?.() || (before.mode & 0o022))) ||
+          before.size < 1 || before.size > 1048576 || (process.platform === 'win32' ? fs.realpathSync(file).toLowerCase() !== file.toLowerCase() : fs.realpathSync(file) !== file)) throw failure();
       // Some vendor OAuth writers use 0644 inside this private 0700 profile.
       // Tighten only the verified, unlinked native account file before reading.
       if (stamp(fs.lstatSync(file)) !== stamp(before)) throw failure();
-      if (before.mode & 0o077) { fs.fchmodSync(fd, 0o600); before = fs.fstatSync(fd); }
+      if (process.platform !== 'win32' && (before.mode & 0o077)) { fs.fchmodSync(fd, 0o600); before = fs.fstatSync(fd); }
       const bytes = fs.readFileSync(fd);
       try {
         if (stamp(fs.fstatSync(fd)) !== stamp(before) || stamp(fs.lstatSync(file)) !== stamp(before) ||
@@ -196,7 +195,7 @@ export async function startOAuthProxyLibrary(deps: {
   };
   const flush = (): Promise<void> => flushPending ??= (async () => {
     await (deps.assertCredentialOwner ?? deps.assertOwner)();
-    const bytes = privateCredential();
+    const bytes = await privateCredential();
     if (!bytes) return;
     try {
       if (!oauthAuthorized) throw failure();
@@ -236,10 +235,11 @@ export async function startOAuthProxyLibrary(deps: {
     observability: { logs: { debug: false, 'logging-to-file': false, 'request-log': false, 'error-logs-max-files': 0 },
       usage: { 'usage-statistics-enabled': false } },
   }), { flag: 'wx', mode: 0o600 });
-  } catch (error) { removeDirectory(); throw phaseFailure(error, preparingPhase); }
+  } catch (error) { await removeDirectory(); throw phaseFailure(error, preparingPhase); }
   const child = spawn(deps.executable, ['-config', config, '-local-model'], {
-    cwd: directory, shell: false, stdio: 'ignore',
+    cwd: directory, shell: false, stdio: 'ignore', windowsHide: true,
     env: { HOME: directory, USERPROFILE: directory, XDG_CONFIG_HOME: directory, TMPDIR: directory,
+      ...(process.platform === 'win32' ? {SystemRoot:process.env.SystemRoot, WINDIR:process.env.SystemRoot, TEMP:directory, TMP:directory} : {}),
       PATH: process.platform === 'win32' ? (process.env.SystemRoot ?? 'C:\\Windows') + '\\System32' : '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
   });
   let exited = false;
@@ -265,7 +265,7 @@ export async function startOAuthProxyLibrary(deps: {
     try {
       await stopped; await flushPending;
       if (!deps.signal.aborted || deps.assertCredentialOwner) await flush();
-      if (!refreshUncertain) removeDirectory();
+      if (!refreshUncertain) await removeDirectory();
     } finally { clearTimeout(kill); }
   })();
   const abort = () => { void close().catch(() => undefined); };
@@ -359,7 +359,7 @@ export async function startOAuthProxyLibrary(deps: {
     if (account.disabled !== false || account.unavailable !== false || account.status !== 'active')
       return { provider: deps.provider, status: 'unavailable', models: [] };
     if (deps.provider === 'antigravity') {
-      const credential = privateCredential();
+      const credential = await privateCredential();
       try {
         const auth = credential && object(JSON.parse(credential.toString('utf8')));
         if (!auth || typeof auth.project_id !== 'string' || !auth.project_id.trim() || auth.project_id.length > 256 || /[\x00-\x1f\x7f]/.test(auth.project_id))
@@ -535,6 +535,10 @@ export async function startOAuthProxyLibrary(deps: {
         if (result.status !== 'ok') { loginState = undefined; return 'failed'; }
         await flush(); loginState = undefined;
         return 'connected'; // OAuth completed; models() separately checks account readiness.
+      },
+      async completeLoginCode(code:string){
+        await live();if(deps.provider!=='grok'||!browserLogin)throw failure();
+        await browserLogin.completeCode(code);await flush();
       },
       async dispatch(body: Buffer, signal?: AbortSignal) {
         if (!Buffer.isBuffer(body) || body.length > 4 * 1048576) throw failure();
