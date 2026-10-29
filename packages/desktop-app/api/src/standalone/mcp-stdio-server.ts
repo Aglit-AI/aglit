@@ -1504,7 +1504,7 @@ function setupMCPHandlers(server: Server) {
         // The desktop app's ChatDialog detects tool_start events and shows approval UI when needed.
 
         // Call the agent tool execution endpoint with version support
-        const effectiveSessionPath = await ensureSessionPath();
+        const effectiveSessionPath = deployCanary ? undefined : await ensureSessionPath();
 
         process.stderr.write(
           `📡 [MCP Stdio] POST local-http:/agents/${agentId}${agentVersion ? `/${agentVersion}` : ''}/tools/execute\n`
@@ -1534,14 +1534,17 @@ function setupMCPHandlers(server: Server) {
               agentId: agentId,
             },
             _meta: {
-              userId: '3p-integration',
               source: 'mcp_stdio',
               sessionId: mcpSessionId,
               conversationSessionId: mcpSessionId,
-              sessionPath: effectiveSessionPath,
-              conversationSessionPath: effectiveSessionPath,
-              useDesktopApprovals: useDesktopApprovals,
-              requestedToolExecutionId,
+              // Readiness observes this device without creating synthetic chat artifacts.
+              ...(deployCanary ? { persistExecution: false } : {
+                userId: '3p-integration',
+                sessionPath: effectiveSessionPath,
+                conversationSessionPath: effectiveSessionPath,
+                useDesktopApprovals,
+                requestedToolExecutionId,
+              }),
             },
           },
         };
