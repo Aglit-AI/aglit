@@ -52,5 +52,5 @@ public static class AglitOriginalVhdx {
 }
 '@
 if($r.targetBytes -ne 0 -and ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($r.disk))).AvailableFreeSpace -lt 8000000000){throw 'Free host storage required'}
-[Console]::Write([AglitOriginalVhdx]::Inspect($r.disk,[ulong]$r.targetBytes,[ulong]$r.expected.bytes,[string]$r.expected.identifier))
+[Console]::Write([AglitOriginalVhdx]::Inspect($r.disk,[uint64]$r.targetBytes,[uint64]$r.expected.bytes,[string]$r.expected.identifier))
 `;

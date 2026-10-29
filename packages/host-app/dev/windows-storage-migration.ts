@@ -23,7 +23,7 @@ async function main(){
  const candidates=[
   ['customer-windows-setup-v1/choices.dpapi','customer-windows-setup-v1'],
   ['customer-windows-setup-v1/computers.dpapi','customer-windows-computer-catalog-v1'],
-  ['customer-windows-hyperv-v1/guest-provisioning.dpapi','customer-windows-provisioning-v1'],
+  ['customer-windows-openvmm-v1/guest-provisioning.dpapi','customer-windows-provisioning-v1'],
  ];
  const accounts=path.join(selected.profile,'customer-windows-accounts-v1');
  if(fs.existsSync(accounts)){

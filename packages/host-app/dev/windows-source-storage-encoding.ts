@@ -9,7 +9,7 @@ export function needsLegacyEncodingMigration(profile:string):boolean {
   if(!fs.existsSync(profile))return false;
   const directory=(file:string)=>{const stat=fs.lstatSync(file);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync.native(file)!==file)throw Error('Original source directory required');};
   directory(profile);
-  const files=['customer-windows-setup-v1/choices.dpapi','customer-windows-setup-v1/computers.dpapi','customer-windows-hyperv-v1/guest-provisioning.dpapi'];
+  const files=['customer-windows-setup-v1/choices.dpapi','customer-windows-setup-v1/computers.dpapi','customer-windows-openvmm-v1/guest-provisioning.dpapi'];
   const accounts=path.join(profile,'customer-windows-accounts-v1');
   if(fs.existsSync(accounts)){
     directory(accounts);const leaves=fs.readdirSync(accounts);

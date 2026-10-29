@@ -10,16 +10,17 @@ VHDX identifier and Windows boot disk/OS partition geometry. A full shutdown and
 start applies growth; suspension/resume leaves the request pending. OpenVMM uses
 the inbox Windows virtual-disk API without installing Hyper-V or attaching the
 disk. Resizing supports only OpenVMM, admits only dynamic VHDX disks and preserves
-the original disk identifier. The retained Hyper-V compatibility path does not
-advertise or implement this resize capability.
+the original disk identifier. The Hyper-V backend has been removed. Retired
+Hyper-V profiles fail explicitly and retain their original VM files.
 
 After enrollment reconnects, the guest rechecks its enrollment, hardware, SID,
 disk identity and OS partition before extending C: through Windows Storage
 cmdlets. The OS partition must be the final partition of the boot GPT disk.
 Trailing Recovery partitions are preserved and make this operation unavailable;
 the implementation never moves, deletes, or formats partitions. A native host
-capability alone does not qualify the guest partition layout; queue admission
-checks that layout before writing a request.
+capability alone does not qualify the guest partition layout. Status checks the
+guest capability once per start; queue admission rechecks it before writing a
+request. A trailing Recovery partition keeps `canResize` false.
 
 `pendingDiskGB` remains visible until the virtual capacity and usable OS partition
 have both been read back. A lost native response is reconciled against the exact
