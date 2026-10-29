@@ -110,10 +110,7 @@ async function begin(options) {
         try { return await require('./windows-build-output-custody.cjs').seal(windowsOutput,{record,operation:expected,builtBytes:completedBytes}); }
         catch { console.warn('[PackageOutput] Original Windows build result is complete; native asset witness deferred with all outputs preserved.'); return {disposition:'preserved',sourceRetirementAuthorized:false,nativeDescendantClosureVerified:false}; }
       }
-      if (allocation) {
-        try { return await require('./package-output-retention.cjs').afterBuild(capsule); }
-        catch { console.warn('[PackageOutput] Original build result is complete; output collection deferred with payload and custody preserved.'); return { disposition: 'preserved' }; }
-      }
+
     },
   };
 }
