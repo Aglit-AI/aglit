@@ -2366,25 +2366,13 @@ const pendingDisplayMediaTargetsByWebContentsId = new Map<number, PendingDisplay
 let displayMediaRequestHandlerConfigured = false;
 
 const getDisplayMediaRequestWebContentsId = (request: any): number | null => {
-  const frame = request?.frame;
-  const candidates = [
-    frame?.top?.hostWebContents,
-    frame?.hostWebContents,
-    frame?.webContents,
-    request?.webContents,
-  ];
-  for (const candidate of candidates) {
-    const id =
-      typeof candidate?.id === 'number'
-        ? candidate.id
-        : typeof candidate?.id === 'function'
-          ? candidate.id()
-          : null;
-    if (typeof id === 'number' && Number.isFinite(id)) {
-      return id;
-    }
-  }
-  return null;
+  try {
+    const frame = request?.frame;
+    if (!frame || frame.detached) return null;
+    const contents = require('electron').webContents.fromFrame(frame);
+    return contents && !contents.isDestroyed() && Number.isSafeInteger(contents.id) && contents.id > 0
+      ? contents.id : null;
+  } catch { return null; }
 };
 
 const cleanupPendingDisplayMediaTargets = (): void => {
@@ -7533,6 +7521,31 @@ const allowMultipleInstances = parseBoolEnv(
   allowMultipleInstancesDefault
 );
 const isSupervisedRuntimeGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+// Retain only diagnostic eligibility from genuine startup admission. Shutdown
+// revokes that admission before signaling this process; rechecking it then
+// would hide the fixed cleanup phase that the owner needs to diagnose a hold.
+const sourceShutdownDiagnostics = (() => {
+  try { return Boolean(admittedCustomerDevelopmentSource()); }
+  catch { return false; }
+})();
+let sourceQuitObservationCount = 0;
+const observeSourceQuitLifecycle = (
+  phase: 'before-quit' | 'main-window-close' | 'main-window-closed' | 'will-prevent-unload' | 'will-quit',
+  event?: { defaultPrevented?: boolean }
+): void => {
+  if (!sourceShutdownDiagnostics || sourceQuitObservationCount >= 32) return;
+  try {
+    fs.writeSync(2, JSON.stringify({
+      kind: 'aglit-development-quit-lifecycle-v1', sequence: ++sourceQuitObservationCount,
+      pid: process.pid, phase, supervised: isSupervisedRuntimeGeneration,
+      signalRequested: gracefulQuitRequestedFromSignal, updateRequested: quitForUpdateInProgress,
+      installingUpdate: Boolean((app as any).isInstallingUpdate),
+      cleanupStarted: beforeQuitCleanupPromise !== null, cleanupCompleted: beforeQuitCleanupCompleted,
+      isQuitting: Boolean((app as any).isQuitting),
+      ...(event ? { defaultPrevented: Boolean(event.defaultPrevented) } : {}),
+    }) + '\n');
+  } catch { /* Observation cannot change window or quit policy. */ }
+};
 
 let staleCodexRecoveryScheduled = false;
 
@@ -11674,6 +11687,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   // Hide to tray on close instead of quitting (macOS background mode)
   // User can still quit via Cmd+Q or tray menu
   mainWindow.on('close', (event: any) => {
+    observeSourceQuitLifecycle('main-window-close', event);
     if (
       (process.platform === 'darwin' || (process.platform === 'win32' && statusTray !== null)) &&
       !app.isQuitting
@@ -11696,7 +11710,11 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   const createdMainWindow = mainWindow;
+  createdMainWindow.webContents.on('will-prevent-unload', (event: any) => {
+    observeSourceQuitLifecycle('will-prevent-unload', event);
+  });
   createdMainWindow.on('closed', () => {
+    observeSourceQuitLifecycle('main-window-closed');
     if (managedDesktopHostWindow === createdMainWindow) {
       managedDesktopHostWindow = null;
       managedDesktopHostDocumentUrl = null;
@@ -13086,6 +13104,10 @@ if (shouldStartElectronApp) {
       return;
     }
     gracefulQuitRequestedFromSignal = true;
+    if (sourceShutdownDiagnostics) {
+      try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-signal-v1', pid: process.pid, signal}) + '\n'); }
+      catch { /* Observation cannot change quit policy. */ }
+    }
     console.warn(`🛑 [DesktopApp] Received ${signal}; requesting graceful app quit`);
     try {
       (app as any).isQuitting = true;
@@ -13104,8 +13126,15 @@ if (shouldStartElectronApp) {
     }
   };
 
-  process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
-  process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  const installGracefulQuitSignals = (): void => {
+    process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
+    process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+  };
+  // Electron installs native POSIX signal handlers after loading main.js. Those
+  // call app.quit() without setting our supervised signal intent. Register after
+  // ready so Node receives the signal and cleanup follows the existing guard.
+  if (process.platform === 'win32' || app.isReady()) installGracefulQuitSignals();
+  else app.once('ready', installGracefulQuitSignals);
 
   let ordinaryQuitAttempt: { requestId: string; sent: boolean } | null = null;
   let ordinaryQuitInFlight = false;
@@ -13179,7 +13208,10 @@ if (shouldStartElectronApp) {
     } finally { ordinaryQuitInFlight = false; }
   };
 
+  app.on('will-quit', (event: Event) => observeSourceQuitLifecycle('will-quit', event));
+
   app.on('before-quit', (event: Event) => {
+    observeSourceQuitLifecycle('before-quit', event);
     if (
       isSupervisedRuntimeGeneration &&
       !gracefulQuitRequestedFromSignal &&
@@ -13216,8 +13248,6 @@ if (shouldStartElectronApp) {
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
       // Source-only, closed diagnostics bypass the logger so an awaited cleanup
       // cannot conceal its last reached phase. This never changes quit policy.
-      let sourceShutdownDiagnostics = false;
-      try { sourceShutdownDiagnostics = Boolean(admittedCustomerDevelopmentSource()); } catch { /* No diagnostics without genuine admission. */ }
       type ShutdownPhase = 'begin' | 'native-automation' | 'display-media-starts' |
         'display-media-close' | 'local-servers' | 'window-recordings' |
         'desktop-recordings' | 'provider-invocations' | 'orphan-children' | 'resume-quit';

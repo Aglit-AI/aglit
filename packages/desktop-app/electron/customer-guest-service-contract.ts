@@ -38,7 +38,7 @@ export interface CustomerGuestRuntimeWorkerLease {
   readonly source: string;
   readonly workerExports: Readonly<Record<string, unknown>>;
   assertCurrent(): void;
-  release(): void;
+  release(): Promise<void>;
 }
 export interface CustomerGuestServiceCapabilities {
   acquireRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease>;

@@ -14,6 +14,7 @@ import { resolveCustomerNativeBrowserClient, assertCustomerNativeBrowserSession,
 import { resolveCustomerGuestNativePluginAssets } from './browser/customer-native-plugin-assets';
 import { prepareCodexSkyRuntime } from './desktop/codex-sky-diagnostics';
 import type { CustomerWindowsNativeAssetsReceipt } from './browser/customer-windows-native-public-assets';
+import { createNativeCaptureConsentRuntime, type NativeCaptureConsentWatch } from '../../../../../host-setup-shared/src/contracts/native-capture-consent-source';
 
 type Pending = { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Runtime = {
@@ -90,6 +91,7 @@ type ManagedCaptureConsent = {
 type CaptureConsentWatch = { stop: () => Promise<ManagedCaptureConsent>; complete: () => Promise<ManagedCaptureConsent> };
 // Only consent handlers share this queue. Native browser/desktop calls stay concurrent.
 let managedCaptureConsentQueue: Promise<void> = Promise.resolve();
+let customerCaptureConsentRuntime: ReturnType<typeof createNativeCaptureConsentRuntime> | undefined;
 
 function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
   if (process.platform !== 'darwin' || !(process.env.AGLIT_MANAGED_DEVICE === '1' ||
@@ -726,7 +728,7 @@ export class CodexComputerService {
       // Audit/proof invocation IDs remain unique for each approved registry call.
       const invocationId = randomUUID(); runtime.activeTurn = runtime.nativeTurnId; runtime.lastTurn = runtime.nativeTurnId;
       runtime.deniedRequest = undefined;
-      let captureConsent: CaptureConsentWatch | undefined;
+      let captureConsent: CaptureConsentWatch | NativeCaptureConsentWatch | undefined;
       const cancel = () => {
         // A bounded screenshot has no input side effect. Drain it without
         // publishing a late frame; killing it would strand the native debugger.
@@ -735,10 +737,20 @@ export class CodexComputerService {
       };
       signal?.addEventListener('abort', cancel, { once: true });
       try {
-        // Enrolled customer Sky services own the same trusted Node consent caller
-        // inside both registry and selected-provider paths. Physical managed Macs
-        // retain their existing resolver and must not gain customer VM authority.
-        if (!runtime.browserOnly && runtime.customerCaptureConsent !== true) captureConsent = watchManagedCaptureConsent();
+        // This direct registry request owns its consent watcher in Desktop,
+        // independently of the vendor service's own responsibility/AX result.
+        // Provider-owned Sky calls keep their existing separate path.
+        if (!runtime.browserOnly && runtime.customerCaptureConsent === true && process.platform === 'darwin' &&
+            readCustomerGuestLocalOwner()?.kind === 'customer-local-guest-owner-v1') {
+          await assertCustomerNativeBrowserSession(PathManager.getUserDataPath(), sessionId, signal ?? AbortSignal.timeout(8000));
+          if (signal?.aborted || runtime.closed || this.runtimes.get(key) !== entry)
+            throw new Error('Original native computer request changed');
+          captureConsent = await (customerCaptureConsentRuntime ??= createNativeCaptureConsentRuntime()).acquire();
+          // Cancellation can arrive while acquire waits for native admission.
+          // The finally block owns the newly returned watch even in that race.
+          if (signal?.aborted || runtime.closed || this.runtimes.get(key) !== entry)
+            throw new Error('Original native computer request changed');
+        } else if (!runtime.browserOnly && runtime.customerCaptureConsent !== true) captureConsent = watchManagedCaptureConsent();
         const result = await this.request(runtime, 'mcpServer/tool/call', {
           threadId: runtime.threadId, server: 'cua_repl', tool: 'js', arguments: { code, title },
           _meta: { 'x-codex-turn-metadata': JSON.stringify({ session_id: runtime.nativeSessionId, turn_id: runtime.nativeTurnId }) },

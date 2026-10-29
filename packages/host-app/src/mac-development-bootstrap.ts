@@ -51,7 +51,7 @@ export function startMacDevelopmentController():boolean {
  Object.defineProperty(process,Symbol.for('aglit.signed-mac-host-source-v1'),{value:Object.freeze({
   kind:'aglit-signed-mac-host-source-v1',sessionId:id,port,publicKey:transport[2],
  })});
- let closing=false,timer:NodeJS.Timeout|undefined,reported=false;
+ let closing=false,timer:NodeJS.Timeout|undefined,reported=false,restartPending=false,vetoResume:Promise<void>|undefined;
  const request=(kind:'source'|'status',body?:object):Promise<{status:number;bytes:Buffer}>=>new Promise((resolve,reject)=>{
   const data=body?Buffer.from(JSON.stringify(body)):undefined;
   const req=http.request({hostname:'127.0.0.1',port,path:'/'+kind,method:data?'POST':'GET',agent:false,headers:{'X-Aglit-Host-Source-Session':id,...(data?{'Content-Type':'application/json','Content-Length':data.length}:{'If-None-Match':previous.etag})}},res=>{
@@ -61,15 +61,15 @@ export function startMacDevelopmentController():boolean {
   });
   req.setTimeout(3000,()=>req.destroy(Error('Development launcher unavailable')));req.once('error',reject);req.end(data);
  });
- const notify=async(kind:'started'|'restart-requested')=>{const result=await request('status',{kind,pid:process.pid});if(![200,204].includes(result.status))throw Error('Development Host status was refused');};
+ const notify=async(kind:'started'|'restart-requested'|'restart-rejected')=>{const result=await request('status',{kind,pid:process.pid});if(![200,204].includes(result.status))throw Error('Development Host status was refused');};
  const poll=async()=>{
   if(closing)return;
   try{
    const result=await request('source');
    if(result.status!==304){if(result.status!==200)throw Error('Development source unavailable');const next=snapshot(result.bytes);
-    if(next.stop){closing=true;app.quit();return;}
+    if(next.stop){previous=next;closing=true;app.quit();return;}
     install(next);
-    if(next.controller!==previous.controller){await notify('restart-requested');closing=true;app.quit();return;}
+    if(next.controller!==previous.controller){await notify('restart-requested');restartPending=true;previous=next;closing=true;app.quit();return;}
     if(next.renderer!==previous.renderer)for(const window of BrowserWindow.getAllWindows()){const url=window.webContents.getURL();if(URL.canParse(url)){const parsed=new URL(url);if(parsed.hostname==='127.0.0.1'&&parsed.pathname==='/setup/local-employee')window.webContents.reloadIgnoringCache();}}
     previous=next;
    }
@@ -77,7 +77,22 @@ export function startMacDevelopmentController():boolean {
   }catch{if(!reported)console.error('Development source unavailable; preserving the running Host');reported=true;}
   if(!closing)timer=setTimeout(()=>void poll(),reported?3000:400);
  };
- app.once('before-quit',()=>{closing=true;clearTimeout(timer)});
+ // before-quit can be vetoed by the controller while original guest work is
+ // still active. Keep this sealed lifecycle handshake separate from source
+ // admission, and resume only after that controller reports its cleanup veto.
+ const sourceCapability=(process as any)[Symbol.for('aglit.signed-mac-host-source-v1')];
+ Object.defineProperty(process,Symbol.for('aglit.signed-mac-host-source-lifecycle-v1'),{value:Object.freeze({
+  capability:sourceCapability,
+  resumeAfterQuitVeto:(capability:unknown)=>{
+   if(capability!==sourceCapability)throw Error('Original signed development source required');
+   return vetoResume??=(async()=>{
+    if(previous.stop)return;
+    if(restartPending){await notify('restart-rejected');restartPending=false;}
+    closing=false;clearTimeout(timer);timer=setTimeout(()=>void poll(),400);
+   })().finally(()=>{vetoResume=undefined});
+  },
+ })});
+ app.on('before-quit',()=>{closing=true;clearTimeout(timer)});
  void app.whenReady().then(async()=>{try{await notify('started')}catch{console.error('Development launcher status unavailable')}if(!closing)timer=setTimeout(()=>void poll(),400)});
  require(path.join(root,'controller/main.cjs'));
  return true;

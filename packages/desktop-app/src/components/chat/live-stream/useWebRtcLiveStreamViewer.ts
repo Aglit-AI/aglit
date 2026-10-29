@@ -74,6 +74,7 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { WebRtcViewerReleaseQueue } from './webRtcViewerReleaseQueue';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
+import { collectWebRtcAudioQualityStats } from './webRtcAudioQualityStats';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
@@ -3525,6 +3526,8 @@ export const useWebRtcLiveStreamViewer = ({
         });
         return;
       }
+      // A completed sample from a retired peer must not describe its successor.
+      if (webRtcPeerRef.current !== peer || peer.signalingState === 'closed') return;
 
       let inboundVideo: any | null = null;
       let selectedCandidatePair: any | null = null;
@@ -3619,6 +3622,7 @@ export const useWebRtcLiveStreamViewer = ({
         webrtcSessionId: webRtcSessionIdRef.current,
         peerConnectionState: peer.connectionState,
         iceConnectionState: peer.iceConnectionState,
+        audio: collectWebRtcAudioQualityStats(peer, stats),
         inbound: {
           frameWidth: inboundFrameWidth,
           frameHeight: inboundFrameHeight,
