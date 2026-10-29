@@ -606,6 +606,12 @@ async function startController() {
   const cleanup = () => closing ??= (async () => {
     cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
     cleanupStage='cleanup-producers';
+    if(macSourceTransports.size){
+      if(!setup||!('custody' in setup))throw Error('Original source mini computer setup is unavailable');
+      // An already-running setup operation can still present its product after
+      // new IPC is blocked. Join/veto it before releasing this owning viewer.
+      setup.assertSelectionIdle();
+    }
     const resumeSource=await macSourceReceiver?.quiesce();
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
