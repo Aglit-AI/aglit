@@ -75,6 +75,20 @@ function installCustomerDevelopmentStartupDiagnostics() {
   process.prependListener('uncaughtException', failStartup);
   process.prependListener('unhandledRejection', failStartup);
   startupStep('source-compile');
+  // The signed shell reuses unpacked native dependencies. Pure JavaScript
+  // dependencies such as ws remain in the original installed app's ASAR.
+  // Derive both roots from the exact resource link checked by the sealed entry.
+  const sourcePath = require('node:path');
+  const originalModules = startupDiagnosticFs.realpathSync(sourcePath.join(process.resourcesPath, 'app.asar.unpacked/node_modules'));
+  const originalResources = sourcePath.dirname(sourcePath.dirname(originalModules));
+  const originalArchive = sourcePath.join(originalResources, 'app.asar');
+  const archiveStat = require('original-fs').lstatSync(originalArchive);
+  if (!archiveStat.isFile() || archiveStat.isSymbolicLink() || archiveStat.uid !== descriptor.value.guestUid ||
+      archiveStat.nlink !== 1 || (archiveStat.mode & 0o022) || require('original-fs').realpathSync(originalArchive) !== originalArchive) {
+    throw Error('The original installed Desktop dependency archive is required');
+  }
+  process.env.NODE_PATH = [originalModules, sourcePath.join(originalArchive, 'node_modules')].join(sourcePath.delimiter);
+  require('node:module').Module._initPaths();
 }
 
 module.exports = { installCustomerDevelopmentStartupDiagnostics };
