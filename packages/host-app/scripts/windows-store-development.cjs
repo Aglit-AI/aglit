@@ -25,7 +25,10 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const {ICON_SCRIPT}=require('./package-windows-store.cjs');
  const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
  const envelopeInputs=['resources/windows-store-manifest.xml','resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v4|'+JSON.stringify(selected)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v5|'+JSON.stringify(selected)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ // A new layout needs a distinct AppX full name; re-registering the same version
+ // can leave Windows pointing at the previous layout and its cached icon assets.
+ const developmentVersion=[1,...[0,4,8].map(offset=>parseInt(runtimeKey.slice(offset,offset+4),16))].join('.');
  const layout=path.join(work,'layout-'+runtimeKey),target=path.join(layout,'app');
  if(!fs.existsSync(layout)){
   directory(layout,false);directory(target,false);
@@ -52,7 +55,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const compiled=require('./build-windows-store-billing.cjs').buildWindowsStoreBilling({root,output:path.join(work,'billing-'+crypto.randomUUID())});
   directory(billing,false);fs.copyFileSync(compiled.executable,path.join(billing,'AglitStoreBilling.exe'),fs.constants.COPYFILE_EXCL);
  }
- const replacements={identityName:selected.identityName,arch:'x64',publisher:selected.publisher,version:'1.0.0.2',displayName:'Aglit Source Development',publisherDisplayName:selected.publisherDisplayName,description:'Aglit Windows source development',logo:'assets\\StoreLogo.png',resourceLanguages:'<Resource Language="en-US"/>',minVersion:selected.minVersion,maxVersionTested:selected.maxVersionTested,capabilities:'<Capabilities>'+selected.capabilities.map(name=>'<rescap:Capability Name="'+xml(name)+'"/>').join('')+'</Capabilities>',applicationId:selected.applicationId,executable:'app\\'+path.basename(electron),backgroundColor:selected.backgroundColor,square150x150Logo:'assets\\Square150x150Logo.png',square44x44Logo:'assets\\Square44x44Logo.png',lockScreen:'',defaultTile:'',splashScreen:'',extensions:''};
+ const replacements={identityName:selected.identityName,arch:'x64',publisher:selected.publisher,version:developmentVersion,displayName:'Aglit Source Development',publisherDisplayName:selected.publisherDisplayName,description:'Aglit Windows source development',logo:'assets\\StoreLogo.png',resourceLanguages:'<Resource Language="en-US"/>',minVersion:selected.minVersion,maxVersionTested:selected.maxVersionTested,capabilities:'<Capabilities>'+selected.capabilities.map(name=>'<rescap:Capability Name="'+xml(name)+'"/>').join('')+'</Capabilities>',applicationId:selected.applicationId,executable:'app\\'+path.basename(electron),backgroundColor:selected.backgroundColor,square150x150Logo:'assets\\Square150x150Logo.png',square44x44Logo:'assets\\Square44x44Logo.png',lockScreen:'',defaultTile:'',splashScreen:'',extensions:''};
  const raw=new Set(['resourceLanguages','capabilities','lockScreen','defaultTile','splashScreen','extensions']);
  const manifest=fs.readFileSync(path.join(host,'resources/windows-store-manifest.xml'),'utf8').replace(/\$\{([a-zA-Z0-9]+)\}/g,(_,key)=>{if(!Object.hasOwn(replacements,key))throw Error('Unknown Store manifest field');return raw.has(key)?replacements[key]:xml(replacements[key]);});
  const manifestPath=path.join(layout,'AppxManifest.xml');
