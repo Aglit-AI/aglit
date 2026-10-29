@@ -1,6 +1,6 @@
 'use strict';
-// Native PackageCD producers keep their existing Library store and graph.
-// This adds command custody and the same namespace's original idle prune only.
+// Source-bound native commands share Pipeline CAS/metadata caches.
+// pnpm owns concurrent store writes; this helper never prunes cached packages.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawnSync,execFileSync}=require('node:child_process');
 const {nativePackageManager}=require('./native-package-manager.cjs');
@@ -62,24 +62,19 @@ function privateBytes(file,maximum=65536){
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),stamp=s=>['dev','ino','mode','uid','gid','nlink','size','birthtimeNs','mtimeNs','ctimeNs'].map(k=>String(s[k])).join(':');
  try{const b=fs.readFileSync(fd);need(BigInt(b.length)===s.size&&stamp(s)===stamp(fs.fstatSync(fd,{bigint:true}))&&stamp(s)===stamp(fs.lstatSync(file,{bigint:true})),'Original private receipt changed');return b;}finally{fs.closeSync(fd);}
 }
-function run({cwd,args,operation='install',configPath=null}){
+function run({cwd,args,operation='install'}){
  let nativeClosed=true;
  try{
  diagnosticPhase='source-admission';
  need(process.platform==='darwin'&&process.arch==='arm64','Original Darwin PackageCD pnpm required');
  const source=execFileSync('/usr/bin/git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim();
- need(/^[a-f0-9]{40}$/.test(source)&&(operation==='prune'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source),'Original admitted PackageCD source required');
+ need(/^[a-f0-9]{40}$/.test(source)&&process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source,'Original admitted PackageCD source required');
  diagnosticPhase='package-manager-selection';
  const pm=nativePackageManager('pnpm');need(pm.args.length===0,'Native original pnpm executable required');
  const executable=(process.env.PATH||'').split(path.delimiter).map(p=>path.join(p,pm.executable)).find(p=>fs.existsSync(p));need(executable,'Original pnpm launcher unavailable');
- let writerRoots=[];
- if(operation==='prune'){
-  const home=fs.realpathSync(require('node:os').userInfo().homedir);need(configPath===path.join(home,'.aglit-ai/package-cd/config.json'),'Canonical PackageCD selector required');
-  writerRoots=module.exports.writerRoots(configPath);need(writerRoots.length>0&&writerRoots.length<=64,'Complete configured native writers required');
- }
  diagnosticPhase='frozen-inputs';
  const frozen=inputs(source);
- const request={version:1,id:crypto.randomUUID(),root,source,cwd,operation,args,pm:fs.realpathSync(executable),node:fs.realpathSync(process.execPath),inputs:frozen.rows,projection:frozen.projection,configPath,writerRoots};
+ const request={version:1,id:crypto.randomUUID(),root,source,cwd,operation,args,pm:fs.realpathSync(executable),node:fs.realpathSync(process.execPath),inputs:frozen.rows,projection:frozen.projection,configPath:null,writerRoots:[]};
  const requestBytes=Buffer.from(JSON.stringify(request));nativeClosed=false;
  diagnosticPhase='native-child';
  const result=spawnSync('/usr/bin/python3',[path.join(__dirname,'native-pnpm-store.py')],{cwd,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},input:requestBytes,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:48*1024*1024,shell:false,detached:true});
@@ -99,25 +94,9 @@ function run({cwd,args,operation='install',configPath=null}){
  }catch(error){error.nativeClosed=nativeClosed;throw error;}
 }
 module.exports={run,writerRoots};
-if(require.main===module)(async()=>{let close,release=true;try{
+if(require.main===module){try{
  const args=process.argv.slice(2);let result;
  if(args[0]==='--install')result=run({cwd:process.cwd(),args:args.slice(1)});
- else if(args.length===1&&args[0]==='--mobile-scope')result=run({cwd:process.cwd(),args:[],operation:'mobile'});
- else{
-  need(args.length===2&&args[0]==='--prune','Use original install or configured idle prune');
-  const home=fs.realpathSync(require('node:os').userInfo().homedir),legacyFile=path.join(home,'.aglit-ai/pipeline/config.json'),before=privateBytes(legacyFile),legacy=JSON.parse(before);
-  const pipeline=require('./pipeline-build-lane.cjs').pipelineRoot(legacy),policy=require('./pipeline-package-store.cjs');
-  policy.assertIdleLanes(pipeline);close=await policy.acquireStore({store:path.join(pipeline,'shared/package-store'),jobId:'package-cd-native-pnpm-retention',wait:false});
-  policy.assertIdleLanes(pipeline);
-  const admission=require('./heavy-deploy-lease-disk-admission.cjs'),requiredFreeBytes=admission.RESERVE_BYTES+admission.DEFAULT_ALLOWANCE_BYTES;
-  const files=require('./package-receipt-files.cjs'),latestFile=path.join(home,'.aglit-ai/pipelines/native-pnpm-store/retention-latest.json'),latest=files.read(latestFile),prior=latest&&JSON.parse(latest.bytes);
-  if(prior)need(Object.keys(prior).sort().join(',')==='attemptId,finishedAt,kind,requiredFreeBytes,resultSha256,version'&&prior.kind==='aglit-native-pnpm-retention-latest-v1'&&prior.version===1&&/^[a-f0-9-]{36}$/.test(prior.attemptId)&&/^[a-f0-9]{64}$/.test(prior.resultSha256)&&Number.isSafeInteger(prior.finishedAt)&&prior.finishedAt>0&&prior.finishedAt<=Date.now()+60000&&prior.requiredFreeBytes===requiredFreeBytes,'Known native retention cadence required');
-  const disk=fs.statfsSync(home),free=disk.bavail*disk.bsize;need(Number.isSafeInteger(free),'Actual native capacity required');
-  if(prior&&Date.now()-prior.finishedAt<86400000&&free>=requiredFreeBytes){console.log(JSON.stringify({nativePnpmStoreRetention:{state:'completed',disposition:'cadence-preserved',receipt:latestFile}}));return;}
-  release=false;try{result=run({cwd:root,args:[],operation:'prune',configPath:args[1]});release=true;}catch(error){release=error.nativeClosed===true;throw error;}
-  need(privateBytes(legacyFile).equals(before),'Original legacy namespace changed');policy.assertIdleLanes(pipeline);
-  if(result.status===0)files.replace(latestFile,JSON.stringify({kind:'aglit-native-pnpm-retention-latest-v1',version:1,attemptId:result.id,finishedAt:Date.now(),requiredFreeBytes:requiredFreeBytes,resultSha256:hash(privateBytes(result.receipt))})+'\n',latest);
-  console.log(JSON.stringify({nativePnpmStoreRetention:{state:result.status===0?'completed':'deferred',receipt:latestFile}}));
- }
+ else{need(args.length===1&&args[0]==='--mobile-scope','Use an admitted install or mobile dependency scope');result=run({cwd:process.cwd(),args:[],operation:'mobile'});}
  process.exitCode=result.status;
-}catch(error){console.error(JSON.stringify(nativeDiagnostic??{kind:'aglit-native-pnpm-refusal-v1',phase:diagnosticPhase,code:ownRefusals.get(error?.message)??'observation-unavailable'}));console.error('Native pnpm command deferred; preserve original store/owners.');process.exitCode=75;}finally{if(release)close?.();}})();
+}catch(error){console.error(JSON.stringify(nativeDiagnostic??{kind:'aglit-native-pnpm-refusal-v1',phase:diagnosticPhase,code:ownRefusals.get(error?.message)??'observation-unavailable'}));console.error('Native pnpm command deferred; preserve original graph/owners.');process.exitCode=75;}}
