@@ -5,18 +5,10 @@ const {randomUUID}=require('node:crypto');
 const files=require('../../../scripts/deploy/package-receipt-files.cjs');
 const uploader=require('../../../scripts/deploy/mac-app-store-upload.cjs');
 const artifact=require('../../../scripts/deploy/mac-app-store-artifact.cjs');
-const schema=require('../schema/mac-app-store-release.schema.json');
+const {parseRelease,readProfile,unchangedProfile}=require('./mac-store-release-inputs.cjs');
 const root=path.resolve(__dirname,'../../..');
 const need=value=>{if(!value)throw Error('Pinned Mac App Store release inputs or original distribution build unavailable');};
-function parseRelease(value){
- const closed=(item,keys)=>need(item&&typeof item==='object'&&!Array.isArray(item)&&Object.keys(item).sort().join(',')===keys.slice().sort().join(','));
- const canonical=file=>need(typeof file==='string'&&file.length<=4096&&path.isAbsolute(file)&&path.resolve(file)===file&&!/[\x00-\x1f\x7f]/.test(file));
- closed(value,schema.required);need(value.kind===schema.properties.kind.const&&typeof value.marketingVersion==='string'&&new RegExp(schema.properties.marketingVersion.pattern).test(value.marketingVersion)&&value.marketingVersion.split('.').every(n=>Number(n)<=65535)&&typeof value.buildNumber==='string'&&new RegExp(schema.properties.buildNumber.pattern).test(value.buildNumber)&&typeof value.installerIdentity==='string'&&new RegExp(schema.properties.installerIdentity.pattern).test(value.installerIdentity));
- closed(value.profile,['path','sha256']);canonical(value.profile.path);need(typeof value.profile.sha256==='string'&&/^[a-f0-9]{64}$/.test(value.profile.sha256));canonical(value.nodeHeaders);
- closed(value.appStoreConnect,['issuerId','keyId','keyPath']);const c=value.appStoreConnect;
- need(typeof c.issuerId==='string'&&/^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/.test(c.issuerId)&&typeof c.keyId==='string'&&/^[A-Z0-9]{10}$/.test(c.keyId));canonical(c.keyPath);need(path.basename(c.keyPath)==='AuthKey_'+c.keyId+'.p8');
- return value;
-}
+
 function descriptor(pin){
  need(pin&&Object.keys(pin).sort().join(',')==='path,sha256');
  const original=files.read(pin.path);need(original&&original.sha256===pin.sha256);
@@ -25,13 +17,7 @@ function descriptor(pin){
 function requireSigningCredentials(credentials,environment=process.env){
  for(const name of ['AGLIT_MANAGED_MAC_CODE_SIGN_KEYCHAIN_PASSWORD','AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD'])if(!(environment[name]||credentials[name])?.trim())throw Error('Mac App Store signing requires both signing and login keychain credentials in the original private release credential file; no build started');
 }
-const profileStamp=s=>[s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].map(String).join(':');
-function readProfile(pin){
- const before=fs.lstatSync(pin.path,{bigint:true}),bytes=require('../../../scripts/deploy/pipeline-operator-config.cjs').readOperatorFile(pin.path,{bound:true,optional:false,maximumBytes:1048576});
- need(files.hash(bytes)===pin.sha256&&profileStamp(before)===profileStamp(fs.lstatSync(pin.path,{bigint:true})));
- return {bytes,stamp:profileStamp(before)};
-}
-function unchangedProfile(pin,original){const current=readProfile(pin);need(current.stamp===original.stamp&&current.bytes.equals(original.bytes));}
+
 // Use the compiler's existing task-local namespace; keep one release-scoped
 // controller output and bind its cleanup to the original source manifest.
 function controllerOutput(version,build){return path.join(root,'packages/host-app/.build','customer-controller-mac-store-'+version+'-'+build);}
