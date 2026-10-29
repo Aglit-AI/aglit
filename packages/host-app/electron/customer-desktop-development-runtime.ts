@@ -70,11 +70,15 @@ async function run(){
  if(running&&shellCurrent){process.stdout.write(JSON.stringify({state:'ready',generationSha256:running.generationSha256}));return;}
  if(data.action==='probe'){process.stdout.write(JSON.stringify({state:installed?(shellCurrent?'installed':'outdated'):'missing'}));return;}
  const label='ai.aglit.customer-guest.'+data.vmId,plist=path.join(root,'runtime.plist'),devLabel='ai.aglit.customer-development.'+data.vmId+'.'+data.sourceSessionId,devPlist=path.join(runtime,'development-runtime.plist');
- const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\s*pid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\s*state = (?:not running|exited)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
+ const inspectLabel=(name,allowExited=false)=>{const result=cp.spawnSync('/bin/launchctl',['print','gui/'+uid+'/'+name],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(result.error)throw result.error;if(result.status!==0){if(!/Could not find service|Could not find specified service/i.test(result.stderr))throw Error('Native service state is uncertain');return;}const match=/^\tpid = ([0-9]+)\s*$/m.exec(result.stdout);if(!match){if(allowExited&&/^\tstate = (?:not running|exited|spawn scheduled|waiting)\s*$/m.test(result.stdout))return 0;throw Error('Native service process identity is uncertain');}if(!Number.isSafeInteger(Number(match[1]))||Number(match[1])<2)throw Error('Native service process identity is uncertain');return Number(match[1]);};
  const alive=pid=>{try{process.kill(pid,0);return true}catch(e){if(e.code==='ESRCH')return false;throw e}};
  const waitGone=async pid=>{const deadline=Date.now()+45000;while(alive(pid)){if(Date.now()>deadline)throw Error('Original runtime shutdown remains unconfirmed');await delay(200)}};
  const appProcesses=()=>command('/bin/ps',['-axo','comm=']).split('\n').some(p=>p.trim().startsWith(container+'/'));
  const waitContainerGone=async()=>{const deadline=Date.now()+45000;while(appProcesses()){if(Date.now()>deadline)throw Error('Development shell is still in use');await delay(200)}};
+ const originalPlist=read(plist,65536),specification=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',plist]));
+ if(specification.Label!==label||!Array.isArray(specification.ProgramArguments)||!specification.ProgramArguments[0]?.startsWith(path.join(root,'Aglit AI.app/Contents/MacOS')+'/')||fs.realpathSync(specification.ProgramArguments[0])!==specification.ProgramArguments[0])throw Error('Original guest supervisor required');
+ const originalProcesses=()=>command('/bin/ps',['-axo','uid=,comm=']).split('\n').some(row=>{const match=/^\s*(\d+)\s+(.+)$/.exec(row);return match&&match[2]===specification.ProgramArguments[0]});
+ const waitOriginalGone=async()=>{const deadline=Date.now()+45000;while(originalProcesses()){if(Date.now()>deadline)throw Error('Original supervisor shutdown remains unconfirmed');await delay(200)}};
  const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
  const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
  const admittedLauncher=bytes=>{const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||bytes.toString('utf8')!==launcherXml(entry))throw Error('Original development launcher required');};
@@ -107,7 +111,14 @@ async function run(){
    current();
    if(installed){
     command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
-    const pid=inspectLabel(devLabel,true),productionPid=inspectLabel(label);
+    const pid=inspectLabel(devLabel,true);let productionPid=inspectLabel(label,true);
+    if(pid!==undefined&&productionPid===0){
+     // An older Host resume may have re-registered the dormant production job
+     // beside the live source owner. Unload only that exact original job before
+     // stopping Dev, so its KeepAlive policy cannot race source activation.
+     current();if(originalProcesses()||!read(plist,65536).equals(originalPlist)||inspectLabel(label,true)!==0)throw Error('Original supervisor state changed');
+     command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);await waitOriginalGone();productionPid=undefined;
+    }
     if(pid!==undefined&&productionPid!==undefined)throw Error('Original installed runtime remains active');
     if(pid!==undefined){
      previousLauncher=read(devPlist,65536);
@@ -117,7 +128,7 @@ async function run(){
      command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);stoppedDevelopment=true;if(pid)await waitGone(pid);
     }
     await waitContainerGone();
-    current();if(cancelled||verifyApp()!==false||inspectLabel(devLabel,true)!==undefined||inspectLabel(label)!==productionPid)throw Error('Development shell handoff changed');
+    current();if(cancelled||verifyApp()!==false||inspectLabel(devLabel,true)!==undefined||inspectLabel(label,true)!==productionPid)throw Error('Development shell handoff changed');
     retired=path.join(container,'Aglit AI (Dev).retired-'+crypto.randomUUID()+'.app');fs.renameSync(app,retired);
    }else if(exists(app)||inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Development shell destination became occupied');
    fs.renameSync(candidate,app);swapped=true;if(!verifyApp())throw Error('Development runtime automation purpose required');
@@ -132,9 +143,7 @@ async function run(){
  try{
  if(inspectLabel(devLabel))throw Error('Existing source owner preserved');
  if(appProcesses())throw Error('Existing development executable preserved');
- const oldPid=inspectLabel(label),originalPlist=read(plist,65536);
- const specification=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',plist]));
- if(specification.Label!==label||!Array.isArray(specification.ProgramArguments)||!specification.ProgramArguments[0]?.startsWith(path.join(root,'Aglit AI.app/Contents/MacOS')+'/')||fs.realpathSync(specification.ProgramArguments[0])!==specification.ProgramArguments[0])throw Error('Original guest supervisor required');
+ const oldPid=inspectLabel(label,true);
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
  const xml=launcherXml(initial);
@@ -171,7 +180,7 @@ async function run(){
  try{
   current();if(!read(plist,65536).equals(originalPlist))throw Error('Original supervisor plist changed');
   if(cancelled)throw Error('Source activation cancelled');
-  if(oldPid){command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);stopped=true;await waitGone(oldPid)}
+  if(oldPid!==undefined){command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);stopped=true;if(oldPid)await waitGone(oldPid);await waitOriginalGone()}
   current();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
   const launchedAt=Date.now(),deadline=launchedAt+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}const failure=startupFailure();if(failure)throw failure;if(Date.now()-launchedAt>5000&&!inspectLabel(devLabel,true))throw Error('Desktop source launcher exited before readiness; inspect its private startup log');await delay(500)}throw Error('Development source runtime did not become ready');
  }catch(error){
