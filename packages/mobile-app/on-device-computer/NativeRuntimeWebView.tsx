@@ -42,7 +42,8 @@ function record(value: unknown): value is Record<string, unknown> { return value
 
 function bootstrap(origin: string, secret: string, openComputer: boolean, connect: boolean, diagnostics: boolean, setup: boolean) {
   return `(function(){
-    if(window!==window.top||location.origin!==${JSON.stringify(origin)}||window.aglitNativeRuntime)return;
+    if(window!==window.top||location.origin!==${JSON.stringify(origin)})return;
+    if(window.aglitNativeRuntime){dispatchEvent(new CustomEvent('aglitNativeRuntimeBootstrap',{detail:${JSON.stringify(secret)}}));return;}
     function mobileViewport(){document.documentElement.style.setProperty('--aglit-native-webview-height',Math.max(1,window.visualViewport?.height||innerHeight)+'px');}
     function mobilePresentation(){
       document.documentElement.classList.add('aglit-mobile-webview-embed','aglit-native-mini-computer');
@@ -63,6 +64,7 @@ function bootstrap(origin: string, secret: string, openComputer: boolean, connec
     var token=${JSON.stringify(secret)},documentId=crypto.randomUUID(),sequence=0,alive=true;
     var pending=new Map(),streams=new Map(),invalidated=new Set();
     function post(id,method,payload){if(!alive)return;window.ReactNativeWebView.postMessage(JSON.stringify({version:1,token:token,document:documentId,id:id,method:method,...(payload===undefined?{}:{payload:payload})}));}
+    addEventListener('aglitNativeRuntimeBootstrap',function(event){if(event.detail===token)post('bootstrap','hello');});
     function closeStream(id){streams.delete(id);post(id,'close');}
     function call(method,payload){return new Promise(function(resolve,reject){
       if(!alive){reject(new Error('Native runtime disconnected'));return;}
@@ -190,7 +192,7 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     return () => { unsubscribe(); reset(); host.current.live = false; };
   }, [nativeRuntime, secret]);
 
-  async function onMessage(event: WebViewMessageEvent) {
+  async function onMessage(event: Pick<WebViewMessageEvent, 'nativeEvent'>) {
     if (computerDocument && await computerDocument.handle(event)) return;
     const state = host.current;
     try { if (!state.live || new URL(event.nativeEvent.url).origin !== origin || bytes(event.nativeEvent.data) > MAX_MESSAGE) return; }
@@ -283,10 +285,14 @@ export function NativeRuntimeWebView({ nativeRuntime, sourceUrl, computers, acti
     } finally { if (state.generation === generation && state.document === document) state.requests.delete(frame.id); }
   }
 
+  const documentBootstrap = bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) +
+    (computerDocument ? `if(window===window.top&&location.origin===${JSON.stringify(origin)}&&!window.aglitMobileComputers){${computerDocument.script}}true;` : '');
   return <WebView key={secret} ref={ref} style={styles.webview} source={{ uri: sourceUrl }}
-    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={bootstrap(origin, secret, Boolean(onOpenComputer), Boolean(nativeRuntime.connect), Boolean(onViewerDiagnostic), Boolean(nativeRuntime.setup)) + (computerDocument?.script ?? '')}
+    originWhitelist={[origin]} injectedJavaScriptBeforeContentLoaded={documentBootstrap}
     injectedJavaScriptBeforeContentLoadedForMainFrameOnly injectedJavaScriptForMainFrameOnly
-    onMessage={event => { event.persist(); void onMessage(event); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    onMessage={event => { void onMessage({ nativeEvent: { ...event.nativeEvent } }); }} onLoadStart={() => { reset(); onDocumentReset?.(); }}
+    // Android may skip document-start injection; both bootstraps reject duplicate installation.
+    onLoadProgress={Platform.OS === 'android' ? () => { ref.current?.injectJavaScript(documentBootstrap); } : undefined}
     onShouldStartLoadWithRequest={request => { try { return new URL(request.url).origin === origin; } catch { return false; } }}
     onContentProcessDidTerminate={() => { reset(); ref.current?.reload(); }}
     onRenderProcessGone={() => { reset(); ref.current?.reload(); }} onError={reset}

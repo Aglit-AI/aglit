@@ -1,6 +1,6 @@
 # Workspace and task guidance
 
-Use [workspace conventions](../../skills/aglit-workspace-conventions/SKILL.md) for isolated coding checkouts, source ownership, integration, dependencies and artifact placement.
+Use [workspace conventions](../../skills/aglit-workspace-conventions/SKILL.md) for checkout reuse, source ownership, integration, dependencies and artifact placement.
 
 Conditional guidance lives in focused skills:
 
