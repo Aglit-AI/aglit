@@ -137,7 +137,7 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   const configurationCode = /^(?:Guest employee configuration failed|Guest browser setup verification failed): ([a-z][a-z0-9_]{0,95})$/.exec(unwrapped)?.[1];
   const displayCode = configurationCode ?? (typeof nativeCode === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(nativeCode) ? nativeCode :
     /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(unwrapped) ? unwrapped : undefined);
-  if (!knownCause && displayCode) return { code: displayCode, message: Object.hasOwn(publicMessages, displayCode)
+  if (!knownCause && displayCode) return { code: displayCode, message: Object.prototype.hasOwnProperty.call(publicMessages, displayCode)
     ? publicMessages[displayCode as keyof typeof publicMessages] : displayCode };
   const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
   return { code, message: publicMessages[code] };

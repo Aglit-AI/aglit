@@ -5,10 +5,13 @@ import {
   spawnCodexNativeInvocation,
   type CodexNativeInput,
   type NativeUserMailbox,
+  type CodexNativeInvocationHandle,
+  type CodexNativeInvocationOptions,
 } from './codex-native-invocation';
 import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 
 import { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
 import path from 'path';
@@ -35,6 +38,9 @@ interface SpawnInvocationOptions {
     input: CodexNativeInput;
     mailbox: NativeUserMailbox;
     onTurnCompleted?: () => Promise<void>;
+    resident?: boolean;
+    assertResidentTurnAuthorized?: () => Promise<void>;
+    canCloseResident?: () => Promise<boolean>;
   };
   /**
    * When true, stdin should be closed immediately after optional payload writes.
@@ -43,23 +49,119 @@ interface SpawnInvocationOptions {
   closeStdinImmediately?: boolean;
 }
 
+interface ResidentCodexOwner {
+  agentId: string; fingerprint: string; handle: CodexNativeInvocationHandle;
+  adopting?: boolean; retiring?: Promise<void>;
+}
+
 @singleton()
 export class ProviderProcessManagerService {
-  spawnInvocation(options: SpawnInvocationOptions): ProviderInvocationHandle {
+  private readonly residentCodex = new Map<string, ResidentCodexOwner>();
+
+  private retireResident(key: string, owner: ResidentCodexOwner): Promise<void> {
+    if (!owner.retiring && !owner.handle.isResidentIdle?.())
+      return Promise.reject(new Error('Active native work cannot be evicted'));
+    return owner.retiring ??= (async () => {
+      try { await owner.handle.closeNative(); }
+      catch (error) {
+        // No process was retired when a fresh busy/unknown check denied closure.
+        if (owner.handle.canRetainNative()) owner.retiring = undefined;
+        throw error;
+      }
+      if (this.residentCodex.get(key) === owner) this.residentCodex.delete(key);
+    })();
+  }
+
+  private async evictOtherIdle(keep: string): Promise<void> {
+    // At most the most recently used idle customer chat remains resident. Active
+    // work and a freshly admitted adopter retain their existing capacity rules.
+    for (const [key, owner] of this.residentCodex) {
+      if (key === keep || owner.adopting) continue;
+      if (owner.retiring) await owner.retiring;
+      else if (owner.handle.isResidentIdle?.()) await this.retireResident(key, owner);
+    }
+  }
+
+  async spawnInvocation(options: SpawnInvocationOptions): Promise<ProviderInvocationHandle> {
     const { provider, command, args, env, cwd, displayCommand, cleanupFn, terminateFn } = options;
 
     if (options.codexNative) {
-      return spawnCodexNativeInvocation({
-        command,
-        args,
-        cwd,
-        displayCommand,
-        cleanupFn,
-        terminateFn,
+      const nativeOptions: CodexNativeInvocationOptions = {
+        command, args, cwd, displayCommand, cleanupFn, terminateFn,
         env: { HOME: process.env.HOME ?? process.env.USERPROFILE, PATH: buildPathEnv(), ...env },
         ...options.codexNative,
         guard: createCodexNativeGuard(env, fs.realpathSync(PathManager.getNodeExecutablePath())),
-      });
+      };
+      if (!options.codexNative.resident) {
+        const previousKey = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : null;
+        const previous = previousKey ? this.residentCodex.get(previousKey) : undefined;
+        if (previous) { await this.retireResident(previousKey!, previous); }
+        return spawnCodexNativeInvocation(nativeOptions);
+      }
+      // A fresh caller resolves this tuple before the original per-chat process is selected.
+      const home = env.CODEX_HOME;
+      if (!home) throw new Error('Resident Codex requires its original scoped home');
+      const digest = createHash('sha256');
+      digest.update(JSON.stringify({command, args, cwd, agentId: options.codexNative.agentId,
+        sessionId: options.codexNative.sessionId, guard: nativeOptions.guard,
+        developerInstructions: options.codexNative.input.developerInstructions,
+        env: Object.entries(nativeOptions.env).sort(([a], [b]) => a.localeCompare(b))}));
+      for (const name of ['config.toml', 'native-plugin.json', 'mcp-only-guard.cjs',
+        'native-lifecycle.cjs', 'pending-native-mcp-stop.cjs', 'hooks/native-search-guard.cjs']) {
+        const file = path.join(home, name); digest.update(name);
+        try {
+          const before = fs.lstatSync(file);
+          const identity = (value: fs.Stats) => [value.dev, value.ino, value.size, value.nlink, value.mtimeMs, value.ctimeMs].join(':');
+          if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > 4 * 1024 * 1024 ||
+              fs.realpathSync(file).toLowerCase() !== path.resolve(file).toLowerCase())
+            throw new Error('Original resident configuration required');
+          const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+          let content: Buffer;
+          try {
+            const held = fs.fstatSync(descriptor); content = fs.readFileSync(descriptor);
+            if (identity(before) !== identity(held) || identity(fs.fstatSync(descriptor)) !== identity(held) ||
+                identity(fs.lstatSync(file)) !== identity(held) || content.length !== held.size)
+              throw new Error('Resident configuration changed during admission');
+          } finally { fs.closeSync(descriptor); }
+          digest.update(content);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || name === 'config.toml') throw error;
+          digest.update('absent');
+        }
+      }
+      const key = path.resolve(home), fingerprint = digest.digest('hex');
+      let previous = this.residentCodex.get(key);
+      if (previous?.retiring) { await previous.retiring; previous = this.residentCodex.get(key); }
+      if (previous) previous.adopting = true;
+      try {
+        await this.evictOtherIdle(key);
+        nativeOptions.onResidentIdle = async () => {
+          const owner = this.residentCodex.get(key);
+          if (owner?.handle.canRetainNative() && !owner.adopting) await this.evictOtherIdle(key);
+        };
+        if (previous) {
+          if (previous.agentId === options.codexNative.agentId && previous.fingerprint === fingerprint && previous.handle.canRetainNative()) {
+            try {
+              const handle = await previous.handle.reattachNative(nativeOptions);
+              previous.handle = handle;
+              return handle;
+            } catch {
+              await this.retireResident(key, previous);
+              throw new Error('Original native owner could not be reattached');
+            }
+          }
+          await this.retireResident(key, previous);
+        }
+      } finally { if (previous) previous.adopting = false; }
+      let nativePid: number | undefined;
+      nativeOptions.onNativeClosed = () => {
+        if (this.residentCodex.get(key)?.handle.pid === nativePid) this.residentCodex.delete(key);
+      };
+      const handle = spawnCodexNativeInvocation(nativeOptions);
+      nativePid = handle.pid;
+      this.residentCodex.set(key, {agentId: options.codexNative.agentId, fingerprint, handle});
+
+      return handle;
     }
 
     const MCP_CLIENT_TIMEOUT_REGEX = /MCP client .* failed to start/i;

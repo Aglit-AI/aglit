@@ -162,6 +162,29 @@ async function run(){
   if(stopped===0)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);
   if(inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Original development children remain active');
   inspectRuntimeIdle();current();
+  // Per-generation Chromium caches are disposable only after both original
+  // runtime containers and their task/viewer owners have positively closed.
+  const cacheRoot=path.join(profile,'deploy/electron-profiles'),cacheLeaves=['Cache','Code Cache','GPUCache','DawnGraphiteCache','DawnWebGPUCache'];
+  const cacheDirectory=p=>{const s=exists(p);return s?.isDirectory()&&!s.isSymbolicLink()&&s.uid===uid&&!(s.mode&0o022)&&fs.realpathSync(p)===p?s:undefined};
+  const freeBytes=()=>{const s=fs.statfsSync(profile,{bigint:true});return String(s.bavail*s.bsize)};
+  const cacheBefore=freeBytes();let cacheDirectoriesRemoved=0;
+  const cacheRootHeld=cacheDirectory(cacheRoot);
+  if(cacheRootHeld){
+   const entries=fs.readdirSync(cacheRoot,{withFileTypes:true});
+   if(entries.length<=128)for(const entry of entries){
+    if(!entry.isDirectory()||!/^(?:dev|gen)-[a-z0-9]+(?:-recovery)?$/.test(entry.name))continue;
+    const parent=path.join(cacheRoot,entry.name),held=cacheDirectory(parent);if(!held)continue;
+    for(const leaf of cacheLeaves){
+     const candidate=path.join(parent,leaf),selected=cacheDirectory(candidate);if(!selected)continue;
+     current();const now=cacheDirectory(parent),rootNow=cacheDirectory(cacheRoot),again=cacheDirectory(candidate);
+     if(!now||now.dev!==held.dev||now.ino!==held.ino||!rootNow||rootNow.dev!==cacheRootHeld.dev||rootNow.ino!==cacheRootHeld.ino||!again||again.dev!==selected.dev||again.ino!==selected.ino)throw Error('Original closed cache directory changed');
+     if(inspectLabel(devLabel,true)!==undefined||inspectLabel(label,true)!==undefined||appProcesses()||originalProcesses())throw Error('Original runtime reopened during closed cache retirement');
+     fs.rmSync(candidate,{recursive:true});cacheDirectoriesRemoved++;
+    }
+   }
+  }
+  inspectRuntimeIdle();current();
+  fs.writeFileSync(path.join(runtime,'closed-electron-caches-'+crypto.randomUUID()+'.json'),JSON.stringify({kind:'aglit-closed-development-electron-caches-v1',sourceSessionId:data.sourceSessionId,cacheDirectoriesRemoved,beforeFreeBytes:cacheBefore,afterFreeBytes:freeBytes()}),{flag:'wx',mode:0o600});
   // The Host records issuance before sending the fixed confirmation. Losing
   // SSH after that point may only join this native VM, never replay shutdown.
   await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({state:'prepared',sourceSessionId:data.sourceSessionId})+'\n',error=>error?reject(error):resolve()));
@@ -428,6 +451,11 @@ for key,g in generations.items():
  if not isinstance(peers,list) or len(peers)>1024 or any(not isinstance(peer,str) or not 1<=len(peer)<=128 for peer in peers): raise RuntimeError('Original runtime peer state required')
  if peers: raise RuntimeError('Guest viewers must drain before initial source activation')
 import subprocess
+boot_raw=subprocess.check_output(['/usr/sbin/sysctl','-n','kern.boottime'],text=True,timeout=5).strip()
+boot_match=re.fullmatch(r'\{ sec = ([1-9][0-9]*), usec = ([0-9]{1,6}) \} .+',boot_raw)
+if not boot_match or int(boot_match[2])>=1000000: raise RuntimeError('Original guest boot identity unavailable')
+boot_ns=int(boot_match[1])*1000000000+int(boot_match[2])*1000
+boot_ms=boot_ns/1000000
 override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
 if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original invocation registry required')
 jobs=os.path.join(root,'runtime/active-provider-invocations')
@@ -475,10 +503,19 @@ if os.path.lexists(jobs):
     if not isinstance(record.get(key),str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',record[key]): raise RuntimeError('Original invocation session required')
    if entry.name!=record['streamId']+'.json' or record.get('sessionPath')!=os.path.join(root,'agents',record['agentId'],'sessions',record['sessionId']): raise RuntimeError('Original invocation session required')
    directory(record['sessionPath'])
-   for key in ('pid','ownerProcessPid'): require_native_closure(record.get(key))
-   history.append((entry.path,identity(observed),record['pid'],record['ownerProcessPid']))
- for file,observed,pid,owner_pid in history:
-  require_native_closure(pid);require_native_closure(owner_pid)
+   for key in ('pid','ownerProcessPid'):
+    if type(record.get(key)) is not int or not 1<record[key]<2147483648: raise RuntimeError('Original invocation process required')
+   # Released history from a previous kernel boot cannot own native work in
+   # this boot. Its numeric PID may now belong to an unrelated OS process.
+   previous_boot=0<observed.st_ctime_ns<boot_ns and 0<observed.st_mtime_ns<boot_ns and all(type(record.get(key)) is int and 0<record[key]<boot_ms for key in ('startTime','lastActivity'))
+   if not previous_boot:
+    require_native_closure(record['pid'])
+    require_native_closure(record['ownerProcessPid'])
+   history.append((entry.path,identity(observed),record['pid'],record['ownerProcessPid'],previous_boot))
+ for file,observed,pid,owner_pid,previous_boot in history:
+  if not previous_boot:
+   require_native_closure(pid)
+   require_native_closure(owner_pid)
   if identity(regular(file))!=observed: raise RuntimeError('Original invocation record changed')
  if identity(os.lstat(jobs))!=before: raise RuntimeError('Original invocation registry changed')
 print('idle')

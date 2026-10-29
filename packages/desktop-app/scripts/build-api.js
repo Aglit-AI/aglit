@@ -11,6 +11,7 @@ const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData } = require('./utils/desktop-managed-data.cjs');
 
 async function main() {
+require('./prepare-windows-system-prompt-identity.cjs').prepareWindowsSystemPromptIdentity();
 
 const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');

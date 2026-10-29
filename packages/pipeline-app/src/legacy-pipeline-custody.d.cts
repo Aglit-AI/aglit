@@ -8,7 +8,7 @@ export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
  policy(pipeline:{id:string;repositoryId:string;repositoryUrl?:string}):Promise<{allowed:boolean;reason?:string}>;
  nativeEnvironment(input:{id:string;repositoryId:string;repositoryUrl?:string;packagePath:string;sourceCommit:string;node:{platform?:string;branch:string}}):Promise<Record<string,string>>;
  prepareAdoption(input?:{supervisedOwners?:{pid:number;birth:string;launchPath:string}[]}):{snapshot:LegacyPipelineSnapshot;configuration:unknown;ownerProof:LegacyOwnerProof[]};
- commitAdoption(service:DevicePipelineService,input:{repositoryId:string;preserveAdmissionHold?:boolean;legacyTargetsByPipeline:Record<string,{targetId:string;branch:string;gateStages?:Record<string,string>}[]>;remoteEvidence?:LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt & {ownerProof:LegacyOwnerProof[]}>;
+ commitAdoption(service:DevicePipelineService,input:{repositoryId:string;preserveAdmissionHold?:boolean;legacyTargetsByPipeline:Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>;remoteEvidence?:LegacyRemoteEvidence}):Promise<LegacyAdoptionReceipt & {ownerProof:LegacyOwnerProof[]}>;
  restoreAdoption(service:DevicePipelineService,input:{repositoryId:string}):Promise<LegacyAdoptionReceipt & {ownerProof:LegacyOwnerProof[]}>;
  close():void;
  inspect():{deviceId:string;physicalHost:string;config:unknown;handoffHeld:boolean;certified:boolean};
@@ -18,3 +18,5 @@ export function createLegacyPipelineCustody(identity:LegacyPipelineIdentity):{
 export function originalControllerSourceDirectory():string;
 /** True only for the closed public installer implementation. */
 export const requiresPrivateSourceParent:boolean;
+
+export function originalTargetBindings(pipelines:Array<{id:string;packagePath:string;nodes?:Array<{key:string;branch:string;command?:string;workflow?:boolean;stageId:string}>}>,targets:Array<{id:string;package:string;stages:string[]}>):Record<string,import('./legacy-pipeline-adoption.cjs').LegacyTargetBinding[]>;

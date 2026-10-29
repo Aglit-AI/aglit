@@ -17,6 +17,7 @@ import {customerWindowsGuestChatIdentity} from './customer-windows-guest-chat-id
 import {customerWindowsHostTransport,customerWindowsHostTransportFile,customerWindowsHostTransportPlan} from './customer-windows-host-transport';
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
 import {customerWindowsDiskHeadroom} from './customer-windows-disk-headroom';
+import {checkedWindowsDiskGeometry} from './customer-windows-disk-growth';
 import {customerWindowsDevelopmentArchiveRetirement} from './customer-windows-development-archive-retirement';
 import {customerWindowsDevelopmentObserver} from './customer-windows-development-observer';
 import {customerWindowsModelDiagnostics} from './customer-windows-model-diagnostics';
@@ -315,6 +316,12 @@ export class CustomerWindowsGuestRuntime {
   const owner=await this.deps.custody.ownerRecord();
   if(owner.vmId!==v.vmId||owner.installationId!==v.installationId||owner.sid!==v.sid||owner.hostBinding!==v.hostBinding)throw Error('Original prepared guest required');
   await this.password(v,file=>this.deps.custody.prepareUnattended(file,v.user,signal,true));
+ }
+ async diskGeometry(expand:boolean,signal?:AbortSignal,expected?:import('./customer-windows-disk-growth').WindowsDiskGeometry){
+  const v=await this.load();if(!v?.enrollment)throw Error('Original enrolled Windows disk required');
+  if(expected)checkedWindowsDiskGeometry(expected);
+  const result=JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand,...(expected?{expected}:{})},signal,45000));
+  return checkedWindowsDiskGeometry(result.geometry);
  }
  private async run(source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
   const v=await this.load();if(!v)throw new Error('Private guest provisioning unavailable');
@@ -780,7 +787,8 @@ if(Test-Path -LiteralPath $log){[AglitPrivateGuestFile]::Verify($log,$sid,$false
   if(this.deps.custody.growDisk){
    const inspect=async(expand:boolean)=>{
     const value=JSON.parse(await this.run(customerWindowsDiskHeadroom,{owner:v.enrollment,expand},signal,45000));
-    if(!value||Object.keys(value).sort().join(',')!=='expandable,freeBytes,layout,totalBytes'||!Number.isSafeInteger(value.freeBytes)||value.freeBytes<0||!Number.isSafeInteger(value.totalBytes)||value.totalBytes<=0||typeof value.expandable!=='boolean')throw Error('Original guest disk capacity required');
+    if(!value||Object.keys(value).sort().join(',')!=='expandable,freeBytes,geometry,layout,totalBytes'||!Number.isSafeInteger(value.freeBytes)||value.freeBytes<0||!Number.isSafeInteger(value.totalBytes)||value.totalBytes<=0||typeof value.expandable!=='boolean')throw Error('Original guest disk capacity required');
+    checkedWindowsDiskGeometry(value.geometry);
     return value as {freeBytes:number;totalBytes:number;expandable:boolean};
    };
    const required=baseline.bytes+baseline.files.reduce((sum,file)=>sum+file.bytes,0)+2*1024**3;

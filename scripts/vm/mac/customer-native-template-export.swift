@@ -62,7 +62,7 @@ func command(_ executable:String,_ args:[String]) throws -> Data {
 func exportTemplate(_ input:[String:Any]) throws {
  try need(Set(input.keys)==["kind","templateDirectory","outputDirectory","firstBootReceiptSha256"] && input["kind"] as? String == "aglit-native-mac-template-export-input-v1")
  guard let source=input["templateDirectory"] as? String,let output=input["outputDirectory"] as? String,let receiptHash=input["firstBootReceiptSha256"] as? String else{throw Refused.guardFailed}
- let parent=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aglit-ai/purgeable-artifacts").path
+ let parent=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aglit-ai/pipelines/artifacts").path
  let uuid="[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}"
  try need(URL(fileURLWithPath:source).deletingLastPathComponent().path==parent && matches(URL(fileURLWithPath:source).lastPathComponent,"^aglit-native-mac-template-"+uuid+"$") && URL(fileURLWithPath:output).deletingLastPathComponent().path==parent && matches(URL(fileURLWithPath:output).lastPathComponent,"^aglit-native-mac-template-export-"+uuid+"$") && matches(receiptHash,"^[a-f0-9]{64}$"))
  let parentHeld=try Directory(parent),sourceHeld=try Directory(source)

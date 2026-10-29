@@ -1,3 +1,5 @@
+import { readManagedModelEndpoints } from '../services/provider/managed-model-endpoints';
+import { DEFAULT_AGLIT_MODEL, getProviderModels } from '@aglit-ai/types';
 import { UserOAuthRouter } from './user-oauth-router';
 import { registerComputerUseAccessControl } from '../services/sdk/computer-use-control';
 import { readRemoteDeviceIdentity } from '../services/remote/remote-device-identity';
@@ -4440,6 +4442,21 @@ export function createSystemRouter(
     path: '/voice/stt/corrections',
     method: 'PUT',
     handler: sttCorrectionsPutHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/model-endpoints',
+    method: 'GET',
+    handler: createTypedHandler<'/system/model-endpoints', 'get'>(async (req, res) => {
+      if (Object.keys(req.query).length || (req.body != null &&
+          (typeof req.body !== 'object' || Array.isArray(req.body) || Object.keys(req.body).length))) {
+        res.status(400).json({ error: 'Unknown model endpoint input' });
+        return;
+      }
+      res.setHeader('cache-control', 'no-store');
+      try { res.json(await readManagedModelEndpoints(process.env, DEFAULT_AGLIT_MODEL, getProviderModels('codex').map(model => model.id))); }
+      catch { res.status(503).json({ error: 'Managed model endpoint unavailable' }); }
+    }),
   });
 
   // Mount BaseRouter routes on the main router

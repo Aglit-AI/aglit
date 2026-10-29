@@ -150,7 +150,7 @@ export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceC
     throw new Error('Closed source-bound Windows app setup receipt required');
   return { ...v } as CustomerWindowsApplicationBootstrap;
 }
-export type CustomerWindowsVmEngine='openvmm'|'hyper-v';
+export type CustomerWindowsVmEngine='openvmm';
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   /** Main derives these documents from the selected original image and engine. */

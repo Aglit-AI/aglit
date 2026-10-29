@@ -14,6 +14,7 @@ import {
 export interface CustomerNativeVmControls {
   owner(): Promise<CustomerHostVmControlOwner>;
   state(): Promise<CustomerHostVmControlState>;
+  resizeDisk?(diskGB:number,requestId:string):Promise<unknown>;
   execute(operation: 'start' | 'stop' | 'restart', expiresAt?: number): Promise<void>;
 }
 
@@ -22,10 +23,11 @@ export function startCustomerHostVmControl(deps: {
   connection(): CustomerHostProductConnection | null;
   controls(): CustomerNativeVmControls | undefined;
   active(): boolean;
-  claim(receipt: { request_id: string; owner: CustomerHostVmControlOwner; operation: 'stop' | 'restart'; admittedAt: number }): Promise<boolean>;
-  observe(value: { request_id: string; operation: 'stop' | 'restart'; outcome: 'accepted' | 'failed' }): void;
+  claim(receipt: { request_id: string; owner: CustomerHostVmControlOwner; operation: 'stop' | 'restart' | 'resize'; disk_gb?:number; admittedAt: number }): Promise<boolean>;
+  observe(value: { request_id: string; operation: 'stop' | 'restart' | 'resize'; outcome: 'accepted' | 'failed' }): void;
 }) {
   const lease = randomUUID();
+  const diskPeers=new WeakSet<CustomerHostProductConnection>();
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
@@ -44,6 +46,7 @@ export function startCustomerHostVmControl(deps: {
         const current = http.request(target, { method: operation.method, signal: AbortSignal.timeout(8000), headers: {
           'content-type': 'application/json', 'content-length': body.length,
           'x-aglit-local-guest-token': connection.token,
+          'x-aglit-vm-disk-control':'resize-queued-v1',
         } }, response => {
           response.on('data', (chunk: Buffer) => {
             length += chunk.length;
@@ -59,6 +62,7 @@ export function startCustomerHostVmControl(deps: {
               if (result.lease_id !== lease || result.action !== input.action ||
                   input.action === 'ack' && (result.action !== 'ack' || result.request_id !== input.request_id || result.outcome !== input.outcome))
                 throw Error('Original VM control exchange required');
+              if(response.headers['x-aglit-vm-disk-control']==='resize-queued-v1')diskPeers.add(connection);
               resolve(result);
             } catch (error) { reject(error); }
           });
@@ -82,22 +86,26 @@ export function startCustomerHostVmControl(deps: {
     };
     const state = await controls.state();
     await assertOriginal(false);
-    const result = await exchange(connection, { version: 1, action: 'poll', owner, lease_id: lease, state });
+    // Older signed guests reject unknown state fields. Capability is negotiated
+    // on a normal authenticated poll before advertising the optional disk state.
+    const {disk:_,...legacyState}=state;
+    const result = await exchange(connection, { version: 1, action: 'poll', owner, lease_id: lease, state:diskPeers.has(connection)?state:legacyState });
     if (result.action !== 'poll' || !result.request) return;
     const intent = result.request;
     try {
       await assertOriginal();
       const current = await controls.state();
-      if (Date.now() >= intent.expires_at || !current[intent.operation === 'stop' ? 'canStop' : 'canRestart'])
+      if (Date.now() >= intent.expires_at || (intent.operation==='resize' ? !current.disk?.canResize || !controls.resizeDisk : !current[intent.operation === 'stop' ? 'canStop' : 'canRestart']))
         throw Error('Native VM control is unavailable');
-      if (!await deps.claim({ request_id: intent.request_id, owner, operation: intent.operation, admittedAt: Date.now() }))
+      if (!await deps.claim({ request_id: intent.request_id, owner, operation: intent.operation, ...(intent.operation==='resize'?{disk_gb:intent.disk_gb}:{}), admittedAt: Date.now() }))
         throw Error('Original VM control occurrence already admitted');
       await exchange(connection, { version: 1, action: 'ack', owner, lease_id: lease,
         request_id: intent.request_id, outcome: 'accepted' });
       await assertOriginal();
       deps.observe({ request_id: intent.request_id, operation: intent.operation, outcome: 'accepted' });
       if (Date.now() >= intent.expires_at) throw Error('Native VM control intent expired');
-      await controls.execute(intent.operation, intent.expires_at);
+      if(intent.operation==='resize')await controls.resizeDisk!(intent.disk_gb,intent.request_id);
+      else await controls.execute(intent.operation, intent.expires_at);
     } catch {
       deps.observe({ request_id: intent.request_id, operation: intent.operation, outcome: 'failed' });
       try {

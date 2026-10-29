@@ -1,6 +1,6 @@
 p1_codex_computer:
   displayName: Codex Computer
-  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
+  description: Control browsers and native apps through Codex's persistent cua_repl. Execute JavaScript using only the API documentation returned by the first call. On first use call only cua.getState, cua.getBrowser, cua.getTab, cua.createBrowserTab or cua.getApp; read the returned documentation before further actions. Browser and desktop permissions must be unrestricted. Use task ticket and title in browser session names. Original screenshots feed Aglit's live streams and proof. Use capture for final proof. Mark tabs for handoff before close when they must survive; native Stop cleanup can close unmarked automation tabs. The runtime expires after 15 idle minutes; initialize targets again after expiry. inspect_system_prompt and respond_system_prompt share one interface across macOS and Windows. Mac uses DesktopService for inspected Keychain permission and Passwords unlock prompts. Allow can enter only the executing device’s configured system credential through the existing exact-window native input service; it never accepts a password argument or changes persistent access. Challenges are single-use and expire. Windows supports credential-free English UAC Yes/No through a process-bound native broker admitted by administrator setup; otherwise secure desktop returns secure_desktop_unavailable. Unknown prompts and persistent grants remain unavailable. Close ends the runtime without closing user apps. Do not retry a failed mutation automatically.
   categories: [Browser, App]
   inputSchema:
     oneOf:
@@ -36,7 +36,7 @@ p1_codex_computer:
           challenge_id:
             type: string
             format: uuid
-            description: Single-use challenge from inspect_system_prompt on this guest and agent session.
+            description: Single-use challenge from inspect_system_prompt on this guest and agent session. Expires after 30 seconds; consumed before any native response attempt, including a failed attempt. Inspect again after a changed or expired prompt.
           response:
             type: string
             enum: [allow_once, deny]
@@ -172,6 +172,19 @@ p1_codex_computer:
       expires_at:
         type: string
         format: date-time
+      expires_in_seconds:
+        type: integer
+        minimum: 1
+        maximum: 30
+      kind:
+        type: string
+        enum: [elevation]
+      summary:
+        type: string
+        maxLength: 2000
+      responses:
+        type: array
+        items: { type: string, enum: [allow_once, deny] }
       response:
         type: string
         enum: [allow_once, deny]

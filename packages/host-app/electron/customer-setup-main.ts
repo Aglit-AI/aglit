@@ -1,3 +1,4 @@
+import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import {customerGuestConfigurationFailure} from './customer-guest-configuration';
 import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
@@ -45,7 +46,7 @@ import { customerOAuthAccountRequestSchema, parseCustomerOAuthAccountRequest, ty
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['resize-vm-disk', 'open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'choose-downloaded-factory', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: customerLocalProviders,
   providerConnection: customerLocalProviderConnectionSchema,
@@ -72,11 +73,13 @@ export function mountCustomerSetup(deps: {
   stopGuest(): Promise<unknown>;
   openProduct(): Promise<void>;
   focusGuestWindow?(): Promise<boolean>;
+  isOriginalGuestVmSettingsEntry?(value:string,action:unknown):boolean;
 }) {
   if (process.platform === 'win32') return {...mountCustomerWindowsFirstPartySetup(deps),originalDevelopmentGuest:async():Promise<OriginalDesktopSourceGuest|undefined>=>undefined};
   if(isCustomerMacStoreRuntime()&&!isAdmittedCustomerMacStoreRuntime(deps.macStoreRuntime))throw Error('Admitted native App Store setup required');
   const setupPlatform=isCustomerMacStoreRuntime()?'macStore':'mac';
   const entry = new URL('/setup/local-employee', deps.origin).href;
+  const isEntry=(value:string,action:unknown)=>isCustomerHostSetupRequestEntry(value,entry,action)||deps.isOriginalGuestVmSettingsEntry?.(value,action)===true;
   let closed = false;
   let qualificationOperation:CustomerDownloadQualification|undefined;
   const qualificationConsent=async()=>{
@@ -384,15 +387,23 @@ export function mountCustomerSetup(deps: {
     async state() {
       assertRuntime();
       const current = await custody.current(), resources = await custody.readResources();
-      const busy = configurationSaving || vmOperationPending || active.size > 0 || hostUpdatePreparing || deps.active?.() === false;
+      const busy = custody instanceof CustomerMacStoreCustody&&custody.diskOperationPending || configurationSaving || vmOperationPending || active.size > 0 || hostUpdatePreparing || deps.active?.() === false;
       const enrolled = current.state === 'enrolled';
       const runtime = deps.status();
       const live = runtime.state === 'ready' && runtime.vmId === current.vmId;
-      return { state: busy ? 'starting' : resources.stopped ? 'stopped' : live ? 'running' : 'unavailable',
+      let disk;
+      if(custody instanceof CustomerMacStoreCustody){try{disk=await custody.diskState();if(busy)disk={...disk,canResize:false};}catch{/* Missing native disk capability stays unavailable. */}}
+      return { ...(disk?{disk}:{}), state: busy ? 'starting' : resources.stopped ? 'stopped' : live ? 'running' : 'unavailable',
         canStart: false,
         canStop: !busy && enrolled && !resources.stopped && live,
         // Existing Mac custody explicitly defers native restart recovery. Never bypass it with bare Tart commands.
         canRestart: false };
+    },
+    async resizeDisk(diskGB,requestId) {
+      const state=await vmControls.state();
+      if(!state.disk?.canResize||!(custody instanceof CustomerMacStoreCustody)||configurationSaving||vmOperationPending||active.size||hostUpdatePreparing||deps.active?.()===false)throw Error('Original mini computer resize unavailable');
+      vmOperationPending=true;
+      try{return await custody.queueDiskGrowth(diskGB,requestId)}finally{vmOperationPending=false}
     },
     async execute(command, expiresAt) {
       if (command !== 'stop') throw Error('Mac existing-guest start and restart recovery is unavailable');
@@ -412,8 +423,8 @@ export function mountCustomerSetup(deps: {
     const window = deps.window();
     const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
-        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
-        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action))
+        event.senderFrame !== event.sender.mainFrame || !isEntry(event.senderFrame.url, action) ||
+        !isEntry(event.sender.getURL(), action))
       throw new Error('Customer setup requires its own local window');
     if(action!=='state'&&(qualificationOperation||await deps.qualification?.()))throw Error('Original public qualification owns setup');
     try { return await executeRequest(request); }
@@ -427,7 +438,7 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
+        (!['resize-vm-disk', 'save', 'save-resources', 'enroll-vm', 'connect-provider', 'oauth-provider', 'create-vm', 'open-setup-terms'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     const selectedTerms=async()=>{const current=await custody.current();return current.imageDigest?
       computerSetupTermsForImage(setupPlatform,current.imageDigest,current.tartVersion):computerSetupTerms[setupPlatform]};
@@ -441,7 +452,8 @@ export function mountCustomerSetup(deps: {
         !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
         !customerLocalProviderConnectionSchema.properties.source.enum.some(source=>source===(fields.input as Record<string, unknown>).source)))
       throw new Error('Invalid Codex sign-in request');
-    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    const resize = fields.action==='resize-vm-disk'?parseCustomerVmDiskResize(fields.input):fields.action==='save-resources'&&fields.input&&typeof fields.input==='object'&&(fields.input as Record<string,unknown>).operation==='resize_disk'?parseCustomerVmDiskResizeResourceWrite(fields.input):undefined;
+    if (fields.action === 'save-resources'&&!resize) parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).join(',') !== 'sshUser' ||
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
@@ -451,12 +463,13 @@ export function mountCustomerSetup(deps: {
     const scope = await principal();
     const assertOwner = async () => {
       if(qualification){if(await deps.qualification?.()!==qualification)throw Error('Original native qualification changed');await qualification.assert();}
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !qualification&&!isEntry(window.webContents.getURL(), fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
     await assertOwner();
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
+    if (resize) { await assertOwner();await vmControls.resizeDisk!(resize.disk_gb,randomUUID());await assertOwner();return vmControls.state(); }
     if (fields.action === 'read-vm-control') { await assertOwner(); return vmControls.state(); }
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
       await assertOwner();
@@ -709,6 +722,7 @@ export function mountCustomerSetup(deps: {
       } finally { window.webContents.removeListener('destroyed', abort); active.delete(controller); vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
+      if(custody instanceof CustomerMacStoreCustody&&custody.diskOperationPending)throw Error('Wait for disk resizing to finish');
       for (const controller of active) controller.abort();
       let factoryStopped = false; let factoryFailed = false; let failure: unknown; let stopped: unknown;
       try { factoryStopped = await custody.cancelFactorySetup(); } catch (error) { factoryFailed = true; failure = error; }
@@ -738,7 +752,7 @@ export function mountCustomerSetup(deps: {
   };
   if (deps.registerIpc !== false) ipcMain.handle('customer-first-party-setup', handleRequest);
   const assertFactoryUpdateIdle=(ownPrepare=false)=>{
-    assertRuntime();if(configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
+    assertRuntime();if(custody instanceof CustomerMacStoreCustody&&custody.diskOperationPending||configurationSaving||vmOperationPending||active.size||hostUpdatePreparing&&!ownPrepare)throw Error('Finish the current setup step before updating Host');
   };
   const dispose = () => {
     closed = true;

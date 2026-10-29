@@ -602,14 +602,14 @@ def native_context(capsule, allocation_sha):
     created_raw, created = held_record(capsule / 'allocated.json', 65536)
     need(sha(allocation_raw) == allocation_sha
          and allocation.get('kind') == 'aglit-normal-package-output-allocation-v1'
-         and allocation.get('version') == 1 and allocation.get('id') == capsule.name
+         and allocation.get('version') in (1, 2) and allocation.get('id') == capsule.name
          and allocation.get('capsule') == str(capsule)
          and allocation.get('packageName') in ('desktop-app', 'host-app')
          and allocation.get('platform') == 'mac'
          and capsule.parent.name == '.package-operations-' + allocation['packageName'],
          'Only original new Mac package allocations admit custody')
     home = Path(allocation['home'])
-    need(home == Path.home() and capsule.parent.parent == home / '.aglit-ai/release-artifacts',
+    need(home == Path.home() and capsule.parent.parent == home / '.aglit-ai/pipelines/release-artifacts',
          'Original package evidence home changed')
     need(original.get('kind') == 'aglit-native-package-build-operation-v1'
          and original.get('version') == 1 and original.get('outputLifecycleVersion') == 1
@@ -636,9 +636,9 @@ def native_context(capsule, allocation_sha):
     payload = Path(allocation['payloadRoot'])
     need(UUID_RE.fullmatch(allocation.get('outputSuffix', ''))
          and Path(allocation['parent']) == artifact / 'native-packages'
-         and payload == artifact / 'native-packages' / ('github-build-' + allocation['outputSuffix'])
+         and payload == artifact / 'native-packages' / (('github-build-' + allocation['outputSuffix']) if allocation['version'] == 1 else allocation['packageName'] + '-mac-' + ('arm64' if os.uname().machine == 'arm64' else 'x64'))
          and allocation['outputs'] == {
-             'workspace': str(capsule / 'build-logs'),
+             'workspace': str(capsule / 'build-logs') if allocation['version'] == 1 else str(artifact / 'workspaces' / (allocation['packageName'] + '-mac-' + ('arm64' if os.uname().machine == 'arm64' else 'x64'))),
              'outputDirectory': str(payload / 'artifacts'),
              'customerOutput': str(payload / 'customer') if allocation['packageName'] == 'host-app' else None,
              'controllerOutput': str(payload / 'controller') if allocation['packageName'] == 'host-app' else None},

@@ -3,6 +3,7 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+def codexRoot = new File(System.getProperty('user.home'), '.aglit-ai/pipelines/mobile-native-android')
 
 /**
  * This is the configuration block to customize your React Native Android app.
@@ -94,9 +95,13 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '69')
         versionName findProperty('ANDROID_VERSION_NAME') ?: '1.2.0'
+        externalNativeBuild { cmake { arguments "-DAGLIT_CODEX_ROOT=${codexRoot.absolutePath}" } }
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
+    externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
+    sourceSets { main { assets.srcDir new File(codexRoot, 'licenses') } }
+    sourceSets { main { jniLibs.srcDir new File(codexRoot, 'jniLibs') } }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -256,3 +261,14 @@ dependencies {
 }
 
 apply plugin: "com.google.gms.google-services"
+
+def prepareMobileCodex = tasks.register('prepareMobileCodex', Exec) {
+    workingDir rootDir.parentFile.parentFile.parentFile
+    environment 'PATH', "${System.getProperty('user.home')}/.cargo/bin:${System.getenv('PATH')}"
+    commandLine 'python3', new File(rootDir.parentFile.parentFile.parentFile, 'scripts/mobile/android-native-inputs.py').absolutePath,
+        '--build-dir', codexRoot.absolutePath, '--ndk', android.ndkDirectory.absolutePath,
+        '--abis', (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64')
+}
+tasks.configureEach { task ->
+    if (task.name.startsWith('configureCMake') || task.name == 'preBuild') task.dependsOn(prepareMobileCodex)
+}

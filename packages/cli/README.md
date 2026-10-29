@@ -7,15 +7,23 @@ After the CLI and a compatible signed desktop release have been published:
 
 ```sh
 pnpm add -g @aglit-ai/cli
-aglit install
-aglit init
+aglit
+aglit start --headed
+aglit start --headless
 aglit status
 aglit disable
 aglit enable
 aglit uninstall
 ```
 
-`init` opens Aglit's Google login in the browser, asks for a computer name,
+Run `aglit` in an interactive terminal to open the guided setup. `aglit init`
+also runs this flow and installs the signed runtime if it is missing. Setup asks
+for a computer name and whether to keep the app in the background or open its
+Desktop window. **Headless is the default**, including login startup. Headed
+mode is an explicit choice; it shows the same app and profile. `aglit start
+--headless` hides its window without disabling its connection.
+
+Setup opens Aglit's Google login in the browser,
 detects existing Codex/Claude logins, and uses a configured authenticated provider
 or the sole available provider. Multiple usable providers prompt for a choice.
 Provider login detection is not an inference acceptance check. Original provider
@@ -25,11 +33,23 @@ accounts remain owned by the user; uninstall does not delete their original logi
 aglit init --name "Office Mac" --provider codex
 aglit providers
 aglit teams
+aglit pipelines
+aglit pipelines --open
 aglit init --name "Office Mac" --provider auto --team TEAM_ID
 aglit invite USER_EMAIL --team TEAM_ID
 ```
 
-For unattended setup, provide `--name` and an explicit `--provider` when detection
+The terminal shows the current account's team memberships and authorized
+pipeline devices. `aglit pipelines --open` opens the existing encrypted pipeline
+viewer for pipeline contents and controls. A device listed in the catalog is not
+proof that its pipelines are connected. Team selection remains invitation
+context; it does not share the newly registered computer.
+
+For unattended setup, use `aglit init --json --name "Office Mac" --provider codex
+--account YOUR_EMAIL --headless`. `--account` checks the actual signed-in
+account before configuration or remote access is enabled; it never selects or
+impersonates an account. JSON mode and redirected input skip interactive prompts.
+Provide an explicit `--provider` when detection
 cannot select a single provider. Initial account login and OS consent still need
 the user. On macOS, Screen Recording and Accessibility must be granted before
 `init` enables access. The native tray offers status, enable/disable, Console and

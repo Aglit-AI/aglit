@@ -196,6 +196,9 @@ SSH_HOST="$(
 VM_NAME="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.vmName);'
 )"
+MANAGED_MODEL_DEVICE_ID="$(
+  printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.managedDeviceId || "");'
+)"
 HOST_USER="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(data.hostUser || "aglit");'
 )"
@@ -280,6 +283,10 @@ echo "Uploading Windows guest bootstrap script to ${SSH_HOST}:${REMOTE_BOOTSTRAP
 REMOTE_GH_INSTALLER_PATH="${REMOTE_HOME_WINDOWS}\\install-managed-github-cli.ps1"
 "${SCP_CMD[@]}" "$ROOT_DIR/scripts/deploy/install-managed-github-cli.ps1" "${SSH_HOST}:$(to_scp_remote_path "$REMOTE_GH_INSTALLER_PATH")"
 
+for model_file in managed-model-provider.ps1 managed-model-provider.json; do
+  "${SCP_CMD[@]}" "$ROOT_DIR/scripts/deploy/$model_file" "${SSH_HOST}:$(to_scp_remote_path "${REMOTE_HOME_WINDOWS}\\${model_file}")"
+done
+
 DEVELOPMENT_ARGS=""
 if [[ "$DEVELOPMENT_TOOLCHAIN_ONLY" == "1" ]]; then
   REMOTE_NODE_INSTALLER_PATH="${REMOTE_HOME_WINDOWS}\\install-node-runtime.js"
@@ -335,7 +342,7 @@ Set-Acl -LiteralPath $stage -AclObject $acl
 fi
 
 echo "Running Windows guest bootstrap..."
-run_powershell "\$ErrorActionPreference='Stop'; & $(powershell_single_quote "$REMOTE_BOOTSTRAP_PATH") -VmName $(powershell_single_quote "$VM_NAME") -GuestUser $(powershell_single_quote "$GUEST_USER") -GuestPassword $(powershell_single_quote "$GUEST_PASSWORD") -TargetDiskSizeGb $TARGET_DISK_SIZE_GB$DEVELOPMENT_ARGS"
+run_powershell "\$ErrorActionPreference='Stop'; & $(powershell_single_quote "$REMOTE_BOOTSTRAP_PATH") -VmName $(powershell_single_quote "$VM_NAME") -GuestUser $(powershell_single_quote "$GUEST_USER") -GuestPassword $(powershell_single_quote "$GUEST_PASSWORD") -TargetDiskSizeGb $TARGET_DISK_SIZE_GB -ManagedModelDeviceId $(powershell_single_quote "$MANAGED_MODEL_DEVICE_ID")$DEVELOPMENT_ARGS"
 cleanup_github_stage
 
 echo "Managed Windows guest bootstrap complete."

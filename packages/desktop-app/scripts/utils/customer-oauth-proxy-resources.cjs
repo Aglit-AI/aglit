@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
 const {oauthProxyLibraryRelease,checkOAuthProxyExecutable}=require('../../../host-setup-shared/src/contracts/oauth-proxy-release.cjs');
 const windows=process.platform==='win32';
+const executableMaximum=windows?134217728:268435456;
 const windowsCustody=windows?require('../../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const platformArch=process.platform+'-'+process.arch,executableName=windows?'cli-proxy-api.exe':'cli-proxy-api';
 const fail=()=>{throw Error('Pinned native OAuth resources required');};
@@ -19,7 +20,7 @@ const held=(file,maximum)=>{
 function admitOAuthProxyResources(source){
  if(!oauthProxyLibraryRelease.executableSha256[platformArch]||typeof source!=='string'||!path.isAbsolute(source)||path.resolve(source)!==source)fail();
  directory(source);
- const executable=held(path.join(source,executableName),268435456);let license;
+ const executable=held(path.join(source,executableName),executableMaximum);let license;
  try{
   license=held(path.join(source,'LICENSE'),65536);
   if(checkOAuthProxyExecutable(executable.bytes,platformArch)!=='vendor'||createHash('sha256').update(license.bytes).digest('hex')!==(windows?oauthProxyLibraryRelease.windowsLicenseSha256:oauthProxyLibraryRelease.licenseSha256))fail();
@@ -27,7 +28,7 @@ function admitOAuthProxyResources(source){
  const verifyInputs=()=>{directory(source);executable.assertCurrent();license.assertCurrent();};
  const verifyCopied=(resources,signed=false)=>{
   verifyInputs();directory(resources);const root=path.join(resources,'cli-proxy-api');directory(root);
-  const copied=held(path.join(root,executableName),268435456);let copiedLicense;
+  const copied=held(path.join(root,executableName),executableMaximum);let copiedLicense;
   try{
    copiedLicense=held(path.join(root,'LICENSE'),65536);
    const admission=checkOAuthProxyExecutable(copied.bytes,platformArch);

@@ -8,14 +8,15 @@ const sharp = require('sharp');
 const { generateWindowsIcons } = require('./generate-windows-icons.cjs');
 const root = path.resolve(__dirname, '..');
 const source = path.join(__dirname, 'icons/icon.png');
+const transparentSource = path.join(__dirname, 'icons/windows-icon.png');
 const sizes = [16, 32, 48, 64, 128, 256, 512, 1024];
-async function png(file, size) {
-  await sharp(source).resize(size, size).removeAlpha().png().toFile(path.join(root, file));
+async function png(file, size, input = source) {
+  await sharp(input).resize(size, size).png().toFile(path.join(root, file));
 }
 // ICO directories contain real, individually sized PNG entries, including 256px.
-async function ico(file) {
+async function ico(file, input = source) {
   const iconSizes = sizes.filter(size => size <= 256);
-  const images = await Promise.all(iconSizes.map(size => sharp(source).resize(size, size).removeAlpha().png().toBuffer()));
+  const images = await Promise.all(iconSizes.map(size => sharp(input).resize(size, size).png().toBuffer()));
   const directory = Buffer.alloc(6 + images.length * 16);
   directory.writeUInt16LE(1, 2);
   directory.writeUInt16LE(images.length, 4);
@@ -45,6 +46,20 @@ async function icns() {
     await fs.rm(temporary, { recursive: true, force: true });
   }
 }
+// Web and in-app artwork needs alpha; OS app icons retain the approved original.
+async function generateSurfaceIcons() {
+  for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
+    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512, transparentSource);
+    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512, transparentSource);
+  }
+  await ico('packages/web-app/public/favicon.ico', transparentSource);
+  await png('packages/mobile-app/assets/icon-trimmed.png', 1024, transparentSource);
+  for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+    const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
+    const { width } = await sharp(path.join(root, splash)).metadata();
+    await png(splash, width, transparentSource);
+  }
+}
 async function main() {
   if (process.platform !== 'darwin') throw new Error('macOS iconutil is required to regenerate the complete icon set');
   for (const size of sizes) await png(`assets/icons/icon-${size}x${size}.png`, size);
@@ -52,15 +67,11 @@ async function main() {
   await png('assets/icons/linux-icon.png', 512);
   await generateWindowsIcons(root, sharp);
   await icns();
-  for (const directory of ['packages/desktop-app/public', 'packages/web-app/public', 'packages/web-app/public-store']) {
-    for (const name of ['logo.png', 'logo-icon.png', 'favicon.png']) await png(`${directory}/${name}`, name === 'favicon.png' ? 64 : 512);
-    if (!directory.endsWith('public-store')) await png(`${directory}/logo-icon-white.png`, 512);
-  }
-  await ico('packages/web-app/public/favicon.ico');
+  await generateSurfaceIcons();
   await png('packages/pipeline-app/workspaces/aglit/assets/company-logo.png', 512);
   await png('packages/pipeline-app/workspaces/defaults/assets/company-logo.png', 512);
   for (const size of [16, 32, 48, 128]) await png(`packages/chrome-extension/icons/icon-${size}x${size}.png`, size);
-  for (const name of ['icon.png', 'icon-ios.png', 'icon-trimmed.png']) await png(`packages/mobile-app/assets/${name}`, 1024);
+  for (const name of ['icon.png', 'icon-ios.png']) await png(`packages/mobile-app/assets/${name}`, 1024);
   await sharp(source).resize(684, 684).extend({
     top: 170, bottom: 170, left: 170, right: 170, background: '#ffffff',
   }).removeAlpha().png().toFile(path.join(root, 'packages/mobile-app/assets/adaptive-icon.png'));
@@ -72,9 +83,6 @@ async function main() {
     await sharp(source).resize(72 * scale, 72 * scale).extend({
       top: 18 * scale, bottom: 18 * scale, left: 18 * scale, right: 18 * scale, background: '#ffffff',
     }).removeAlpha().webp({ lossless: true }).toFile(path.join(directory, 'ic_launcher_foreground.webp'));
-    const splash = `packages/mobile-app/android/app/src/main/res/drawable-${density}/splashscreen_logo.png`;
-    const { width } = await sharp(path.join(root, splash)).metadata();
-    await png(splash, width);
   }
   // OS status icons require a monochrome silhouette of the same artwork.
   const { data, info } = await sharp(source).resize(96, 96).removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -95,4 +103,4 @@ async function main() {
   console.log('Generated desktop, Host, mobile, web and browser-extension app icons.');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { main };
+module.exports = { main, generateSurfaceIcons };
