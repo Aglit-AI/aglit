@@ -33,3 +33,11 @@ delta-reader outputs stay protected. Original native Windows execution, installe
 runner source-profile adoption, recovery and a complete reader-aware native
 retirement policy still require separate evidence. No device, store or service
 state was changed by this source implementation.
+
+The appended PackageCD bootstrap reader profile covers the full recursive local
+literal-import graph (190 exact files and the same four absent routes), including
+the Windows helper's explicit PowerShell inputs. Earlier profiles and other
+reader families are retained unchanged. The policy module itself is the trusted
+profile root and is excluded from its own digest map to avoid a self-hash cycle.
+This prevents the shared receipt's new Windows import from making ordinary Mac
+or iOS maintenance an unknown reader; it does not certify a running installation.
