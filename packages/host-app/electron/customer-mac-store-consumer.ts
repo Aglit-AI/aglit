@@ -243,7 +243,10 @@ export class CustomerMacStoreConsumer {
   provenance(record:Readonly<MacStoreGuestRecord>):Readonly<CustomerMacVendorProvenance>{return parseCustomerVendorProvenance({kind:'customer-mac-vendor-provenance-v1',imageDigest:record.imageDigest,vmId:record.vmId,restoreId:record.nativeVmId,configurationSha256:record.configurationSha256,bootstrapReceiptSha256:digest(JSON.stringify(record.bootstrapReceipt)),guestUuid:record.bootstrapReceipt?.actualGuestUuid})}
   async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){
     await this.assertLive(record);const vm=this.vm!,startup=this.addressStartup;
-    const deadline=startup?.vm===vm&&!startup.ready?startup.deadline:performance.now()+30000;
+    const now=performance.now();
+    // A later explicit Retry can make a normal bounded read after startup's
+    // one long budget expired; it cannot renew that original startup budget.
+    const deadline=startup?.vm===vm&&!startup.ready&&startup.deadline>now?startup.deadline:now+30000;
     const address=await vm.privateAddress({signal,deadline,onOwnedChild:this.owned});
     await this.assertLive(record);if(this.vm!==vm)throw denied();
     if(startup?.vm===vm)startup.ready=true;
