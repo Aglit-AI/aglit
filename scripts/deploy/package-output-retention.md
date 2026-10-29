@@ -85,6 +85,13 @@ Their exact hashes participate in the existing Mac-only input compatibility
 list; helper provenance, native occurrence and complete reader inventories
 remain required. This does not equate publication success or adopt unknown readers.
 
+The exact selected vendor-bootstrap schema pair `cace91b7` → `3b4c0587`
+changes only the request password pattern. Its native-manifest/compilation
+input projection is identical. Mac input inspection records that narrow
+compatibility with the existing helper and native-occurrence checks; it does
+not change the actual schema, approve password/authentication behavior or
+accept publication. Other schema versions and input paths remain unqualified.
+
 Runtime health updates do not change the input-policy fingerprint. Every read
 still validates the exact durable key and namespace migration, and compares all
 active, rollback, session, live and recovery input selectors, paths and statuses.
