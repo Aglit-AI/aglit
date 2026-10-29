@@ -802,6 +802,10 @@ function profileHasNfcTagReading(xml) {
   return /<string>TAG<\/string>/.test(formats);
 }
 
+function profileHasCommunicationNotifications(xml) {
+  return /<key>com\.apple\.developer\.usernotifications\.communication<\/key>\s*<true\/>/.test(xml);
+}
+
 function findProvisioningProfileDirectories() {
   return [
     path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'UserData', 'Provisioning Profiles'),
@@ -838,7 +842,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       // profiles for another installed distribution identity remain available.
       if (pinnedCertificate && !profileCertificates.includes(pinnedCertificate)) continue;
       const name = readProvisioningProfileValue(profileXml, 'Name');
-      const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
+      const expirationRaw = profileXml.match(/<key>ExpirationDate<\/key>\s*<date>([^<]+)<\/date>/)?.[1];
       const applicationIdentifier = readProvisioningProfileValue(
         profileXml,
         'application-identifier'
@@ -862,6 +866,11 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
           log('Ignoring app profile without the requested NFC tag-reading capability.');
           continue;
         }
+        if (appEntitlements.includes('<key>com.apple.developer.usernotifications.communication</key>') &&
+            !profileHasCommunicationNotifications(profileXml)) {
+          log('Ignoring app profile without the requested communication-notifications capability.');
+          continue;
+        }
       }
       if (isXcodeManagedProvisioningProfile(profileXml, name)) {
         log(
@@ -869,8 +878,8 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
         );
         continue;
       }
-      const expirationTime = expirationRaw ? Date.parse(expirationRaw) : Number.POSITIVE_INFINITY;
-      if (Number.isFinite(expirationTime) && expirationTime <= now) {
+      const expirationTime = Date.parse(expirationRaw);
+      if (!Number.isFinite(expirationTime) || expirationTime <= now) {
         continue;
       }
       const existing = profiles[bundleId];
@@ -1412,7 +1421,9 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
-  const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH);
+  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+  const compiledResources = require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(repoRoot, source);
+  const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH, process.env, compiledResources);
   const previousProjectArchive = process.env.AGLIT_IOS_PROJECT_ARCHIVE;
   let resources;
   try {
@@ -1420,7 +1431,7 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
     resources = prepareCompiledIosResources();
     if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
-    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory);
+    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory, cache.requiredComponents);
     if (resources) {
       const receipt = resources.verify(archive);
       fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
@@ -1442,7 +1453,7 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   }
 }
 
-function buildArchiveWithCache(exportPath, signingConfig, derived) {
+function buildArchiveWithCache(exportPath, signingConfig, derived, requiredComponents) {
   log('Building iOS archive...');
   log('This may take several minutes...');
 
@@ -1452,11 +1463,14 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
+  fs.mkdirSync(logsDir, { mode: 0o700 });
+  fs.writeFileSync(path.join(logsDir, 'required-components.json'), JSON.stringify(requiredComponents) + '\n', { flag: 'wx', mode: 0o600 });
 
   if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
     // A project target uses the installed device SDK without scheme destination
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
-    // product directory first; no simulator platform or runtime is installed.
+    // product directory first. Validated compiled resources avoid asset compilation;
+    // otherwise component admission requires an available asset compiler runtime.
     run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
     if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
     const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
@@ -2131,7 +2145,10 @@ async function ensureImportedArchiveDistributionProfiles() {
   for (const bundleId of Object.values(resolveIosBundleIds('ai.aglit.mobile'))) {
     const exact = (bundles.data || []).filter(b=>b.attributes?.identifier===bundleId);
     if (exact.length !== 1) throw new Error('Exact provisioning bundle is required');
-    const name = `Aglit retained ${getCurrentBuildNumber()} ${certificate.id} ${bundleId}`;
+    const targetName = { 'ai.aglit.mobile':'AglitAI', 'ai.aglit.mobile.NotificationServiceV2':'NotificationService', 'ai.aglit.mobile.VoiceLiveActivityV2':'VoiceLiveActivity' }[bundleId];
+    const sourceEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH,targetName,targetName+'.entitlements'));
+    const entitlementHash = crypto.createHash('sha256').update(sourceEntitlements).digest('hex').slice(0,12);
+    const name = 'Aglit retained ' + getCurrentBuildNumber() + ' ' + certificate.id + ' ' + bundleId + ' ' + entitlementHash;
     const prior = (existing.data || []).filter(p=>p.attributes?.name===name);
     if (prior.length>1 || prior.some(p=>p.attributes.profileState!=='ACTIVE')) throw new Error('Retained profile requires inspection');
     await authorizePipelineRelease();
@@ -2148,6 +2165,7 @@ async function ensureImportedArchiveDistributionProfiles() {
     const xml = decodeProvisioningProfile(file);
     if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`JXF6MR68Q8.${bundleId}`) throw new Error('Downloaded profile validation failed');
     if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !profileHasNfcTagReading(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
+    if (bundleId==='ai.aglit.mobile' && sourceEntitlements.includes('<key>com.apple.developer.usernotifications.communication</key>') && !profileHasCommunicationNotifications(xml)) throw new Error('Downloaded app profile lacks requested communication notifications');
   }
   log('Exact App Store profiles verified against the existing local distribution identity.');
 }
@@ -3791,6 +3809,14 @@ async function main() {
     await validateImportedUnsignedArchive(importedArchive,output,getCurrentVersion(),getCurrentBuildNumber());
     if (!isDryRun) {
       await ensureImportedArchiveNfcCapability();
+      await ensureImportedArchiveDistributionProfiles();
+    }
+  }
+  if (!importedArchive && !isDryRun && !uploadOnly && !submitOnly) {
+    const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim();
+    if (require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(repoRoot, source)) {
+      // Device-product archives use the same exact local distribution profiles
+      // as imported archives. Refresh those receipts before compiler admission.
       await ensureImportedArchiveDistributionProfiles();
     }
   }

@@ -22,6 +22,10 @@ import { captureNativeMcpChildBinding } from './codex-pending-mcp-ownership';
 import { resolveCodexNativeCommand } from './codex-native-command';
 import { nativeUserHistory, NativeUserHistory } from './codex-native-user-history';
 import { isNativeMailboxContinuation } from '../chat/native-mailbox-continuation';
+import {
+  readCustomerDevelopmentCodexAuthTokens,
+  usesCustomerDevelopmentCodexAccount,
+} from './customer-development-codex-account';
 
 // Error-only launch metadata: never include arguments, environment or prompt content.
 function nativeSpawnPathMetadata(value: string) {
@@ -105,6 +109,7 @@ export async function inspectActiveCustomerCodexNativeRuntime(
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
+  private developmentAccountId: string | null = null;
   private readonly startupObservedAt = performance.now();
   private nextId = 0;
   private pending = new Map<
@@ -194,6 +199,20 @@ export class CodexNativeConversation {
         capabilities: { experimentalApi: true },
       });
       this.options.write({ method: 'initialized', params: {} });
+      if (usesCustomerDevelopmentCodexAccount()) {
+        try {
+          const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId);
+          const login = await this.request('account/login/start', {
+            type: 'chatgptAuthTokens',
+            ...tokens,
+          });
+          if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
+          this.developmentAccountId = tokens.chatgptAccountId;
+        } catch {
+          // Authentication payloads and server errors must never reach session diagnostics.
+          throw new Error('Original development Codex account login failed');
+        }
+      }
       await this.prepareGuard();
       if (this.options.nativeControlEnabled) {
         if (!this.options.codexHome) throw new Error('Native plugin requires its scoped provider home');
@@ -538,6 +557,25 @@ export class CodexNativeConversation {
       hook => this.options.emit({ type: 'native.tool_hook', hook }));
   }
 
+  private async refreshDevelopmentAccountTokens(message: RpcMessage): Promise<void> {
+    try {
+      if (!this.developmentAccountId || !usesCustomerDevelopmentCodexAccount() ||
+          !message.params || Object.keys(message.params).sort().join(',') !== 'previousAccountId,reason' ||
+          message.params.reason !== 'unauthorized' || message.params.previousAccountId !== this.developmentAccountId)
+        throw new Error('Original development account required');
+      const tokens = await readCustomerDevelopmentCodexAuthTokens(this.options.sessionId, {
+        expectedAccountId: this.developmentAccountId,
+      });
+      if (tokens.chatgptAccountId !== this.developmentAccountId)
+        throw new Error('Original development account changed');
+      if (!this.stopped) this.options.write({ id: message.id, result: tokens });
+    } catch {
+      if (!this.stopped) this.options.write({ id: message.id, error: {
+        code: -32000, message: 'Original development Codex account tokens unavailable',
+      } });
+    }
+  }
+
   receive(message: RpcMessage): void {
     if (this.stopped) return;
     if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
@@ -550,7 +588,7 @@ export class CodexNativeConversation {
     }
     try {
       this.drainLifecycleHooks();
-      if (typeof message.id === 'number' && this.pending.has(message.id)) {
+      if (!message.method && typeof message.id === 'number' && this.pending.has(message.id)) {
         const request = this.pending.get(message.id)!;
         clearTimeout(request.timeout);
         this.pending.delete(message.id);
@@ -559,6 +597,12 @@ export class CodexNativeConversation {
         return;
       }
       if (message.id !== undefined && message.method) {
+        if (message.method === 'account/chatgptAuthTokens/refresh') {
+          void this.refreshDevelopmentAccountTokens(message).catch(() => {
+            this.fail(new Error('Original development Codex account response failed'));
+          });
+          return;
+        }
         // Aglit's MCP server owns approvals and user questions. Unsupported native
         // requests cannot silently grant permission or invent user answers.
         const params = message.params ?? {}, meta = params._meta ?? {};

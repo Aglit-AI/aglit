@@ -131,15 +131,16 @@ function createDispatchJournal(stateDirectory) {
   const unadmittedBusy = prior => prior.status==='busy' && prior.source_commit===null && prior.exit_code===busyExitCode && prior.exit_signal===null &&
     database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='worker-busy' LIMIT 1").get(prior.owner,prior.id)?.at===prior.finished_at &&
     !database.prepare("SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND (kind IN ('worker-admitted','source-admitted') OR kind LIKE 'target-source-admitted:%') LIMIT 1").get(prior.owner,prior.id);
-  function closedCommandPredecessor(owner,id,failedSource,targetId,failedAt,successfulPaused=false) {
+  function closedCommandPredecessor(owner,id,failedSource,targetId,failedAt,successfulPaused=false,nativeInputCycle=false) {
       validatePackageOwner(owner);
+      if(nativeInputCycle&&(process.platform!=='darwin'||owner!=='host-app'||targetId!=='host-mac-store'||successfulPaused))throw Error('Original Host Mac Store input cycle required');
       if(successfulPaused&&(process.platform!=='darwin'||!['desktop-app','host-app'].includes(owner)))throw Error('Paused Mac package publication required');
       if(!commitPattern.test(failedSource||'')||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||typeof failedAt!=='string'||!Number.isFinite(Date.parse(failedAt)))throw Error('Exact failed package command required');
       const current=currentWorker(owner,id);
       // A sibling target may already have finished its frozen source in this
       // worker. Target events, rather than the first sibling's package SHA,
       // identify whether this target has admitted the newly requested source.
-      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||current.requested_source===failedSource)throw Error('Unadmitted new package source required');
+      if(current.status!=='running'||!commitPattern.test(current.requested_source||'')||(nativeInputCycle?current.requested_source!==failedSource:current.requested_source===failedSource))throw Error('Unadmitted package source/input cycle required');
       const kind='target-source-admitted:'+targetId;
       const sourceFor=attemptId=>database.prepare('SELECT source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,attemptId,kind);
       const admitted=sourceFor(id);
@@ -163,7 +164,7 @@ function createDispatchJournal(stateDirectory) {
         const created=Date.parse(prior.created_at),finished=Date.parse(prior.finished_at),failed=Date.parse(failedAt);
         if(unadmittedBusy(prior)&&Number.isFinite(created)&&Number.isFinite(finished)&&created<=finished&&finished<=before){if(created<failed)throw Error('Closed failed package command predecessor unavailable');retain(prior);before=created;continue;}
         if(prior.status!=='closed'||prior.exit_signal!==null||!Number.isFinite(created)||!Number.isFinite(finished)||created>finished||finished>before)throw Error('Previous package workflow requires native reconciliation');
-        if(successfulPaused){
+        if(successfulPaused||nativeInputCycle){
           if(!Number.isInteger(prior.exit_code)||!Number.isSafeInteger(prior.worker_pid)||prior.worker_pid<2||!prior.worker_birth)throw Error('Closed native package worker required');
           const nativeKey=prior.worker_pid+':'+prior.worker_birth;
           if(!closedNative.has(nativeKey)){
@@ -179,6 +180,7 @@ function createDispatchJournal(stateDirectory) {
         const legacy=!source&&prior.source_commit===failedSource&&!database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,prior.id,'target-metadata-only:'+targetId);
         const matched=source?source.source_commit===failedSource&&Number.isFinite(Date.parse(source.at))&&created<=Date.parse(source.at)&&Date.parse(source.at)<=failed:legacy;
         if(matched&&created<=failed&&failed<=finished){
+          if(nativeInputCycle&&(!source||!Number.isInteger(prior.exit_code)||database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-closed' LIMIT 1").get(owner,prior.id)?.at!==prior.finished_at))throw Error('Closed exact native Host input predecessor required');
           if(successfulPaused&&(!source||prior.exit_code!==0||database.prepare("SELECT at FROM events WHERE owner=? AND attempt_id=? AND kind='workflow-closed' LIMIT 1").get(owner,prior.id)?.at!==prior.finished_at))throw Error('Successful native package workflow closure required');
           const reconciled=database.prepare("SELECT kind,source_commit,at FROM events WHERE owner=? AND attempt_id=? AND kind LIKE 'worker-native-reconciled:%'").all(owner,prior.id);
           if(reconciled.length>1||reconciled.some(row=>!/^worker-native-reconciled:[a-f0-9]{64}$/.test(row.kind)||row.source_commit!==failedSource||!Number.isFinite(Date.parse(row.at))||Date.parse(row.at)<finished))throw Error('Original native reconciliation event changed');
@@ -391,8 +393,21 @@ function createDispatchJournal(stateDirectory) {
       }
       throw Error('Exact closed preparation worker unavailable');
     },
+    // This is the real current worker under its original SQLite package lane,
+    // before THIS target admits a source. It grants no historical FF evidence.
+    assertCurrentTargetPreparation(owner,id,targetId,nextSource) {
+      if(process.platform!=='darwin'||owner!=='host-app'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||!commitPattern.test(nextSource||''))throw Error('Exact current Host preparation required');
+      const current=currentWorker(owner,id),native=nativeProcessIdentity();
+      if(current.status!=='running'||current.requested_source!==nextSource||!current.worker_birth||current.worker_pid!==native.pid||current.worker_birth!==native.birth||
+          database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,'target-source-admitted:'+targetId))throw Error('Unadmitted current Host worker required');
+      return{kind:'package-dispatch-current-host-preparation-v1',owner,targetId,attemptId:id,sourceCommit:nextSource,createdAt:current.created_at,
+        worker:{pid:current.worker_pid,birth:current.worker_birth},coordinator:{pid:current.coordinator_pid,birth:current.coordinator_birth}};
+    },
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
       return closedCommandPredecessor(owner,id,failedSource,targetId,failedAt);
+    },
+    assertClosedHostNativeInputPredecessor(owner,id,source,targetId,failedAt) {
+      return closedCommandPredecessor(owner,id,source,targetId,failedAt,false,true);
     },
     // Successful publication may yield only after its package worker and every
     // intervening native workflow closed. Closed ticks retain their real source

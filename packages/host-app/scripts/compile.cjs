@@ -106,6 +106,14 @@ async function build(output){
  compileStage='dependencies';
  const esbuild=own('esbuild');own('yaml');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ // Resolve these public workspace contracts from their authored source. The
+ // frozen Host compiler does not depend on a previously generated shared dist.
+ Object.assign(alias,{
+  '@aglit-ai/host-setup-shared/contracts/account-model-default':path.join(repo,'packages/host-setup-shared/src/contracts/account-model-default.ts'),
+  '@aglit-ai/host-setup-shared/contracts/customer-oauth-account':path.join(repo,'packages/host-setup-shared/src/contracts/customer-oauth-account.ts'),
+  '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine':path.join(repo,'packages/host-setup-shared/src/contracts/customer-mac-store-engine.ts'),
+  '@aglit-ai/host-setup-shared/oauth-proxy-release':path.join(repo,'packages/host-setup-shared/src/contracts/oauth-proxy-release.cjs'),
+ });
  for(const name of ['protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map(), snapshotLoads=new Map();
  const compilerCustody=windows?windows.createWindowsCompilerSnapshotSession():null;let created=false,totalInput=0;

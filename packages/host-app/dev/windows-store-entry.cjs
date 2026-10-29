@@ -18,7 +18,7 @@ try{
  const request=JSON.parse(fs.readFileSync(launch,'utf8'));
  if(Object.keys(request).sort().join(',')!=='args,familyName,kind'||request.kind!=='aglit-windows-store-source-launch-v1'||!Array.isArray(request.args)||request.args[0]!==path.join(__dirname,'main.cjs')||request.args.some(value=>typeof value!=='string'||value.length>4096))throw Error('Closed source launch required');
  const env={...process.env};for(const name of Object.keys(env))if(name.toLowerCase()==='psmodulepath')delete env[name];
- const native=JSON.parse(execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',path.join(__dirname,'windows-store-context.ps1')],{input:JSON.stringify({pid:process.pid,file:launch}),encoding:'utf8',env,windowsHide:true,timeout:20000,maxBuffer:65536}));
+ const native=JSON.parse(execFileSync(path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',path.join(__dirname,'windows-store-context.ps1')],{input:JSON.stringify({pid:process.pid,file:launch}),encoding:'utf8',env,windowsHide:true,timeout:20000,maxBuffer:65536}));
  if(native.familyName!==request.familyName||native.appContainer!==false||native.elevated!==false){
   fs.writeFileSync(path.join(directory,'context-rejected.json'),JSON.stringify(native),{flag:'wx'});
   throw Error('Native source package context differs from the Store desktop model');

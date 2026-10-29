@@ -4,6 +4,33 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
  * observed active native job. It grants no browser action or account access. */
 export const customerGuestBrowserHealthPath = '/health/browser';
 
+/** Private source-development access-only handoff. The native broker's active
+ * job permit and selected original account authorize it; these fields do not. */
+export const customerDevelopmentCodexAuthPath = '/backend-api/codex/development-auth-tokens';
+export type CustomerDevelopmentCodexAuthRequest =
+  { refresh: false; expectedAccountId: null } | { refresh: true; expectedAccountId: string };
+export type CustomerDevelopmentCodexAuthTokens = { accessToken: string; chatgptAccountId: string };
+export function parseCustomerDevelopmentCodexAuthRequest(value: unknown): CustomerDevelopmentCodexAuthRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).sort().join(',') !== 'expectedAccountId,refresh')
+    throw new Error('Closed development Codex credential request required');
+  const request = value as CustomerDevelopmentCodexAuthRequest;
+  if (request.refresh === false && request.expectedAccountId === null) return request;
+  if (request.refresh === true && typeof request.expectedAccountId === 'string' &&
+      /^[^\x00-\x20\x7f]{1,256}$/.test(request.expectedAccountId)) return request;
+  throw new Error('Closed development Codex credential request required');
+}
+export function parseCustomerDevelopmentCodexAuthTokens(value: unknown): CustomerDevelopmentCodexAuthTokens {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).sort().join(',') !== 'accessToken,chatgptAccountId')
+    throw new Error('Closed development Codex access token response required');
+  const tokens = value as CustomerDevelopmentCodexAuthTokens;
+  if (typeof tokens.accessToken !== 'string' || !/^[^\x00-\x20\x7f]{1,65536}$/.test(tokens.accessToken) ||
+      typeof tokens.chatgptAccountId !== 'string' || !/^[^\x00-\x20\x7f]{1,256}$/.test(tokens.chatgptAccountId))
+    throw new Error('Closed development Codex access token response required');
+  return tokens;
+}
+
 /** Native supervisor capabilities. No root, generation, account or agent selector
  * can arrive from a renderer, environment variable or release manifest. */
 export interface CustomerGuestRuntimeWorkerLease {

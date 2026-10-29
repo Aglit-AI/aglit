@@ -18,7 +18,7 @@ export async function configureDevelopmentWindowsAcl(profile:string){
  await ensureCustomerWindowsPrivateDirectory(directory,true);
  const file=path.win32.join(directory,'verify.ps1');await fs.promises.writeFile(file,'\ufeff'+source,{flag:'wx'});
  const pipe='aglit-development-acl-'+randomUUID();
- const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File',file],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
+ const child=spawn(customerWindowsPowerShell(),['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',file],{windowsHide:true,env:customerWindowsPowerShellEnvironment(),stdio:['pipe','pipe','pipe']});
  child.stderr!.resume();child.stdin!.on('error',()=>{});
  try{
   await new Promise<void>((resolve,reject)=>{

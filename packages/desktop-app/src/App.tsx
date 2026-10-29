@@ -97,7 +97,7 @@ import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { TeamInvitationPage } from './components/settings/TeamInvitationPage';
 import { buildRemoteWorkspaceHomepageLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
-import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
+import { getUserTierFromPlan } from './utils/subscriptionPlans';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -151,7 +151,6 @@ const PROACTIVE_TYPING_DELAY_MS = 2500;
 const PROACTIVE_CAPTURE_COOLDOWN_MS = 600;
 const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
 const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
-const TRIAL_UPGRADE_NAG_INTERVAL_MS = 15 * 60 * 1000;
 const SCREEN_OVERLAY_MIN_VISIBLE_MS = 6000;
 
 const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -681,7 +680,6 @@ function AppShell({
   // Guided setup dialogs
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
-  const [showTrialUpgradeDialog, setShowTrialUpgradeDialog] = useState(false);
   const [showWorkspacePlanUpgradeDialog, setShowWorkspacePlanUpgradeDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped);
   const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped || Boolean(privateNativeRuntimeBridge()));
@@ -2263,61 +2261,6 @@ function AppShell({
     };
   }, [isAuthResolved, isAuthenticated, isRemoteRuntimeSurface, user]);
 
-  useEffect(() => {
-    if (isRemoteRuntimeSurface) {
-      return;
-    }
-    if (isOverlayWindow) {
-      return;
-    }
-
-    let cancelled = false;
-
-    const evaluateTrialState = () => {
-      const current = useUserContext.getState().subscription;
-      const hasPaidPlan = isPaidPlan(current.plan);
-      const isExpiredByDate =
-        typeof current.planExpirationDate === 'number' && current.planExpirationDate <= Date.now();
-      const trialExpired = current.isExpired === true || isExpiredByDate;
-      const shouldShow = !hasPaidPlan && trialExpired;
-
-      if (cancelled) {
-        return;
-      }
-
-      setShowTrialUpgradeDialog(previous => (previous === shouldShow ? previous : shouldShow));
-    };
-
-    const pollTrialStatus = async () => {
-      if (isAuthenticated) {
-        try {
-          await syncNow();
-        } catch (error) {
-          console.warn('⚠️ [App] Trial nag sync failed:', error);
-        }
-      }
-      evaluateTrialState();
-    };
-
-    void pollTrialStatus();
-    const intervalId = window.setInterval(() => {
-      void pollTrialStatus();
-    }, TRIAL_UPGRADE_NAG_INTERVAL_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [
-    isAuthenticated,
-    isRemoteRuntimeSurface,
-    isOverlayWindow,
-    subscription.isExpired,
-    subscription.plan,
-    subscription.planExpirationDate,
-    syncNow,
-  ]);
-
   // Global keyboard shortcuts for editable fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -3225,14 +3168,6 @@ function AppShell({
             ? (['Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
             : (['Free', 'Business', 'EnterpriseBasic', 'EnterprisePro'] as const)
         }
-      />
-
-      <UpgradePlanDialog
-        currentTier="free"
-        currentPlan={subscription.plan}
-        open={showTrialUpgradeDialog}
-        onOpenChange={setShowTrialUpgradeDialog}
-        hideTrigger
       />
 
       {shouldRedirectBrowserHostedLogin ? (

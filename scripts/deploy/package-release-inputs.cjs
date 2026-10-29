@@ -68,6 +68,10 @@ const WINDOWS_DEPLOY_INPUTS=Object.freeze([
  'scripts/deploy/managed-macos-customer-vendor-policy.py',
  'scripts/deploy/managed-windows-full-bundle.cjs',
  'scripts/deploy/native-package-manager.cjs',
+ 'scripts/deploy/native-pnpm-store.cjs',
+ 'scripts/deploy/native-pnpm-store.py',
+ 'scripts/deploy/package-dependency-heavy-lease.py',
+ 'scripts/deploy/package-output-native-custody.py',
  'scripts/deploy/native_elicitation_contract.py',
  'scripts/deploy/original-launch-context.py',
  'scripts/deploy/package-build-dependencies.cjs',
@@ -310,7 +314,7 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/host-app/windows-store-identity.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
-  ]:['scripts'])paths.add(relative);
+  ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');
