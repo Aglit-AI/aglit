@@ -291,6 +291,9 @@ async function runController(options) {
           git(root, ['rev-parse', 'HEAD']) !== source || git(root, ['status', '--porcelain', '--untracked-files=normal'])) drainChild();
     }
     await closed;
+    // The watch loop retains business exit 1 after an ordinary failed build.
+    // Only its private positive drain proof plus this original child join can
+    // distinguish that outcome from unresolved native command custody.
     if(!drain||ipcInvalid||childSignal||!admitted||!terminalMessage)throw Error('Installed watcher closure remains unresolved');
     const terminalBytes=bytes(terminalFile),terminal=JSON.parse(terminalBytes);
     if(digest(terminalBytes)!==terminalMessage.terminalSha256||!equal(terminal,{kind:'aglit-installed-watcher-closed-v1',version:1,watcherSha256,child:admitted,exitCode:code,returned:true,drained:true,owners:binding.owners}))throw Error('Original watcher terminal proof differs');
