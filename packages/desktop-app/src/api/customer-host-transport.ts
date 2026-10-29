@@ -1,12 +1,14 @@
 import {matchRoute,RUNTIME_API_ROUTE_DEFS,privateAssetRequest} from '@aglit-ai/types';
-import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
+import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt,CustomerHostMediaReadScope} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-type HostBridge={environment?:'development'|'canary'|'production';supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+type HostBridge={environment?:'development'|'canary'|'production';supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;mediaReadScope?():CustomerHostMediaReadScope|null;onMediaReadInvalidated?(listener:()=>void):()=>void;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<CustomerHostConnectionState>;connect?():Promise<void>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
 let configuredLocalAgent:string|null=null;
 let observedBridge:HostBridge|null=null;
 let unsubscribeChat:(()=>void)|undefined;
+let mediaBridge:HostBridge|null=null;
+let unsubscribeMedia:(()=>void)|undefined;
 const chatResponses=new WeakMap<Response,CustomerHostChatReadReceipt>();
 export const customerHostChatReceipt=(response:Response)=>chatResponses.get(response)??null;
 function observeChatBridge(bridge:HostBridge){
@@ -21,6 +23,20 @@ export function customerHostChatReadAvailable():boolean{
 export function customerHostChatReadScope():CustomerHostChatReadScope|null{
  try{const bridge=customerHostBridge();if(!customerHostChatReadAvailable()||!bridge?.chatReadScope)return null;
   const scope=bridge.chatReadScope();return scope?.kind==='customer-host'&&typeof scope.namespace==='string'&&scope.namespace.length>0&&Number.isSafeInteger(scope.epoch)&&scope.epoch>=0?scope:null;
+ }catch{return null;}
+}
+/** Main-owned presentation partition only; decoded media retains its own RTC authority. */
+export function customerHostMediaReadScope():CustomerHostMediaReadScope|null{
+ try{
+  const bridge=customerHostBridge();
+  if(!isCustomerHostGuestView()||!bridge?.mediaReadScope||!bridge.onMediaReadInvalidated)return null;
+  if(mediaBridge!==bridge){unsubscribeMedia?.();mediaBridge=bridge;unsubscribeMedia=bridge.onMediaReadInvalidated(()=>{
+   transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* All presentation observers must see revocation. */}}
+  });}
+  const scope=bridge.mediaReadScope();
+  return scope&&Object.keys(scope).sort().join(',')==='epoch,kind,namespace'&&scope.kind==='customer-host-media'&&
+   typeof scope.namespace==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(scope.namespace)&&
+   Number.isSafeInteger(scope.epoch)&&scope.epoch>=0?scope:null;
  }catch{return null;}
 }
 let transportGeneration=0;

@@ -310,7 +310,9 @@ func imageCapacity(_ request:[String:String]) throws {
     try require(matches(vmId,"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$") && directory == root + "/" + vmId,.custody)
     var info = stat(); try require(lstat(directory,&info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0 && URL(fileURLWithPath:directory).resolvingSymlinksInPath().path == directory,.custody)
     guard let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage, capacity >= 0, capacity <= 9_007_199_254_740_991 else { throw EngineFailure.configuration }
-    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
+    // ASIF virtual capacity is not its imported physical payload. Raw images
+    // already have diskFileBytes == diskBytes; both retain the same reserve.
+    let value:[String:Any] = ["kind":"aglit-mac-store-image-capacity-v1","pid":getpid(),"importantUsageBytes":capacity,"requiredBytes":image.diskFileBytes + image.compressedBytes + 10_000_000_000,"imageDigest":image.digest]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) + Data([10]))
 }
 
@@ -394,7 +396,7 @@ func importVendorImage(_ request: [String:String]) throws {
     try require(bytes.count == image.manifestBytes && digest(bytes) == image.digest,.configuration)
     guard let value = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], let layers = value["layers"] as? [[String:Any]], layers.count == image.layerCount else { throw EngineFailure.configuration }
     let capacity = try URL(fileURLWithPath:directory).resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-    try require((capacity ?? 0) >= image.diskBytes + 10_000_000_000,.storage)
+    try require((capacity ?? 0) >= image.diskFileBytes + 10_000_000_000,.storage)
     for leaf in ["configuration.json","state.json","state.vzvmsave"] {
         var missing = stat(); try require(lstat(directory + "/" + leaf,&missing) != 0 && errno == ENOENT,.custody)
     }

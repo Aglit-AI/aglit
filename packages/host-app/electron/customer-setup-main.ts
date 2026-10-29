@@ -767,6 +767,7 @@ export function mountCustomerSetup(deps: {
       return { name: draft?.employeeName ?? 'New employee', vmId: current.vmId ?? null, controls: current.state === 'enrolled' ? await vmControls.state() :
         { state: 'unavailable' as const, canStart: false, canStop: false, canRestart: false } }; },
     assertSelectionIdle() { assertFactoryUpdateIdle(); if (['starting', 'recovering'].includes(deps.status().state)) throw Error('Finish connecting this mini computer first'); },
+    assertCleanupOperationsIdle() { assertFactoryUpdateIdle(); },
     async standbyHostUpdate(requestId:string){const enrollment=await legacyCustody().standbyHostUpdate(requestId);await deps.startGuest(enrollment.options);return true;},
     async readWarmHostIdentity(){return legacyCustody().readWarmHostIdentity();},
     async prepareWarmHostUpdate(target:import('./customer-tart-lifetime').CustomerTartWarmTarget,assertAdmission:()=>Promise<void>){

@@ -8,7 +8,7 @@ export const resolveLocalSdkUnixEndpoint = (ipcDir: string, endpointName: string
   if (Buffer.byteLength(endpoint) <= limit) return endpoint;
 
   const hash = crypto.createHash('sha256').update(endpoint).digest('hex').slice(0, 24);
-  const shortened = path.join(ipcDir, `sdk-${hash}.sock`);
+  const shortened = path.join(ipcDir, `${hash}.sock`);
   if (Buffer.byteLength(shortened) > limit) {
     throw new Error('Local SDK IPC directory is too long for a Unix socket');
   }

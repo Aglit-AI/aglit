@@ -11,7 +11,7 @@ const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
 const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
 const {managedMacSuite,managedPublicReleaseChecks:managedMacChecks,completeManagedPublicReleaseToolsProof,managedPublicReleaseToolsProgram,verifyManagedPublicReleaseTools:verifyManagedMac}=require('../../packages/host-setup-shared/src/contracts/managed-public-release-tools.cjs');
 const completeManagedMacProof=value=>completeManagedPublicReleaseToolsProof(value,'darwin');
-const cohorts={canary:{mac:['Agle','Mike','Miki'],win:['Eglit']},stable:{mac:['Milly','Brian'],win:['Iris','Joe']}};
+const cohorts={canary:{mac:['Miki'],win:['Joe']},stable:{mac:['Agle','Mike','Milly','Brian'],win:['Eglit','Iris']}};
 function selection(packageName,channel,built,registry){
  need(['desktop-app','host-app'].includes(packageName)&&['canary','stable'].includes(channel),'Exact package and release channel required');
  need(built&&['mac','win'].includes(built.platform)&&/^[a-f0-9]{40}$/.test(built.source)&&/^\d+\.\d+\.\d+$/.test(built.version)&&Array.isArray(built.assets)&&built.assets.length===3,'Saved native package build receipt required');
