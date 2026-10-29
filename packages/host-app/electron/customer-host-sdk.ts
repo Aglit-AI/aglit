@@ -34,7 +34,7 @@ function parse(input:unknown):CustomerHostRequest {
   return value as CustomerHostRequest;
 }
 export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=>CustomerHostConnectionState['state'];currentConnection:()=>CustomerHostProductConnection|null;active?:()=>boolean;recover?:()=>Promise<void>;connect?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
-  let closed=false,updateReserved=false;
+  let closed=false,updateReserved=false,revocationEpoch=0;
   const signedMacSource=getMacDevelopmentSourceCapability();
   const chatObservations=createCustomerHostChatReadObserver(deps.profile);
   const checkpoint=(stage:'observer-start'|'capability-query'|'scope-query',facts:{supportReply?:boolean;scopePresent?:boolean}={})=>{try{const observation=chatObservations.begin();observation.mark(stage,'none',facts);observation.finish();}catch{/* Passive health/checkpoint failure cannot change an IPC reply. */}};
@@ -303,7 +303,7 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{releaseRequest?.();admissions.delete(admission);}
     }catch(error){observation?.mark('failed','admission-failed');observation?.finish();throw error;}
   });
-  const revoke=()=>{invalidateMedia();for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
+  const revoke=()=>{revocationEpoch++;invalidateMedia();for(const waiter of requestWaiters)waiter.reject(Error('Native connection invalidated while queued'));requestWaiters.clear();chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   const updateBusy=()=>closed||updateReserved||pending.size>0||streams.size>0||admissions.size>0||diagnosticInFlight>0||transportMaintenance||voice.busy();
   const reserveUpdate=()=>{if(updateBusy())throw Error('Original native work remains busy');updateReserved=true;invalidateMedia();return()=>{updateReserved=false;};};
@@ -321,9 +321,9 @@ export function mountCustomerHostSdk(deps:{profile:string;window:()=>BrowserWind
     // Electron supplies the real requesting document. No renderer flag, URL
     // parameter or unrelated frame can turn an SDK connection into media access.
     const event:FrameEvent={sender:contents,senderFrame:contents.mainFrame};
-    const connection=deps.currentConnection(),url=connection?.url,token=connection?.token;
+    const connection=deps.currentConnection(),url=connection?.url,token=connection?.token,epoch=revocationEpoch;
     let released=false;
-    const current=()=>!released&&details.isMainFrame===true&&event.senderFrame!==null&&
+    const current=()=>!released&&epoch===revocationEpoch&&details.isMainFrame===true&&event.senderFrame!==null&&
       event.senderFrame===contents.mainFrame&&details.requestingUrl===event.senderFrame.url&&
       ownsFrame(event)&&deps.state()==='ready'&&connection!==null&&
       deps.currentConnection()===connection&&connection.url===url&&connection.token===token&&connection.isLive?.()===true;
