@@ -74,9 +74,47 @@ function publishSharedGeneration(deps:Connection,g:any){
   checkDir(vmDirectory);const bootstrap=path.join(vmDirectory,'bootstrap');checkDir(bootstrap);
   let base=bootstrap;for(const name of ['desktop-development',deps.sourceSessionId,'generations']){base=path.join(base,name);checkDir(base,true)}
   const target=path.join(base,g.generationSha256),manifest=Buffer.from(JSON.stringify(g.manifest)),expected=new Map<string,any>(g.files.map((row:any)=>[row.path,row]));
-  const verify=()=>{checkDir(target);const names=new Set(['generation.json',...expected.keys()]);const walk=(dir:string)=>{checkDir(dir);for(const name of fs.readdirSync(dir)){const file=path.join(dir,name),relative=path.relative(target,file),st=fs.lstatSync(file);if(st.isDirectory())walk(file);else{if(!names.delete(relative)||!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Immutable shared generation changed');const bytes=fs.readFileSync(file);if(relative==='generation.json'?!bytes.equals(manifest):bytes.length!==expected.get(relative).bytes||createHash('sha256').update(bytes).digest('hex')!==expected.get(relative).sha256)throw Error('Shared generation hash changed')}}};walk(target);if(names.size)throw Error('Incomplete shared generation')};
-  if(fs.existsSync(target)){verify();return}
-  const incoming=target+'.incoming-'+randomUUID();checkDir(incoming,true);try{for(const row of g.files){let dir=incoming;for(const part of row.path.split('/').slice(0,-1)){dir=path.join(dir,part);checkDir(dir,true)}const bytes=inflateRawSync(Buffer.from(row.base64,'base64'),{maxOutputLength:Math.max(1,row.bytes)}),file=path.join(incoming,row.path);const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}fs.writeFileSync(path.join(incoming,'generation.json'),manifest,{flag:'wx',mode:0o600});fs.renameSync(incoming,target);verify()}catch(error){fs.rmSync(incoming,{recursive:true,force:true});throw error}
+  const publication=Buffer.from(JSON.stringify({kind:'aglit-host-shared-source-publication-v1',sourceSessionId:deps.sourceSessionId,
+    vmId:deps.enrollment.options.vmId,enrollmentRevision:deps.enrollment.revision,generationSha256:g.generationSha256}));
+  const publicationName='host-publication.json';
+  const writeOnce=(file:string,bytes:Buffer)=>{const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}};
+  const verify=(mode:'partial'|'files'|'complete',legacy=false)=>{
+    checkDir(target);const missing=new Set(['generation.json',...(legacy?[]:[publicationName]),...expected.keys()]);
+    const walk=(dir:string)=>{checkDir(dir);for(const name of fs.readdirSync(dir)){
+      const file=path.join(dir,name),relative=path.relative(target,file),st=fs.lstatSync(file);
+      if(st.isDirectory()){
+        if(![...expected.keys()].some(key=>key.startsWith(relative+path.sep)))throw Error('Unknown shared generation directory preserved');
+        walk(file);continue;
+      }
+      if(!missing.delete(relative)||!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||st.nlink!==1||(st.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Immutable shared generation changed');
+      const bytes=fs.readFileSync(file),fixed=relative==='generation.json'?manifest:relative===publicationName?publication:undefined;
+      if(fixed?!bytes.equals(fixed):bytes.length!==expected.get(relative).bytes||createHash('sha256').update(bytes).digest('hex')!==expected.get(relative).sha256)throw Error('Shared generation hash changed');
+    }};
+    walk(target);
+    // Only this original session's exact intent can resume a partial publish.
+    // Unknown partial trees are retained, never adopted or overwritten.
+    if(!legacy&&missing.has(publicationName)||mode==='complete'&&missing.size||mode==='files'&&(missing.size!==1||!missing.has('generation.json')))throw Error('Incomplete shared generation');
+  };
+  if(fs.existsSync(target)){
+    // Already-published legacy generations have no intent, and remain immutable.
+    // They can be reused only after the same complete inventory/hash proof.
+    if(!fs.existsSync(path.join(target,publicationName))){verify('complete',true);return;}
+    const complete=fs.existsSync(path.join(target,'generation.json'));
+    verify(complete?'complete':'partial');if(complete)return;
+  }else{
+    // VirtIOFS can retain incomplete directory metadata after a populated-tree
+    // rename. Publish monotonically in the final immutable hash directory;
+    // the complete manifest is the final visibility/admission marker.
+    checkDir(target,true);writeOnce(path.join(target,publicationName),publication);
+  }
+  for(const row of g.files){
+    let dir=target;for(const part of row.path.split('/').slice(0,-1)){dir=path.join(dir,part);checkDir(dir,true)}
+    const file=path.join(target,row.path);if(fs.existsSync(file))continue;
+    writeOnce(file,inflateRawSync(Buffer.from(row.base64,'base64'),{maxOutputLength:Math.max(1,row.bytes)}));
+  }
+  // Prove the entire existing partial closure again before its final marker.
+  verify('files');writeOnce(path.join(target,'generation.json'),manifest);verify('complete');
+
 }
 
 export async function stageCustomerDesktopDevelopmentGeneration(deps:Connection & {generation:unknown;initial:boolean}):Promise<{generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string}>{
