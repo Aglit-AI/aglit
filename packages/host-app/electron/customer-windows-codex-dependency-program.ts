@@ -13,6 +13,12 @@ function OfficialCli($exe){
  if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'O="?OpenAI OpCo, LLC"?(,|$)'){throw 'Verified official Codex CLI required'}
  return $exe
 }
+$exe=Join-Path $r.root 'codex.exe'
+if(Test-Path -LiteralPath $exe){
+ $file=Get-Item -LiteralPath $exe -Force
+ if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne ${customerWindowsCodexRelease.cli.bytes} -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsCodexRelease.cli.sha256}'){throw 'Existing native dependency preserved'}
+ [Console]::Write((OfficialCli $exe));exit 0
+}
 if($r.mode -ceq 'automatic'){
  $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop)
  if($vendor.Count){
