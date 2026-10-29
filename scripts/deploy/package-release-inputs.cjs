@@ -310,7 +310,7 @@ function releaseInputs(packageName,platform,readManifest){
    'packages/host-app/windows-store-identity.json',
    'packages/host-app/schema/customer-windows-guest-credential-policy.schema.json',
    'packages/host-app/schema/host-generation.schema.json',
-  ]:['scripts'])paths.add(relative);
+  ]:['scripts','packages/chrome-extension','packages/host-app/windows-store-identity.json'])paths.add(relative);
  }else{
   // These relative/native imports are outside host-app's npm dependency graph.
   paths.add('packages/model-proxy-service/src/oauth-proxy-library.ts');

@@ -54,6 +54,10 @@ function prepareCustomerNativePublicAssets(input) {
  // Reviewed Store 26.1023.6123.0 public components, observed under the original
  // enrolled guest. An unrecognized byte set still fails closed below.
  if(windows)versions['26.1023.6123.0']={plugin:'26.1023.50603',browser:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb',host:'e3e1f3bd7400f1f2e2be8cb1c7dfcea50c05ebdb20b38efcf2813f5701c69286',installManifest:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2',browserClient:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'};
+ // The signed 6621 update retains the same native code/imports; its .rdata
+ // changes only CodeView/debug timestamps. Keep admission on exact bytes.
+ // Review: docs/agent-guidance/windows-codex-native-component-review-26.1023.6621.md
+ if(windows)versions['26.1023.6621.0']={plugin:'26.1023.51421',browser:'0c1cb5b13bbe6ae70cea751740e537885a12d53cd076c864cd9154ef6e86e3bb',host:'d1ac4ef76e3c1604d69708725d27e77eb845073a31c9f45e25ad84df114b0acc',installManifest:'bc31a6d7de43e96042fcce584bfd6bbb5be9a270b2e5034fdc957c1e909322a2',browserClient:'40c6c39d09aac12feb20fdab28d219b02e42c76a59e3cc5d1a814a8cf3976da5'};
  let reviewed=versions[native.version];
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
   else{run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',app]);run('/usr/sbin/spctl',['--assess','--type','execute',app]);

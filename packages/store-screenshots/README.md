@@ -21,11 +21,20 @@ Google tablet groups. The retained Windows gallery reused edited Mac/shared UI
 artwork. Microsoft's October 29, 2026 report for package 5.0.100 rejected the
 English (US) screenshots under 10.1.1.3, Inaccurate Representation: non-Windows
 UI/devices were shown without explaining cross-platform functionality. That
-gallery is pending correction; prior artwork approval does not establish Store
-acceptance. Prepare actual Windows product captures, or an accurately explained
-supported cross-platform scene, before replacing this target. See the
+catalog now selects only the platform-neutral task-board image for Windows;
+the eight other original files remain preserved but unselected. This reduced
+gallery removes the unexplained Mac/device/terminal scenes and the notification
+image's extra marketing headline. It retains the original edited shared-UI
+provenance and makes no native Windows capture claim. Microsoft requires only
+one screenshot, and the selected 2560 × 1600 PNG exceeds its desktop minimum.
+Portal placement and certification acceptance remain separate. Future desktop
+control scenes need actual Windows captures or accurately explained supported
+cross-platform functionality. See the
 [report and asset audit](../../skills/aglit-microsoft-store-submission/references/screenshot-representation.md).
-These marketing assets do not establish native feature acceptance.
+These marketing assets do not establish native feature acceptance. Confirm the
+existing release owner has finished any manual gallery correction before an
+automatic workflow writes the same submission; reconcile its saved order and
+source hashes first.
 
 Distinct hashes do not prove distinct feature coverage. The agent visually audits
 each complete gallery and reads back its actual placements. The multiple-chat

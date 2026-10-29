@@ -1,5 +1,8 @@
-import { registerNativeChatReads } from './native-chat-read';
+import './computer-use-environment';
 import 'reflect-metadata';
+import { registerNativeChatReads } from './native-chat-read';
+import { initializeComputerUse, isComputerUse } from './computer-use';
+import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -421,6 +424,7 @@ const STARTUP_PROFILE_T0_MS = Date.now();
 // This constructs the expected Electron userData path before app is loaded
 // Shared task data uses the packaged remote API; early runtime paths stay isolated.
 function resolveUserDataAppNameEarly(): string {
+  if (isComputerUse()) return path.join('Aglit Computer Use', 'profile');
   if (isCustomerHostPackage({
     packaged: Boolean(process.versions.electron) && !process.defaultApp,
     platform: process.platform,
@@ -1725,12 +1729,12 @@ try {
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   if (!configureCustomerHostProfile(app)) {
-    app.setName(`Aglit Mini Computer${appNameSuffix}`);
+    app.setName(`Aglit Computer Use${appNameSuffix}`);
     // Keep existing profiles when the visible app name changes.
     app.setPath('userData', path.join(app.getPath('appData'), resolveUserDataAppNameEarly()));
   }
   if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
-    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+    app.setAppUserModelId(isComputerUse() ? 'ai.aglit.computer-use' : WINDOWS_APP_USER_MODEL_ID);
   }
 
   // Allow overriding Electron's profile/userData directory for smoke tests,
@@ -3582,6 +3586,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
+  if (isComputerUse()) return true;
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
   // explicitly when they are working on it.
@@ -5473,6 +5478,31 @@ const refreshStatusTrayMenu = async () => {
     return;
   }
 
+  if (isComputerUse()) {
+    try {
+      const command = (action: string) => executeComputerUseControl({ method: 'POST', path: '/computer-use/control', body: { action } });
+      const status = await command('status') as { name?: string; enabled: boolean; connected: boolean };
+      statusTray.setToolTip(`Aglit Computer Use — ${status.connected ? 'Connected' : status.enabled ? 'Connecting' : 'Disabled'}`);
+      statusTray.setContextMenu(Menu.buildFromTemplate([
+        { label: status.name || 'Aglit Computer Use', enabled: false },
+        { label: status.connected ? 'Anywhere Access connected' : status.enabled ? 'Anywhere Access enabled; connecting' : 'Anywhere Access disabled', enabled: false },
+        { label: status.enabled ? 'Disable Anywhere Access' : 'Enable Anywhere Access', click: () => {
+          void command(status.enabled ? 'disable' : 'enable').then(() => refreshStatusTrayMenu()).catch(error => {
+            showTrayNotification('Aglit Computer Use', error instanceof Error ? error.message : 'Access update failed');
+          });
+        } },
+        { label: 'Open Console', click: () => { void shell.openExternal('https://console.aglit.ai/'); } },
+        { type: 'separator' },
+        { label: 'Quit Aglit Computer Use', click: () => app.quit() },
+      ]));
+    } catch (error) {
+      console.warn('[ComputerUse] Tray status unavailable:', error);
+    } finally {
+      scheduleTrayMenuRefresh();
+    }
+    return;
+  }
+
   const activeSessions = getActiveSessionsForTray();
   const visibleAgents = await getVisibleAgentsForTray();
   const template: any[] = [];
@@ -5650,7 +5680,7 @@ const initializeStatusTray = async (): Promise<void> => {
   }
 
   statusTray = new Tray(trayIcon);
-  statusTray.setToolTip('Aglit Mini Computer — Manage running sessions');
+  statusTray.setToolTip('Aglit Computer Use — Manage running sessions');
   if (typeof statusTray.setIgnoreDoubleClickEvents === 'function') {
     statusTray.setIgnoreDoubleClickEvents(true);
   }
@@ -12147,6 +12177,14 @@ if (shouldRunRuntimeSupervisor) {
         logStartupMilestone('initializeServices_end', { durationMs: Date.now() - start });
       }
       servicesInitialized = true;
+      initializeComputerUse({
+        permissions: getMacOSSetupPermissionStatus,
+        requestPermissions: async () => {
+          const results = [];
+          for (const permission of SETUP_PERMISSION_KINDS) results.push(await requestMacOSSetupPermission(permission));
+          return { permissions: await getMacOSSetupPermissionStatus(), requests: results };
+        },
+      });
       ensureSupervisedGenerationKeepAlive();
       startStaleRestartResourceReaper();
       scheduleActiveRuntimeStartup();
@@ -12166,7 +12204,7 @@ if (shouldRunRuntimeSupervisor) {
           await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
-        if (process.platform === 'darwin' && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
+        if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
           const audioLifetime = new AbortController();
           const audioWindow = mainWindow;
           let audioOwner: ReturnType<typeof readCustomerGuestLocalOwner> | undefined;
@@ -12297,7 +12335,7 @@ if (shouldRunRuntimeSupervisor) {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
 
-      if (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime()) {
+      if (!isComputerUse() && (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime())) {
         logStartupMilestone('initializeStatusTray_skipped', {
           reason: isSupervisedRuntimeGeneration
             ? 'supervised-runtime-generation'
@@ -12898,6 +12936,7 @@ if (shouldStartElectronApp) {
     });
   });
 
+  if (!isComputerUse()) {
   // Register as default protocol handler for the app scheme
   // Dev uses aglit-ai-dev://, production uses aglit-ai://
   // IMPORTANT: our local dev "bundle" is a renamed Electron.app; it only runs the real app when
@@ -12921,6 +12960,7 @@ if (shouldStartElectronApp) {
     app.setAsDefaultProtocolClient(APP_SCHEME);
   }
   console.log(`✅ [DeepLink] Registered as handler for ${APP_SCHEME}:// URLs`);
+  }
 
   // Handle deep link URL opens (macOS)
   app.on('open-url', (event: Event, url: string) => {

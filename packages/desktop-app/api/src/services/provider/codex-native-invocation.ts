@@ -110,6 +110,7 @@ export async function inspectActiveCustomerCodexNativeRuntime(
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
   private developmentAccountId: string | null = null;
+  private readonly startupObservedAt = performance.now();
   private nextId = 0;
   private pending = new Map<
     number,
@@ -157,6 +158,7 @@ export class CodexNativeConversation {
       onTurnCompleted?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
       protocolTiming?: (method: string, elapsedMs: number) => void;
+      mcpStartupTiming?: (status: string, elapsedMs: number) => void;
     }
   ) {}
 
@@ -576,6 +578,14 @@ export class CodexNativeConversation {
 
   receive(message: RpcMessage): void {
     if (this.stopped) return;
+    if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
+      // Preserve vendor startup timing without server names, thread IDs or errors.
+      const status = message.params?.status;
+      if (typeof status === 'string' && ['starting', 'ready', 'failed', 'cancelled'].includes(status)) {
+        try { this.options.mcpStartupTiming?.(status, Math.round(performance.now() - this.startupObservedAt)); }
+        catch { /* Timing observation cannot change native delivery. */ }
+      }
+    }
     try {
       this.drainLifecycleHooks();
       if (!message.method && typeof message.id === 'number' && this.pending.has(message.id)) {
@@ -1004,6 +1014,11 @@ export const spawnCodexNativeInvocation = (options: {
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
     protocolTiming: (method, elapsedMs) => {
       const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
+      if (stderr.listenerCount('data')) stderr.emit('data', line);
+      else bufferedStderr = (bufferedStderr + line).slice(-maxBufferedStderrChars);
+    },
+    mcpStartupTiming: (status, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.mcp_startup_timing', timestamp: new Date().toISOString(), status, elapsedMs }) + '\n';
       if (stderr.listenerCount('data')) stderr.emit('data', line);
       else bufferedStderr = (bufferedStderr + line).slice(-maxBufferedStderrChars);
     },

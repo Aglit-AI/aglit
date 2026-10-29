@@ -918,7 +918,7 @@ export class RemoteAccessService extends EventEmitter {
           .catch(() => '')) ||
         '';
       if (!remoteAccessDeviceId) {
-        remoteAccessDeviceId = getHardwareDeviceId();
+        remoteAccessDeviceId = process.argv.includes('--computer-use') ? crypto.randomUUID() : getHardwareDeviceId();
         try {
           await systemSettingsService.updateSettings({
             remoteAccessDeviceId,
@@ -7869,10 +7869,20 @@ export class RemoteAccessService extends EventEmitter {
     return tunnelUrl;
   }
 
-  /**
-   * Disable user-level remote access
-   * Cleans up tunnels and deregisters from public API
-   */
+  /** Stop this separately installed host without changing the account-wide flag.
+   * Cloud deletion is acknowledged separately before CLI uninstall destroys keys. */
+  public async stopComputerUseRemoteAccess(): Promise<void> {
+    if (!process.argv.includes('--computer-use')) throw new Error('Computer Use runtime required');
+    this.stopUserRemoteAccessHeartbeat();
+    this.agentTunnelProvisioningAllowed = false;
+    await this.cleanupUserRemoteAccessTunnel();
+    this.userRemoteAccessUserId = null;
+    this.userRemoteAccessRegistrationAt = null;
+    this.userRemoteAccessRegistrationSignature = null;
+    this.userRemoteAccessMonitorRunning = false;
+  }
+
+  /** Disable user-level remote access, including its public registration. */
   private async disableUserRemoteAccess(userId: string): Promise<void> {
     this.log(`🔒 Disabling user remote access for user ${userId}`);
 

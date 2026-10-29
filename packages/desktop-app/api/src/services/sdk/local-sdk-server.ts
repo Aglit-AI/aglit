@@ -6,6 +6,7 @@ import net from 'net';
 import path from 'path';
 
 import { BaseRouter } from '../../utils/base-router';
+import { COMPUTER_USE_CONTROL_PATH, executeComputerUseControl } from './computer-use-control';
 import { PathManager } from '../../utils/path-manager';
 import { resolveLocalSdkUnixEndpoint } from './local-sdk-endpoint';
 export { publishLocalSdkConfigForGeneration } from './local-sdk-generation-config';
@@ -683,6 +684,11 @@ const startLocalSdkServerWithConflictRecovery = (
       }
 
       try {
+        if (request.path === COMPUTER_USE_CONTROL_PATH) {
+          const result = await executeComputerUseControl(request);
+          sendPayload(socket, { id: requestId, ok: true, result });
+          return;
+        }
         // Preserve the actual validation response only on this existing authenticated
         // tool route. It is a pre-execution rejection, never a tool audit record.
         const toolRoute = request.method === 'POST' &&

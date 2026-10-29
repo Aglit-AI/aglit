@@ -35,6 +35,7 @@ fs.mkdirSync(output);
 if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
 const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env);
 try {
+fs.writeFileSync(path.join(output,'required-components.json'),JSON.stringify(compilerCache.requiredComponents)+'\n',{flag:'wx',mode:0o600});
 run('pod',['install','--deployment'],path.join(appRoot,'ios'));
 const compiledResources=recipe.compiledResources?require('../../../scripts/deploy/ios-compiled-resources.cjs').applyCompiledResources(root,recipe.source,recipe.compiledResources,env):null;
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');

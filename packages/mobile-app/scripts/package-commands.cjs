@@ -206,5 +206,8 @@ async function main() {
     }
   }
 }
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) main().catch(error => {
+  if (error.exitCode !== 75) console.error(error.message);
+  process.exitCode = error.exitCode === 75 ? 75 : 1;
+});
 module.exports = { main };
