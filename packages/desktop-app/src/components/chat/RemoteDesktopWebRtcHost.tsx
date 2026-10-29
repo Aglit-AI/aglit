@@ -285,13 +285,16 @@ const WEBRTC_TYPE_BATCH_DELAY_MS = 8;
 const WEBRTC_SCROLL_BATCH_DELAY_MS = 16;
 const WEBRTC_HOST_PERF_LOG_INTERVAL_MS = 15_000;
 let desktopCaptureObservationSequence = 0;
-const observeDesktopCapture = (path: 'display-media' | 'source-id' | 'ipc-frame', requestedAudio: boolean, stream: MediaStream): void => {
+type DesktopCaptureObservationStage = 'ready' | 'skip-api' | 'skip-target' | 'target' | 'request' | 'progress';
+type DesktopCaptureObservationReason = 'none' | 'not-allowed' | 'not-readable' | 'aborted' | 'timeout' | 'target-rejected' | 'other';
+const observeDesktopCapture = (path: 'display-media' | 'source-id' | 'ipc-frame', requestedAudio: boolean, stream: MediaStream | null,
+  stage: DesktopCaptureObservationStage = 'ready', reason: DesktopCaptureObservationReason = 'none'): void => {
   try {
     if (!import.meta.hot || desktopCaptureObservationSequence >= 32) return;
-    const tracks = stream.getAudioTracks();
+    const tracks = stream?.getAudioTracks() ?? [];
     if (tracks.length > 16) return;
     import.meta.hot.send('aglit:desktop-capture-observation', {version: 1,
-      sequence: ++desktopCaptureObservationSequence, path, requestedAudio,
+      sequence: ++desktopCaptureObservationSequence, path, requestedAudio, stage, reason,
       audioTracks: tracks.length, liveAudioTracks: tracks.filter(track => track.readyState === 'live').length});
   } catch { /* Source observations cannot change capture. */ }
 };
@@ -2650,6 +2653,7 @@ export function RemoteDesktopWebRtcHostProvider({
           ) {
             let targetResult: DesktopCaptureTargetResult | null = null;
             let resolutionHint: Required<DesktopCaptureResolutionHint> | null = null;
+            let captureStage: DesktopCaptureObservationStage = 'target';
             try {
               let getDisplayMediaStartedAt = 0;
               displayStream = await acquireDesktopDisplayMedia(
@@ -2662,6 +2666,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       );
                     }
                     assertActive();
+                    captureStage = 'request';
                     getDisplayMediaStartedAt = Date.now();
                     resolutionHint = getCaptureResolutionHintFromSource(targetResult);
                     return navigator.mediaDevices.getDisplayMedia(
@@ -2678,6 +2683,7 @@ export function RemoteDesktopWebRtcHostProvider({
               );
               const [displayMediaTrack] = displayStream.getVideoTracks();
               observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream);
+              captureStage = 'progress';
               logWebRtcHostInfo('Display media desktop capture ready', {
                 sessionId: currentSessionId,
                 webrtcSessionId: request.webrtcSessionId,
@@ -2711,6 +2717,11 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               }
             } catch (error) {
+              const name = error instanceof Error || error instanceof DOMException ? error.name : '';
+              const reason: DesktopCaptureObservationReason = targetResult?.success === false ? 'target-rejected' :
+                name === 'NotAllowedError' ? 'not-allowed' : name === 'NotReadableError' ? 'not-readable' :
+                name === 'AbortError' ? 'aborted' : name === 'TimeoutError' ? 'timeout' : 'other';
+              observeDesktopCapture('display-media', request.captureSpeakerAudio === true, displayStream, captureStage, reason);
               stopMediaStreamTracks(displayStream);
               displayStream = null;
               if (targetResult?.error === 'Original native capture consent unavailable') throw error;
@@ -2754,6 +2765,9 @@ export function RemoteDesktopWebRtcHostProvider({
                 }
               );
             }
+          } else {
+            observeDesktopCapture('display-media', request.captureSpeakerAudio === true, null,
+              !setDisplayMediaTarget ? 'skip-target' : 'skip-api');
           }
         }
 

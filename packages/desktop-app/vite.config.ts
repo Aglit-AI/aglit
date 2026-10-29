@@ -102,8 +102,10 @@ report('ready');
       server.ws.on('aglit:desktop-capture-observation', (value: unknown) => {
         if (captureReports <= 0 || !value || typeof value !== 'object' || Array.isArray(value)) return;
         const payload = value as Record<string, unknown>;
-        if (Object.keys(payload).sort().join(',') !== 'audioTracks,liveAudioTracks,path,requestedAudio,sequence,version' ||
+        if (Object.keys(payload).sort().join(',') !== 'audioTracks,liveAudioTracks,path,reason,requestedAudio,sequence,stage,version' ||
             payload.version !== 1 || typeof payload.path !== 'string' || !['display-media','source-id','ipc-frame'].includes(payload.path) ||
+            typeof payload.stage !== 'string' || !['ready','skip-api','skip-target','target','request','progress'].includes(payload.stage) ||
+            typeof payload.reason !== 'string' || !['none','not-allowed','not-readable','aborted','timeout','target-rejected','other'].includes(payload.reason) ||
             typeof payload.requestedAudio !== 'boolean' || !['sequence','audioTracks','liveAudioTracks'].every(key => typeof payload[key] === 'number' && Number.isSafeInteger(payload[key])) ||
             Number(payload.sequence) < 1 || Number(payload.sequence) > 32 || Number(payload.audioTracks) < 0 || Number(payload.audioTracks) > 16 ||
             Number(payload.liveAudioTracks) < 0 || Number(payload.liveAudioTracks) > Number(payload.audioTracks)) return;
