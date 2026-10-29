@@ -147,3 +147,23 @@ exact native reconciliation may record `unchanged` only after original publisher
 closure and two complete fresh observations matching all four original Worker
 identities. Keep the native output and reconciliation receipt, then use the normal
 new-publication path. This outcome is distinct from provider rejection and success.
+
+On Agle's replacement VM, the admitted iOS compiled-resource cache was absent.
+The device build then failed in actool because no Simulator runtime was available.
+Preserve `~/.aglit-ai/release-artifacts/ios-compiled-resources/current` during
+original-host VM recovery and storage maintenance. The existing
+`scripts/deploy/ios-compiled-resources.cjs` reader supports reuse of unchanged
+image and launch resources. Restore them only from a retained original IPA bound
+to its selected build receipt and full SHA-256, verified distribution signature
+and team, and identical complete source-asset Git/disk hashes. Keep the actual
+original producer SHA and archive hash; do not relabel a build or alter its IPA.
+Verify reader admission and the normal builder's archived-resource hashes.
+This route does not require installing or booting a mobile Simulator.
+
+An isolated pnpm graph can be complete while Metro's old flat lookup fails on a
+transitive dependency such as React Native's `nullthrows`. Exercise the actual
+Metro dependency graph before deleting or reinstalling dependencies. Preserve
+mobile React and its subpath routing when enabling dependency-local lookup.
+A real dependency-admission capacity exit 75 must also survive the mobile CLI
+boundary with its original terminal frame. The outer native runner still verifies
+that frame and command closure before treating the result as a resumable wait.
