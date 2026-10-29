@@ -13,6 +13,7 @@ import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationRece
 import { getLocalSessionDeviceId } from '../api/src/services/chat/session-config-utils';
 import { createNativeCaptureConsentRuntime } from '../../host-setup-shared/src/contracts/native-capture-consent-source';
 import { closeCustomerNativeAutomationPreparation } from '../api/src/services/core/desktop/customer-native-automation-preparation';
+import { admittedCustomerDevelopmentSource } from './customer-development-control';
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
@@ -13173,13 +13174,35 @@ if (shouldStartElectronApp) {
     beforeQuitCleanupPromise = (async () => {
       const isUpdaterQuit = quitForUpdateInProgress;
       const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
+      // Source-only, closed diagnostics bypass the logger so an awaited cleanup
+      // cannot conceal its last reached phase. This never changes quit policy.
+      let sourceShutdownDiagnostics = false;
+      try { sourceShutdownDiagnostics = Boolean(admittedCustomerDevelopmentSource()); } catch { /* No diagnostics without genuine admission. */ }
+      type ShutdownPhase = 'begin' | 'native-automation' | 'display-media-starts' |
+        'display-media-close' | 'local-servers' | 'window-recordings' |
+        'desktop-recordings' | 'provider-invocations' | 'orphan-children' | 'resume-quit';
+      let shutdownPhase: ShutdownPhase = 'begin';
+      const traceShutdown = (phase: ShutdownPhase, status: 'started' | 'completed' | 'failed' = 'started') => {
+        shutdownPhase = phase;
+        if (!sourceShutdownDiagnostics) return;
+        try { fs.writeSync(2, JSON.stringify({kind: 'aglit-development-main-shutdown-v1', pid: process.pid, phase, status}) + '\n'); }
+        catch { /* Diagnostics must never change cleanup or active-work ownership. */ }
+      };
+      traceShutdown('begin');
       try {
+        traceShutdown('native-automation');
         await closeCustomerNativeAutomationPreparation();
+        traceShutdown('native-automation', 'completed');
+        traceShutdown('display-media-starts');
         await Promise.allSettled(Array.from(displayMediaConsentStarts));
+        traceShutdown('display-media-starts', 'completed');
+        traceShutdown('display-media-close');
         await Promise.all([
           ...Array.from(displayMediaConsents.values(), request => request.close(true)),
           ...Array.from(remoteDesktopHostRendererRecoveries.values(), recovery => recovery.close()),
         ]);
+        traceShutdown('display-media-close', 'completed');
+        traceShutdown('local-servers');
         if (supervisedGenerationKeepAliveInterval) {
           clearInterval(supervisedGenerationKeepAliveInterval);
           supervisedGenerationKeepAliveInterval = null;
@@ -13213,6 +13236,8 @@ if (shouldStartElectronApp) {
           expressApp = null;
         }
 
+        traceShutdown('local-servers', 'completed');
+        traceShutdown('window-recordings');
         const hasWindowRecordingService =
           container.isRegistered('WindowRecordingService') ||
           container.isRegistered(WindowRecordingService);
@@ -13240,6 +13265,8 @@ if (shouldStartElectronApp) {
           }
         }
 
+        traceShutdown('window-recordings', 'completed');
+        traceShutdown('desktop-recordings');
         const hasDesktopService =
           container.isRegistered('DesktopService') || container.isRegistered(DesktopService);
         if (hasDesktopService) {
@@ -13253,6 +13280,8 @@ if (shouldStartElectronApp) {
           }
         }
 
+        traceShutdown('desktop-recordings', 'completed');
+        traceShutdown('provider-invocations');
         // Kill active provider invocations that should not survive app shutdown.
         // CLI providers (Codex/Grok/Claude/...) stay alive on supervised generation
         // SIGTERM so a managed replace can drain without aborting in-flight turns.
@@ -13266,21 +13295,26 @@ if (shouldStartElectronApp) {
           console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
         }
 
+        traceShutdown('provider-invocations', 'completed');
         if (!isUpdaterQuit && !isInstallingUpdate) {
+          traceShutdown('orphan-children');
           // Kill orphan child processes that may have been left behind
           try {
             await killOrphanChildProcesses();
           } catch (error) {
             console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
           }
+          traceShutdown('orphan-children', 'completed');
         }
       } catch (error) {
+        traceShutdown(shutdownPhase, 'failed');
         // Ignore cleanup errors on exit
         console.warn('Cleanup error:', error);
       } finally {
         beforeQuitCleanupCompleted = true;
         beforeQuitCleanupPromise = null;
         setImmediate(() => {
+          traceShutdown('resume-quit');
           try {
             if (isUpdaterQuit || isInstallingUpdate) {
               app.exit(0);
