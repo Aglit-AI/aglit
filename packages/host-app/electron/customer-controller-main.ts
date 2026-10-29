@@ -609,8 +609,20 @@ async function startController() {
     const resumeSource=await macSourceReceiver?.quiesce();
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
-    try{await [...macSourceTransports].at(-1)?.coldClose();}
-    catch(error){resumeSource?.();throw error}
+    const releaseSourceViewer=macSourceTransports.size>0&&!window.isDestroyed()&&window.webContents.getURL()!==entry;
+    try{
+      if(releaseSourceViewer){
+        // Normal document navigation releases only this Host's viewer. Foreign
+        // WebRTC viewers and provider/session ownership still veto cold-close.
+        nativeSdk.revoke();await showPrimary(true);
+        if(window.isDestroyed()||window.webContents.getURL()!==entry)throw Error('The original Host viewer could not close');
+      }
+      await [...macSourceTransports].at(-1)?.coldClose();
+    }catch(error){
+      resumeSource?.();
+      if(releaseSourceViewer&&!window.isDestroyed())try{await showPrimary()}catch{console.error('The original development viewer could not reopen')}
+      throw error;
+    }
     await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();

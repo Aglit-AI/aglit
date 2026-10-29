@@ -102,7 +102,17 @@ async function run(){
   if(!shellCurrent)throw Error('Original signed development runtime required before shutdown');
   const launcher=read(devPlist,65536);admittedLauncher(launcher);
   if(inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original production runtime must remain stopped');
-  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+  const viewerDeadline=Date.now()+5000;
+  while(true){
+   try{command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);break}
+   catch(error){
+    // The Host just navigated away from its viewer. Wait only for a normal
+    // disconnect notification; never clear IDs or exempt another viewer.
+    if(Date.now()>=viewerDeadline||!/RuntimeError: Guest viewers must drain before initial source activation\s*$/.test(String(error.stderr||'')))throw error;
+    current();await delay(200);
+   }
+  }
+  current();
   const pid=inspectLabel(devLabel,true);
   if(pid){if(command('/bin/ps',['-p',String(pid),'-o','uid=']).trim()!==String(uid)||command('/bin/ps',['-p',String(pid),'-o','comm=']).trim()!==exe||command('/bin/ps',['-p',String(pid),'-o','args=']).trim()!==JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])).ProgramArguments.join(' '))throw Error('Original development supervisor process changed');
   if(inspectLabel(devLabel,true)!==pid||!read(devPlist,65536).equals(launcher))throw Error('Original development shutdown changed');
