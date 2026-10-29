@@ -73,7 +73,9 @@ function nativeWindowsNodeDigest(file, copyTo) {
     if (offset !== held.size || identity(fs.fstatSync(fd)) !== identity(held) ||
         identity(fs.lstatSync(file)) !== identity(held)) throw Error('Native Node changed during read');
     return { stat: held, identity: identity(held), sha256: hash.digest('hex') };
-  } finally { if (output !== undefined) fs.closeSync(output); fs.closeSync(fd); }
+  } finally {
+    try { if (output !== undefined) fs.closeSync(output); } finally { fs.closeSync(fd); }
+  }
 }
 function verifyNativeWindowsNode(installed, selected, profileRoot) {
   require('./runtime-release-windows-custody.cjs').verify(path.dirname(selected), profileRoot, { file: selected });
