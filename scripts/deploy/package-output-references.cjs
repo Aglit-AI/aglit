@@ -812,7 +812,7 @@ const FAILED_STAGE_INPUT_COMPAT=Object.freeze({
 function failedStageInputCompatible(expected,actualSha256,platform,helperSha256,ownHelperSha256){const p=FAILED_STAGE_INPUT_COMPAT[expected?.consumer];return platform==='mac'&&expected?.adopted===true&&Boolean(p)&&p.includes(expected.sourceSha256)&&p.includes(actualSha256)&&REVIEWED_ADMISSION_HELPERS.includes(helperSha256)&&sameInputAdmissionHelper(helperSha256,ownHelperSha256);}
 // Branding inspection and platform publication ownership differ; these exact
 // publishers retain the same first-byte package-output-use admission/selectors.
-const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f','ae09c1f480c97e477541e4387c36c72fced7b5365648d577811866a8ac537319']);
+const REVIEWED_ICON_INSPECTION_PUBLISHERS=Object.freeze(['7b3eed5298b9316e8625565246f22ae4a564fab8b2ffd546b19e8889ecfa33d7','46f1778ec1f1567c683f17b69fabdc6a04fc766626bd664a6556a2ed09800143','73694c8ff272f09663ab64dc9aac9738f75390ad009ec1ab2275fd0125b4751f','ae09c1f480c97e477541e4387c36c72fced7b5365648d577811866a8ac537319','12a4e257437421e2fc4e08d07764a91debd28fc8cf77ef235732996878b501d7']);
 // The successor adds build:mac-app-store in setting(); admit/add/verify/close
 // are byte-identical. This is input custody compatibility, not build approval.
 // Stable tools-cache preparation leaves admit/add/verify/close input custody unchanged.
