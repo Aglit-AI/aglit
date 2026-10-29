@@ -1553,8 +1553,13 @@ def customer_development_capture_grants(owner_file, owner_bytes):
     run(['/usr/bin/codesign', '--verify', '--deep', '-R',
          '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', str(renderer)])
     _, renderer_requirement = signing_details(renderer, 'com.github.Electron.helper.Renderer', '8DVJD3J343')
+    executable = renderer / 'Contents/MacOS/Electron Helper (Renderer)'
+    info = executable.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o022 or executable.resolve() != executable):
+        raise RuntimeError('Canonical development renderer image required')
     return [(service, client, requirement) for service in (*CAPTURE_SERVICES, *INPUT_CONTROL_SERVICES)
-            for client, requirement in (('ai.aglit-dev.desktop', main), (str(renderer), renderer_requirement))]
+            for client, requirement in (('ai.aglit-dev.desktop', main), (str(executable), renderer_requirement))]
 
 
 def customer_capture_consent_launcher_grant(app):

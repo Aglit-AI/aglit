@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import type {CustomerMacGuestLocalOwner} from '../api/src/services/user/customer-guest-local-owner';
 
 // sync-runtime-scripts.js verifies this pair before copying the source asset.
-export const customerCapturePermissionSourceSha256 = '06dcf162fbfa74c966a07e2c41325467d655380af335061f8f5f989e17b7de17';
+export const customerCapturePermissionSourceSha256 = '518268e08a28f1dc5cd3c516fe8cf4972fa65e4431e9a388e0f0fbff6b46ecad';
 const nodeKeys = ['dev','ino','uid','gid','mode','nlink','size','mtime_ns','ctime_ns'];
 const stable = (st: fs.BigIntStats) => [st.dev,st.ino,st.uid,st.gid,st.mode,st.nlink,st.size,st.mtimeNs,st.ctimeNs].map(String);
 const same = (a: unknown,b: unknown): boolean => {
