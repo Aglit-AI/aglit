@@ -199,6 +199,10 @@ export interface DesktopApplicationLaunchResult {
 }
 
 export interface AccessibilityTreeRequest {
+  /** Internal system-prompt inspection: verify the Apple process and exact CG window, without foreground fallback. */
+  systemPrompt?: boolean;
+  processId?: number;
+  windowBounds?: { x: number; y: number; width: number; height: number };
   appId: string;
   processName?: string;
   windowId?: number;
@@ -236,6 +240,7 @@ export interface SemanticDesktopTarget {
 }
 
 export interface AccessibilityTreeResponse {
+  localAccount?: { username: string; fullName: string };
   success: boolean;
   appId?: string;
   windowId?: number;

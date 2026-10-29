@@ -6,6 +6,26 @@ const {spawnSync,execFileSync}=require('node:child_process');
 const {nativePackageManager}=require('./native-package-manager.cjs');
 const root=path.resolve(__dirname,'../..'),need=(v,m)=>{if(!v)throw Error(m)},hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const libraryWriters=new Set(['packages/desktop-app','packages/mobile-app','packages/public-api','packages/web-app','packages/model-proxy-service']);
+const diagnosticPhases=new Set(['request','helper-inputs','package-manager-image','input-projection','heavy-ancestry','heavy-lease','native-namespaces','namespace-claims','source-and-owner','package-manager-qualification','native-idle','operation']);
+const diagnosticCodes=new Set(['producer-arguments','helper-inputs','package-manager-image','package-manager-ownership','input-projection','heavy-ancestry','waiting-node-image','heavy-wrapper','heavy-lease','namespace-identity','source-input-changed','writer-root-changed','native-writer-present','package-manager-version','store-path','cache-or-hook-config','command-stopped','lease-owned-namespace','lease-owned-volume','lease-owned-parent','lease-owned-file','lease-owned-mode','lease-owned-open','lease-owned-bytes','lease-owned-schema','native-closure-unconfirmed','native-child-unconfirmed','observation-unavailable']);
+const ownRefusals=new Map([
+ ['Original admitted PackageCD source required','admitted-source'],
+ ['Native original pnpm executable required','package-manager-arguments'],
+ ['Original pnpm launcher unavailable','package-manager-launcher'],
+ ['Untracked pnpm inputs require review','untracked-input'],
+ ['Original tracked input custody required','tracked-input-custody'],
+ ['Missing unprojected pnpm input protected','missing-input'],
+ ['Original frozen pnpm source required','input-native-identity'],
+ ['Frozen pnpm input changed','input-changed'],
+ ['Uncommitted pnpm input protected','uncommitted-input'],
+ ['Original sparse Git control required','sparse-control'],
+ ['Sparse Git control changed','sparse-control-changed'],
+]);
+let diagnosticPhase='cli-arguments',nativeDiagnostic;
+function nativeRefusal(stderr){
+ if(typeof stderr!=='string'||stderr.length>4096)return;
+ for(const line of stderr.split('\n').slice(0,2))try{const v=JSON.parse(line);if(v&&Object.keys(v).sort().join(',')==='code,kind,phase'&&v.kind==='aglit-native-pnpm-refusal-v1'&&diagnosticPhases.has(v.phase)&&diagnosticCodes.has(v.code))return v;}catch{/* Raw native errors never leave their original guard. */}
+}
 function writerRoots(configPath){
  const v=JSON.parse(fs.readFileSync(configPath)),api=require('../../packages/pipeline-app/scripts/package-cd-build-current.cjs');
  const journal=api.createBuildJournal(v.stateDirectory,true);
@@ -45,9 +65,11 @@ function privateBytes(file,maximum=65536){
 function run({cwd,args,operation='install',configPath=null}){
  let nativeClosed=true;
  try{
+ diagnosticPhase='source-admission';
  need(process.platform==='darwin'&&process.arch==='arm64','Original Darwin PackageCD pnpm required');
  const source=execFileSync('/usr/bin/git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim();
  need(/^[a-f0-9]{40}$/.test(source)&&(operation==='prune'||process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT===source),'Original admitted PackageCD source required');
+ diagnosticPhase='package-manager-selection';
  const pm=nativePackageManager('pnpm');need(pm.args.length===0,'Native original pnpm executable required');
  const executable=(process.env.PATH||'').split(path.delimiter).map(p=>path.join(p,pm.executable)).find(p=>fs.existsSync(p));need(executable,'Original pnpm launcher unavailable');
  let writerRoots=[];
@@ -55,9 +77,11 @@ function run({cwd,args,operation='install',configPath=null}){
   const home=fs.realpathSync(require('node:os').userInfo().homedir);need(configPath===path.join(home,'.aglit-ai/package-cd/config.json'),'Canonical PackageCD selector required');
   writerRoots=module.exports.writerRoots(configPath);need(writerRoots.length>0&&writerRoots.length<=64,'Complete configured native writers required');
  }
+ diagnosticPhase='frozen-inputs';
  const frozen=inputs(source);
  const request={version:1,id:crypto.randomUUID(),root,source,cwd,operation,args,pm:fs.realpathSync(executable),node:fs.realpathSync(process.execPath),inputs:frozen.rows,projection:frozen.projection,configPath,writerRoots};
  const requestBytes=Buffer.from(JSON.stringify(request));nativeClosed=false;
+ diagnosticPhase='native-child';
  const result=spawnSync('/usr/bin/python3',[path.join(__dirname,'native-pnpm-store.py')],{cwd,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},input:requestBytes,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:48*1024*1024,shell:false,detached:true});
  // A positive child join plus this exact request's private native closure is
  // required even when pnpm itself fails. Missing/uncertain evidence retains
@@ -66,6 +90,7 @@ function run({cwd,args,operation='install',configPath=null}){
   try{const p=JSON.parse(result.stdout);if(result.status===75&&Object.keys(p).sort().join(',')==='commandStarted,id,kind,originalNamespaceLeasesClosed,requestSha256,version'&&p.kind==='aglit-native-pnpm-preclaim-result-v1'&&p.version===1&&p.id===request.id&&p.requestSha256===hash(requestBytes)&&p.commandStarted===false&&p.originalNamespaceLeasesClosed===true)nativeClosed=true;}catch{ /* Only this joined original preclaim protocol is admitted. */ }
   try{const v=JSON.parse(privateBytes(path.join(require('node:os').userInfo().homedir,'.aglit-ai/native-pnpm-store',request.id,'closure.json')));nativeClosed ||= Object.keys(v).sort().join(',')==='commandStarted,id,kind,nativeDescendantClosureVerified,nativeGroupsClosed,requestSha256,sourceRetirementAuthorized,version'&&v.kind==='aglit-native-pnpm-store-closure-v1'&&v.version===1&&v.id===request.id&&v.requestSha256===hash(requestBytes)&&typeof v.commandStarted==='boolean'&&v.nativeGroupsClosed===true&&v.nativeDescendantClosureVerified===false&&v.sourceRetirementAuthorized===false;}catch{ /* Unknown closure preserves custody. */ }
  }
+ nativeDiagnostic=nativeRefusal(result.stderr);
  if(result.error||result.signal||result.status!==0||result.stderr)throw Object.assign(Error('Native pnpm custody deferred; original graph/owners retained'),{exitCode:75});
  const value=JSON.parse(result.stdout);need(value.receipt===path.join(require('node:os').userInfo().homedir,'.aglit-ai/native-pnpm-store',request.id,'result.json'),'Exact private command receipt required');need(nativeClosed&&value.kind==='aglit-native-pnpm-store-result-v1'&&value.version===1&&value.operation===operation&&Number.isInteger(value.exitCode)&&value.nativeGroupsClosed===true&&value.nativeDescendantClosureVerified===false&&value.sourceRetirementAuthorized===false,'Positive original native pnpm result required');
  for(const name of ['stdout','stderr']){need(typeof value[name]==='string','Bounded native pnpm output required');const bytes=Buffer.from(value[name],'base64');need(bytes.length<=32*1024*1024&&bytes.toString('base64')===value[name]&&hash(bytes)===value[name+'Sha256'],'Native pnpm output proof differs');process[name].write(bytes);}
@@ -95,4 +120,4 @@ if(require.main===module)(async()=>{let close,release=true;try{
   console.log(JSON.stringify({nativePnpmStoreRetention:{state:result.status===0?'completed':'deferred',receipt:latestFile}}));
  }
  process.exitCode=result.status;
-}catch{console.error('Native pnpm command deferred; preserve original store/owners.');process.exitCode=75;}finally{if(release)close?.();}})();
+}catch(error){console.error(JSON.stringify(nativeDiagnostic??{kind:'aglit-native-pnpm-refusal-v1',phase:diagnosticPhase,code:ownRefusals.get(error?.message)??'observation-unavailable'}));console.error('Native pnpm command deferred; preserve original store/owners.');process.exitCode=75;}finally{if(release)close?.();}})();

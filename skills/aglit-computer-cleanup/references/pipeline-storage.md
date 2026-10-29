@@ -167,3 +167,6 @@ mobile React and its subpath routing when enabling dependency-local lookup.
 A real dependency-admission capacity exit 75 must also survive the mobile CLI
 boundary with its original terminal frame. The outer native runner still verifies
 that frame and command closure before treating the result as a resumable wait.
+
+
+Native pnpm refusal diagnostics report only the fixed `aglit-native-pnpm-refusal-v1` phase/code enums. The original exit, caller/source/lease/native-use predicates and uncertain-owner preservation remain authoritative; a diagnostic is not successful installation, cleanup or permission to retry. Inspect the next genuine registered producer occurrence after source adoption; never substitute an observer invocation or print raw exceptions, arguments, environment or configuration.

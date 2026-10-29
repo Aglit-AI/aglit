@@ -77,3 +77,8 @@ Preserve local edits and unrelated tools, retain the original backup, and verify
 the original action on the authorized product surface without duplicate sends.
 
 Native acceptance readers must follow the actual generated response and audit writer contracts: canonical task identity is `task.id`, and ordinary audit metadata need not repeat the execution filename or session-directory identity. Validation rejected before tool admission has no executed tool audit; retain its actual authenticated SDK response separately and preserve the original request binding. Source and type checks cannot establish a dynamic wire contract: verify the first real read-only audited call before proceeding to mutations.
+
+
+## macOS system prompt validation
+
+Use the existing `DesktopService` observation, focus and native input path for system prompts; a parallel JXA reader or a successful raw key event does not prove that path. Follow the shared computer tool's inspected challenge and `allowed_responses`. SecurityAgent may omit its windows from System Events and synthesize a changing NSRunningApplication launch date; use native AX window-number binding and existing scoped AX clicks inside the desktop adapter. Every response requires the helper's advertised guarded-input capability and exact globally focused secure field. Keep passwords out of public arguments, files and logs; an explicitly supplied local validation password belongs only in memory. Verify prompt disappearance or Passwords unlock without reading saved secrets. Use uniquely marked temporary Keychain fixtures in the original GUI session and preserve unrelated prompts and ACLs. See [the prompt-control contract](../../../docs/architecture/system-prompt-control.md).
