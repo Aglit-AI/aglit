@@ -64,7 +64,14 @@ async function nativePnpm(config){
   child.stdout.on('data',capture);child.stderr.on('data',capture);
   child.once('close',(code,signal)=>{
    try{
-    if(failure||code!==0||signal)throw failure||Error('Native pnpm maintenance deferred');
+    if(failure||code!==0||signal){
+     // Forward only the closed native refusal grammar. Never dump captured
+     // command output, arguments, paths, environment or provider responses.
+     for(const line of output.trim().split('\n').filter(line=>line.startsWith('{'))){
+      try{const v=JSON.parse(line);if(Object.keys(v).sort().join(',')==='code,kind,phase'&&v.kind==='aglit-native-pnpm-refusal-v1'&&typeof v.phase==='string'&&typeof v.code==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(v.phase)&&/^[a-z][a-z0-9-]{0,63}$/.test(v.code))console.error(JSON.stringify({nativePnpmMaintenanceRefusal:{phase:v.phase,code:v.code}}));}catch{/* Unknown child output remains private. */}
+     }
+     throw failure||Error('Native pnpm maintenance deferred');
+    }
     const rows=output.trim().split('\n').filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
     const selected=rows.filter(row=>row?.nativePnpmStoreRetention);
     if(selected.length!==1||selected[0].nativePnpmStoreRetention.state!=='completed'||!files.read(configPath)?.bytes.equals(original.bytes))throw Error('Positive native pnpm maintenance required');
