@@ -286,7 +286,7 @@
   },
   "build": {
     "appId": "ai.aglit.desktop",
-    "productName": "Aglit Mini Computer",
+    "productName": "Aglit Computer Use",
     "executableName": "Aglit AI",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",

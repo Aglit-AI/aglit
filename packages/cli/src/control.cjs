@@ -1,0 +1,55 @@
+'use strict';
+const fs = require('node:fs');
+const net = require('node:net');
+const crypto = require('node:crypto');
+
+// One authenticated request per connection, with no automatic mutation replay.
+// This is the existing native SDK handshake, not a new localhost HTTP API.
+function control(configPath, action, fields = {}) {
+  const stat = fs.lstatSync(configPath);
+  if (!stat.isFile() || stat.isSymbolicLink() || fs.realpathSync(configPath) !== configPath || stat.nlink !== 1 || stat.size > 65536 ||
+      process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Private native control configuration required');
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  if (config.version !== 1 || typeof config.endpoint !== 'string' || typeof config.token !== 'string' ||
+      !config.token || config.token.length > 4096) throw Error('Native control configuration is incomplete');
+  if (process.platform === 'win32') {
+    if (!config.endpoint.startsWith('\\\\.\\pipe\\aglit-ai-sdk-')) throw Error('Unexpected native pipe');
+  } else {
+    const socket = fs.lstatSync(config.endpoint);
+    if (!socket.isSocket() || socket.uid !== process.getuid()) throw Error('Native socket owner differs');
+  }
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const socket = net.createConnection(config.endpoint);
+    let buffer = '', authenticated = false, settled = false;
+    const timeout = setTimeout(() => finish(Error('Native command timed out; its outcome may be uncertain. Check aglit status before retrying.')), action === 'permissions' ? 5 * 60000 : 30000);
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true; clearTimeout(timeout); socket.destroy();
+      if (error) reject(error); else resolve(result);
+    };
+    socket.setEncoding('utf8');
+    socket.once('connect', () => socket.write(JSON.stringify({ type: 'handshake', token: config.token }) + '\n'));
+    socket.on('error', error => finish(error));
+    socket.once('close', () => { if (!settled) finish(Error('Native connection closed before command acknowledgement')); });
+    socket.on('data', chunk => {
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > 256 * 1024) return finish(Error('Native response too large'));
+      let newline;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        let response;
+        try { response = JSON.parse(buffer.slice(0, newline)); } catch { return finish(Error('Invalid native response')); }
+        buffer = buffer.slice(newline + 1);
+        if (!authenticated) {
+          if (response.type !== 'handshake' || response.ok !== true || response.version !== 1) return finish(Error('Native authentication rejected'));
+          authenticated = true;
+          socket.write(JSON.stringify({ id, request: { method: 'POST', path: '/computer-use/control', body: { action, ...fields } } }) + '\n');
+        } else {
+          if (response.id !== id) return finish(Error('Native response identity differs'));
+          return response.ok === true ? finish(null, response.result) : finish(Error(response.error || 'Native command rejected'));
+        }
+      }
+    });
+  });
+}
+module.exports = { control };
