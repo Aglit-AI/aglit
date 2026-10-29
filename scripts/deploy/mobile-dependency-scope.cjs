@@ -153,7 +153,10 @@ function packageManagerScope(root,pm,before){
  const modules=normalized.modulesdir,virtual=normalized.virtualstoredir,lockfile=normalized.lockfiledir;
  need((modules===undefined||typeof modules==='string'&&path.resolve(root,modules)===path.join(root,'node_modules'))&&(virtual===undefined||typeof virtual==='string'&&path.resolve(root,virtual)===path.join(root,'node_modules/.pnpm'))&&(lockfile===undefined||typeof lockfile==='string'&&path.resolve(root,lockfile)===root)&&[undefined,false].includes(normalized.enableglobalvirtualstore)&&!Object.entries(normalized).some(([k,v])=>/pnpmfile|configdependencies|packageconfigs/.test(k)&&(v&&typeof v==='object'?Object.keys(v).length:Boolean(v))),'Unreviewed module layout/global store/hooks stay protected');
  const store=query(['store','path']);need(path.isAbsolute(store)&&fs.realpathSync(store)===store&&store===(before?.store||path.join(fs.realpathSync(os.userInfo().homedir),'Library/pnpm/store/v11')),'Original mobile package-manager store differs');
- return {store,configSha256:hash(Buffer.from(JSON.stringify(config)))};
+ // Native pnpm serializes nested maps in varying key order. Preserve every
+ // JSON value and array position; compare object mappings in stable key order.
+ const ordered=value=>Array.isArray(value)?value.map(ordered):value!==null&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,ordered(value[key])])):value;
+ return {store,configSha256:hash(Buffer.from(JSON.stringify(ordered(config))))};
 }
 function originalOwner(root,selected,before){
  const inputs=[...new Map([...selected.inputs,...(before?.manifests||[])].map(row=>[row.path,row])).values()];

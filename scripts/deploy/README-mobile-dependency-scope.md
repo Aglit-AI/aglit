@@ -98,3 +98,9 @@ postcondition. Its failure and original metadata are preserved; the v2 path
 requires a new command and never creates a historical success receipt. Actual
 five-importer resolved dependency/dev/optional versions matched the source's
 workspace lock document, independently observed on the original runner.
+
+Native pnpm 12.6 can serialize equivalent nested configuration maps in different
+key order. The before/after configuration fingerprint recursively sorts object
+keys while preserving every value and array position. A changed semantic field
+still refuses completion. This does not adopt the old failed run: a new guarded
+package-manager return of zero and fresh before/after checks remain required.
