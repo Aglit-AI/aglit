@@ -50,6 +50,57 @@ function customerHostReactRefreshRuntime(): Plugin {
   };
 }
 
+// Observation only: these reports grant no source/native authority, and
+// afterUpdate means Vite applied an update, not that React committed a render.
+function customerHostHmrObservation(): Plugin {
+  const event = 'aglit:source-hmr-observation';
+  const stages = ['ready', 'beforeUpdate', 'afterUpdate', 'error'];
+  let remaining = 128;
+  const report = (record: Record<string, unknown>) => {
+    if (remaining <= 0) return;
+    remaining -= 1;
+    console.info(JSON.stringify({ kind: 'aglit-source-hmr-observation-v1', ...record }));
+  };
+  return {
+    name: 'aglit-source-hmr-observation',
+    apply: 'serve',
+    transformIndexHtml() {
+      return [{ tag: 'script', attrs: { type: 'module' }, injectTo: 'head', children: `
+import { createHotContext } from '/@vite/client';
+const hot = createHotContext('/__aglit_source_hmr_observation');
+let sequence = 0;
+const report = stage => {
+  if (sequence < 128) hot.send(${JSON.stringify(event)}, { version: 1, stage, sequence: ++sequence });
+};
+hot.on('vite:beforeUpdate', () => report('beforeUpdate'));
+hot.on('vite:afterUpdate', () => report('afterUpdate'));
+hot.on('vite:error', () => report('error'));
+report('ready');
+` }];
+    },
+    configureServer(server) {
+      const sequences = new WeakMap<object, number>();
+      server.ws.on(event, (value: unknown, client) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const payload = value as Record<string, unknown>;
+        if (Object.keys(payload).sort().join(',') !== 'sequence,stage,version' || payload.version !== 1 ||
+            typeof payload.stage !== 'string' || !stages.includes(payload.stage) ||
+            typeof payload.sequence !== 'number' || !Number.isSafeInteger(payload.sequence) || payload.sequence < 1 || payload.sequence > 128 ||
+            payload.sequence <= (sequences.get(client) ?? 0)) return;
+        sequences.set(client, payload.sequence);
+        report({ stage: payload.stage, sequence: payload.sequence });
+      });
+    },
+    handleHotUpdate(context) {
+      const file = context.file.replace(/\\/g, '/');
+      const family = file.endsWith('/src/components/setup/CustomerHostConsolePage.tsx') ? 'native-console' :
+        file.endsWith('/src/components/chat/new-chat/NewChatComposer.tsx') ? 'composer' :
+        file.endsWith('/src/components/chat/PastedContentInput.tsx') ? 'content-input' : 'other';
+      report({ stage: 'source-update', family, modules: Math.min(context.modules.length, 1000) });
+    },
+  };
+}
+
 
 const isDisabledFlag = (value: string | undefined): boolean => {
   return ['0', 'false', 'no', 'off'].includes(
@@ -385,7 +436,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           return cleaned === code ? null : { code: cleaned, map: null };
         },
       },
-      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), {
+      ...(sourceHostUi ? [customerHostReactRefreshRuntime(), customerHostHmrObservation(), {
         name: 'aglit-host-source-dependency-roots',
         // Reuse exactly the ordinary roots even with older installed adapters.
         configResolved(config) { config.server.fs.allow = customerHostSourceRoots.map(root => root.replace(/\\/g, '/')); config.server.fs.strict = true; },
