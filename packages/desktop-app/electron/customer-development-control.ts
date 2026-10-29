@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import net from 'node:net';
 import { createHash } from 'node:crypto';
 
@@ -30,6 +31,27 @@ export function admittedCustomerDevelopmentSource(): SourceAdmission | undefined
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hash = /^[a-f0-9]{64}$/;
+const lowDiskMessage = 'Free at least 512 MiB in your mini computer before reloading Desktop. The current runtime was preserved.';
+const diskCheckMessage = 'Mini computer disk space could not be checked. The current runtime was preserved.';
+// Source handoff reuses native resources, but the candidate still creates a
+// profile and writes runtime state. Admit that work before touching its owner.
+function assertReloadCapacity(): void {
+  try {
+    const profile = path.join(os.homedir(), 'Library/Application Support/Aglit Customer Guest/profile');
+    const before = fs.lstatSync(profile);
+    if (!before.isDirectory() || before.isSymbolicLink() || before.uid !== process.getuid?.() ||
+        (before.mode & 0o077) || fs.realpathSync(profile) !== profile) throw Error();
+    const capacity = fs.statfsSync(profile, { bigint: true });
+    const after = fs.lstatSync(profile);
+    if (before.dev !== after.dev || before.ino !== after.ino || before.uid !== after.uid || before.mode !== after.mode ||
+        capacity.bsize <= 0n || capacity.bavail < 0n) throw Error();
+    if (capacity.bavail * capacity.bsize < 512n * 1024n ** 2n) throw Error(lowDiskMessage);
+  } catch (error) {
+    if (error instanceof Error && error.message === lowDiskMessage) throw error;
+    throw Error(diskCheckMessage);
+  }
+}
+
 const closed = (value: any, keys: string[]) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).sort().join(',') === keys.sort().join(',');
 
@@ -118,12 +140,15 @@ export async function startCustomerDevelopmentControl(admission: SourceAdmission
             try {
               const entry = assertCandidate(admission, request.generationSha256);
               assertCurrent();
+              assertReloadCapacity();
+              assertCurrent();
               replacement = replace(entry);
               await replacement;
               assertCurrent();
               selected = request.generationSha256;
-            } catch {
-              error = 'The updated development runtime did not become ready';
+            } catch (cause) {
+              error = cause instanceof Error && [lowDiskMessage, diskCheckMessage].includes(cause.message)
+                ? cause.message : 'The updated development runtime did not become ready';
             } finally { pending = false; replacement = undefined; }
           }
         }
