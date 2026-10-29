@@ -115,6 +115,23 @@ viewer audio and recover to silence; microphone mute/unmute must change a guest
 recording through the exact installed BlackHole output/input pair. Signing,
 device enumeration and connection status alone do not establish success.
 
+## Desktop permission helper compatibility
+
+Host and Desktop release versions do not need to match. The selected Desktop
+owns `customerCapturePermissionSourceSha256` and its bundled
+`managed-macos-tcc.py`; packaging verifies that these two belong together. Host
+does not compare this hash with its own bootstrap helper or release version.
+An existing valid v1/v2 receipt with an older helper hash triggers the selected
+Desktop's owner-checked migration, then an atomic helper replacement and a new
+receipt. It does not require a Host update or VM recreation.
+
+A missing or mismatched source asset, invalid receipt or lost native authority
+can still block guest worker readiness. Do not bypass the hash check to handle
+release skew. For package acceptance, exercise an older supported Host with an
+updated Desktop on its original VM, confirm migration completes, and perform the
+affected native tool action. A matching receipt or healthy broker alone does
+not prove that a pending permission prompt was handled.
+
 ## Current source entry and capacity checks
 
 The signed Host owns VM lifecycle and source handoff. The guest Desktop owns its

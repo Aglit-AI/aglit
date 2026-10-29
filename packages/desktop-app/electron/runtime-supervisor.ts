@@ -248,7 +248,9 @@ app
     const windowsControllerSource=windowsSourceAdmission?.takeInitialGeneration();
     if (developmentEntryPath) {
       let cleanup:Promise<void>|undefined;
-      closeFailedDevelopmentStartup=()=>cleanup??=(async()=>{
+      closeFailedDevelopmentStartup=()=>{
+        if(cleanup)return cleanup;
+        const attempt=cleanup=(async()=>{
         const errors: unknown[] = [];
         for (const close of [
           () => sourceControl?.close(),
@@ -258,19 +260,23 @@ app
           try { await close(); } catch (error) { errors.push(error); }
         }
         if(errors.length)throw errors[0];
-      })();
-      const shutdown = async () => {
+        })();
+        void attempt.catch(()=>{if(cleanup===attempt)cleanup=undefined});
+        return attempt;
+      };
+      let shuttingDown:Promise<void>|undefined;
+      const shutdown = () => shuttingDown??=(async () => {
         try{await closeFailedDevelopmentStartup!();app.exit(0)}
         catch(error){
           // Retain the controller until all original children/native workers
           // have confirmed closure; startup failure follows the same boundary.
           console.error('[RuntimeSupervisor] Original development shutdown remains unconfirmed:',error);
         }
-      };
-      process.once('SIGTERM', () => {
+      })().finally(()=>{shuttingDown=undefined});
+      process.on('SIGTERM', () => {
         void shutdown();
       });
-      process.once('SIGINT', () => {
+      process.on('SIGINT', () => {
         void shutdown();
       });
     }

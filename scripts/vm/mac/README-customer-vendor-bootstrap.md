@@ -84,8 +84,9 @@ The build-only `customer-native-template-producer.swift` uses Apple's
 `VZMacOSInstaller` with a **new blank 128 GB ASIF disk created before installing
 macOS**. It has no Tart dependency, imports no employee/template disk and never
 boots an existing VM. Supply an already downloaded, independently reviewed Apple
-Golden Gate IPSW; `VZMacOSRestoreImage` checks host compatibility and the Apple
-installer performs installation. The producer leaves the new machine stopped,
+macOS Tahoe 26 IPSW. The producer fixes the guest major version at 26;
+`VZMacOSRestoreImage` checks host compatibility and the Apple installer performs
+installation. The producer leaves the new machine stopped,
 then attaches only that new disk read-only to inspect GPT and APFS. It requires:
 
 - Exactly 128 GB of guest-visible logical disk capacity.
@@ -127,9 +128,53 @@ The first command prints a plan only. The second verifies the virtualization-onl
 signed helper and full IPSW digest, then joins the native installation. Preserve
 partial output on failure. Cancellation uses `VZMacOSInstaller.progress.cancel()`
 and waits for its completion; never force-stop a VM during Apple installation.
-The conservative capacity guard requires 128 GB plus a 10 GB physical-host reserve
-before creation, independently of the sparse disk's eventual allocation. This
-producer does not promise that a 76 GB-free host can reserve a 128 GB disk.
+The initial capacity guard requires a 64 GB installation allocation budget plus
+a 10 GB physical-host reserve, checked through both Important Usage capacity and
+`statfs` available bytes. The 128 GB ASIF disk is sparse: its guest-visible size
+is not a requirement to reserve 128 GB of physical storage. The initial budget
+does not guarantee the installation will fit; the existing two-second installer
+watch cancels and joins installation if physical free space falls below the 10 GB
+reserve, preserving partial output for owned recovery. Qualification still
+requires the full 128 GB virtual disk and at least 64 GB free in its main guest
+APFS container. This factory guard changes no catalog, existing VM capacity or
+customer Host admission.
+
+### Visible first boot and one cold restart
+
+The factory-only `customer-native-template-first-boot.swift` opens the original
+capacity-qualified template in a visible `VZVirtualMachineView`. It rechecks the
+private template namespace, capacity receipt, full disk/NVRAM hashes and unchanged
+configuration, then reuses its hardware model, machine identifier, MAC, CPU and
+memory. It performs no clicks, credential entry, permission changes or bootstrap.
+
+Compile and sign this separate helper through the existing developer Keychain
+workflow, using the producer's virtualization-only entitlements and identifier
+`ai.aglit.customer.native-template-first-boot-v1`:
+
+```sh
+xcrun swiftc -O -target arm64-apple-macos26.0 \
+  scripts/vm/mac/customer-native-template-first-boot.swift \
+  -o /absolute/owned-tools/customer-native-template-first-boot
+/absolute/owned-tools/customer-native-template-first-boot --template /absolute/private/aglit-native-mac-template-UUID
+/absolute/owned-tools/customer-native-template-first-boot --cold-restart --template /absolute/private/aglit-native-mac-template-UUID
+```
+
+Run under the existing logged-in GUI account and retain its Terminal/owned parent
+for the whole session. Complete the normal macOS Setup Assistant directly in the
+visible guest. Closing the window, quitting or cancelling requests guest OS
+shutdown; only a positive native stopped event permits final hashes and exit.
+An uncertain stop preserves the helper and files; use the guest's normal Shut
+Down menu or the existing recovery procedure, never a force-stop or RAM-state
+removal. Hash verification can take time before the window appears.
+
+The first pass writes exclusive `firstboot-started.json` and, only after confirmed
+stop, `firstboot-stopped.json`. The explicit second pass binds that receipt and
+uses separate `cold-restart-started.json`/`cold-restart-stopped.json`. An incomplete
+attempt or repeated completed pass is refused; there is no reset or general VM
+launcher. The small stopped receipts bind the original capacity/configuration,
+initial and current disk/NVRAM hashes, helper PID and native process birth. Their
+bootstrap, runtime readiness and distribution flags remain false: merely showing
+or restarting a guest does not qualify its account, Desktop, tools or audio.
 
 `capacity.json` is **filesystem capacity proof**, not a catalog publication gate.
 A pristine Apple installation lacks the existing vendor admin/auto-login and

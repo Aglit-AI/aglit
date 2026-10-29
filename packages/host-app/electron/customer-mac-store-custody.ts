@@ -228,7 +228,8 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
     validateCustomerMacFactorySourceValue(saved,recordSchema.$defs.desktopDevelopmentSession);if(Object.entries(binding).some(([name,value])=>saved[name]!==value))throw denied();
     await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();
     const exact=JSON.stringify(saved),assertLive=async()=>{await this.assertLive(enrollment);if(!this.sourceDevelopment()||JSON.stringify(await this.deps.storage.get(namespace,key))!==exact)throw denied()};await assertLive();
-    return Object.freeze({enrollment,sourceSessionId:saved.sourceSessionId,sshArgs:Object.freeze([...ssh]),destination,assertLive});
+    return Object.freeze({enrollment,sourceSessionId:saved.sourceSessionId,sshArgs:Object.freeze([...ssh]),destination,assertLive,
+      coldClose:async(shutdown:(issued:()=>void)=>Promise<void>)=>{this.live();if(!this.sourceDevelopment()||JSON.stringify(await this.deps.storage.get(namespace,key))!==exact)throw denied();await this.consumer.coldCloseOriginal(record,shutdown)}});
   }
   async install(enrollment:Readonly<NativeCustomerGuestEnrollment>,ssh:readonly string[],destination:string,signal:AbortSignal){
     await this.assertLive(enrollment);
