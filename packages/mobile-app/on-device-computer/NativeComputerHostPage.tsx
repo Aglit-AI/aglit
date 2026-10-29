@@ -1,3 +1,4 @@
+import { MobileComputerTermsGate } from './MobileComputerTermsGate';
 import Svg, { Circle, Path } from 'react-native-svg';
 import type { LocalComputerRef } from './computerRegistry';
 import type { MobileComputersBridge } from '../../host-setup-shared/src/contracts/mobile-computers';
@@ -14,10 +15,15 @@ import { linuxPreviewDiagnostic } from './linuxPreviewDiagnostics';
 type Host = Awaited<ReturnType<typeof openLocalHost>>;
 
 /** Native host shell. Chat, history and tool presentation belong to the shared product App. */
-export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed }: { sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void }) {
+type Props = { sourceUrl: string; onClose(): void; onSignIn?(): void; computerRef?: LocalComputerRef; computers?: MobileComputersBridge; onNamed?(name: string): Promise<void>; onDiagnostic?(event: NativeRuntimeDiagnostic): void };
+
+export function NativeComputerHostPage(props: Props) {
+  return <MobileComputerTermsGate onSignIn={props.onSignIn} onClose={props.onClose}><ReadyNativeComputerHostPage {...props} /></MobileComputerTermsGate>;
+}
+
+function ReadyNativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnostic, computerRef, computers, onNamed }: Props) {
   const [host, setHost] = useState<Host | null>(null);
   const [desktop, setDesktop] = useState(false);
-  const [configured, setConfigured] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
@@ -36,7 +42,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnos
       editing.current = !value.computer.state().configured;
       const setup = createMobileAgentSetup(value.computer, {
         editing: () => editing.current,
-        async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; setConfigured(true); },
+        async saved(name) { if (cancelled) throw new Error('Computer closed'); await onNamed?.(name); editing.current = false; },
         cancelled() { linuxPreviewDiagnostic('setup-cancelled'); if (!cancelled) onClose(); },
       });
       disposeSetup = setup.dispose;
@@ -47,7 +53,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnos
         return result;
       };
       Object.assign(value.bridge, { setup: setup.adapter });
-      setConfigured(value.computer.state().configured); setHost(value);
+      setHost(value);
     }).catch(failure => { linuxPreviewDiagnostic('host-open-failed'); if (!cancelled) setError(failure.message); });
     return () => { linuxPreviewDiagnostic('host-disposed'); cancelled = true; disposeSetup?.(); opened?.bridge.invalidate(); opened?.computer.stop(); };
   }, [attempt, computerRef]);
@@ -58,8 +64,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnos
     <StatusBar hidden={fullscreen && !showDesktop} barStyle={fullscreen && !showDesktop ? 'light-content' : 'dark-content'} />
     <View style={[s.flex, { overflow: 'hidden' }]}>
     {host ? <>
-      {!showDesktop && (onSignIn || !configured) && <View style={{ zIndex: 2, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingHorizontal: 20, paddingVertical: 8 }}>
-        {!configured && <Pressable accessibilityRole="button" onPress={() => setDesktop(true)} style={s.link}><Text style={s.linkText}>Open computer</Text></Pressable>}
+      {!showDesktop && onSignIn && <View style={{ zIndex: 2, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 16, paddingHorizontal: 20, paddingVertical: 8 }}>
         {onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Sign in or sign up" testID="mobile-computer-account-button" onPress={onSignIn} style={[s.link, { padding: 8 }]}><Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#111111" strokeWidth={1.7}><Circle cx={12} cy={12} r={9} /><Circle cx={12} cy={9} r={3} /><Path d="M5.5 18.3c.9-3 3-4.3 6.5-4.3s5.6 1.3 6.5 4.3" /></Svg></Pressable>}
       </View>}
       {/* Keep the native computer and its browser attached while the product UI is open. */}
@@ -77,7 +82,7 @@ export function NativeComputerHostPage({ sourceUrl, onClose, onSignIn, onDiagnos
           const scale = 'coordinateSystem' in input && input.coordinateSystem === 'viewport' ? Math.min(2, 1024 / Math.max(width, height)) : 1;
           return { x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) };
         }}>
-        <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => { setConfigured(true); setDesktop(false); }}
+        <ComputerDesktop computer={host.computer} onSetup={() => { editing.current = true; setDesktop(false); }} onMinimize={() => setDesktop(false)} onConfigured={() => setDesktop(false)}
           active={showDesktop} onWindowSurface={host.setWindowSurface}
           onClose={() => { if (host.computer.state().configured) setDesktop(false); else onClose(); }} />
         </DesktopInputSurface>

@@ -215,3 +215,9 @@ CocoaPods 1.16.2 lockfile preparation uses Ruby JSON 2.7.2. Pin that gem before
 loading CocoaPods; newer JSON serializers change generated podspec checksums.
 Validate with `pod install --deployment` from `ios/` under the actual Podfile
 configuration, rather than computing checksums with standalone `pod ipc spec`.
+
+### Mobile computer first-launch terms
+
+First launch shows the versioned Aglit Terms of Service and Privacy Policy before provider setup. The user must check acceptance and choose **Agree and continue**. Native code saves a device-only SecureStore receipt before mounting the computer or provider bridge; the host-opening boundary checks that receipt too. Later launches reuse the current receipt, while a terms-version change asks again. This acceptance grants no cloud or account access.
+
+The setup header keeps the account icon for optional sign-in. It does not offer **Open computer** before setup is complete. Desktop access after setup continues through the existing product controls. Mobile terms are defined in `packages/host-setup-shared/src/contracts/mobile-computer-terms.ts`; macOS and Windows VM license agreements remain specific to those platforms.
