@@ -632,23 +632,24 @@ async function startController() {
     if (failure) throw failure;
   };
   let cleanupStage='cleanup-producers';
+  const cleanupPhase=(phase:string)=>{cleanupStage=phase;if(signedMacSource)console.info(JSON.stringify({kind:'aglit-host-source-cleanup-phase-v1',phase}));};
   const cleanup = () => closing ??= (async () => {
-    cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
-    cleanupStage='cleanup-producers';
+    cleanupPhase('cleanup-preflight');await downloadObserver.preflightCleanup();
+    cleanupPhase('cleanup-producers');
     if(macSourceTransports.size){
-      cleanupStage='source-selection';
+      cleanupPhase('source-selection');
       if(!setup||!('custody' in setup))throw Error('Original source mini computer setup is unavailable');
       // An already-running setup operation can still present its product after
       // new IPC is blocked. Join/veto it before releasing this owning viewer.
       setup.assertSelectionIdle();
     }
-    cleanupStage='source-quiesce';const resumeSource=await macSourceReceiver?.quiesce();
+    cleanupPhase('source-quiesce');const resumeSource=await macSourceReceiver?.quiesce();
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
     const releaseSourceViewer=macSourceTransports.size>0&&!window.isDestroyed()&&window.webContents.getURL()!==entry;
     try{
       if(releaseSourceViewer){
-        cleanupStage='source-viewer';
+        cleanupPhase('source-viewer');
         // Normal document navigation releases only this Host's viewer. Foreign
         // WebRTC viewers and provider/session ownership still veto cold-close.
         nativeSdk.revoke();await showPrimary(true);
@@ -656,7 +657,7 @@ async function startController() {
       }
       const sourceTransport=[...macSourceTransports].at(-1);
       if(sourceTransport){
-        cleanupStage='source-guest';
+        cleanupPhase('source-guest');
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'closing-guest'}));
         await sourceTransport.coldClose();
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'guest-stopped'}));
@@ -666,33 +667,33 @@ async function startController() {
       if(releaseSourceViewer&&!window.isDestroyed())try{await showPrimary()}catch{console.error('The original development viewer could not reopen')}
       throw error;
     }
-    cleanupStage='source-transports';await macSourceReceiver?.close();macSourceCancellation.abort();
+    cleanupPhase('source-transports');await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
-    storeBilling.dispose();
+    cleanupPhase('cleanup-billing');storeBilling.dispose();
     macStoreBilling?.dispose();
-    await physicalPipelines?.dispose();
-    await vmControl.dispose();
-    releaseUpdates?.dispose();
+    cleanupPhase('cleanup-pipelines');await physicalPipelines?.dispose();
+    cleanupPhase('cleanup-vm-control');await vmControl.dispose();
+    cleanupPhase('cleanup-release');releaseUpdates?.dispose();
     await releaseCheck?.dispose();
     managedRecovery?.cancel();
     managedWindowsRecovery?.cancel();
-    cleanupStage='cleanup-vm';await stopOriginal('host-close');
-    cleanupStage='cleanup-computers';await computers?.dispose();
+    cleanupPhase('cleanup-vm');await stopOriginal('host-close');
+    cleanupPhase('cleanup-computers');await computers?.dispose();
     ipcMain.removeHandler('customer-first-party-setup');
     ipcMain.removeHandler('customer-host-window-v1');
     ipcMain.removeHandler('customer-host-computers-v1');
     // detach() joins the actual owned guestcontrol process. Failed opens also
     // remain tracked until close; neither a stopped VM nor revoked UI proves it.
-    cleanupStage='cleanup-relays';
+    cleanupPhase('cleanup-relays');
     if(process.platform==='win32')assertCustomerWindowsGuestUiRelaysClosed();
     if(process.platform==='win32'){assertManagedWindowsVBoxRelaysClosed();assertManagedWindowsVBoxPinsClosed();assertCustomerManagedWindowsVBoxBindingsClosed();}
-    cleanupStage='cleanup-server';nativeSdk.dispose(); server.closeAllConnections();
+    cleanupPhase('cleanup-server');nativeSdk.dispose(); server.closeAllConnections();
     await new Promise<void>(resolve => { if (!server.listening) resolve(); else server.close(() => resolve()); });
     // Freeze cleanup only after the original guest and local transport joined.
-    cleanupStage='cleanup-custody';await downloadObserver.cleanup();
-    await setup?.dispose(); await accounts?.dispose();
-    await closeCustomerWindowsNativeOwnerVerifier();
+    cleanupPhase('cleanup-custody');await downloadObserver.cleanup();
+    cleanupPhase('cleanup-setup');await setup?.dispose();cleanupPhase('cleanup-accounts');await accounts?.dispose();
+    cleanupPhase('cleanup-verifier');await closeCustomerWindowsNativeOwnerVerifier();cleanupPhase('cleanup-complete');
   })().catch(async error => {
     if(process.platform==='win32')await recordCustomerWindowsReconnectFailure(app.getPath('userData'),cleanupStage,error);
     if(signedMacSource){
@@ -713,7 +714,7 @@ async function startController() {
     }
     closing = undefined; throw error;
   });
-  app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
+  app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { cleanupPhase('cleanup-update-custody');await updateCustody?.dispose(); quitting = true; cleanupPhase('cleanup-quit');app.quit(); })
     .catch(async(error) => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}
       const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
       const detail=new Map<unknown,string>([
