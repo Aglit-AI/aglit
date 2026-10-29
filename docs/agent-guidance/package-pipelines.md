@@ -14,6 +14,28 @@ For release questions, inspect the authenticated [Pipelines dashboard](https://p
 
 Manual deployment, retries, progression changes and release-hold overrides retain their explicit-request requirements. This delivery policy does not register a new pipeline, enable a disabled stage or certify an installed runner's health.
 
+### Low-capacity maintenance
+
+The registered Darwin launcher admits its original source and closed ownership
+before giving a low-space startup one nonallocating maintenance opportunity. It
+then rechecks the unchanged capacity floor before starting its watcher. Existing
+runner, package lanes, native custody and collector eligibility still apply;
+unknown inventory or unresolved owners remain protected. A successful hourly
+maintenance record does not suppress another visit below the native pnpm prune's
+12 GB home-volume pressure threshold, while the 60-second retry throttle remains.
+Ordinary healthy visits remain hourly. Stronger configured admission floors and
+original physical-host checks remain enforced; a maintenance visit does not
+guarantee recovery to those floors. Actual recovered bytes and installed native
+execution must be verified separately.
+
+The Darwin idle guardian proves the existing heavy-owner boundary first, then separately walks up to the canonical PackageCD caller above it for prune only. Both native PID/birth/argv chains remain live owner checks throughout the operation. A bounded missing, foreign or changed caller still defers cleanup; a maintenance visit or source merge does not prove pruning or recovered space.
+
+### A new Host cycle after a closed failure
+
+An original Host checkout can already have advanced for installed-controller maintenance while its target still retains an older, genuinely closed command failure. The ordinary Darwin Host successor archives that exact failure unchanged and binds the current clean checkout's native directory identities and held Git HEAD/index controls to its real, unadmitted package worker. This is a new source cycle; the receipt does not claim how the old failed source advanced or authorize retrying it. Original predecessor closure, recovery ownership, build gates, capacity and the normal exact fetch/fast-forward remain required. Unknown closure or changed source controls preserve the failure.
+
+A Darwin `host-mac-store` target can also begin a **new native build cycle at the same source** when the only full release-signature change is its native-input selector. Both original and replacement selectors pass canonical native-input admission; their vendor resources and all release descriptor fields must match except a strictly higher Apple build number. The new Store work and controller output must be entirely absent. The original failed state is archived byte-for-byte with a typed native-input-cycle receipt, a positively closed per-target native predecessor, and the actual unadmitted package worker. Recovery, build gate and capacity checks still apply. The exact original provisioning bytes are retained for continuity; normal packaging separately qualifies the current company/distribution signature and profile. Other signature changes, partial replacement outputs and unknown native closure remain held; this never retries or overwrites the old output.
+
 ### Committed activation recovery
 
 A `prepared` selection is not necessarily an uncommitted activation: the worker

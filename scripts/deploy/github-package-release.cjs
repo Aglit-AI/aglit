@@ -282,7 +282,9 @@ function sourceInspectionInput(source,platform) {
   if(platform==='win') paths.push('assets/icons/icon.ico','packages/desktop-app/resources/assets/icons/aglit-trayTemplate@2x.png');
   const owned=Object.fromEntries(paths.map(name=>[name,sourceBlob(source,name,2*1024**2).toString('base64')]));
   for(const name of ['packages/host-setup-shared/src/ui/product-intro-copy.json',
-    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx']){
+    'packages/host-setup-shared/src/ui/ProductIntroduction.tsx',
+    'packages/host-setup-shared/src/ui/subscription-copy.json',
+    'packages/desktop-app/src/components/settings/SharedSubscriptionSettings.tsx']){
     const optional=optionalSourceBlob(source,name,2*1024**2);
     if(optional)owned[name]=optional.toString('base64');
   }

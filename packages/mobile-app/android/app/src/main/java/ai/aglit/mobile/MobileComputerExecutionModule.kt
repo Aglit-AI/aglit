@@ -23,7 +23,7 @@ class MobileComputerExecutionModule(private val context: ReactApplicationContext
   fun begin(id: String, title: String, promise: Promise) {
     context.runOnUiQueueThread {
       if (invalidated) return@runOnUiQueueThread
-      val activity = currentActivity
+      val activity = context.currentActivity
       if (context.lifecycleState != LifecycleState.RESUMED ||
           activity == null || activity.isFinishing || activity.isDestroyed) {
         promise.reject("EXECUTION_FOREGROUND_REQUIRED", "Start computer work while the app is open.")

@@ -60,6 +60,24 @@ can remain only with its authenticated idle-peer proof and no cache/file/cwd/map
 references; preserve the existing watch and daemon. This exact incident operation
 is not a policy to adopt other unknown caches or retire their source.
 
+For the original registered PackageCD Android `.gradle-local` cache, use
+`pipeline-automatic-retention.cjs --plan-package-android-gradle-cache`, inspect its
+exact private plan, then `--recover-package-android-gradle-cache`, each as the
+original whole-machine maintenance lease child. The original runner environment
+must name that same Gradle home. This scope binds the private PackageCD config,
+locks the mobile package lane and shared store, requires no native owner, Java or
+open cache files, and selects only `caches/8.14.3` and `caches/build-cache-1`.
+Download modules, distributions, source, compiled app products and signed release
+artifacts remain outside that selection. A completed global-cache cleanup does
+not cover this separately configured package cache.
+
+A later Android build may regenerate these two caches. The next explicit plan
+uses a new directory keyed by that exact native plan under the private cache
+retention history; apply must find that already-reviewed generation. Completed
+plans and intents stay unchanged. An unresolved intent, altered plan, unknown
+history, or replay of a completed cache occurrence still blocks retirement.
+Never delete or move prior evidence to make a second cleanup pass admission.
+
 An iOS Simulator runtime download is separate from reusable build folders. On
 October 29 an ad hoc onboarding job ran `xcodebuild -downloadPlatform iOS` for
 26.5 while a physical-device build was blocked; its 8.49 GB runtime consumed the

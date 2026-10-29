@@ -33,7 +33,7 @@ fs.mkdirSync(output);
 // The installed CocoaPods wrapper selects its own supported Ruby runtime;
 // /usr/bin/ruby is obsolete even when the Xcode/Pods tools are current.
 if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
-const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env);
+const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env,recipe.compiledResources||null);
 try {
 fs.writeFileSync(path.join(output,'required-components.json'),JSON.stringify(compilerCache.requiredComponents)+'\n',{flag:'wx',mode:0o600});
 run('pod',['install','--deployment'],path.join(appRoot,'ios'));

@@ -5,6 +5,7 @@ import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
 import { readProviderInvocationRegistry } from './provider-invocation-registry';
+import { readWindowsProcessInventory, disposeWindowsProcessInventory } from './windows-process-inventory';
 import { CoalescedStateWriter } from './coalesced-state-writer';
 import { createLocalClient, resolveLocalSdkConfigPath } from '@aglit-ai/sdk';
 import {
@@ -889,56 +890,7 @@ const readProcessList = async (): Promise<
   if (process.platform === 'win32') {
     // Ownership queries must not block the stable SDK's HTTP event loop.
     // Always query fresh state, and reject failures rather than declaring owners idle.
-    const stdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          String.raw`$ErrorActionPreference="Stop"
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class AglitDeploymentOwnershipPaths {
- [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
- private static extern uint GetLongPathName(string path,StringBuilder result,uint size);
- public static string LongPath(string path) {
-  var result=new StringBuilder(32768);
-  var length=GetLongPathName(path,result,(uint)result.Capacity);
-  return length>0 && length<result.Capacity ? result.ToString() : path;
- }
-}
-'@
-@(Get-CimInstance Win32_Process|ForEach-Object {
- $references=@([string]$_.CommandLine)
- if($_.ExecutablePath){$references+=[AglitDeploymentOwnershipPaths]::LongPath([string]$_.ExecutablePath)}
- foreach($argument in [regex]::Matches([string]$_.CommandLine,'"([^"\r\n]+)"|([^\s"]+)')){
-  $value=$argument.Value.Trim('"')
-  if($value -match '^(?:[A-Za-z]:\\|\\\\)'){$references+=[AglitDeploymentOwnershipPaths]::LongPath($value)}
- }
- [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');NativeCommandLine=[string]$_.CommandLine;CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString();ExecutablePath=$_.ExecutablePath}
-})|ConvertTo-Json -Compress
-`,
-        ],
-        {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 10000,
-          maxBuffer: 16 * 1024 * 1024,
-        },
-        (error, output) => {
-          if (error) {
-            reject(
-              new Error('Cannot inspect Windows process ownership; preserving running generations')
-            );
-          } else {
-            resolve(output);
-          }
-        }
-      );
-    });
+    const stdout = await readWindowsProcessInventory();
     const records = JSON.parse(stdout.trim());
     if (!Array.isArray(records)) throw new Error('Windows process inventory is invalid');
     return records.map(record => ({
@@ -3469,6 +3421,7 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    try {
     if (!this.isStandby) await closePublicDesktopActivation();
     if (this.mainServer) {
       this.mainServer.close();
@@ -3572,6 +3525,9 @@ export class RuntimeGenerationSupervisor {
     await Promise.allSettled([...(this.windowsDevelopmentRetirements??[])]);
     if (developmentShutdownErrors.length) {
       throw new Error('Original development runtime cleanup remains unconfirmed', {cause: developmentShutdownErrors[0]});
+    }
+    } finally {
+      if (!this.isStandby) disposeWindowsProcessInventory();
     }
   }
 
@@ -4151,6 +4107,7 @@ export class RuntimeGenerationSupervisor {
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
     const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    let runtimeCustodyRetained = false;
     let windowsSourceLease:RetainedWindowsDevelopmentGeneration|undefined;
     let child: ChildProcess;
     try {
@@ -4264,8 +4221,14 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+      if (process.platform === 'win32' && runtimeCustody) {
+        // Keep signed entry/dependency bytes held through this exact child and
+        // its lazy imports, including failed spawns; never release from a PID.
+        child.once('close', () => runtimeCustody.close());
+        runtimeCustodyRetained = true;
+      }
     } catch(error){await windowsSourceLease?.close();throw error;}
-    finally { runtimeCustody?.close(); }
+    finally { if (!runtimeCustodyRetained) runtimeCustody?.close(); }
     if(windowsSourceLease){
       const retained=windowsSourceLease;
       // 'close' joins this original ChildProcess and its stdio. Keep source

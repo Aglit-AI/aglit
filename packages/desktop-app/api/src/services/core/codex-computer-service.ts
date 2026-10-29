@@ -1,4 +1,4 @@
-import { usesCustomerDevelopmentCodexAccount, prepareCustomerDevelopmentCodexAccount, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
+import { usesCustomerDevelopmentCodexAccount, readCustomerDevelopmentCodexAuthTokens, removeDevelopmentCodexProxyEnvironment } from '../provider/customer-development-codex-account';
 import { readCustomerGuestLocalOwner } from '../user/customer-guest-local-owner';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
@@ -24,6 +24,7 @@ type Runtime = {
   customerCaptureConsent?: true;
   customerBrowser?: { assertLive(): Promise<void>; cancellation: AbortController };
   nativeAssetBinding?: string; childDidClose: boolean; childClosed: Promise<void>;
+  developmentAccount?: { sessionId: string; accountId: string };
   deniedRequest?: { method: string; connector?: string; tool?: string };
 };
 class NativeRuntimeClosureUnconfirmed extends Error {
@@ -346,7 +347,32 @@ export class CodexComputerService {
     });
   }
 
+  private async refreshDevelopmentAccountTokens(runtime: Runtime, message: any): Promise<void> {
+    try {
+      const account = runtime.developmentAccount;
+      if (!account || !usesCustomerDevelopmentCodexAccount() ||
+          !message.params || typeof message.params !== 'object' || Array.isArray(message.params) ||
+          Object.keys(message.params).sort().join(',') !== 'previousAccountId,reason' ||
+          message.params.reason !== 'unauthorized' || message.params.previousAccountId !== account.accountId)
+        throw new Error('Original development account required');
+      const tokens = await readCustomerDevelopmentCodexAuthTokens(account.sessionId, {
+        expectedAccountId: account.accountId,
+      });
+      if (tokens.chatgptAccountId !== account.accountId) throw new Error('Original development account changed');
+      if (!runtime.closed) this.send(runtime, { id: message.id, result: tokens });
+    } catch {
+      if (!runtime.closed) this.send(runtime, { id: message.id, error: {
+        code: -32000, message: 'Original development Codex account tokens unavailable',
+      } });
+    }
+  }
+
   private receive(runtime: Runtime, message: any): void {
+    if (runtime.closed) return;
+    if (message.id !== undefined && message.method === 'account/chatgptAuthTokens/refresh') {
+      void this.refreshDevelopmentAccountTokens(runtime, message).catch(() => this.terminate(runtime));
+      return;
+    }
     if (message.method && message.id !== undefined) {
       const params = message.params ?? {}, meta = params._meta ?? {};
       let turn: any;
@@ -498,12 +524,11 @@ export class CodexComputerService {
       ? prepareCodexBrowserAuthRelay({ source, home, affinityId, proxyBaseUrl: relayBaseUrl,
           ...(customerBrowser ? { customerHeaders: customerBrowser.headers(affinityId) } : {}) })
       : localBrowser ? (developmentAccount ? prepareCustomerDevelopmentBrowserRuntime : prepareCodexBrowserLocalRuntime)({ source, home, affinityId }) : undefined;
-    if (developmentAccount && !this.browserOnly) prepareCustomerDevelopmentCodexAccount(path.join(home, 'auth.json'));
     const preparedPlugin = browserRuntime ?? (windowsCapture || skyDiagnostics || macReadiness
       ? prepareCodexSkyRuntime(source, home, windowsCapture ? 'windows-capture' : macReadiness ? 'mac-readiness' : 'diagnostics') : undefined);
     const pluginConfig = preparedPlugin?.config ?? '[plugins."unified-computer-use@openai-bundled"]\nenabled=true\n';
     fs.writeFileSync(path.join(home, 'config.toml'),
-      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="${developmentAccount ? 'file' : 'ephemeral'}"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
+      `approval_policy="on-request"\nsandbox_mode="read-only"\ncli_auth_credentials_store="ephemeral"\n[marketplaces.openai-bundled]\nsource_type="local"\nsource=${quoted}\n${pluginConfig}`, { mode: 0o600 });
     const cli = PathManager.getCodexCliPath();
     const args = /\.(c?js|mjs)$/.test(cli) ? [cli, 'app-server', '--stdio'] : ['app-server', '--stdio'];
     const nativeEnv: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: home };
@@ -568,6 +593,18 @@ export class CodexComputerService {
       await this.request(runtime, 'initialize', { clientInfo: { name: 'aglit_codex_computer', version: '1' },
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
+      if (developmentAccount) {
+        try {
+          const tokens = await readCustomerDevelopmentCodexAuthTokens(sessionId);
+          const login = await this.request(runtime, 'account/login/start', {
+            type: 'chatgptAuthTokens', ...tokens,
+          });
+          if (login?.type !== 'chatgptAuthTokens') throw new Error('Unexpected login mode');
+          runtime.developmentAccount = { sessionId, accountId: tokens.chatgptAccountId };
+        } catch {
+          throw new Error('Original development Codex account login failed');
+        }
+      }
       if (preparedPlugin) {
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.

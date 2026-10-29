@@ -50,10 +50,13 @@ function output(file,worker,args){
 function inactiveOutput(held,args){
   const rows=held.bytes.toString('utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   if(rows.length!==2||rows[0].type!=='wrangler-session'||rows[1].type!=='command-failed')return null;
-  const outcome=rows[1].code===10021?'rejected':rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
+  // This exact first asset-session failure still requires all four original
+  // active Worker identities to remain unchanged in reconciliation.
+  const assetSessionFailure=rows[1].code===10013&&rows[1].message==='A request to the Cloudflare API (/accounts/'+proof.accountId+'/workers/scripts/'+proof.bindings[0].name+'/assets-upload-session) failed.';
+  const outcome=rows[1].code===10021?'rejected':assetSessionFailure||rows[1].code===undefined&&rows[1].message==='fetch failed'?'unchanged':null;
   if(outcome===null)return null;
   proof.closed(rows[0],['type','version','wrangler_version','command_line_args','log_file_path','timestamp']);
-  proof.closed(rows[1],outcome==='rejected'?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
+  proof.closed(rows[1],outcome==='rejected'||assetSessionFailure?['type','version','code','message','timestamp']:['type','version','message','timestamp']);
   if(rows.some(row=>row.version!==1||!Number.isFinite(Date.parse(row.timestamp))||Date.parse(row.timestamp)>Date.now())||rows[0].wrangler_version!=='4.113.0'||!proof.equal(rows[0].command_line_args,args)||Date.parse(rows[1].timestamp)<Date.parse(rows[0].timestamp))proof.fail();
   return outcome;
 }

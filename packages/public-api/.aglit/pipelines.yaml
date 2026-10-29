@@ -18,6 +18,7 @@ stages:
     command: build:raw
     runner:
       platform: darwin
+    retry: automatic
   - id: default
     name: Production
     command: deploy
