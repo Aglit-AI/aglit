@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Linking, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import productCopy from '../../types/src/product-copy.json';
 import { mobileComputerTerms } from '../../host-setup-shared/src/contracts/mobile-computer-terms';
 import { acceptMobileComputerTerms, hasAcceptedMobileComputerTerms } from './mobileComputerTerms';
 
 /** Mount no computer, provider setup or runtime bridge until native acceptance is saved. */
-export function MobileComputerTermsGate({ children, onSignIn, onClose }: { children: ReactNode; onSignIn?: () => void; onClose(): void }) {
+export function MobileComputerTermsGate({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [checked, setChecked] = useState(false);
@@ -29,12 +29,6 @@ export function MobileComputerTermsGate({ children, onSignIn, onClose }: { child
   if (accepted) return <>{children}</>;
   return <SafeAreaView style={s.page}>
     <StatusBar barStyle="dark-content" hidden={false} />
-    <View style={s.navigation}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} style={s.action}><Text style={s.back}>‹ Back</Text></Pressable>
-      {onSignIn && <Pressable accessibilityRole="button" accessibilityLabel="Sign in or sign up" onPress={onSignIn} style={s.action}>
-        <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#111111" strokeWidth={1.7}><Circle cx={12} cy={12} r={9} /><Circle cx={12} cy={9} r={3} /><Path d="M5.5 18.3c.9-3 3-4.3 6.5-4.3s5.6 1.3 6.5 4.3" /></Svg>
-      </Pressable>}
-    </View>
     {!ready ? <ActivityIndicator accessibilityLabel="Loading setup terms" style={s.loading} /> : <ScrollView contentContainerStyle={s.content}>
       <View accessible={false} style={s.illustration}>
         <Svg width={116} height={92} viewBox="0 0 132 104" fill="none">
@@ -66,10 +60,7 @@ export function MobileComputerTermsGate({ children, onSignIn, onClose }: { child
   </SafeAreaView>;
 }
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#fff' },
-  navigation: { width: '100%', maxWidth: 460, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingVertical: 8 },
-  action: { minHeight: 44, justifyContent: 'center' },
-  back: { color: '#404040', fontSize: 14, fontFamily: 'Manrope', fontWeight: '500' },
+  page: { flex: 1, backgroundColor: '#fff', paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0 },
   loading: { marginTop: 32 },
   content: { flexGrow: 1, justifyContent: 'center', width: '100%', maxWidth: 420, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 16, paddingBottom: 24, gap: 20 },
   illustration: { alignItems: 'center' },

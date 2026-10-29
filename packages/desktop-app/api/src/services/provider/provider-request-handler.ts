@@ -1,3 +1,4 @@
+import type { CodexAmbientContext } from './codex-native-ambient-context';
 import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
 import { ChatAideAdmissionService } from '../task/chat-aide-admission-service';
@@ -162,6 +163,8 @@ import { listGlobalSkillsForAgent } from '../skills/global-skills-service';
 import { buildAutomaticSpokenReplyInstruction } from '../agent/automatic-spoken-replies';
 import {
   buildSystemPromptWithAssets,
+  buildCodexPromptComposition,
+  type BuildSystemPromptOptions,
   type DelegationAgent,
   type OpenWorkspaceStreamPromptInfo,
   type OpenAppInfo,
@@ -5151,6 +5154,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionContextValue: string | null = null;
       let sessionAutoApproveTools: boolean | undefined;
       let systemPromptForSession: string | undefined;
+      let codexAmbientContext: CodexAmbientContext | undefined;
+      let codexResidentDeveloperInstructions: string | undefined;
+      let codexResidentPromptPrepared = false;
       // systemPromptForSession = chatContextBuilder.appendToolCatalog(
       //   systemPromptForSession,
       //   toolCatalogSection
@@ -5306,27 +5312,34 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           console.warn('[ProviderInvocationRouter] Workspace task prefix unavailable:', error);
         }
       }
-      systemPromptForSession = agentConfig
-        ? buildSystemPromptWithAssets(agentConfig, {
-            workspaceTaskPrefix,
-            memories: memoryText,
-            currentTodos,
-            openApps: openApps.length > 0 ? openApps : null,
-            terminalSessionActive,
-            voiceMode: voiceMode === true,
-            voicePersonality: voicePersonality ?? 'casual',
-            userInfo,
-            autoApproveTools: sessionAutoApproveTools === true,
-            recommendedCustomTools:
-              recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
-            recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
-            delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
-            similarSessions: similarSessions.length > 0 ? similarSessions : null,
-            workspaceStreams,
-          })
-        : undefined;
-      if (!customToolsEnabled && systemPromptForSession) {
-        systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
+      const promptOptions: BuildSystemPromptOptions = {
+        workspaceTaskPrefix,
+        memories: memoryText,
+        currentTodos,
+        openApps: openApps.length > 0 ? openApps : null,
+        terminalSessionActive,
+        voiceMode: voiceMode === true,
+        voicePersonality: voicePersonality ?? 'casual',
+        userInfo,
+        autoApproveTools: sessionAutoApproveTools === true,
+        recommendedCustomTools:
+          recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
+        recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
+        delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
+        similarSessions: similarSessions.length > 0 ? similarSessions : null,
+        workspaceStreams,
+      };
+      if (agentConfig && process.platform === 'win32' && process.env.AGLIT_LOCAL_GUEST === '1' &&
+          !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation) {
+        const composed = buildCodexPromptComposition(agentConfig, promptOptions);
+        codexResidentPromptPrepared = true;
+        systemPromptForSession = composed.coldDeveloperInstructions;
+        codexResidentDeveloperInstructions = composed.developerInstructions;
+        codexAmbientContext = composed.ambientContext;
+      } else systemPromptForSession = agentConfig ? buildSystemPromptWithAssets(agentConfig, promptOptions) : undefined;
+      if (!customToolsEnabled) {
+        if (systemPromptForSession) systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
+        if (codexResidentDeveloperInstructions) codexResidentDeveloperInstructions = `${codexResidentDeveloperInstructions.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
       }
       endBuildSystemPrompt();
 
@@ -5473,6 +5486,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         systemPromptForSession,
         sessionContextForPrompt
       );
+      if (codexResidentPromptPrepared) codexResidentDeveloperInstructions = appendSessionContext(codexResidentDeveloperInstructions, sessionContextForPrompt);
       endAppendContext();
 
       let persistedRequestAttachments: SessionMessageAttachment[] = [];
@@ -6186,7 +6200,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
               status: 'starting',
             },
-            { persist: false } // Don't persist until we have the full entry with process details
+            { persist: false, preserveIdleCodex: effectiveProviderForAgent === 'codex' } // Don't persist until we have the full entry with process details
           );
         }
 
@@ -6297,10 +6311,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionId: actualSessionId,
               sessionPath,
               prompt: invocationPromptForAttempt,
+              isSubInvocation: isSubInvocation === true,
+              retainCodexProcess: invocationProvider === 'codex' && process.platform === 'win32' &&
+                process.env.AGLIT_LOCAL_GUEST === '1' && !hiddenInvocation && isSubInvocation !== true && !isPrewarmInvocation,
+              codexAmbientContext: invocationProvider === 'codex' ? codexAmbientContext : undefined,
+              codexColdDeveloperInstructions: invocationProvider === 'codex' ? systemPromptForSession : undefined,
               developerInstructions:
-                invocationProvider === 'codex' || invocationProvider === 'grok'
-                  ? systemPromptForSession
-                  : undefined,
+                invocationProvider === 'codex' ? (codexResidentPromptPrepared ? codexResidentDeveloperInstructions : systemPromptForSession) :
+                  invocationProvider === 'grok' ? systemPromptForSession : undefined,
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
@@ -6726,12 +6744,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               armInvocationIdleTimeout();
 
               let resourcesCleaned = false;
-              const cleanupResources = () => {
+              const cleanupResources = (kind: 'process' | 'turn' = 'process') => {
                 if (resourcesCleaned) {
                   return;
                 }
                 resourcesCleaned = true;
-                unregisterProviderInvocation(registryStreamId, { persist: false });
+                if (kind !== 'turn' || invocationHandle.isResidentIdle?.() !== true) {
+                  unregisterProviderInvocation(registryStreamId, { persist: false });
+                }
               };
 
               // Update the pre-registered session entry with process details now that we have the handle.
@@ -7142,7 +7162,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               };
 
-              invocationHandle.stdout.on('data', (data: string | Buffer) => {
+              const onStdoutData = (data: string | Buffer) => {
                 armInvocationIdleTimeout();
                 const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
                 const strippedChunk = stripAnsi(rawChunk);
@@ -7256,13 +7276,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   jsonLineBuffer = parsed.rest;
                   parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
                 }
-              });
+              };
+              invocationHandle.stdout.on('data', onStdoutData);
 
-              invocationHandle.stdout.on('close', () => {
+              const onStdoutClose = () => {
                 flushBufferedJsonEvent('stdout close');
-              });
+              };
+              invocationHandle.stdout.on('close', onStdoutClose);
 
-              invocationHandle.stderr.on('data', (data: string | Buffer) => {
+              const onStderrData = (data: string | Buffer) => {
                 armInvocationIdleTimeout();
                 const chunk = data.toString();
                 const stripped = stripAnsi(chunk);
@@ -7285,19 +7307,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     adapterError
                   );
                 }
-              });
+              };
+              invocationHandle.stderr.on('data', onStderrData);
+              const detachInvocationOutput = () => {
+                invocationHandle.stdout.removeListener('data', onStdoutData);
+                invocationHandle.stdout.removeListener('close', onStdoutClose);
+                invocationHandle.stderr.removeListener('data', onStderrData);
+              };
 
-              // Handle process completion
-              invocationHandle.onExit(async (code: number | null, signal: NodeJS.Signals | null) => {
+              // A matched native turn completes this request without claiming child exit.
+              const completeAttempt = async (
+                code: number | null,
+                signal: NodeJS.Signals | null,
+                kind: 'process' | 'turn'
+              ) => {
                 if (attemptHandled) {
                   return;
                 }
                 attemptHandled = true;
                 clearInvocationIdleTimeout();
-                cleanupResources();
+                detachInvocationOutput();
+                flushBufferedJsonEvent(kind === 'turn' ? 'native turn completed' : 'process completed');
+                cleanupResources(kind);
 
                 const duration = Date.now() - startTime;
-                appendSessionProviderDebugLog(sessionPath, 'provider_process_exit', {
+                appendSessionProviderDebugLog(sessionPath, kind === 'turn' ? 'provider_turn_completed' : 'provider_process_exit', {
                   sessionId: actualSessionId, provider: invocationProvider, code, signal,
                   requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
                   invocationElapsedMs: Math.round(performance.now() - invocationStartedAt),
@@ -7341,7 +7375,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
                 // Native exit status alone cannot turn a failed provider turn into success.
                 const success =
-                  code === 0 &&
+                  (kind === 'turn' || code === 0) &&
                   signal == null &&
                   !providerEventPayload &&
                   !aglitDeferredProviderEvent;
@@ -7662,7 +7696,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const hasPendingInputRequest =
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId) ||
-                  invocationState?.awaitingUserMessage === true;
+                  (invocationState?.awaitingUserMessage === true &&
+                    !(kind === 'turn' && invocationHandle.isResidentIdle?.() === true));
                 let hasDurableVisibleAssistantReply = false;
                 try {
                   hasDurableVisibleAssistantReply =
@@ -7800,22 +7835,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   ? 'completed'
                   : 'failed';
 
-                void finalizeQueuedMessage(queuedMessageStatus).finally(() => {
+                await finalizeQueuedMessage(queuedMessageStatus).finally(() => {
                   cleanupResources();
                   if (!res.writableEnded) {
                     res.end();
                   }
                   resolve();
                 });
+              };
+              invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) =>
+                completeAttempt(code, signal, 'process')
+              );
+              invocationHandle.onTurnCompleted?.(() => {
+                if (invocationHandle.isResidentIdle?.() === true) {
+                  return completeAttempt(null, null, 'turn');
+                }
               });
 
               // Handle process error
-              invocationHandle.onError((error: Error) => {
+              const onInvocationError = (error: Error) => {
                 if (attemptHandled) {
                   return;
                 }
                 attemptHandled = true;
                 clearInvocationIdleTimeout();
+                detachInvocationOutput();
                 console.error('âŒ [ProviderInvocationRouter] Process error:', error);
                 recordProviderErrorDetailHint(sanitizeProviderErrorDetail(error.message));
                 if (
@@ -7871,7 +7915,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                   resolve();
                 });
-              });
+              };
+              invocationHandle.onError(onInvocationError);
+              // Inference starts only after this request's full owner registration,
+              // durable attachment and all output/completion/error subscriptions.
+              if (invocationHandle.activateResidentTurn) {
+                void invocationHandle.activateResidentTurn().catch(onInvocationError);
+              }
             })
             .catch(err => {
               console.error(

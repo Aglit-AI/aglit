@@ -24,7 +24,6 @@ const sourcePolicy = require('../../../scripts/deploy/package-source-policy.cjs'
 const receiptFiles = require('../../../scripts/deploy/package-receipt-files.cjs');
 const {dispatchReservation,supportsDispatchReservation} = require('./package-cd-dispatch-reservation.cjs');
 const {runCapacityStatus,readCapacityOwnership}=require('./package-cd-capacity-status.cjs');
-const {runClosedOutputMaintenance}=require('./package-cd-output-maintenance.cjs');
 const controller=require('./package-cd-controller.cjs');
 const {targetPipeline}=require('./package-pipeline-config.cjs');
 const {reportingMobileReleaseCapability}=require('./package-cd-mobile.cjs');
@@ -1005,9 +1004,6 @@ async function publishReadOnlyStatus(config,targets) {
 }
 async function reserveOrReportCapacity({config,configPath,args,reservationId,targets,watch=false,shouldStop=()=>false}) {
   for(let attempt=0;attempt<2&&!shouldStop();attempt++) {
-    // A distinct, nonallocating phase runs before dispatch admission. Status
-    // publication never authorizes or performs collection.
-    if(!reservationId)await runClosedOutputMaintenance({config,shouldStop});
     try {return await dispatchReservation({config,configPath,args,reservationId});}
     catch(error) {
       if(!error.capacityReason)throw error;

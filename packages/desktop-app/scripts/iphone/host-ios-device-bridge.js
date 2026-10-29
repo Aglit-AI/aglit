@@ -1597,7 +1597,7 @@ async function waitForWda(udid, startedAt, passcode, getRunnerLogText = () => ''
     );
   };
   while (Date.now() - startedAt < WDA_RUNNER_TIMEOUT_MS) {
-    const rawStatus = await runPymobiledevice3(['developer', 'wda', 'status', '--udid', udid], {
+    const rawStatus = await runPymobiledevice3(['developer', 'wda', 'status', '--tunnel', udid], {
       // A healthy physical USB status probe takes ~3.4s on this host. The old
       // 3s deadline killed every successful probe and left this loop running for
       // the full 15-minute runner budget.
@@ -1696,7 +1696,7 @@ function startWdaRunner(udid, passcode) {
       'dvt',
       'xcuitest',
       WDA_XCTRUNNER_BUNDLE_ID,
-      '--udid',
+      '--tunnel',
       udid,
       '--output-log',
       outputLog,
@@ -3553,7 +3553,7 @@ async function controlPage(res, url) {
     input { min-width: 150px; }
     main { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden; padding: 8px; }
     #screen { position: absolute; inset: 8px; margin: auto; max-width: calc(100% - 16px); max-height: calc(100% - 16px); width: auto; height: auto; background: #000; border: 1px solid #333; user-select: none; touch-action: none; }
-    #status { margin-left: auto; color: #bbb; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #status { flex: 0 0 100%; height: 18px; line-height: 18px; text-align: right; margin-left: auto; color: #bbb; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -3735,7 +3735,7 @@ async function controlPage(res, url) {
           screen.width = loadedScreenWidth;
           screen.height = loadedScreenHeight;
         }
-        if (['Connecting screen...', 'Streaming', 'Screen unavailable; retrying...'].includes(statusEl.textContent)) setStatus('Streaming');
+        if (['Connecting screen...', 'Streaming', 'Screen unavailable; retrying...'].includes(statusEl.textContent)) setStatus('');
         if (freshFramePending) { freshFramePending = false; requestFreshFrame(); }
       });
       screen.addEventListener('error', () => {
@@ -3746,12 +3746,44 @@ async function controlPage(res, url) {
       // Background tabs may throttle timers; explicit refresh/input still
       // captures a new device frame instead of presenting the previous one.
       window.setInterval(refreshScreen, ${Math.max(125, Math.round(1000 / fps))});
-      screen.addEventListener('click', async event => {
+      // Keep the rendered bounds independent of a frame's temporary intrinsic size.
+      const fitScreen = () => {
+        if (!(loadedScreenWidth > 0 && loadedScreenHeight > 0)) return;
+        const area = screen.parentElement;
+        const scale = Math.min((area.clientWidth - 16) / loadedScreenWidth, (area.clientHeight - 16) / loadedScreenHeight);
+        if (!(scale > 0)) return;
+        screen.style.width = Math.floor(loadedScreenWidth * scale) + 'px';
+        screen.style.height = Math.floor(loadedScreenHeight * scale) + 'px';
+      };
+      screen.addEventListener('load', fitScreen);
+      new ResizeObserver(fitScreen).observe(screen.parentElement);
+      let pointerStart = null;
+      screen.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || pointerStart) return;
+        event.preventDefault();
         try {
-          await mobileAction({ action: 'tap', ...pointFromEvent(event) });
-        } catch (error) {
-          setStatus(error.message || String(error));
-        }
+          pointerStart = { id: event.pointerId, point: pointFromEvent(event), clientX: event.clientX, clientY: event.clientY, at: performance.now() };
+          screen.setPointerCapture(event.pointerId);
+        } catch (error) { setStatus(error.message || String(error)); }
+      });
+      screen.addEventListener('pointercancel', () => { pointerStart = null; });
+      screen.addEventListener('pointerup', async event => {
+        const start = pointerStart;
+        if (!start || start.id !== event.pointerId) return;
+        pointerStart = null;
+        event.preventDefault();
+        if (screen.hasPointerCapture(event.pointerId)) screen.releasePointerCapture(event.pointerId);
+        try {
+          const end = pointFromEvent(event);
+          if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 8) {
+            await mobileAction({ action: 'tap', ...start.point });
+          } else {
+            await mobileAction({ action: 'swipe', startX: start.point.x, startY: start.point.y,
+              endX: end.x, endY: end.y, coordinateSpaceWidth: start.point.coordinateSpaceWidth,
+              coordinateSpaceHeight: start.point.coordinateSpaceHeight,
+              duration: Math.max(0.15, Math.min(1.5, (performance.now() - start.at) / 1000)) });
+          }
+        } catch (error) { setStatus(error.message || String(error)); }
       });
       let scrolling = false;
       screen.addEventListener('wheel', async event => {
@@ -3771,15 +3803,20 @@ async function controlPage(res, url) {
     }
     window.addEventListener('keydown', async event => {
       if (event.target && ['INPUT', 'TEXTAREA'].includes(event.target.tagName)) return;
-      if (event.key.length === 1) {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+      // Backspace is a named browser key, not a printable character. Forward
+      // its W3C key code through the same protected, ordered focused input.
+      const text = event.key === 'Backspace' ? '\\uE003' : event.key.length === 1 ? event.key : null;
+      if (text !== null) {
+        event.preventDefault();
         try {
-          await mobileAction({ action: 'type', text: event.key });
+          await mobileAction({ action: 'type', text });
         } catch (error) {
           setStatus(error.message || String(error));
         }
       }
     });
-    setStatus(streamUrl ? 'Connecting screen...' : 'No iPhone found');
+    setStatus(streamUrl ? '' : 'No iPhone found');
   </script>
 </body>
 </html>`
@@ -4267,7 +4304,9 @@ async function executeAppiumInteractiveAction(payload, deadline) {
           siri: 'siri',
         };
         const hidButton = hidButtonMap[normalizedButton];
-        if (hidButton) {
+        // Face ID phones can acknowledge legacy Home HID without navigating.
+        // Use the persistent native session's system transition for Home.
+        if (hidButton && normalizedButton !== 'home') {
           const hid = await pressHidButtonBestEffort(udid, hidButton);
           if (hid.ok) return hid;
         }

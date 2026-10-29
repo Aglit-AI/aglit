@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "appId", "installationId", "privateKey"],
+  "properties": {
+    "version": {"const": 1},
+    "appId": {"type": "integer", "minimum": 1},
+    "installationId": {"type": ["integer", "null"], "minimum": 1},
+    "privateKey": {"type": "string", "minLength": 1000, "maxLength": 16384}
+  }
+}

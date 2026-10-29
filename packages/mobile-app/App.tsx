@@ -2908,6 +2908,10 @@ function AppContent({ orientationViewTag }: { orientationViewTag: number | null 
   }
 
   if (shouldShowNativeLogin) {
+    if (localComputers.error) return <View style={[styles.safeArea, { justifyContent: 'center', padding: 24, gap: 16 }]}>
+      <Text accessibilityRole="alert">Unable to open your mobile computer. {localComputers.error}</Text>
+      <Pressable accessibilityRole="button" onPress={localComputers.retry}><Text>Retry setup</Text></Pressable>
+    </View>;
     if (localComputers.visible && localComputers.active && localComputers.computers) {
       return <NativeComputerHostPage key={localComputers.active.accountNamespace + ':' + localComputers.active.id}
         computerRef={localComputers.active} computers={localComputers.computers} onNamed={localComputers.renamed}

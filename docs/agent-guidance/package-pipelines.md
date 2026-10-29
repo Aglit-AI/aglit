@@ -279,15 +279,24 @@ metadata locks after its wrapper closes, inspect the exact retained attempt:
 python3 scripts/deploy/recover-native-pnpm-owner.py <attempt-id>
 ```
 
-The recovery accepts only the original four successful, joined Desktop or Model
-discovery and install commands. It checks the private unchanged records, original
+The recovery accepts the original joined Desktop or Model install shape, or an
+interrupted pre-prune visit with three package-manager discovery commands and an
+optional fourth exact Node `writerRoots` query. Every recorded command must have
+joined successfully. A fifth command, prune result or unknown member protects
+the interrupted prune. Its frozen controller inventory must still match every
+original writer root; held native identities and complete process/open/mapped
+closure protect those roots through each namespace rename. It checks the private
+unchanged records, original
 protocol hashes, kernel process absence, a complete package-manager census and native
 store/cache references. Live, reused or uncertain processes and other command
 shapes remain held. Use `--apply` only after inspection succeeds. It records the
-intent and renames the two exact closed owner directories, retaining both owners
+intent and renames the exact closed owner directories (including the bound outer
+retention owner for prune), retaining all owners
 and every original receipt. Repeating that exact recovery settles its own prior
 claim; it does not delete cache contents, accept the old install, create a native
-closure receipt, or authorize source retirement. Resume through normal Pipeline
+closure receipt, report a successful prune, or authorize source retirement.
+Capacity recovery still requires a new ordinary guarded prune. Resume through
+normal Pipeline
 admission afterward; a wrapper failure never becomes a successful release.
 
 Native pnpm idle maintenance first retries qualified namespace recovery. A closed

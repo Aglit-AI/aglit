@@ -222,6 +222,14 @@ Compilation or a signed archive alone does not prove this: qualify normal
 prepare/promote, unchanged baseline identity/link count, and one visible changed
 action on the original VM after the stable staging owner is updated.
 
+### Native packaging custody request bounds
+
+The Windows native file-read request limit is 128 MiB, including the caller's declared maximum, even when the actual executable is smaller. A 256 MiB OAuth resource request rejected a verified 73,961,472-byte executable before packaging; use the Windows 128 MiB maximum for both input and copied executable admission while retaining the Mac limit. Prove admission against the preserved failed input without executing it; keep vendor hashes, native ownership/ACL checks and the custody limit unchanged.
+
+### Windows private source preparation
+
+For `native-detach-source: sharing-violation`, keep the canonical source-preparation lease and use the reviewed native helper; do not rewrite shared cache files or bypass the single-link gate. The staged replacement guard needs metadata access, not data-read access, while `ReplaceFile` opens it exclusively. Capture owner, group and DACL explicitly; after replacement compare owner/group, protection and exact ACL bytes while allowing only Windows' informational DACL-auto-inherited marker, then require unchanged bytes and a new single-link identity.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
