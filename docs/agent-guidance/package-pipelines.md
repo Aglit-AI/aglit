@@ -28,6 +28,8 @@ original physical-host checks remain enforced; a maintenance visit does not
 guarantee recovery to those floors. Actual recovered bytes and installed native
 execution must be verified separately.
 
+The Darwin idle guardian proves the existing heavy-owner boundary first, then separately walks up to the canonical PackageCD caller above it for prune only. Both native PID/birth/argv chains remain live owner checks throughout the operation. A bounded missing, foreign or changed caller still defers cleanup; a maintenance visit or source merge does not prove pruning or recovered space.
+
 ### A new Host cycle after a closed failure
 
 An original Host checkout can already have advanced for installed-controller maintenance while its target still retains an older, genuinely closed command failure. The ordinary Darwin Host successor archives that exact failure unchanged and binds the current clean checkout's native directory identities and held Git HEAD/index controls to its real, unadmitted package worker. This is a new source cycle; the receipt does not claim how the old failed source advanced or authorize retrying it. Original predecessor closure, recovery ownership, build gates, capacity and the normal exact fetch/fast-forward remain required. Unknown closure or changed source controls preserve the failure.
