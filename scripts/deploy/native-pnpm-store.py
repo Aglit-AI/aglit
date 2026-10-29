@@ -212,9 +212,24 @@ def main():
     ns={};exec(compile(raw(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),str(ROOT/'scripts/deploy/package-dependency-heavy-lease.py'),'exec'),ns)
     lease_reader=ns['OwnedHeavyLease'](vars(core),ROOT,lease_path,need);_,lease=lease_reader.read();stable_lease={k:v for k,v in lease.items() if k!='heartbeatAt'}
     need(lease['pid']==owner_pid and lease['family']=='build' and lease['hostname']==socket.gethostname(),'Original heavy lease differs')
+    # The lower walk intentionally ends at the held heavy owner. Normal idle
+    # maintenance's PackageCD caller is ABOVE that wrapper, not its descendant.
+    # Prove that separate native chain only for prune; never drop the caller
+    # check or reinterpret the already admitted heavy boundary.
+    prune_ancestors=[]
+    if r['operation']=='prune':
+        pid=ancestors[-1][0]['ppid'];seen={row['pid'] for row,_ in ancestors};deadline=time.monotonic()+5
+        for _ in range(24):
+            need(time.monotonic()<deadline and isinstance(pid,int) and pid>1 and pid not in seen,'Bounded original idle ancestry required')
+            seen.add(pid);argv,current=core.original_argv(pid)
+            need(current['uid']==os.getuid(),'Original idle ancestor owner differs')
+            prune_ancestors.append((current,argv))
+            if len(argv)>=2 and Path(argv[1]).is_absolute() and Path(argv[1]).resolve()==ROOT/'packages/pipeline-app/scripts/package-cd.cjs':break
+            pid=current['ppid']
+        else:raise RuntimeError('Original normal PackageCD idle ancestry unavailable')
     def owner_check():
         need(core.occurrence(parent['pid'])==parent and os.getppid()==parent['pid'],'Original pnpm producer closed')
-        for old,argv in ancestors:
+        for old,argv in [*ancestors,*prune_ancestors]:
             a,n=core.original_argv(old['pid']);need(n==old and a==argv,'Original waiting ancestor changed')
         _,v=lease_reader.read();need({k:x for k,x in v.items() if k!='heartbeatAt'}==stable_lease,'Original heavy owner changed')
     home=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve();directory(home/'Library');directory(home/'Library/pnpm',True);store_parent=home/'Library/pnpm/store';directory(store_parent,True)
@@ -290,7 +305,7 @@ def main():
             cfg_raw=raw(r['configPath']);cfg=json.loads(cfg_raw);need(cfg.get('report',{}).get('key')=='package-cd:agle' and cfg.get('branch')=='master','Original idle controller config required')
             need(lease_root==home/'.aglit-ai/deploy/aglit-ai/.deploy-locks' and lease['label']=='pipeline-retention-native-pnpm','Original global maintenance owner required')
             need(isinstance(r['writerRoots'],list) and 0<len(r['writerRoots'])<=64 and len(set(r['writerRoots']))==len(r['writerRoots']),'Complete configured writer scope required')
-            need(any(len(argv)>=2 and Path(argv[1]).is_absolute() and Path(argv[1]).resolve()==ROOT/'packages/pipeline-app/scripts/package-cd.cjs' for _,argv in ancestors),'Original normal PackageCD idle ancestry required')
+            need(any(len(argv)>=2 and Path(argv[1]).is_absolute() and Path(argv[1]).resolve()==ROOT/'packages/pipeline-app/scripts/package-cd.cjs' for _,argv in prune_ancestors),'Original normal PackageCD idle ancestry required')
             # The original idle caller retains runner + every configured package
             # lane. Resolve current journal targets independently, not merely
             # the static config directory or a supplied source label.
