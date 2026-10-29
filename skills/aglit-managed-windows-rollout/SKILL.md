@@ -200,6 +200,21 @@ machine long-path settings, shorten the signed hash directory, skip long files
 or loosen policy to make the probe pass. Qualify the corrected native verifier
 read-only against the original full staged tree, then normal prepare/promote.
 
+### Windows signed runtime staging and the sealed Node executable
+
+An original Windows JS-only runtime prepare linked its staged `node.exe` to the
+sealed baseline. The native file stayed byte-identical but its link count became
+two and its change time changed, so native admission correctly rejected it before
+a candidate generation started. Do not relax the one-link/native identity guard
+or rewrite the executable to make that failure pass. Preserve the failed staged
+root and receipt; any removal of its exact alias needs the original owner's
+verified closure and guarded disposition. Future Windows staging must use an
+exclusive private copy, verify its complete bytes against the original installed
+Node with fresh held identities, and leave the baseline's identity unchanged.
+Compilation or a signed archive alone does not prove this: qualify normal
+prepare/promote, unchanged baseline identity/link count, and one visible changed
+action on the original VM after the stable staging owner is updated.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
