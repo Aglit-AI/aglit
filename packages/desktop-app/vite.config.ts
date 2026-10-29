@@ -6,7 +6,7 @@ import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import type { Plugin, ProxyOptions, UserConfig } from 'vite';
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, normalizePath } from 'vite';
 import { resolveViteWorktreeConfig } from '../../scripts/dev/vite-worktree-config.cjs';
 import { createOperatorViteEnvironmentPlugin, loadOperatorViteEnvironment } from '../../scripts/dev/vite-operator-env.cjs';
 import { operatorConfigurationRoots, readOperatorFile } from '../../scripts/deploy/pipeline-operator-config.cjs';
@@ -41,11 +41,27 @@ const sourceHostUi = process.env.AGLIT_SOURCE_HOST_UI === '1';
 // vendor runtime to its real file instead of treating it as authored source.
 function customerHostReactRefreshRuntime(): Plugin {
   const runtime = path.join(path.dirname(createRequire(path.join(__dirname, 'package.json')).resolve('@vitejs/plugin-react-swc')), 'refresh-runtime.js');
+  // Vite import analysis gives component imports this file URL. Its HTML
+  // preamble bypasses import analysis: keep hook injection and registrations
+  // on the same ESM instance (including Windows drive-letter paths).
+  const runtimeUrl = path.posix.join('/@fs/', normalizePath(runtime));
   return {
     name: 'aglit-host-react-refresh-file', enforce: 'pre',
     resolveId(id) { if (id === '/@react-refresh') return runtime; },
     load(id) {
       if (id === runtime) return fs.readFileSync(runtime, 'utf8').replace(/__README_URL__/g, 'https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react-swc');
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(
+          /(<script\b[^>]*\btype=["']module["'][^>]*>)([\s\S]*?)(<\/script\s*>)/gi,
+          (_script, open: string, body: string, close: string) => open + body.replace(
+            /(\bimport\s*\{\s*injectIntoGlobalHook\s*\}\s*from\s*)(["'])\/@react-refresh\2/g,
+            (_import: string, prefix: string) => prefix + JSON.stringify(runtimeUrl)
+          ) + close
+        );
+      },
     },
   };
 }
