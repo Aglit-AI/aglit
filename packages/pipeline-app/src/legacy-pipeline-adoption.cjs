@@ -66,7 +66,9 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
   if (JSON.stringify(plan.nodes) !== JSON.stringify(pipeline.nodes) || !Array.isArray(pipeline.legacyTargets) || !pipeline.legacyTargets.length || pipeline.legacyTargets.length > 16) throw Error('Exact graph and explicit legacy target bindings required');
   for (const binding of pipeline.legacyTargets) {
    const target = snapshot.targets.find(item => item.id === binding.targetId);
-   if (!binding || Object.keys(binding).some(key => !['targetId','branch','gateStages'].includes(key)) || !target || target.package !== pipeline.packagePath || targetBindings.has(binding.targetId) || typeof binding.branch !== 'string' || !plan.nodes.some(node => node.branch === binding.branch)) throw Error('Exact original package/branch binding required');
+   const currentBranch=plan.nodes.some(node=>node.branch===binding?.branch);
+   const historicalOnly=binding?.historicalOnly===true&&runnerId==='agle'&&binding.targetId==='host-mac'&&target?.package==='packages/host-app'&&binding.branch==='mac'&&!currentBranch&&(!binding.gateStages||!Object.keys(binding.gateStages).length);
+   if (!binding || Object.keys(binding).some(key => !['targetId','branch','gateStages','historicalOnly'].includes(key)) || !target || target.package !== pipeline.packagePath || targetBindings.has(binding.targetId) || typeof binding.branch !== 'string' || (binding.historicalOnly!==undefined?!historicalOnly:!currentBranch)) throw Error('Exact original package/branch binding required');
    targetBindings.set(binding.targetId,{pipeline,binding});
   }
   return {pipelineId:pipeline.id,configRevision:pipeline.configRevision,sourceCommit:pipeline.sourceCommit,runs:[],gates:Object.fromEntries(plan.nodes.map(node => [node.key,false])),gateEvidence:[],gateHolds:[],sourceQueue:[],serialSourceObservations:[],archiveReferences:[],blockers:[]};
@@ -154,6 +156,7 @@ function buildLegacyPipelineAdoptionPlan({snapshot,pipelines,repository,remoteEv
    if (!observations.length) output.gateHolds.push({nodeKey:node.key,reason:'New or unmapped stage is manually paused pending explicit gate adoption'});
    output.gates[node.key] = observations.length > 0 && observations.every(evidence => evidence.value.enabled) && !output.gateHolds.some(hold => hold.nodeKey === node.key);
   }
+  for(const missing of snapshot.unavailableHistoricalStates||[])if(bindings.some(binding=>binding.targetId===missing.targetId))output.archiveReferences.push({kind:'unavailable-native-history',...copy(missing),outcomeAvailable:false,reason:'Original historical state file is unavailable; no outcome was inferred'});
   for (const file of snapshot.files) if (file.value?.package === pipeline.packagePath) output.archiveReferences.push({kind:'native-private-state',path:file.path,sha256:file.sha256,bytes:file.bytes,provenance:file.provenance});
   for (const reference of archives) if (reference.packagePath === pipeline.packagePath) output.archiveReferences.push(copy(reference));
   if (output.runs.length > 1000 || output.archiveReferences.length > 8000) throw Error('Pipeline adoption history limit exceeded');

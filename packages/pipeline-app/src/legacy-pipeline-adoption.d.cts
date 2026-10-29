@@ -1,3 +1,4 @@
+export interface LegacyTargetBinding {targetId:string;branch:string;gateStages?:Record<string,string>;historicalOnly?:true}
 import type {LegacyPipelineSnapshot} from './legacy-pipeline-snapshot.cjs';
 import type {OriginalWindowsPipelineSnapshot} from './original-windows-pipeline-snapshot.cjs';
 import type {DevicePipeline,DevicePipelineRepository,DevicePipelineRun,PipelineNode} from './device-pipeline-service.cjs';
@@ -44,7 +45,7 @@ export interface LegacyPipelineAdoptionPlan {
 export function buildLegacyPipelineAdoptionPlan(input:{
  archivePageTargetId?:string;
  snapshot:LegacyPipelineSnapshot|OriginalWindowsPipelineSnapshot;
- pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:Array<{targetId:string;branch:string;gateStages?:Record<string,string>}>}>;
+ pipelines:Array<DevicePipeline & {nodes:PipelineNode[];legacyTargets:LegacyTargetBinding[]}>;
  repository:DevicePipelineRepository;
  remoteEvidence:LegacyRemoteEvidence;
 }):LegacyPipelineAdoptionPlan;
