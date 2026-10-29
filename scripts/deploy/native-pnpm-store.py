@@ -37,8 +37,8 @@ def directory(p,create=False):
     fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:return {'device':s.st_dev,'inode':s.st_ino,'mode':s.st_mode,'uid':s.st_uid,'gid':s.st_gid,'flags':s.st_flags,'birth':core.birth(fd),'metadata':core.metadata(fd),'volume':core.volume(fd)}
     finally:os.close(fd)
-def write(p,value):
-    p=Path(p);b=encode(value);need(len(b)<=1024**2,'Bounded private owner evidence required')
+def write(p,value,raw_bytes=False):
+    p=Path(p);b=value if raw_bytes else encode(value);need(isinstance(b,bytes),'Exact retained diagnostic bytes required');need(len(b)<=1024**2,'Bounded private owner evidence required')
     fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     try:
         view=memoryview(b)
@@ -102,9 +102,10 @@ def compact_records(records):
             envelope=json.loads(raw(p/'terminal-members.json'));ack=json.loads(raw(p/'acknowledged.json'));result=json.loads(raw(p/'result.json'));closure=json.loads(raw(p/'closure.json'))
             need(set(envelope)=={'kind','version','directory','members'} and envelope['kind']=='aglit-native-pnpm-terminal-members-v1' and envelope['version']==1 and directory(p)==envelope['directory'],'Original closed diagnostic directory required')
             need(set(ack)=={'kind','version','id','requestSha256','resultSha256','closureSha256','exitCode'} and ack['kind']=='aglit-native-pnpm-store-acknowledged-v1' and ack['version']==1 and ack['id']==name and ack['exitCode']==0 and ack['resultSha256']==sha(raw(p/'result.json')) and ack['closureSha256']==sha(raw(p/'closure.json')) and ack['requestSha256']==sha(raw(p/'request.json')),'Original parent acknowledgement required')
+            need(set(result)=={'kind','version','operation','exitCode','store','metadataCache','configSha256','nativeGroupsClosed','nativeDescendantClosureVerified','sourceRetirementAuthorized','stdoutSha256','stderrSha256'} and result['kind']=='aglit-native-pnpm-store-result-v1' and result['version']==1 and result['operation'] in ('install','mobile','prune') and result['nativeDescendantClosureVerified'] is False and result['sourceRetirementAuthorized'] is False and set(closure)=={'kind','version','id','requestSha256','commandStarted','nativeGroupsClosed','nativeDescendantClosureVerified','sourceRetirementAuthorized'} and closure['kind']=='aglit-native-pnpm-store-closure-v1' and closure['version']==1 and closure['commandStarted'] is True and closure['nativeDescendantClosureVerified'] is False and closure['sourceRetirementAuthorized'] is False,'Known terminal diagnostic schemas required')
             need(result.get('exitCode')==0 and result.get('nativeGroupsClosed') is True and closure.get('nativeGroupsClosed') is True and closure.get('id')==name and closure.get('requestSha256')==ack['requestSha256'],'Original positive command closure required')
             expected=set(envelope['members'])|{'terminal-members.json','acknowledged.json'}
-            need(4<=len(envelope['members'])<=64 and set(os.listdir(p))==expected and all(member_snapshot(p/n)==row for n,row in envelope['members'].items()),'Original terminal membership changed')
+            need(4<=len(envelope['members'])<=64 and all(n in ('request.json','owner.json','result.json','closure.json') or re.fullmatch('[1-9][0-9]?\.(?:intent|child|closed)\.json',n) for n in envelope['members']) and set(os.listdir(p))==expected and all(member_snapshot(p/n)==row for n,row in envelope['members'].items()),'Original terminal membership changed')
             candidates.append((p.stat().st_mtime_ns,name,envelope,expected))
         except Exception:continue
     # Retain current plus the newest 64 acknowledged successes; do at most eight
@@ -271,7 +272,7 @@ def main():
     try:
         locks.append(lock(records,'.metadata-lock',owner));locks.append(lock(store_parent,'.aglit-native-sharing-lock',owner))
         compact_records(records)
-        attempt.mkdir(mode=0o700);write(attempt/'request.json',r);write(attempt/'owner.json',owner)
+        attempt.mkdir(mode=0o700);write(attempt/'request.json',request_raw,raw_bytes=True);write(attempt/'owner.json',owner)
         source_check();owner_check()
         native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
         # All discovery commands may bootstrap the pinned manager, so even
