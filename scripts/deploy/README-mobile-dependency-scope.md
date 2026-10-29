@@ -26,6 +26,12 @@ remain unchanged. This does not migrate stores or create another source or
 dependency graph. Interrupted or unqualified transitions require original-owner
 diagnosis, rather than an automatic replacement graph.
 
+Native admission failures expose only a closed diagnostic schema of fixed
+source-owned phase and refusal-code enums. The Node caller accepts only that
+allowlist; unknown stderr remains a generic refusal. Exception text, argv,
+environment, input payloads and file contents are never diagnostic fields.
+Diagnostics do not bypass or weaken any admission predicate.
+
 pnpm 12.6 writes `pendingBuilds` for dependency scripts deliberately deferred by
 the normal `--ignore-scripts` producer, including after a successful install.
 Those entries are admitted only as bounded, unique dependency subjects in the
