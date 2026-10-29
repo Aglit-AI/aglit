@@ -1251,7 +1251,7 @@ export class UserOAuthRouter {
    */
   private async getGoogleAuthUrl(req: Request, res: Response) {
     try {
-      const state = Math.random().toString(36).substring(7);
+      const state = randomBytes(32).toString('base64url');
       const redirectUrl = req.query.redirect as string;
       const requestedScopes = this.withGoogleIdentityScopesForOAuth(
         this.resolveRequestedGoogleScopes(req.query.scopes, GOOGLE_LOGIN_SCOPES)
