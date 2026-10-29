@@ -492,7 +492,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const metadataRoutes: RouteDefinition[] = [
     { path: '/:agentId/devices', method: 'GET', handler: deviceSettings.get },
     { path: '/:agentId/devices', method: 'POST', handler: deviceSettings.attach },
-    { path: '/:agentId/devices', method: 'PATCH', handler: deviceSettings.setAccess },
     { path: '/', method: 'GET', handler: listAgentMetadataHandler },
     { path: '/:agentId', method: 'GET', handler: getAgentMetadataHandler },
     { path: '/:agentId/model-catalog', method: 'GET', handler: async (req, res) => {

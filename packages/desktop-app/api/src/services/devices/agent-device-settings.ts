@@ -7,7 +7,6 @@ import {
 import type { RuntimeApi } from '@aglit-ai/types';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { managedRuntimeCatalog } from '../core/managed-runtime-data';
-import { readAgentPhoneAccess, writeAgentPhoneAccess, assertAgentPhoneAccess } from './agent-phone-access';
 import { discoverAgentPhones } from './agent-phone-discovery';
 import { resolveEmployeeDeviceInventory, type RegisteredDeviceScope } from './registered-device-service';
 
@@ -33,18 +32,6 @@ async function read(storage: FileStorageManager, workspaceId: string): Promise<A
   return stored.phones;
 }
 
-async function filterPhoneAccess(storage: FileStorageManager, workspaceId: string,
-  assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog) {
-  const phoneIds = new Set(registry.devices.filter(entry =>
-    ['ios', 'android'].includes(entry.descriptor.platform ?? '')).map(entry => entry.descriptor.deviceId));
-  return Promise.all(assignments.map(async employee => {
-    const enabled = !employee.additionalDeviceIds.some(id => phoneIds.has(id)) ||
-      await readAgentPhoneAccess(storage, { workspaceId, agentId: employee.agentId,
-        primaryLaptopDeviceId: employee.primaryLaptopDeviceId });
-    return { ...employee, additionalDeviceIds: employee.additionalDeviceIds.filter(id => enabled || !phoneIds.has(id)) };
-  }));
-}
-
 /** Called on every authoritative assignment read, including input dispatch and lease checks.
  * Stored additions can extend an employee's peripherals, never replace its laptop or roster.
  */
@@ -52,7 +39,7 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<EmployeeDeviceAssignment[]> {
   workspaceId = workspaceId.replace(/^aglref_/i, '');
   const phones = await read(storage, workspaceId);
-  if (!phones.length) return filterPhoneAccess(storage, workspaceId, assignments, registry);
+  if (!phones.length) return assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   const current = normalizeRegisteredDeviceCatalog(registry);
   const merged = assignments.map(entry => ({ ...entry, additionalDeviceIds: [...entry.additionalDeviceIds] }));
   for (const phone of phones) {
@@ -80,21 +67,18 @@ export async function extendAttachedDeviceAssignments(storage: FileStorageManage
     registry.devices.push(entry);
   for (const entry of validated.runtimeRegistrations) if (!registry.runtimeRegistrations.some(old => old.deviceId === entry.deviceId))
     registry.runtimeRegistrations.push(entry);
-  return filterPhoneAccess(storage, workspaceId, merged, validated);
+  return merged;
 }
 
 export async function getAgentDeviceSettings(storage: FileStorageManager, scope: DeviceSettingsScope,
   assignments: readonly EmployeeDeviceAssignment[], registry: RegisteredDeviceCatalog = catalog): Promise<RuntimeApi.AgentDeviceSettings> {
   await scope.assertCurrent();
-  const revision = await readAgentPhoneAccess(storage, scope);
-  const discovery = revision ? await discoverAgentPhones(scope, registry) : { phones: [], connections: [] };
+  const discovery = await discoverAgentPhones(scope, registry);
   await scope.assertCurrent();
-  if (revision !== await readAgentPhoneAccess(storage, scope)) throw Error('Phone access changed. Refresh settings.');
   const connected = discovery.phones;
   const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
   const online = new Set(connected.map(entry => entry.device.deviceId));
   return {
-    enabled: Boolean(revision),
     connections: discovery.connections,
     devices: inventory.devices.map(device => ['ios', 'android'].includes(device.platform ?? '')
       ? { ...device, availability: online.has(device.deviceId) ? 'online' as const : 'offline' as const } : device),
@@ -111,7 +95,6 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
   const deviceId = (input as {device_id: string}).device_id;
   const operation = mutation.catch(() => {}).then(async () => {
     await scope.assertCurrent();
-    await assertAgentPhoneAccess(storage, scope);
     const assignments = await loadAssignments();
     const inventory = resolveEmployeeDeviceInventory(registry, assignments, scope);
     const phone = (await discoverAgentPhones(scope, registry)).phones.find(entry => entry.device.deviceId === deviceId);
@@ -124,30 +107,11 @@ export function attachAgentDevice(storage: FileStorageManager, scope: DeviceSett
         throw new DeviceSettingsError('This phone is already assigned to another employee.', 409);
       if (phones.length >= 16) throw new DeviceSettingsError('This workspace has reached its phone attachment limit.', 409);
       await scope.assertCurrent();
-      await assertAgentPhoneAccess(storage, scope);
       await storage.put<Stored>(namespace, scope.workspaceId, { version: 1,
         phones: [...phones, { ...phone, employeeId: inventory.assignment.employeeId }] });
     }
     const updated = await loadAssignments();
     return getAgentDeviceSettings(storage, scope, updated, registry);
-  });
-  mutation = operation;
-  return operation;
-}
-
-/** Serialized with attachments so disable cannot race a new assignment into an old lease. */
-export function setAgentPhoneAccess(storage: FileStorageManager, scope: DeviceSettingsScope,
-  loadAssignments: () => Promise<EmployeeDeviceAssignment[]>, input: unknown, registry: RegisteredDeviceCatalog = catalog) {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).join(',') !== 'enabled' ||
-      typeof (input as { enabled?: unknown }).enabled !== 'boolean') throw new DeviceSettingsError('Invalid phone access input', 400);
-  const enabled = (input as { enabled: boolean }).enabled;
-  const operation = mutation.catch(() => {}).then(async () => {
-    await scope.assertCurrent();
-    // Retain the revision for an idempotent refresh; a real toggle revokes old viewers.
-    if (Boolean(await readAgentPhoneAccess(storage, scope)) !== enabled)
-      await writeAgentPhoneAccess(storage, scope, enabled);
-    const assignments = await loadAssignments();
-    return getAgentDeviceSettings(storage, scope, assignments, registry);
   });
   mutation = operation;
   return operation;

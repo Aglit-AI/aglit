@@ -183,11 +183,10 @@ export function AssignedStreamDeviceSelector({
   const screens = devices.filter(device => device.capabilities.includes('screen_view'));
   const selected = screens.find(device => device.deviceId === selectedId);
   const peripherals = devices.filter(device => !device.capabilities.includes('screen_view'));
-  const unavailableSelection = Boolean(selectedId && !selected);
-  if (devices.length <= 1 && !unavailableSelection) return null;
+  if (devices.length <= 1) return null;
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {screens.length > 1 || screens.length === 1 && unavailableSelection ? (
+      {screens.length > 1 ? (
         <label className="flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-neutral-200 bg-neutral-100 px-3 text-xs text-neutral-900">
           {normalizeDesktopPlatform(selected?.platform) !== 'other' ? (
             <DesktopPlatformIcon
@@ -205,7 +204,6 @@ export function AssignedStreamDeviceSelector({
             value={selectedId ?? ''}
             onChange={event => onSelect(event.target.value)}
           >
-            {unavailableSelection && <option value={selectedId!} disabled>Selected device unavailable</option>}
             {screens.map(device => (
               <option
                 className="bg-neutral-100 text-neutral-900"

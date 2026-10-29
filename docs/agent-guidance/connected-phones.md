@@ -1,70 +1,52 @@
-# Connected phones in Anywhere Access
+# Registering connected phones
 
-In **Agent settings → Devices → Phones**, turn on **Allow phone access**, connect
-and authorize a phone on the computer's original physical host, then select
-**Add phone**. In a chat's computer viewer, choose the phone from the device menu
-to view its screen, tap, swipe, type and use its supported device buttons.
-The existing computer/chat authorization still applies. Only the authenticated
-original computer owner can change the setting or attach a phone.
+Use the existing **Agent Settings → Equipment → Phones** flow. Connect a phone
+by USB, approve the host's USB/accessory request and the phone's trust/debugging
+request when presented, then select **Add device**. In a chat's computer viewer,
+choose the registered phone from the device menu to view, tap, swipe and type.
+Anywhere Access uses the same registration and existing computer/chat access.
 
-Phone access defaults to off, including for existing phone registrations.
-Disabling it preserves attachments, removes phones from the authorized stream
-inventory and revokes phone signaling sessions. Re-enabling restores the same
-attachments; an old video reader cannot regain access. The computer stream and
-other peripherals remain available. A removed selected phone stays unavailable
-until the viewer explicitly selects another device.
+USB access is a general Host/OS capability. It is not an employee preference or a
+separate phone-access switch. The Mac App Store Host declares
+`com.apple.security.device.usb`; inherited helpers retain sandbox inheritance.
+Packaging checks that the signed Host actually carries the USB entitlement.
+The existing Windows Store Host runs as a full-trust desktop package and keeps
+its normal OS USB/driver authorization. Registration chooses the target phone;
+it neither changes OS permissions nor replaces them.
 
 ```mermaid
 flowchart LR
-  Viewer[Authorized Anywhere Access viewer] --> Runtime[Original employee runtime]
-  Runtime --> Consent[Current owner opt-in and assigned phone]
-  Consent --> Bridge[Provisioned private connection to original host]
-  Bridge --> Phone[Trusted physical phone]
+  USB[Host/OS USB authorization] --> Registration[Existing Add device flow]
+  Registration --> Assignment[Phone assigned to original employee computer]
+  Assignment --> Viewer[Authorized chat or Anywhere Access viewer]
 ```
 
-## Host prerequisites
+The runtime discovers only endpoints provisioned in private configuration or
+registered on the computer's original physical host. The registration API accepts
+only a discovered device ID; it never accepts a bridge URL, native identity,
+command or installation path. Existing registered phones remain available without
+an additional app-level consent migration. Native transport data stays private.
 
-The runtime discovers only host endpoints already provisioned in its private
-configuration or the original host's registered phone connections. The public
-settings API never accepts a host, port, bridge URL, native identifier, command
-or installation path. Enabling access does not install developer tooling, change
-phone trust, start an emulator or expose a host service to the public network.
+- **iPhone:** use the existing original-host bridge, configured through
+  `AGLIT_HOST_IOS_DEVICE_BRIDGE_URL` and `AGLIT_HOST_IOS_BRIDGE_TOKEN`, or the
+  unique registered bridge on that host. Only trusted phones are offered.
+  Interactive control still requires the bridge's qualified development tooling.
+- **Android:** use the existing approved private connection to the original
+  host's ADB server, configured through `AGLIT_ANDROID_ADB_HOST` (`host:port`,
+  default port 5037), or that host's unique registered ADB endpoint. The runtime
+  needs its admitted Android platform-tools client; `AGLIT_ANDROID_ADB_PATH`
+  supports existing nonstandard installations. Unauthorized, offline and emulator
+  entries are excluded. Do not expose ADB to the public network. Continuous video
+  additionally requires the existing configured scrcpy server artifact.
 
-- **iPhone:** provision the existing physical-host iPhone bridge and the trusted
-  phone's required development/control tooling. The runtime uses
-  `AGLIT_HOST_IOS_DEVICE_BRIDGE_URL` and its existing
-  `AGLIT_HOST_IOS_BRIDGE_TOKEN` when configured. Otherwise it uses the unique
-  registered bridge on this original host. Only phones reported as trusted are
-  offered. Discovery alone does not prove capture or input readiness.
-- **Android:** provision Android platform tools in the runtime and its approved
-  private connection to the physical host's ADB server. The runtime uses
-  `AGLIT_ANDROID_ADB_HOST` (`host:port`, default port 5037) or the unique original
-  host endpoint from registered Android devices. Use `AGLIT_ANDROID_ADB_PATH`
-  when the admitted client is outside the normal installed paths. The phone must
-  enable USB debugging and authorize the original computer. Unauthorized,
-  offline and emulator entries are excluded. Do not expose an unauthenticated
-  ADB server to the public network. Continuous video additionally needs the
-  existing configured scrcpy server artifact; screenshot capture is separate.
+Each platform reports connection/setup problems separately, so an unavailable
+phone bridge does not block registration through the other platform. USB device
+access is distinct from removable-volume file permission; the latter cannot
+establish phone capture or input permission. See Apple's [USB entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.usb)
+and [accessory approval](https://support.apple.com/en-us/102282) documentation.
 
-Each platform reports ready, unavailable or unconfigured separately. Failure of
-one platform does not hide the other platform's phones. Native transport data
-stays on the runtime; the viewer receives device descriptors and bounded setup
-guidance only. Runtime assignment, current consent and signaling binding are
-checked before phone input; capture also checks consent after its native work.
-Video readers subscribe to committed preference changes and release the
-subscription with their signaling lease.
-
-## Store boundary and acceptance
-
-This feature reuses the store Host's existing network transport and the
-runtime's phone adapters. It does not add an unsandboxed helper, grant USB
-entitlements or bypass either store's rules. A Mac App Store installation still
-needs a separately qualified phone backend; the current iPhone development
-bridge is not established as a self-contained Mac App Store capability. Windows
-full-trust packaging likewise does not install or authorize a phone backend.
-
-Verify discovery, a real phone frame and a harmless visible input action through
-the original signed Host and guest before claiming physical-device acceptance.
-Also verify disable during viewing and after reconnect, along with continued
-computer access. Local service/renderer checks do not establish native phone
-control, installed store behavior or App Review acceptance.
+The entitlement is one prerequisite, not a complete iPhone backend. Verify the
+original signed Host/guest's discovery, a real phone frame and harmless visible
+input, including reconnect and actual OS denial, before claiming physical/store
+acceptance. Local service/renderer checks do not establish that result or App
+Review acceptance.

@@ -4,8 +4,6 @@ import { IphoneTool } from '../services/tool/first-party-providers/iphone/tools/
 import { AndroidTool } from '../services/tool/first-party-providers/android/tools/android-tool';
 import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-device-video-metadata';
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
-import { assertAgentPhoneAccess, watchAgentPhoneAccess } from '../services/devices/agent-phone-access';
-import { FileStorageManager } from '../services/core/file-storage-manager';
 import { container } from 'tsyringe';
 import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
@@ -627,15 +625,8 @@ export function addRemoteDesktopWebRtcRoutes(
       if (target.connection.transport !== 'ios_bridge' && target.connection.transport !== 'adb') {
         return res.status(503).json({ error: 'Continuous native video source unavailable' });
       }
-      const phoneScope = { agentId: req.agentId!, workspaceId: target.workspaceId,
-        primaryLaptopDeviceId: target.primaryLaptopDeviceId };
-      const storage = container.resolve(FileStorageManager);
-      let accessRevision: string;
-      try { accessRevision = await assertAgentPhoneAccess(storage, phoneScope); }
-      catch { return res.status(403).json({ error: 'Phone access is disabled' }); }
       const controller = new AbortController();
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-      let unsubscribeAccess: (() => void) | undefined;
       const stop = () => {
         controller.abort();
         void reader?.cancel().catch(() => undefined);
@@ -647,13 +638,11 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!stillBound()) { stop(); res.destroy(); }
       }, 250);
       try {
-        unsubscribeAccess = await watchAgentPhoneAccess(storage, phoneScope, accessRevision, () => { stop(); res.destroy(); });
         const source = target.connection.transport === 'ios_bridge'
           ? await new IphoneTool().openRegisteredVideo(target.connection, controller.signal)
           : await new AndroidTool().openRegisteredVideo(target.connection, controller.signal);
         reader = source.getReader();
         const metadata = new RegisteredDeviceVideoMetadata(target.deviceId, target.connection);
-        await assertAgentPhoneAccess(storage, phoneScope, accessRevision);
         if (controller.signal.aborted || !stillBound()) throw new Error('Registered video lease ended');
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Cache-Control', 'no-store');
@@ -671,7 +660,6 @@ export function addRemoteDesktopWebRtcRoutes(
           res.status(503).json({ error: 'Continuous native video source unavailable' });
         } else if (!res.destroyed) res.destroy();
       } finally {
-        unsubscribeAccess?.();
         clearInterval(leaseTimer);
         res.off('close', stop);
         stop();
@@ -697,12 +685,7 @@ export function addRemoteDesktopWebRtcRoutes(
         return res.status(403).json({ error: 'Registered stream target mismatch' });
       }
       try {
-        const storage = container.resolve(FileStorageManager);
-        const phoneScope = { agentId: req.agentId!, workspaceId: target.workspaceId,
-          primaryLaptopDeviceId: target.primaryLaptopDeviceId };
-        const accessRevision = await assertAgentPhoneAccess(storage, phoneScope);
         const frame = await captureRegisteredDeviceScreen(target.deviceId, target.connection);
-        await assertAgentPhoneAccess(storage, phoneScope, accessRevision);
         res.setHeader('Cache-Control', 'no-store');
         return res.json({ registeredDeviceId: target.deviceId, pngBase64: frame.toString('base64') });
       } catch {

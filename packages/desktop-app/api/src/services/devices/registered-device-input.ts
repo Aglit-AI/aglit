@@ -11,7 +11,6 @@ import { AndroidTool } from '../tool/first-party-providers/android/tools/android
 import { getRegisteredDeviceFrameSize } from './registered-device-capture';
 import { resolveAssignedDeviceConnection } from './registered-device-service';
 import { recordRegisteredDeviceActivity } from './registered-device-availability';
-import { assertAgentPhoneAccess } from './agent-phone-access';
 
 // Native phone adapters accept complete gestures. Keep only the start of an
 // authorized pointer sequence; never turn an orphaned release into a tap.
@@ -51,8 +50,6 @@ export async function dispatchRegisteredDeviceInput(
   // Capture the authorized values before yielding. The persisted target may be
   // replaced or mutated while assignment lookup or native execution is pending.
   const { registeredDeviceId, workspaceId, primaryLaptopDeviceId } = target;
-  const storage = container.resolve(FileStorageManager);
-  const scope = { agentId, workspaceId, primaryLaptopDeviceId };
   const actionCapability =
     message.type === 'type' ||
     (message.type === 'key' &&
@@ -80,7 +77,6 @@ export async function dispatchRegisteredDeviceInput(
     primaryLaptopDeviceId
   );
   if (connection.transport === 'desktop') return false;
-  const accessRevision = await assertAgentPhoneAccess(storage, scope);
   resolveAssignedDeviceConnection(
     catalog,
     assignments,
@@ -104,7 +100,6 @@ export async function dispatchRegisteredDeviceInput(
     if (Date.now() - start.at > POINTER_SEQUENCE_TIMEOUT_MS) pointerStarts.delete(key);
   }
   const execute = async (action: string, args: Record<string, unknown>) => {
-    await assertAgentPhoneAccess(storage, scope, accessRevision);
     // Assignment resolution may yield while a viewer switches devices. Verify
     // the persisted binding again immediately before native input.
     const current = container

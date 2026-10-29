@@ -1315,23 +1315,6 @@ export class RemoteDesktopWebRtcService {
     return session;
   }
 
-  /** Revoke phone leases without interrupting this employee's computer stream. */
-  revokePhoneSessions(scope: { agentId: string; workspaceId: string; primaryLaptopDeviceId: string }, phoneDeviceIds: readonly string[]): void {
-    this.syncSessions();
-    const phones = new Set(phoneDeviceIds);
-    let changed = false;
-    for (const [id, session] of this.sessions) {
-      const target = session.target;
-      if (session.agentId === scope.agentId && target?.registeredDeviceId &&
-          phones.has(target.registeredDeviceId) &&
-          target.primaryLaptopDeviceId === scope.primaryLaptopDeviceId &&
-          target.workspaceId?.replace(/^aglref_/i, '') === scope.workspaceId.replace(/^aglref_/i, '')) {
-        this.sessions.delete(id); changed = true;
-      }
-    }
-    if (changed) this.persistSessionsToDisk();
-  }
-
   setOffer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
     this.syncSessions();
     const session = this.sessions.get(sessionId) ?? null;

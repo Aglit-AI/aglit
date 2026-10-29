@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "92031322a18dc2863133a28bf3f86fe357bc1afef9fdd3783b04ee7fae5f624f",
-  "packages/types/schema/runtime-api.openapi.yaml": "37927ff767faf927b500a4011e82d340fb6139f29078e8b57c16cdcc288ff653",
+  "packages/types/schema/runtime-api.openapi.yaml": "e417c648f38c396fb1fe5f2589f0cafd5369a72884b6eda249f6a61c96cfd670",
   "packages/types/schema/remote-api.openapi.yaml": "ee8836369f4639837a36841d6950624fa293dc0dde7f7399c34bebfed4a7b8c3",
   "scripts/sync/sync-runtime-api.js": "a7429d7ad5479f66e43a4dd47ea9d025adb07149ab4a89b3933f2831f96fcbc0",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -22,16 +22,6 @@ const routes = [
   {
     "operationId": "attachAgentDevice",
     "method": "POST",
-    "expressPath": "/agents/:agentId/devices",
-    "params": [
-      "agentId"
-    ],
-    "nativeMainOnly": false,
-    "sdkSecured": true
-  },
-  {
-    "operationId": "setAgentPhoneAccess",
-    "method": "PATCH",
     "expressPath": "/agents/:agentId/devices",
     "params": [
       "agentId"
