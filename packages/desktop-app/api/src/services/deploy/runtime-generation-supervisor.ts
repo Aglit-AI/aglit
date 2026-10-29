@@ -3497,10 +3497,8 @@ export class RuntimeGenerationSupervisor {
     const developmentShutdownPids = new Set<number>();
     const developmentShutdownErrors: unknown[] = [];
     if (this.options.developmentEntryPath && !this.preserveGenerationsOnClose) {
-      for (const pid of new Set([
-        ...Array.from(this.children.values(), child => child.pid),
-        ...Object.values(this.state.generations).map(generation => generation.pid),
-      ])) {
+      for (const pid of new Set(Array.from(this.children.values())
+        .filter(child=>child.exitCode===null&&child.signalCode===null).map(child=>child.pid))) {
         if (pid && isPidAlive(pid)) {
           for (const member of await listProcessTreePids(pid)) developmentShutdownPids.add(member);
         }
@@ -3550,12 +3548,14 @@ export class RuntimeGenerationSupervisor {
       await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
     }
     for (const child of this.children.values()) {
+      if(this.options.developmentEntryPath&&(child.exitCode!==null||child.signalCode!==null))continue;
       await terminateProcessTree(child.pid);
     }
     for (const generation of Object.values(this.state.generations)) {
       if (
         generation.status !== 'failed' &&
         generation.status !== 'stopped' &&
+        !(this.options.developmentEntryPath&&generation.developmentEntryPath) &&
         generation.pid &&
         !Array.from(this.children.values()).some(child => child.pid === generation.pid)
       ) {
@@ -4316,7 +4316,12 @@ export class RuntimeGenerationSupervisor {
         generation.lastError = `child spawn error: ${error.message}`;
         this.persistState();
       }
-      this.children.delete(id);
+      if(!developmentEntryPath)this.children.delete(id);
+    });
+    if(developmentEntryPath)child.once('close',()=>{
+      // A timed-out graceful stop still owns this exact ChildProcess. Retire
+      // only after its actual close, never from a historical state PID.
+      if(this.children.get(id)===child)this.children.delete(id);
     });
 
     const generation: RuntimeGeneration = {
@@ -4366,7 +4371,7 @@ export class RuntimeGenerationSupervisor {
       }
       this.persistState();
     }
-    this.children.delete(id);
+    if(!generation?.developmentEntryPath)this.children.delete(id);
 
     this.clearRoutingPinsForGeneration(id);
 
@@ -5572,8 +5577,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
       if (this.state.activeGenerationId !== id) {
         this.failGeneration(id, error);
-        await terminateProcessTree(this.children.get(id)?.pid);
-        this.children.delete(id);
+        const child=this.children.get(id);
+        if(child&&child.exitCode===null&&child.signalCode===null)await terminateProcessTree(child.pid);
+        // The original close event owns map retirement, including timeouts.
       }
       throw error;
     } finally {
@@ -5595,7 +5601,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status = 'failed';
         generation.stoppedAt = now();
         generation.lastError = generation.lastError || 'Generation process exited before health';
-        this.children.delete(id);
+        if(!generation.developmentEntryPath)this.children.delete(id);
         this.persistState();
         throw new Error(generation.lastError);
       }
@@ -5613,8 +5619,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     generation.lastError =
       generation.lastError || 'Generation did not become execution-ready before timeout';
     const child = this.children.get(id);
-    await terminateProcessTree(child?.pid || generation.pid);
-    this.children.delete(id);
+    if(generation.developmentEntryPath){
+      if(child&&child.exitCode===null&&child.signalCode===null)await terminateProcessTree(child.pid);
+    }else{
+      await terminateProcessTree(child?.pid || generation.pid);
+      this.children.delete(id);
+    }
     this.persistState();
     throw new Error(generation.lastError);
   }
