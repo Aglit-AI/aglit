@@ -40,6 +40,22 @@ if(session.kind!=='aglit-desktop-development-session-v1'||session.sourceSessionI
 const initial=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',data.generationSha256,'desktop-app/electron/runtime-supervisor.js');
 const socketDirectory='/private/tmp/aglit-desktop-'+uid+'-'+sha(data.vmId+'\0'+data.sourceSessionId).slice(0,24),socket=path.join(socketDirectory,'control.sock');
 function current(){if(!read(ownerPath).equals(ownerBytes)||!read(sessionPath).equals(sessionBytes))throw Error('Original guest owner changed')}
+function inspectIdle(){
+ try{return command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile])}
+ catch(error){
+  // Only authored terminal validation reasons cross this boundary. Never
+  // expose execFile's command, embedded Python, private paths or traceback.
+  const terminal=String(error.stderr??'').slice(-4096).trim().split('\n').at(-1);
+  const reasons=[
+   ['Guest viewers must drain before initial source activation','Guest viewers are still connected. Close your viewers and retry.','AGLIT_GUEST_VIEWERS_ACTIVE'],
+   ['Guest sessions must drain before initial source activation','Finish active mini computer sessions and retry.','AGLIT_GUEST_SESSIONS_ACTIVE'],
+   ['Guest provider work must finish before initial source activation','Wait for mini computer tasks to finish and retry.','AGLIT_GUEST_PROVIDER_WORK_ACTIVE'],
+  ];
+  const reason=reasons.find(([message])=>terminal==='RuntimeError: '+message);
+  throw Object.assign(Error(reason?.[1]??'Mini computer idle state could not be verified. Existing work was preserved.'),
+   {code:reason?.[2]??'AGLIT_GUEST_IDLE_UNAVAILABLE'});
+ }
+}
 function assertActivationCapacity(additional=0){
  const low='Free at least 512 MiB in your mini computer before starting Desktop. The current runtime was preserved.';
  const staging='Free at least 512 MiB plus space for the signed development runtime in your mini computer before starting Desktop. The current runtime was preserved.';
@@ -106,13 +122,17 @@ async function run(){
   if(!shellCurrent)throw Error('Original signed development runtime required before shutdown');
   const launcher=read(devPlist,65536);admittedLauncher(launcher);
   if(inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original production runtime must remain stopped');
-  const viewerDeadline=Date.now()+5000;
+  // Desktop retains a disconnected peer for 60 seconds to protect transient
+  // ICE recovery. Wait through that existing grace plus bounded observation
+  // time; never shorten its protection or discard a live viewer's pin.
+  const viewerDeadline=Date.now()+70000;
   while(true){
-   try{command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);break}
+   if(cancelled)throw Error('Source shutdown cancelled');
+   try{inspectIdle();break}
    catch(error){
     // The Host just navigated away from its viewer. Wait only for a normal
     // disconnect notification; never clear IDs or exempt another viewer.
-    if(Date.now()>=viewerDeadline||!/RuntimeError: Guest viewers must drain before initial source activation\s*$/.test(String(error.stderr||'')))throw error;
+    if(Date.now()>=viewerDeadline||error.code!=='AGLIT_GUEST_VIEWERS_ACTIVE')throw error;
     current();await delay(200);
    }
   }
@@ -125,12 +145,12 @@ async function run(){
   if(stopped!==0&&stopped!==undefined||!read(devPlist,65536).equals(launcher)||inspectLabel(label,true)!==undefined||originalProcesses())throw Error('Original development shutdown remains unconfirmed');
   if(stopped===0)command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);
   if(inspectLabel(devLabel,true)!==undefined||appProcesses())throw Error('Original development children remain active');
-  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+  inspectIdle();current();
   // The Host records issuance before sending the fixed confirmation. Losing
   // SSH after that point may only join this native VM, never replay shutdown.
   await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({state:'prepared',sourceSessionId:data.sourceSessionId})+'\n',error=>error?reject(error):resolve()));
   await new Promise((resolve,reject)=>{let bytes=Buffer.alloc(0);const timer=setTimeout(()=>reject(Error('Original shutdown confirmation unavailable')),15000);process.stdin.on('data',chunk=>{bytes=Buffer.concat([bytes,chunk]);if(bytes.length>256){clearTimeout(timer);reject(Error('Bounded shutdown confirmation required'));return;}if(!bytes.includes(10))return;clearTimeout(timer);try{const value=JSON.parse(bytes.toString('utf8'));if(Object.keys(value).sort().join(',')!=='kind,sourceSessionId'||value.kind!=='aglit-development-shutdown-v1'||value.sourceSessionId!==data.sourceSessionId)throw Error('Original shutdown confirmation required');resolve()}catch(error){reject(error)}});process.stdin.once('end',()=>{clearTimeout(timer);reject(Error('Original shutdown confirmation ended'))});});
-  current();command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);
+  current();inspectIdle();
   command('/usr/bin/sudo',['-n','/sbin/shutdown','-h','now']);return;
  }
  let migrated;
@@ -161,7 +181,7 @@ async function run(){
    if(purpose!=='Aglit needs to control other apps for desktop automation workflows.')throw Error('Development runtime automation purpose required');
    current();assertActivationCapacity();
    if(installed){
-    command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+    inspectIdle();current();
     const pid=inspectLabel(devLabel,true);let productionPid=inspectLabel(label,true);
     if(pid!==undefined&&productionPid===0){
      // An older Host resume may have re-registered the dormant production job
@@ -201,7 +221,7 @@ async function run(){
  if(appProcesses())throw Error('Existing development executable preserved');
  const oldPid=inspectLabel(label,true);
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
- command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
+ inspectIdle();current();
  assertActivationCapacity();
  const registered=inspectLabel(devLabel,true);
  if(registered!==undefined){
@@ -275,7 +295,7 @@ async function run(){
   throw error;
  }
 }
-run().catch(error=>{const message=typeof error?.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?error.message:'Original Desktop development runtime is unavailable; existing app and profile preserved';process.stderr.write(JSON.stringify({kind:'aglit-desktop-development-runtime-failed-v1',message})+'\n');process.exitCode=1});
+run().catch(error=>{const message=typeof error?.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?error.message:'Original Desktop development runtime is unavailable; existing app and profile preserved';const code=['AGLIT_GUEST_VIEWERS_ACTIVE','AGLIT_GUEST_SESSIONS_ACTIVE','AGLIT_GUEST_PROVIDER_WORK_ACTIVE','AGLIT_GUEST_IDLE_UNAVAILABLE'].includes(error?.code)?error.code:undefined;process.stderr.write(JSON.stringify({kind:'aglit-desktop-development-runtime-failed-v1',message,...(code?{code}:{})})+'\n');process.exitCode=1});
 `;
 const zipInspection=String.raw`
 import sys,zipfile,stat,posixpath,os
@@ -415,7 +435,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
     catch(error){fs.closeSync(fd);throw error;}
     transfer=pipeline(reader,child.stdin!,{signal:combined});
    }else transfer=Promise.resolve(action==='shutdown'?undefined:child.stdin!.end());
-   const settled=await Promise.allSettled([ended,transfer]);if(action==='shutdown'&&shutdownIssued)return{state:'stopping'};if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();if(action!=='shutdown')await assertCurrent();return JSON.parse(out.toString('utf8'));}
+   const settled=await Promise.allSettled([ended,transfer]);if(action==='shutdown'&&shutdownIssued)return{state:'stopping'};if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log',code:string|undefined;try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message)){message=value.message;if(['AGLIT_GUEST_VIEWERS_ACTIVE','AGLIT_GUEST_SESSIONS_ACTIVE','AGLIT_GUEST_PROVIDER_WORK_ACTIVE','AGLIT_GUEST_IDLE_UNAVAILABLE'].includes(value.code))code=value.code}}catch{}throw Object.assign(Error(message),code?{code}:{})}archive?.verify();if(action!=='shutdown')await assertCurrent();return JSON.parse(out.toString('utf8'));}
   finally{clearTimeout(timer);if(kill)clearTimeout(kill);rpcSignal.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
  }
  signal.addEventListener('abort',onAbort,{once:true});
