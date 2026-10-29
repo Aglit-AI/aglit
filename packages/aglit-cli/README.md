@@ -1,0 +1,69 @@
+# Aglit Computer Use
+
+Computer Use makes a signed-in desktop remotely controllable from the user's Aglit
+account. Aglit Mini Computer remains the separate VM host application.
+
+After the CLI and a compatible signed desktop release have been published:
+
+```sh
+pnpm add -g @aglit-ai/cli
+aglit install
+aglit init
+aglit status
+aglit disable
+aglit enable
+aglit uninstall
+```
+
+`init` opens Aglit's Google login in the browser, asks for a computer name,
+detects existing Codex/Claude logins, and uses a configured authenticated provider
+or the sole available provider. Multiple usable providers prompt for a choice.
+Provider login detection is not an inference acceptance check. Original provider
+accounts remain owned by the user; uninstall does not delete their original login.
+
+```sh
+aglit init --name "Office Mac" --provider codex
+aglit providers
+aglit teams
+aglit init --name "Office Mac" --provider auto --team TEAM_ID
+aglit invite colleague@example.com --team TEAM_ID
+```
+
+For unattended setup, provide `--name` and an explicit `--provider` when detection
+cannot select a single provider. Initial account login and OS consent still need
+the user. On macOS, Screen Recording and Accessibility must be granted before
+`init` enables access. The native tray offers status, enable/disable, Console and
+quit while the application shell stays hidden. Login-item registration starts
+the same private profile on the next user login.
+
+`--team` selects the existing backend team/invitation scope. It does not grant team
+members access to a separately registered personal computer. The backend requires
+current accepted membership/admin authority for its operations; a pending
+invitation is not access. Shared computer enrollment needs an authoritative team
+device binding, which this CLI does not create from a caller-supplied team ID.
+
+`status` distinguishes the local enabled setting from a connected tunnel. It also
+reports permissions and the selected provider. Neither status means video/input,
+inference or end-to-end cryptographic acceptance has been verified.
+
+`uninstall` purges by default. It disables this installation, revokes viewer
+sessions, confirms deletion of its cloud registration, removes its login item,
+signs out, waits for its process to exit and deletes its private runtime/profile.
+This includes bundled plugins/helpers, copied provider state, keys, settings,
+history and logs inside that installation. Mini Computer, VMs, shared browser
+profiles, existing provider accounts and other applications are outside that
+ownership. A failed cloud revocation preserves credentials for retry; local
+access is disabled. Interrupted native-file cleanup can be resumed with the same
+command. The package-manager-installed CLI wrapper itself can be removed with
+`pnpm remove -g @aglit-ai/cli` after runtime uninstall.
+
+The installer supports the existing Apple silicon macOS and Windows x64 release
+formats. It verifies the platform pointer against the immutable version receipt,
+asset size and SHA-256/SHA-512, contained archive paths/links, OS publisher admission,
+the exact source commit, obfuscation marker and native CLI protocol version before
+launch. Unsigned Windows artifacts and older desktop releases are rejected.
+Computer Use starts with Anywhere Access disabled and a new per-install device
+identity. It never adopts a managed guest's key or changes its registration.
+
+See [architecture and acceptance](../../docs/computer-use.md). The source CLI can
+be inspected without installation using `node packages/aglit-cli/bin/aglit.cjs --help`.

@@ -291,6 +291,7 @@ if (process.env.AGLIT_PACKAGE_RELEASE_VERSION) {
   version = expected;
 }
 const info = {
+  computerUseControlVersion: 1,
   version,
   buildId,
   fingerprint,

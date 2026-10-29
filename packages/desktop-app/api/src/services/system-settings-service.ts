@@ -345,7 +345,7 @@ export class SystemSettingsService {
     const enabled = await this.getSetting<boolean>('enableAnywhereAccess');
     // Default to enabled unless explicitly set to false so existing installs
     // keep Anywhere Access without requiring a manual toggle.
-    return enabled !== false;
+    return process.argv.includes('--computer-use') ? enabled === true : enabled !== false;
   }
 
   /**

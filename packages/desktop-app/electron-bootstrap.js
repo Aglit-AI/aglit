@@ -2,9 +2,21 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const computerUseRoot = path.join(process.platform === 'darwin' ? path.join(os.homedir(), 'Library/Application Support') :
+  process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData/Roaming') : path.join(os.homedir(), '.config'), 'Aglit Computer Use');
+const computerUseRequested = process.argv.includes('--computer-use') || process.execPath.startsWith(path.join(computerUseRoot, 'runtime') + path.sep);
+if (computerUseRequested) {
+  const receiptPath = path.join(computerUseRoot, 'installation.json');
+  if (fs.lstatSync(computerUseRoot).isSymbolicLink() || fs.lstatSync(receiptPath).isSymbolicLink() || fs.statSync(receiptPath).size > 65536)
+    throw new Error('Native Computer Use installation receipt required');
+  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+  if (receipt.kind !== 'aglit-computer-use-installation-v1' || receipt.root !== computerUseRoot ||
+      fs.realpathSync(receipt.executable) !== fs.realpathSync(process.execPath)) throw new Error('Computer Use installed executable differs');
+}
 
 const bootstrapLogPath =
-  process.env.AGLIT_BOOTSTRAP_LOG_PATH ||
+  (computerUseRequested ? path.join(computerUseRoot, 'bootstrap.log') : process.env.AGLIT_BOOTSTRAP_LOG_PATH) ||
   (process.env.APPDATA ? path.join(process.env.APPDATA, 'Aglit AI', 'bootstrap.log') : null);
 
 function writeBootstrapLog(message) {
@@ -85,7 +97,7 @@ const supervisorCandidates = [
 const packagedDesktop = process.type === 'browser' && require('electron').app.isPackaged &&
   process.env.NODE_ENV !== 'development' && !require('electron').app.getVersion().includes('-local.') &&
   (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64');
-const wantsRuntimeSupervisor = process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
+const wantsRuntimeSupervisor = !computerUseRequested && process.env.AGLIT_SUPERVISED_GENERATION !== '1' &&
   (process.argv.includes('--aglit-runtime-supervisor') || packagedDesktop);
 const targetCandidates = wantsRuntimeSupervisor ? supervisorCandidates : mainCandidates;
 const target = targetCandidates.find(candidate => fs.existsSync(candidate));
