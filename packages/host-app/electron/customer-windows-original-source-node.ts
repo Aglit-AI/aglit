@@ -4,31 +4,41 @@ import { createHash } from 'node:crypto';
 import { customerHostConfiguredProfile, isPrivateCustomerProfile } from './customer-host-package';
 import { installedCustomerWindowsGuestBaseline, customerWindowsGuestArchivePath } from './customer-windows-guest-baseline-install';
 import { ensureCustomerWindowsPrivateDirectory, runCustomerWindowsVerification } from './customer-windows-private-custody';
+import { customerWindowsHostTransport, customerWindowsHostTransportFile } from './customer-windows-host-transport';
 import type { admitCustomerWindowsOriginalSourceLease } from './customer-windows-original-source-lease';
 
 const nodeEntry = 'resources/app.asar.unpacked/dist-electron/runtime/node.exe';
 const extractNode = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'archive,bytes,file,sha256' -or
+$keys=(@($r.PSObject.Properties.Name|Sort-Object)-join ',')
+if($keys -cnotin @('archive,bytes,file,sha256','bytes,file,sha256,source') -or
  $r.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $r.bytes -lt 1 -or $r.bytes -gt 256MB){throw 'Closed original Node extraction required'}
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip=[IO.Compression.ZipFile]::OpenRead($r.archive)
+$zip=$null;$nodeStream=$null
 try{
- $entry=$zip.GetEntry('resources/app.asar.unpacked/dist-electron/runtime/node.exe')
- if(!$entry -or $entry.Length -ne $r.bytes){throw 'Original baseline Node entry required'}
+ if($keys -ceq 'archive,bytes,file,sha256'){
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip=[IO.Compression.ZipFile]::OpenRead($r.archive)
+  $entry=$zip.GetEntry('resources/app.asar.unpacked/dist-electron/runtime/node.exe')
+  if(!$entry -or $entry.Length -ne $r.bytes){throw 'Original baseline Node entry required'}
+  $nodeStream=$entry.Open()
+ }else{
+  $nodeStream=[IO.FileStream]::new($r.source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  if($nodeStream.Length -ne $r.bytes){throw 'Original packaged Node required'}
+ }
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
  $acl=[Security.AccessControl.FileSecurity]::new();$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
  foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','Allow'))}
  $output=[IO.FileStream]::new($r.file,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::FullControl,[IO.FileShare]::None,65536,[IO.FileOptions]::WriteThrough,$acl)
- try{$inputStream=$entry.Open();try{$inputStream.CopyTo($output);$output.Flush($true)}finally{$inputStream.Dispose()}}finally{$output.Dispose()}
+ try{$nodeStream.CopyTo($output);$output.Flush($true)}finally{$output.Dispose()}
  if((Get-Item -LiteralPath $r.file).Length -ne $r.bytes -or (Get-FileHash -LiteralPath $r.file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Original Node bytes required'}
-}finally{$zip.Dispose()}
+}finally{if($nodeStream){$nodeStream.Dispose()};if($zip){$zip.Dispose()}}
 [Console]::Write('extracted')
 `;
 
 /** Reuse the exact original baseline Node for the owned source frontend. This
- * extracts one public vendor executable; it never reads guest data, downloads
+ * copies matching admitted Host bytes or extracts one public vendor executable;
+ * it never reads guest data, downloads
  * another runtime, replaces a helper, or starts a model/API process. */
 export async function prepareCustomerWindowsOriginalSourceNode(lease: Awaited<ReturnType<typeof admitCustomerWindowsOriginalSourceLease>>) {
   await lease.assertLive();
@@ -66,7 +76,15 @@ export async function prepareCustomerWindowsOriginalSourceNode(lease: Awaited<Re
   };
   if (!await fs.promises.lstat(file).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; })) {
     await lease.assertLive();
-    if (await runCustomerWindowsVerification(extractNode, { archive: customerWindowsGuestArchivePath(),
+    if (customerWindowsHostTransport.bytes === row.bytes && customerWindowsHostTransport.sha256 === row.sha256) {
+      // A Host update can omit the old guest ZIP. Reuse only the already admitted
+      // packaged executable when it is byte-identical to the original Node tuple.
+      const source = await customerWindowsHostTransportFile();
+      await lease.assertLive();
+      if (await runCustomerWindowsVerification(extractNode, { source: source.file,
+        bytes: row.bytes, file, sha256: row.sha256 }) !== 'extracted') throw Error('Original Node extraction unavailable');
+      await source.verify();
+    } else if (await runCustomerWindowsVerification(extractNode, { archive: customerWindowsGuestArchivePath(),
       bytes: row.bytes, file, sha256: row.sha256 }) !== 'extracted') throw Error('Original Node extraction unavailable');
   }
   await witness();

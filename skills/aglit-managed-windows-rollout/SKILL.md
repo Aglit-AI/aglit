@@ -222,6 +222,10 @@ Compilation or a signed archive alone does not prove this: qualify normal
 prepare/promote, unchanged baseline identity/link count, and one visible changed
 action on the original VM after the stable staging owner is updated.
 
+### Windows private source preparation
+
+For `native-detach-source: sharing-violation`, keep the canonical source-preparation lease and use the reviewed native helper; do not rewrite shared cache files or bypass the single-link gate. The staged replacement guard needs metadata access, not data-read access, while `ReplaceFile` opens it exclusively. Capture owner, group and DACL explicitly; after replacement compare owner/group, protection and exact ACL bytes while allowing only Windows' informational DACL-auto-inherited marker, then require unchanged bytes and a new single-link identity.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
