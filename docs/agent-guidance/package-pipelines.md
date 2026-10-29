@@ -298,3 +298,7 @@ census passes. For interrupted prune, the exact outer retention store owner is
 also retained by exclusive rename. Original records and payloads stay intact;
 recovery neither accepts an install nor authorizes source retirement. Unknown
 commands, incomplete child joins and live owners remain protected.
+
+A retained native owner may predate the installed controller. Recovery loads
+only its exact committed native protocol after verifying the request-recorded
+SHA-256; never update the retained source or accept a newer interpretation.

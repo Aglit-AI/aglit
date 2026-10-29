@@ -65,9 +65,25 @@ def main():
     inputs = {row['path']: row['sha256'] for row in request['inputs']}
     need(len(inputs) == len(request['inputs']), 'Unique original frozen inputs required')
     digest = lambda value: hashlib.sha256(value).hexdigest()
-    for file in [core_file, native_file]:
-        need(inputs.get(str(Path(request['root']) / file.relative_to(ROOT)))
-             == digest(native.raw(file)), 'Original native protocol bytes required')
+    need(inputs.get(str(Path(request['root']) / core_file.relative_to(ROOT)))
+         == digest(native.raw(core_file)), 'Original native custody bytes required')
+    expected_native = inputs.get(str(Path(request['root']) / native_file.relative_to(ROOT)))
+    native_bytes = native.raw(native_file)
+    if digest(native_bytes) != expected_native:
+        # The controller may advance while a retained predecessor stays frozen.
+        # Load that request's exact committed protocol, never reinterpret its
+        # records using a newer native helper or alter the retained source.
+        historical = core.capture(['/usr/bin/git', '--no-optional-locks', '-C',
+            str(ROOT), 'show', request['source'] + ':scripts/deploy/native-pnpm-store.py'],
+            10, 1024**2, env={**os.environ, 'GIT_NO_LAZY_FETCH': '1',
+                             'GIT_OPTIONAL_LOCKS': '0'})
+        need(historical.returncode == 0 and not historical.stderr
+             and digest(historical.stdout) == expected_native,
+             'Exact committed original native protocol required')
+        spec = importlib.util.spec_from_file_location('retained_pnpm_frozen_protocol', native_file)
+        native = importlib.util.module_from_spec(spec)
+        exec(compile(historical.stdout, str(native_file), 'exec'), native.__dict__)
+        native.core = core
     owner_raw = native.raw(attempt / 'owner.json')
     owner = core.strict(owner_raw)
     need(set(owner) == {'kind', 'version', 'id', 'pid', 'parent', 'source',
