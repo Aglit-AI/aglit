@@ -1355,19 +1355,27 @@ const listProcessTreePids = async (
 
 const terminateGenerationAppRoot = async (
   rootPid: number | undefined,
-  options: { forceAfterMs?: number } = {}
+  options: { forceAfterMs?: number; reportPending?: boolean;
+    observeSignal?: (outcome: 'sent' | 'failed', nativeCode: string | null) => void } = {}
 ): Promise<boolean> => {
   if (!rootPid || !isPidAlive(rootPid)) {
     return true;
   }
+  const observe = (outcome: 'sent' | 'failed', error?: unknown) => {
+    const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+    const code = typeof value === 'string' && ['ESRCH','EPERM','EACCES','EINVAL','ENOSYS'].includes(value) ? value : null;
+    try { options.observeSignal?.(outcome, code); } catch { /* Observation cannot change shutdown. */ }
+  };
   try {
     process.kill(rootPid, 'SIGTERM');
-  } catch {
+    observe('sent');
+  } catch (error) {
+    observe('failed', error);
     return !isPidAlive(rootPid);
   }
   await waitForPidsToExit([rootPid], options.forceAfterMs ?? 1_500);
   if (isPidAlive(rootPid)) {
-    console.warn(
+    if (options.reportPending !== false) console.warn(
       `[DeploySupervisor] Generation Electron pid ${rootPid} did not exit after SIGTERM; leaving descendants running`
     );
     return false;
@@ -3583,7 +3591,17 @@ export class RuntimeGenerationSupervisor {
     }
     for (const child of this.children.values()) {
       if(this.options.developmentEntryPath&&(child.exitCode!==null||child.signalCode!==null))continue;
-      await terminateProcessTree(child.pid);
+      if (this.options.developmentEntryPath) {
+        // Let Electron main join its capture/renderer/native children itself.
+        // A pending root is judged only by the existing final 45s confirmation.
+        let admittedSource = false;
+        try { admittedSource = Boolean(process.platform === 'darwin' ? admittedCustomerDevelopmentSource() :
+          process.platform === 'win32' ? admittedWindowsDevelopmentSource() : undefined); } catch { /* No source diagnostics without admission. */ }
+        await terminateGenerationAppRoot(child.pid, { reportPending: false,
+          observeSignal: admittedSource ? (outcome, nativeCode) => {
+            console.info(JSON.stringify({kind:'aglit-development-root-signal-v1',pid:child.pid,outcome,nativeCode}));
+          } : undefined });
+      } else await terminateProcessTree(child.pid);
     }
     for (const generation of Object.values(this.state.generations)) {
       if (
