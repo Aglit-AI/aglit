@@ -34,10 +34,48 @@ runner source-profile adoption, recovery and a complete reader-aware native
 retirement policy still require separate evidence. No device, store or service
 state was changed by this source implementation.
 
-The appended PackageCD bootstrap reader profile covers the full recursive local
-literal-import graph (190 exact files and the same four absent routes), including
+The creation-checkpoint PackageCD bootstrap reader profile covered the recursive local
+literal-import graph (190 exact files and four absent routes), including
 the Windows helper's explicit PowerShell inputs. Earlier profiles and other
 reader families are retained unchanged. The policy module itself is the trusted
 profile root and is excluded from its own digest map to avoid a self-hash cycle.
 This prevents the shared receipt's new Windows import from making ordinary Mac
 or iOS maintenance an unknown reader; it does not certify a running installation.
+
+## Original owned build job instrumentation (source checkpoint)
+
+The shared original build path binds its in-process reservation and executes the fixed package launchers
+under a new Windows Job Object. The native child starts suspended with an
+explicit three-handle inheritance list and joins that job before its thread is
+resumed. No breakaway flag is enabled. A private child record is flushed before
+resume. The helper holds the original Node image by native identity and full
+digest plus the fixed build/heavy/low-resource entry sources through completion.
+This is a bounded launcher-input closure; normal package dependency, signing,
+privacy and native input admission remain independently required.
+
+The job polls its original parent handle, a six-hour deadline and the existing
+64 KiB launcher-output budget. Cancellation, timeout or failure can terminate
+only that newly created job. Completion records distinguish natural command
+exit, command failure, timeout, output pressure and held descendants, and are
+written only after querying the actual job's active count as zero. An absent
+PID alone is never closure evidence. Original command exit codes and stderr,
+including genuine disk-capacity exit 75 frames, are preserved for the existing
+caller. Signals/unknown native closure preserve original custody.
+
+The log handles explicitly request FILE_READ_ATTRIBUTES for GetFileSizeEx;
+see the [Microsoft API contract](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfilesizeex).
+This checkpoint does not implement original-output retirement or broaden
+historical descendant claims. Original Windows C# compilation, native execution
+in the registered Limited owner session and source-bound adoption remain
+required before claiming normal production coverage.
+
+New v2 asset witnesses additionally bind the exact successful owned-job
+completion and pre-resume child record to that same original origin, operation
+and asset producer. Both private records stay held through the native asset
+seal. Earlier v1 witnesses are preserved without retrospective job qualification.
+The package source-input list includes every new helper so normal Windows source
+supersession cannot ignore a change to this producer boundary.
+
+The owned-job checkpoint appends a 201-file/four-absence bootstrap profile,
+including the explicit fixed launchers and their recursive local imports. All
+18 earlier profiles and other reader families remain unchanged.

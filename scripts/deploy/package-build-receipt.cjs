@@ -81,6 +81,7 @@ async function begin(options) {
   const windowsOutput = platform === 'win' ? require('./windows-build-output-custody.cjs').begin({capsule,record,originalOperation:files.read(path.join(capsule,'original-operation.json'))}) : null;
   let expected = files.read(file), closed = false, published = false, archived = false, completedBytes;
   const reservation = { id, evidence: file, sha256: expected.sha256 };
+  if (windowsOutput) require('./windows-build-output-custody.cjs').bindReservation(windowsOutput,reservation);
   function update(fields) { const next = { ...record, ...fields }; files.replace(file, `${JSON.stringify(next)}\n`, expected); record = next; expected = files.read(file); }
   return {
     evidence: file, reservation, plannedOutputs: outputs,
