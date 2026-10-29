@@ -1,3 +1,4 @@
+import {admittedCustomerDevelopmentSource} from './customer-development-control';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -6,7 +7,7 @@ import {spawn} from 'node:child_process';
 import type {CustomerMacGuestLocalOwner} from '../api/src/services/user/customer-guest-local-owner';
 
 // sync-runtime-scripts.js verifies this pair before copying the source asset.
-export const customerCapturePermissionSourceSha256 = '1c22d78c8b64c349ec3428429f35083f68c18f1689c31ba0e3c3ff5659aad3c7';
+export const customerCapturePermissionSourceSha256 = '06dcf162fbfa74c966a07e2c41325467d655380af335061f8f5f989e17b7de17';
 const nodeKeys = ['dev','ino','uid','gid','mode','nlink','size','mtime_ns','ctime_ns'];
 const stable = (st: fs.BigIntStats) => [st.dev,st.ino,st.uid,st.gid,st.mode,st.nlink,st.size,st.mtimeNs,st.ctimeNs].map(String);
 const same = (a: unknown,b: unknown): boolean => {
@@ -26,6 +27,9 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
   if(process.platform!=='darwin'||deps.profile!==path.join(root,'profile'))throw Error('Native capture migration scope required');
   const live=async()=>{if(deps.signal.aborted)throw Error('Native capture migration cancelled');await deps.assertLive();};
   await live();
+  const development=admittedCustomerDevelopmentSource();
+  if(development&&(development.guestUid!==deps.owner.guestUid||development.vmId!==deps.owner.vmId))throw Error('Original source permission owner required');
+  development?.assertCurrent();
   const node=path.join(root,'Aglit AI.app/Contents/Resources/app.asar.unpacked/dist-electron/runtime/node');
   const script=path.resolve(path.dirname(deps.workerPath),'../scripts/managed-macos-tcc.py');
   if(!path.isAbsolute(deps.workerPath)||path.basename(deps.workerPath)!=='customer-mac-guest-worker.js')throw Error('Held native worker required');
@@ -39,16 +43,20 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
       return bytes;
     }finally{fs.closeSync(fd);}
   };
-  const nodeIdentity=()=>{const st=fs.lstatSync(node,{bigint:true});
-    if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(deps.owner.guestUid)||st.nlink!==1n||(st.mode&0o022n)!==0n||fs.realpathSync(node)!==node)throw Error('Canonical capture Node required');
+  const fileIdentity=(file:string)=>{const st=fs.lstatSync(file,{bigint:true});
+    if(!st.isFile()||st.isSymbolicLink()||st.uid!==BigInt(deps.owner.guestUid)||st.nlink!==1n||(st.mode&0o022n)!==0n||fs.realpathSync(file)!==file)throw Error('Canonical capture Node required');
     return Object.fromEntries(nodeKeys.map((key,i)=>[key,stable(st)[i]]));};
-  const expected=()=>({kind:'customer-native-capture-permissions-v1',owner:deps.owner,resolverSha256:customerCapturePermissionSourceSha256,node:nodeIdentity()});
+  const expected=()=>{development?.assertCurrent();return {kind:'customer-native-capture-permissions-v2',owner:deps.owner,resolverSha256:customerCapturePermissionSourceSha256,node:fileIdentity(node),
+    development:development?{bundleId:'ai.aglit-dev.desktop',executable:fileIdentity(path.join(development.workspace,'packages/desktop-app/.cache/dev-electron-dist/Aglit AI (Dev).app/Contents/MacOS/Electron'))}:null};};
   const receiptFile=path.join(deps.profile,'native-capture-permissions-v1.json');
   const receipt=()=>{let bytes:Buffer;try{bytes=protectedFile(receiptFile,deps.owner.guestUid,8192,true)}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw error;}
     try{const value=JSON.parse(bytes.toString('utf8'));
-      if(!value||Object.keys(value).sort().join(',')!=='kind,node,owner,resolverSha256'||value.kind!=='customer-native-capture-permissions-v1'||!same(value.owner,deps.owner)||
+      if(!value||!((Object.keys(value).sort().join(',')==='kind,node,owner,resolverSha256'&&value.kind==='customer-native-capture-permissions-v1')||(Object.keys(value).sort().join(',')==='development,kind,node,owner,resolverSha256'&&value.kind==='customer-native-capture-permissions-v2'))||!same(value.owner,deps.owner)||
         typeof value.resolverSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.resolverSha256)||!value.node||Object.keys(value.node).sort().join(',')!==[...nodeKeys].sort().join(',')||
         Object.values(value.node).some(item=>typeof item!=='string'||!/^\d{1,24}$/.test(item)))throw Error('Original capture migration receipt required');
+      if(value.development!==undefined&&value.development!==null){const extra=value.development;
+        if(!extra||Object.keys(extra).sort().join(',')!=='bundleId,executable'||extra.bundleId!=='ai.aglit-dev.desktop'||!extra.executable||Object.keys(extra.executable).sort().join(',')!==[...nodeKeys].sort().join(',')||Object.values(extra.executable).some(item=>typeof item!=='string'||!/^\d{1,24}$/.test(item)))throw Error('Original development permission receipt required');
+      }
       return value;
     }finally{bytes.fill(0);}
   };
@@ -66,7 +74,8 @@ export async function ensureCustomerGuestCapturePermissions(deps: {
     if(createHash('sha256').update(source).digest('hex')!==customerCapturePermissionSourceSha256)throw Error('Admitted capture migration source required');
     await live();if(!same(expected(),original)||!same(receipt(),saved))throw Error('Capture migration custody changed');
     // Stream held admitted bytes, never reopen a path as executable Python.
-    const python="import sys; _customer_admitted_source=sys.stdin.buffer.read(200001); __file__='managed-macos-tcc.py'; sys.argv=[__file__,'--customer-capture-upgrade']; exec(compile(_customer_admitted_source,__file__,'exec'))";
+    const mode=development?'--customer-capture-upgrade-development':'--customer-capture-upgrade';
+    const python="import sys; _customer_admitted_source=sys.stdin.buffer.read(200001); __file__='managed-macos-tcc.py'; sys.argv=[__file__,"+JSON.stringify(mode)+"]; exec(compile(_customer_admitted_source,__file__,'exec'))";
     const launcher="const {spawn}=require('node:child_process');const c=spawn('/usr/bin/python3',['-I','-B','-c',"+JSON.stringify(python)+"],{stdio:['pipe','inherit','inherit'],env:{HOME:require('node:os').userInfo().homedir,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});process.stdin.pipe(c.stdin);c.stdin.on('error',()=>{});for(const s of ['SIGTERM','SIGINT','SIGHUP'])process.on(s,()=>c.kill('SIGTERM'));c.once('error',()=>{process.exitCode=1;process.stdin.destroy()});c.once('close',n=>{process.exitCode=n===0?0:1;process.stdin.destroy()});";
     await new Promise<void>((resolve,reject)=>{
       const child=spawn(node,['-e',launcher],{env:{HOME:home,PATH:'/usr/bin:/bin:/usr/sbin:/sbin'},stdio:'pipe',detached:true,windowsHide:true});
