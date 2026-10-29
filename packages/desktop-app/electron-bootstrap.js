@@ -245,7 +245,33 @@ try {
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }
-  require(target);
+  // Packaged Windows Electron ignores a positional application root. Resolve
+  // supervised signed generations through installed native verification instead.
+  if (process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== undefined) {
+    if (computerUseRequested || wantsRuntimeSupervisor) throw new Error('Conflicting signed runtime launch mode');
+    const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
+      'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
+    const verified = require(nativeEntry).loadSignedRuntimeEntry();
+    if (Module._cache[verified.entryPath]) throw new Error('Signed runtime entry was already loaded');
+    // Compile the exact signed buffer, retaining ordinary CommonJS filenames,
+    // relative resolution, parent linkage and cycle/cache behavior.
+    const runtimeModule = new Module(verified.entryPath, module);
+    runtimeModule.filename = verified.entryPath;
+    runtimeModule.paths = Module._nodeModulePaths(path.dirname(verified.entryPath));
+    Module._cache[verified.entryPath] = runtimeModule;
+    try {
+      writeBootstrapLog(`signed_runtime_entry=${verified.entryPath}`);
+      runtimeModule._compile(verified.bytes.toString('utf8'), verified.entryPath);
+      runtimeModule.loaded = true;
+    } catch (error) {
+      delete Module._cache[verified.entryPath];
+      const childIndex = module.children.indexOf(runtimeModule);
+      if (childIndex >= 0) module.children.splice(childIndex, 1);
+      throw error;
+    }
+  } else {
+    require(target);
+  }
 } catch (error) {
   writeBootstrapLog(`require failed: ${error?.stack || error?.message || String(error)}`);
   throw error;

@@ -38,6 +38,7 @@ const entryPoints = {
   ),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
+  'runtime-native-entry': path.join(electronDir, 'runtime-native-entry.ts'),
   'runtime-generation-supervisor': path.join(
     packageDir,
     'api/src/services/deploy/runtime-generation-supervisor.ts'
@@ -56,7 +57,7 @@ const entryPoints = {
 if (controlPlaneOnly) {
   delete entryPoints['pipeline-controller-worker'];
   for (const name of Object.keys(entryPoints)) {
-    if (!['runtime-supervisor', 'runtime-generation-supervisor', 'public-desktop-activation-worker'].includes(name)) {
+    if (!['runtime-supervisor', 'runtime-generation-supervisor', 'runtime-native-entry', 'public-desktop-activation-worker'].includes(name)) {
       delete entryPoints[name];
     }
   }

@@ -11,6 +11,7 @@ const { sourceChangesSupportRuntimeRelease } = require('./utils/runtime-source-c
 const { packRuntimeRelease, sha } = require('../api/src/services/deploy/runtime-release.cjs');
 const stableFiles = [
   'electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
+  'electron/runtime-native-entry.js',
   'electron/persistent-desktop-publisher-renderer.js', 'electron/persistent-desktop-publisher-preload.js',
   'electron/persistent-desktop-publisher.html',
 ];
