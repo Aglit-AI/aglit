@@ -362,3 +362,13 @@ Nx API and Electron outputs are scoped separately so restoring API build artifac
 A fresh Chrome installation has no Preferences file. Initialize the real profile with the shared Windows Chrome initializer before running the official extension checker. Host and managed bootstrap own machine policy; the ordinary Desktop runtime verifies that policy and waits for the official extension instead of writing the protected Policies registry. Keep Chrome launches within the original VM and reuse its existing browser process.
 
 Exercise durable tool-result writes under the actual guest limited token. A 219-character receipt target passed path normalization but its longer temporary sibling failed in Windows FileStream, leaving tools executed without readable result files. Compact target-bound staging names passed both direct replacement and the normal write fence under elevated and limited guest tokens. Preserve atomic replacement, original ACLs, mutation fences and failed-write evidence; a successful host-side write or GetFullPath check does not prove the guest write path. Use a fresh product chat after repair and verify actual result reads and browser/computer behavior.
+
+
+For original Mac disk resizing, qualify the file operation inside the actual
+signed App Sandbox Host before touching the employee disk. Validate the result
+with Apple's independent native reader and full Recovery/volume identity
+comparison. A 1 GB increase overlaps the old Recovery extent; read from the
+original immutable ASIF directory while appending new chunks. The ASIF metadata
+chunk in the admitted image is `0xffffffff`, not an all-ones 64-bit sentinel.
+Fixture success is separate from the canonical tool request, real guest APFS
+growth, positive OS shutdown and subsequent normal application reopen.
