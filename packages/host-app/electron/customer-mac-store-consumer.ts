@@ -55,6 +55,7 @@ export class CustomerMacStoreConsumer {
   private readonly children=new Set<ChildProcess>();
   private cancellation=new AbortController();private closed=false;private busy=false;
   private vm?:CustomerMacStoreVm;private vmRecord?:Readonly<MacStoreGuestRecord>;
+  private addressStartup?:{vm:CustomerMacStoreVm;deadline:number;ready:boolean};
   private originalJson:string|null=null;private pending?:Promise<unknown>;
   constructor(private readonly deps:MacStoreConsumerDependencies){if(!isAdmittedCustomerMacStoreRuntime(deps.admission))throw denied()}
   private signal(){return AbortSignal.any([this.deps.signal,this.cancellation.signal])}
@@ -182,6 +183,9 @@ export class CustomerMacStoreConsumer {
     if(record.state!=='enrolled'&&!record.bootstrapStarted&&this.configuration(record).bootstrapArchiveSha256!==this.deps.admission.bootstrapArchiveSha256)throw Error('Original unfinished setup requires its admitted bootstrap archive');
     await assertCustomerMacStoreImageCapacity(this.deps.admission,record.nativeVmId,{mode:'resume',imageDigest:record.imageDigest,signal:this.signal(),onOwnedChild:this.owned});
     const vm=new CustomerMacStoreVm(this.deps.admission,{vmId:record.nativeVmId,configurationSha256:record.configurationSha256});this.vm=vm;this.vmRecord=record;
+    // Native running precedes the guest login agent's RPC listener. This one
+    // deadline belongs to this exact native occurrence, never to each retry.
+    this.addressStartup={vm,deadline:performance.now()+180000,ready:false};
     void vm.closed.then(()=>{if(this.vm===vm){this.vm=undefined;this.vmRecord=undefined}},()=>{});
     await vm.ready;await this.scope(record);await vm.assertLive();
     if(record.manuallyStopped){const current=await this.readCurrent(true);if(!current||JSON.stringify(current)!==JSON.stringify(record))throw denied();
@@ -237,7 +241,14 @@ export class CustomerMacStoreConsumer {
   }
   options(record:Readonly<MacStoreGuestRecord>):LocalMacGuestOptions {if(record.state!=='enrolled')throw denied();return{vmId:record.vmId,sshUser:'admin',sshIdentityFile:path.join(this.directory(record),'identity'),sshKnownHostsFile:path.join(this.directory(record),'known_hosts'),guestApiPort:49117}}
   provenance(record:Readonly<MacStoreGuestRecord>):Readonly<CustomerMacVendorProvenance>{return parseCustomerVendorProvenance({kind:'customer-mac-vendor-provenance-v1',imageDigest:record.imageDigest,vmId:record.vmId,restoreId:record.nativeVmId,configurationSha256:record.configurationSha256,bootstrapReceiptSha256:digest(JSON.stringify(record.bootstrapReceipt)),guestUuid:record.bootstrapReceipt?.actualGuestUuid})}
-  async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){await this.assertLive(record);return this.vm!.privateAddress({signal,deadline:performance.now()+30000,onOwnedChild:this.owned})}
+  async privateAddress(record:Readonly<MacStoreGuestRecord>,signal:AbortSignal){
+    await this.assertLive(record);const vm=this.vm!,startup=this.addressStartup;
+    const deadline=startup?.vm===vm&&!startup.ready?startup.deadline:performance.now()+30000;
+    const address=await vm.privateAddress({signal,deadline,onOwnedChild:this.owned});
+    await this.assertLive(record);if(this.vm!==vm)throw denied();
+    if(startup?.vm===vm)startup.ready=true;
+    return address;
+  }
   async readResources(){const record=await this.current();if(!record||!record.configurationSha256)throw Error('Create your mini computer first');const c=this.configuration(record);
     const limits={...customerVmResourceLimits(os.cpus().length,os.totalmem()),cpuMin:2,memoryMinMiB:4096};
     return{values:parseCustomerVmResources({cpuCount:c.cpuCount,memoryMiB:Number(c.memoryBytes)/1048576,display:{width:c.displayWidth,height:c.displayHeight}},limits),
