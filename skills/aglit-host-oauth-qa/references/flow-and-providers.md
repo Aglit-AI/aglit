@@ -43,6 +43,22 @@ currently supports third-party use or offers a free tier.
 
 ## Observed results at capture time
 
+- Windows recheck, October 29, 2026: the pinned CLIProxyAPI 8.0.39 Windows x64
+  helper launched with the shared OAuth adapter after adding Windows binary
+  admission and native ACL checks. For the requester's explicitly selected
+  account, Grok issued access and refresh tokens, returned an authenticated
+  `grok-4.7` catalog, and answered a bounded Responses request with HTTP 200 and
+  `42`. The browser displayed a manual completion code; this check delivered it
+  to the original state/PKCE-bound loopback callback. Do not count that manual
+  diagnostic delivery as installer UI, automatic callback or guest acceptance.
+  Claude's Google and email login methods both stopped at "We couldn’t verify
+  your browser" before token issuance. Muse's existing vendor device-login
+  command reached the selected account's password prompt after Google login
+  returned `google_oauth_auth`; no Muse token or billing result was observed.
+  The controller's Computer Use policy blocked iCloud Passwords, so its saved
+  credential was not accessed. These blockers do not establish a paid-tier
+  failure, absent credentials on another device, or Windows installer readiness.
+
 - Grok OAuth, authenticated account model listing, Responses inference, and actual
   Codex harness arithmetic succeeded. Three Grok models passed single screenshot
   grounding checks; one timed out. This does not prove full computer use or the
