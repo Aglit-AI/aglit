@@ -9,9 +9,9 @@ Resize queues one durable request for the enrolled original VM. It captures the
 VHDX identifier and Windows boot disk/OS partition geometry. A full shutdown and
 start applies growth; suspension/resume leaves the request pending. OpenVMM uses
 the inbox Windows virtual-disk API without installing Hyper-V or attaching the
-disk. Existing Hyper-V VMs use their original admitted native helper and require
-the VM to be Off with no checkpoints. Both adapters admit only dynamic VHDX disks
-and preserve the original disk identifier.
+disk. Resizing supports only OpenVMM, admits only dynamic VHDX disks and preserves
+the original disk identifier. The retained Hyper-V compatibility path does not
+advertise or implement this resize capability.
 
 After enrollment reconnects, the guest rechecks its enrollment, hardware, SID,
 disk identity and OS partition before extending C: through Windows Storage
