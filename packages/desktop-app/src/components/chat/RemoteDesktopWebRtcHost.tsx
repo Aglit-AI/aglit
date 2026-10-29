@@ -26,6 +26,7 @@ import {
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
+import { collectWebRtcAudioQualityStats } from './live-stream/webRtcAudioQualityStats';
 import {
   attachRemoteAudioTrack,
   stopRemoteAudioPlayback,
@@ -1247,6 +1248,7 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
     webrtcSessionId: connection.request.webrtcSessionId,
     peerConnectionState: connection.peer.connectionState,
     iceConnectionState: connection.peer.iceConnectionState,
+    audio: collectWebRtcAudioQualityStats(connection.peer, stats),
     capture: {
       readyState: captureTrack?.readyState,
       muted: captureTrack?.muted,
