@@ -47,10 +47,23 @@ const publicMessages = {
   SETUP_PROGRESS_UNAVAILABLE: 'Progress could not be refreshed. Reopen local setup to reconnect.',
   SETUP_STOP_FAILED: 'Your mini computer could not stop. Reopen setup and try again.',
   ENOENT: 'A file or program needed for setup couldn’t be found. Install the latest official Aglit release, then try again.',
+  local_customer_guest_required: "Aglit couldn’t verify this mini computer’s local setup connection. Reopen setup and try again.",
+  invalid_guest_configuration: "Choose an available model and check your AI’s setup details, then try again.",
+  guest_owner_login_required: "Sign in inside your mini computer to finish connecting its owner, then retry setup.",
+  guest_configuration_owner_changed: "Aglit couldn’t verify the original owner of this mini computer. Reopen setup to reconnect. Your mini computer and accounts are preserved.",
+  guest_browser_extension_disabled: "Enable the Aglit browser extension inside your mini computer, then retry setup.",
+  guest_browser_setup_failed: "Aglit couldn’t finish preparing the browser inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  guest_automation_preparation_failed: "Aglit couldn’t prepare control of other apps inside your mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  guest_configuration_pending: "Another AI setup step is still running. Wait for it to finish, then try again.",
+  guest_configuration_grant_unavailable: "The permission to apply your AI’s setup expired. Retry setup to reconnect.",
+  guest_default_tools_unavailable: "Aglit couldn’t load the built-in tools for your AI. Reopen setup and try again.",
+  preserved_root_configuration_mismatch: "Your saved AI settings differ from this mini computer’s existing settings. Reconnect using its existing settings.",
+  guest_configuration_unavailable: "Aglit couldn’t finish configuring your AI inside the mini computer. Retry setup. Your mini computer and accounts are preserved.",
+  unavailable: "Aglit couldn’t read the mini computer’s setup response. Retry setup to reconnect.",
   SETUP_UNKNOWN: 'Setup couldn’t finish. Try again.',
 } as const;
 
-export type CustomerSetupFailureDetails = Readonly<{ code: keyof typeof publicMessages | WindowsSaveFailureCode; message: string }>;
+export type CustomerSetupFailureDetails = Readonly<{ code: string; message: string }>;
 
 /** Only exact known causes cross the renderer boundary, including Electron's wrapper. */
 export function customerSetupFailureDetails(failure: unknown): CustomerSetupFailureDetails {
@@ -118,6 +131,14 @@ export function customerSetupFailureDetails(failure: unknown): CustomerSetupFail
   // Electron drops native Error.code; accept only its exact first-party wrapper.
   const nativeCode = failure instanceof Error ? Object.getOwnPropertyDescriptor(failure, 'code')?.value : undefined;
   const missingFile = nativeCode === 'ENOENT' || /^Error invoking remote method 'customer-first-party-setup': Error: ENOENT(?:: |$)/.test(message);
+  // Preserve only a bounded display code, never arbitrary exception text or stacks.
+  // Electron serializes the message but drops custom native Error fields.
+  const unwrapped = message.replace(/^Error invoking remote method 'customer-first-party-setup': Error: /, '');
+  const configurationCode = /^(?:Guest employee configuration failed|Guest browser setup verification failed): ([a-z][a-z0-9_]{0,95})$/.exec(unwrapped)?.[1];
+  const displayCode = configurationCode ?? (typeof nativeCode === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(nativeCode) ? nativeCode :
+    /^[A-Za-z][A-Za-z0-9_.-]{0,95}$/.test(unwrapped) ? unwrapped : undefined);
+  if (!knownCause && displayCode) return { code: displayCode, message: Object.hasOwn(publicMessages, displayCode)
+    ? publicMessages[displayCode as keyof typeof publicMessages] : displayCode };
   const code = knownCause ?? (missingFile ? 'ENOENT' : 'SETUP_UNKNOWN');
   return { code, message: publicMessages[code] };
 }
