@@ -131,6 +131,9 @@ check on the native app before accepting browser or purchase workflows.
 
 - In the managed macOS VM, use `pnpm run dev:lean-vm` before long local dev, mobile QA, or deploy loops to stop stale simulator/log-stream probes and booted simulators while keeping the packaged managed supervisor/tunnel running.
 - The expected VM steady state is Chrome plus local Aglit dev. Keep iOS Simulator shut down; mobile QA uses the attached physical phone through its registered host bridge.
+- Employee-device policy forbids installing or downloading Simulator components as well as booting them, including inside managed guests. A native asset compiler or component-preflight error is not authorization to install a runtime. Restore the source- and hash-validated original compiled-resource cache used by the mobile device build, then verify the actual archived resource hashes. Keep the selected device SDK and normal signing gates.
+- Attribute sudden capacity loss before purging a warm compiler lane. On October 29 an unrelated iOS runtime download and its generated data consumed the build reserve while native work was running. Non-Pipeline writers can exhaust that reserve even when Pipeline stops its own work. Preserve live owners; any authorized component retirement must use the exact native runtime identity and native uninstall tooling, with a fresh check for booted devices. Do not delete system asset directories by hand or disable the reserve guard.
+
 - Never stop, kill, or restart Chrome from lean-VM/dev tooling. Preserve the existing Chrome process, authenticated profiles, tabs, and extension state. Use `pnpm run dev:lean-vm -- --stop-screen-sharing` when CUA/screenshots are enough and VNC is not needed.
 - Do not stop packaged `/Applications/Aglit AI.app` on managed remote devices unless you are deliberately debugging packaged startup; the managed supervisor keeps the remote tunnel alive while local dev runs.
 
