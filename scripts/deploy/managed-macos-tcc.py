@@ -1677,6 +1677,19 @@ def write_customer_capture_permission_receipt(owner_file, owner_bytes, app, deve
             os.unlink(temporary)
 
 
+def inspect_customer_capture_scope():
+    # This read-only query uses the same original Node ancestry and enrolled
+    # guest proof as migration. A process-local Electron symbol cannot cross
+    # into that Node worker; live signed-code admission supplies the scope.
+    owner_file, owner_bytes, app, _ = customer_guest_capture_scope()
+    customer_capture_consent_launcher_grant(app)  # admission only; no TCC write
+    scope = customer_development_app_scope(owner_file, owner_bytes)
+    if owner_file.read_bytes() != owner_bytes:
+        raise RuntimeError('Customer capture enrollment changed during inspection')
+    print(json.dumps({'success': True, 'mode': 'customer-capture-scope',
+                      'development': scope[1] if scope is not None else None}))
+
+
 def upgrade_customer_capture_permissions(development=False):
     # Called once by the admitted selected worker, never a runtime tool or reopen
     # bootstrap. Only the exact canonical Node AX row and protected resolver change.
@@ -1988,6 +2001,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--customer-guest-bootstrap", action="store_true")
     parser.add_argument("--customer-development-bootstrap", action="store_true")
+    parser.add_argument("--customer-capture-scope", action="store_true")
     parser.add_argument("--customer-capture-upgrade", action="store_true")
     parser.add_argument("--customer-capture-upgrade-development", action="store_true")
     parser.add_argument("--guest-keepawake-only", action="store_true")
@@ -2027,6 +2041,11 @@ def main():
     parser.add_argument("--install-native-consent-helper-source",
                         help="Admin bootstrap only: install this base64-encoded shared helper at the fixed root-owned runtime path after granting native permissions.")
     args = parser.parse_args()
+    if args.customer_capture_scope:
+        if len(sys.argv) != 2:
+            parser.error("customer capture inspection requires its own fixed mode")
+        inspect_customer_capture_scope()
+        return
     if args.customer_capture_upgrade or args.customer_capture_upgrade_development:
         if len(sys.argv) != 2:
             parser.error("customer capture upgrade requires its own fixed mode")
