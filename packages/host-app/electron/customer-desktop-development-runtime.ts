@@ -162,12 +162,28 @@ async function run(){
   }finally{fs.rmSync(incoming,{recursive:true,force:true})}
  }else verifyApp();
  try{
- if(inspectLabel(devLabel))throw Error('Existing source owner preserved');
+ if(inspectLabel(devLabel,true))throw Error('Existing source owner preserved');
  if(appProcesses())throw Error('Existing development executable preserved');
  const oldPid=inspectLabel(label,true);
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
  assertActivationCapacity();
+ const registered=inspectLabel(devLabel,true);
+ if(registered!==undefined){
+  const previous=read(devPlist,65536);admittedLauncher(previous);
+  const specification=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist]));
+  const loaded=command('/bin/launchctl',['print','gui/'+uid+'/'+devLabel]);
+  const argumentsBlock=/^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(loaded);
+  const argumentsList=argumentsBlock?.[1].trim().split('\n').map(line=>line.trim());
+  if(registered!==0||!/^\tstate = (?:not running|exited)\s*$/m.test(loaded)||
+   !loaded.split('\n').includes('\tpath = '+devPlist)||!loaded.split('\n').includes('\tprogram = '+exe)||
+   !loaded.split('\n').includes('\tstdout path = '+path.join(runtime,'desktop.out.log'))||
+   !loaded.split('\n').includes('\tstderr path = '+path.join(runtime,'desktop.err.log'))||
+   JSON.stringify(argumentsList)!==JSON.stringify(specification.ProgramArguments)||
+   appProcesses()||!read(devPlist,65536).equals(previous)||inspectLabel(devLabel,true)!==0)throw Error('Original inactive source launcher changed');
+  current();command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);
+  if(inspectLabel(devLabel,true)!==undefined)throw Error('Original inactive source launcher remains registered');
+ }
  const xml=launcherXml(initial);
  if(exists(devPlist)){
   const previous=read(devPlist,65536);
@@ -175,7 +191,7 @@ async function run(){
    // A failed initial activation may be retried with a newer admitted source.
    // Only the source entry changes, while this original launcher is stopped.
    const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];
-   if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||previous.toString('utf8')!==launcherXml(entry)||inspectLabel(devLabel)||appProcesses())throw Error('Existing source launcher changed');
+   if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||previous.toString('utf8')!==launcherXml(entry)||inspectLabel(devLabel,true)||appProcesses())throw Error('Existing source launcher changed');
    const next=devPlist+'.incoming-'+crypto.randomUUID();fs.writeFileSync(next,xml,{flag:'wx',mode:0o600});
    try{current();if(!read(devPlist,65536).equals(previous))throw Error('Original source launcher changed');fs.renameSync(next,devPlist)}finally{if(exists(next))fs.unlinkSync(next)}
   }
@@ -203,7 +219,9 @@ async function run(){
   current();assertActivationCapacity();if(!read(plist,65536).equals(originalPlist))throw Error('Original supervisor plist changed');
   if(cancelled)throw Error('Source activation cancelled');
   if(oldPid!==undefined){command('/bin/launchctl',['bootout','gui/'+uid+'/'+label]);stopped=true;if(oldPid)await waitGone(oldPid);await waitOriginalGone()}
-  current();assertActivationCapacity();if(cancelled)throw Error('Source activation cancelled');command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
+  current();assertActivationCapacity();if(cancelled)throw Error('Source activation cancelled');
+  if(cancelled||appProcesses()||inspectLabel(devLabel,true)!==undefined||read(devPlist,65536).toString('utf8')!==xml)throw Error('Source launch ownership changed');
+  command('/bin/launchctl',['bootstrap','gui/'+uid,devPlist]);launched=true;
   const launchedAt=Date.now(),deadline=launchedAt+120000;while(Date.now()<deadline){if(cancelled)throw Error('Source activation cancelled');const ready=await status();if(ready){await health();current();process.stdout.write(JSON.stringify({state:'ready',generationSha256:ready.generationSha256}));return;}const failure=startupFailure();if(failure)throw failure;if(Date.now()-launchedAt>5000&&!inspectLabel(devLabel,true))throw Error('Desktop source launcher exited before readiness; inspect its private startup log');await delay(500)}throw Error('Development source runtime did not become ready');
  }catch(error){
   if(launched){const pid=inspectLabel(devLabel,true);if(pid){process.kill(pid,'SIGTERM');await waitGone(pid);await waitContainerGone();}if(pid!==undefined){if(inspectLabel(devLabel,true)!==0)throw Error('Development shutdown ownership changed');command('/bin/launchctl',['bootout','gui/'+uid+'/'+devLabel]);}await waitContainerGone();}
