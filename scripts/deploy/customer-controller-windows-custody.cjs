@@ -179,7 +179,7 @@ const sourcePreparationMethods=String.raw`
  // its owner, protection or any ACE. Compare every substantive field exactly.
  static bool EqualReplacedOwnerDacl(byte[] before,byte[] after){
   var a=new RawSecurityDescriptor(before,0);var b=new RawSecurityDescriptor(after,0);
-  if(a.Owner==null||b.Owner==null||!a.Owner.Equals(b.Owner)||!Object.Equals(a.Group,b.Group)||
+  if(a.Owner==null||b.Owner==null||!a.Owner.Equals(b.Owner)||!Object.Equals(a.Group,b.Group)||a.ResourceManagerControl!=b.ResourceManagerControl||
    (a.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)!=(b.ControlFlags&~ControlFlags.DiscretionaryAclAutoInherited)||a.DiscretionaryAcl==null||b.DiscretionaryAcl==null)return false;
   var first=new byte[a.DiscretionaryAcl.BinaryLength];var second=new byte[b.DiscretionaryAcl.BinaryLength];a.DiscretionaryAcl.GetBinaryForm(first,0);b.DiscretionaryAcl.GetBinaryForm(second,0);return EqualBytes(first,second);
  }
