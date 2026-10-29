@@ -1,7 +1,8 @@
 import './computer-use-environment';
 import 'reflect-metadata';
 import { registerNativeChatReads } from './native-chat-read';
-import { initializeComputerUse, isComputerUse } from './computer-use';
+import { initializeComputerUse, isComputerUse, isComputerUseHeaded } from './computer-use';
+import { setComputerUseWindowMode } from './computer-use-window';
 import { executeComputerUseControl } from '../api/src/services/sdk/computer-use-control';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
@@ -3574,7 +3575,7 @@ if (process.env.AGLIT_LOCAL_GUEST === '1' && process.platform === 'darwin') {
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
-  if (isComputerUse()) return true;
+  if (isComputerUse()) return !isComputerUseHeaded();
   // The desktop app is a bridge/runtime, so local development should not steal focus
   // merely because the dev stack restarted. Developers can opt into the local shell
   // explicitly when they are working on it.
@@ -10987,7 +10988,7 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, isCustomerVmOnlyHost() ? 'customer-setup-preload.js' : 'preload.js');
-  const windowTitle = isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
+  const windowTitle = isComputerUse() ? 'Aglit Computer Use' : isDev ? 'Aglit Mini Computer (Dev)' : 'Aglit Mini Computer';
   const disableBackgroundThrottling =
     parseBoolEnv(process.env.AGLIT_DISABLE_BACKGROUND_THROTTLING, false) ||
     shouldKeepManagedRendererHotWhenHidden();
@@ -12197,6 +12198,12 @@ if (shouldRunRuntimeSupervisor) {
       servicesInitialized = true;
       initializeComputerUse({
         permissions: getMacOSSetupPermissionStatus,
+        windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        setWindowMode: mode => setComputerUseWindowMode(mode, {
+          getWindow: () => mainWindow,
+          createWindow: () => createWindow({ mode: 'local' }),
+          focusWindow: () => focusMainApplicationWindow({ forceReveal: true }),
+        }),
         requestPermissions: async () => {
           const results = [];
           for (const permission of SETUP_PERMISSION_KINDS) results.push(await requestMacOSSetupPermission(permission));
@@ -12219,7 +12226,7 @@ if (shouldRunRuntimeSupervisor) {
         {
           const start = Date.now();
           logStartupMilestone('createWindow_start', { mode: 'local' });
-          await createWindow({ mode: 'local' });
+          if (!isComputerUse() || !mainWindow || mainWindow.isDestroyed()) await createWindow({ mode: 'local' });
           logStartupMilestone('createWindow_end', { durationMs: Date.now() - start });
         }
         if (process.platform === 'darwin' && !isComputerUse() && !isCustomerHostPackage() && !isCustomerVmOnlyHost()) {
