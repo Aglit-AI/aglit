@@ -4537,7 +4537,7 @@ module.exports=freeze({
         "scripts/deploy/mobile-version-allocation.cjs": "7aa522a6deed4065e62c2c5acdf733bba21bc636b072b85b1adc14d23f286491",
         "scripts/deploy/native-package-manager.cjs": "18f7cddc988c3eb724827cc7b945f3716c71d770e667e8d04af01f87fd6c4bbe",
         "scripts/deploy/native-pnpm-store.cjs": "566c8f4cbd86e4e6d083a0d362e331d572b130801209549151f65fcf3591c1ec",
-        "scripts/deploy/native-pnpm-store.py": "981b4e01d64fcaa86434a1f8535c1094f4286300427c63f301bb2e1b0607ef60",
+        "scripts/deploy/native-pnpm-store.py": "46b2b2c0d89b321262d3efa4a9704fe8c4a5f7d89a112e8cdef0ebaa591ca6cc",
         "scripts/deploy/package-build-dependencies.cjs": "6421ca6330061d3e13e71d1daf26c2ac12dde6f32f769be8c119ba8bda265b75",
         "scripts/deploy/package-build-receipt.cjs": "9069ab108a0c867fb61d4c830b4464e811c212fdf343573b619d243616793b55",
         "scripts/deploy/package-cd-capture-reader-policy.cjs": "ec65e68ef69ebc375eb0b3ba8aea4e5d73b6526fe448c7d116b19b656cfec784",
