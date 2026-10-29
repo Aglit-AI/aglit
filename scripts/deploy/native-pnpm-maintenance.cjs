@@ -25,15 +25,23 @@ function recoverRetained(){
  return {state:'completed'};
 }
 module.exports={recoverRetained};
+let diagnosticPhase='entry';
 if(require.main===module)try{
  const args=process.argv.slice(2),config=path.join(os.userInfo().homedir,'.aglit-ai/package-cd/config.json');
  need(process.platform==='darwin'&&args.length===2&&args[0]==='--prune'&&args[1]===config,'Canonical idle maintenance only');
+ diagnosticPhase='frozen-helper-source';
  const source=execFileSync('/usr/bin/git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim();
  for(const name of ['scripts/deploy/native-pnpm-maintenance.cjs','scripts/deploy/recover-native-pnpm-owner.py']){
   const committed=execFileSync('/usr/bin/git',['--no-optional-locks','show',source+':'+name],{cwd:root,timeout:10000,maxBuffer:1024*1024,env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0'}});
   need(fs.readFileSync(path.join(root,name)).equals(committed),'Frozen native recovery helper required');
  }
+ diagnosticPhase='namespace-recovery';
  recoverRetained();
+ diagnosticPhase='native-child';
  const result=spawnSync(process.execPath,[path.join(__dirname,'native-pnpm-store.cjs'),...args],{cwd:root,env:process.env,stdio:'inherit',shell:false});
  need(!result.error&&!result.signal&&Number.isInteger(result.status),'Original idle prune closure required');process.exitCode=result.status;
-}catch{console.error('Native pnpm maintenance deferred; original store/owners preserved.');process.exitCode=75;}
+}catch(error){
+ const codes={'Frozen native recovery helper required':'frozen-source-changed','Original retained native owner required':'retained-owner-unqualified','Retained native owner remains unconfirmed':'retained-owner-unconfirmed','Positive original namespace recovery required':'namespace-recovery-unconfirmed','Original idle prune closure required':'native-child-closure-unavailable'};
+ console.error(JSON.stringify({kind:'aglit-native-pnpm-refusal-v1',phase:diagnosticPhase,code:codes[error?.message]??'observation-unavailable'}));
+ console.error('Native pnpm maintenance deferred; original store/owners preserved.');process.exitCode=75;
+}

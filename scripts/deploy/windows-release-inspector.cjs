@@ -12,7 +12,7 @@ function memberRejectionDiagnostic(line,category){
  const raw=line.slice(start.length),row=JSON.parse(raw);
  closed(row,['kind','category','memberNameSha256','memberBytes','sourceFile','line','offset']);
  need(JSON.stringify(row)===raw&&row.kind==='aglit-release-member-rejection-v1'&&row.category===category);
- need(['email-address','private-key','access-token','credential-url','private-network','developer-profile'].includes(category));
+ need(['email-address','private-key','access-token','credential-url','private-network','developer-profile','private-identity'].includes(category));
  need(typeof row.memberNameSha256==='string'&&/^[a-f0-9]{64}$/.test(row.memberNameSha256)&&Number.isSafeInteger(row.memberBytes)&&row.memberBytes>=0&&row.memberBytes<=2*1024**3);
  need(row.sourceFile==='scan-github-release.py'&&Number.isSafeInteger(row.line)&&row.line>0&&row.line<=1000000&&row.offset===null);
  return start+JSON.stringify({kind:row.kind,category:row.category,memberNameSha256:row.memberNameSha256,memberBytes:row.memberBytes,sourceFile:row.sourceFile,line:row.line,offset:null})+'\n';

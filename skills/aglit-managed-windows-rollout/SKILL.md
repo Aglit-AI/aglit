@@ -222,6 +222,10 @@ Compilation or a signed archive alone does not prove this: qualify normal
 prepare/promote, unchanged baseline identity/link count, and one visible changed
 action on the original VM after the stable staging owner is updated.
 
+### Windows private source preparation
+
+For `native-detach-source: sharing-violation`, keep the canonical source-preparation lease and use the reviewed native helper; do not rewrite shared cache files or bypass the single-link gate. The staged replacement guard needs metadata access, not data-read access, while `ReplaceFile` opens it exclusively. Capture owner, group and DACL explicitly; after replacement compare owner/group, protection and exact ACL bytes while allowing only Windows' informational DACL-auto-inherited marker, then require unchanged bytes and a new single-link identity.
+
 ### Native guest SSH streams
 
 Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
@@ -241,6 +245,8 @@ user case, current source address and matched enrolled public-key options. Keep
 existing `restrict`, forced recovery commands and `DisableForwarding` protections.
 
 ## Recovery checks
+
+- Native public-asset receipt `failure.elapsedMs` includes discovery and live-pipe checks before the worker runner; a total above its outer timeout does not establish a late timer. A prior prepared receipt does not replace fresh validation on the next tool call: batch redundant read-only ACL checks before mutation/registration, retain full byte and native-owner proofs, and verify an actual native action rather than increasing every timeout or adding a TTL.
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
 - If a follow-up is queued but no tools follow it, inspect the exact provider error and local signer health/preflight. A running desktop does not prove the model proxy is listening. Recover the existing signer task, preserve active streams, then resume the original authorized task and verify activity newer than the handoff.

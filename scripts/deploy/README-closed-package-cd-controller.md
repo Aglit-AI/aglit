@@ -38,3 +38,19 @@ does not establish complete guest/physical-host idle custody, authorize a launch
 refresh or failed promotion, or transfer authority to generalized pipelines.
 Legacy adoption still needs its separate original native-work census, retirement,
 queue/gate/history certificate and encrypted device acceptance.
+
+## Installed watcher recovery
+
+For an interrupted installed watcher, use --inspect-watcher with the same
+canonical config and apply only that freshly inspected plan. The separate closed
+schema binds the original LaunchAgent bytes and current clean integrated source,
+as well as the retained watcher's original source revision. The installed folder
+may have advanced since its original witnessed startup; this does not establish
+that the old process loaded the current bytes.
+
+The same launcher, runner, all package-owner and journal leases, positive command
+closures, original identity and closed-process checks remain mandatory. An active
+legacy controller or retained native terminal proof requires its original recovery
+path. Reconciliation archives the exact watcher marker inode; it does not invent
+a native watcher terminal proof, alter the selected generation, start work or
+change gates, accounts, identity or publication outcomes.

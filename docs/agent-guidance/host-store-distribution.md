@@ -30,9 +30,16 @@ an old profile does not change identity. Moving a legacy installation into a Sto
 profile still needs explicit in-place enrollment preservation and actual native
 acceptance; source removal does not certify an installed app migration.
 
-Delete `Aglit-AI/host-app-release` and `Aglit-AI/host-app-release-canary` only after
-merged source, actual installed runtime/controller adoption, live website/API
-readback and the original canary/profile checks show no remaining consumers.
-Preserve active frozen runs and historical receipts. The production repository
-was empty during inspection; Canary retained historical Mac installers. Do not
-infer installed adoption or native command closure from a disabled pipeline.
+`Aglit-AI/host-app-release` and `Aglit-AI/host-app-release-canary` were deleted
+on October 29, 2026 at Allen's explicit follow-up request. GitHub returned 204
+for each DELETE and 404 for each authenticated readback. The production repository
+was empty; the canary repository's historical Mac installers were removed with it.
+Do not recreate these repositories or restore Host GitHub publication.
+
+Historical profile selectors and receipt validation may still contain their old
+URLs as data. Those strings preserve namespaces and existing identities; they
+are never a reason to fetch a removed repository or switch to a different feed.
+The update-poll writer now admits only Desktop events and repositories; existing
+historical journal records remain intact. Live pipeline adoption and installed
+Store migration remain separate acceptance work; repository deletion is not proof
+that either has completed.

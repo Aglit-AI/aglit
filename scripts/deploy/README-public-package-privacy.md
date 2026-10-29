@@ -1,5 +1,46 @@
 # Public package privacy admission
 
+Use `pnpm run release <cli|desktop-app|host-app> [release options]`. The native
+targets retain their saved-build, signing, source, custody and progression
+requirements. `pnpm run release cli --check` exercises the same CLI artifact
+inspection without uploading. Unknown targets and options fail closed.
+
+The canonical deployer OS store must contain `release-privacy-policy`, a private
+JSON object with exactly `version: 1` and a nonempty `privateLiterals` list. Keep
+personal names, account aliases and private contact values there, never in Git,
+public receipts or command arguments. Provision the same policy to each original
+publisher through `scripts/dev/deployer-secrets.cjs`. Missing or invalid policy
+blocks publication. Its bounded contents cross only the private inspector pipe.
+Raw, escaped and UTF-16 artifact views use those literals alongside the normal
+email, credential, private-key, profile-path and private-network checks. Public
+vendor provenance remains exact; it does not authorize modified private bytes.
+
+CLI publication snapshots only its six admitted text files. The complete gzip
+and tar framing, metadata, names, padding and payload are inspected; alternate
+members, links, binary payloads and trailing streams reject. Build scripts and
+private manifest fields are omitted. The publisher passes a directory to npm:
+publishing an absolute tarball path can leak it in `_from` and `_resolved` even
+when every packaged file is clean. Public registry readback checks the exact
+version, integrity, absence of those fields, private identities, and the fixed
+service publisher (`aglit-ai-dev`, `developers@aglit.ai`). This registry-managed
+public service contact is separate from emails packaged in the artifact. An
+accepted upload is reported separately from availability and passing readback;
+npm's own scanning can delay installation.
+
+GitHub release bodies, authors and asset uploaders are checked before promotion.
+Only `github-actions[bot]` and the company app `aglit-ai-release-publisher[bot]` are
+admitted. Personal publisher credentials leave the draft private and fail before
+asset upload. Appends to an already public release additionally qualify the
+authenticated upload actor before any asset becomes public. Existing personal
+release metadata cannot be changed into bot authorship by editing the body.
+
+These checks reject the known private-data classes, configured identity literals
+and unsupported artifact shapes. They cannot prove absence of every possible
+personal name, novel credential format or arbitrary encoded secret. Configure
+identity literals, retain the strict file/source allowlists and inspect the
+actual final artifact and public metadata. Do not describe regex scanning alone
+as a universal guarantee or silently waive a finding.
+
 Both `host-app` and `desktop-app` GitHub releases use `scan-github-release.py`
 before the first draft upload. The independent master-only publication workflow
 downloads the exact draft assets and runs the same native inspection again.
