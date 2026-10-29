@@ -24,6 +24,18 @@
     "./pipeline-command": {
       "types": "./src/contracts/customer-host-pipeline-command.d.cts",
       "default": "./src/contracts/customer-host-pipeline-command.cjs"
+    },
+    "./contracts/account-model-default": {
+      "types": "./dist/contracts/account-model-default.d.ts",
+      "default": "./dist/contracts/account-model-default.js"
+    },
+    "./contracts/customer-oauth-account": {
+      "types": "./dist/contracts/customer-oauth-account.d.ts",
+      "default": "./dist/contracts/customer-oauth-account.js"
+    },
+    "./contracts/customer-mac-store-engine": {
+      "types": "./dist/contracts/customer-mac-store-engine.d.ts",
+      "default": "./dist/contracts/customer-mac-store-engine.js"
     }
   },
   "devDependencies": {
