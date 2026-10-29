@@ -66,4 +66,4 @@ Computer Use starts with Anywhere Access disabled and a new per-install device
 identity. It never adopts a managed guest's key or changes its registration.
 
 See [architecture and acceptance](../../docs/computer-use.md). The source CLI can
-be inspected without installation using `node packages/aglit-cli/bin/aglit.cjs --help`.
+be inspected without installation using `node packages/cli/bin/aglit.cjs --help`.

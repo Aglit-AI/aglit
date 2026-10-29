@@ -606,7 +606,7 @@ importers:
         specifier: 0.35.5
         version: 0.35.5
 
-  packages/aglit-cli:
+  packages/cli:
     dependencies:
       yauzl:
         specifier: 3.4.0
