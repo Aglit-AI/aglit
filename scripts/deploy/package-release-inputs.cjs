@@ -313,6 +313,8 @@ function releaseInputs(packageName,platform,readManifest){
   for(const relative of ['packages/host-setup-shared','packages/types','scripts/vm/'+(platform==='mac'?'mac':'windows'),'scripts/sync','scripts/dev','scripts/install','packages/desktop-app/scripts/utils/build-info-fingerprint.js'])paths.add(relative);
   for(const relative of platform==='win'?[...WINDOWS_DEPLOY_INPUTS,...WINDOWS_INSPECTION_INPUTS]:['scripts/deploy'])paths.add(relative);
   if(platform==='win'){
+   // Host bundles the same fixed clone source even when the Windows branch never executes it.
+   paths.add('scripts/deploy/clone-controller-app.py');
    paths.add('packages/desktop-app/native');
    // Public fleet exclusions derive from this registry; full setup copies this signer.
    paths.add('packages/pipeline-app/data/managed-device-registry.json');

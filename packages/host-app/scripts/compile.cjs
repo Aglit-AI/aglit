@@ -16,6 +16,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative==='packages/host-app/windows-store-identity.json')return true;
+ // Fixed same-volume clone primitive used by the admitted development shell migration.
+ if(relative==='scripts/deploy/clone-controller-app.py')return true;
  // Native account clients are shared with the guest; other proxy-service source stays outside the Host.
  if(['oauth-proxy-library.ts','grok-browser-oauth.ts','codex-account-models.ts'].some(name=>relative==='packages/model-proxy-service/src/'+name))return true;
  if(['scripts/vm/windows/provision-windows-virtual-disk.ps1','scripts/vm/windows/repair-new-windows-virtual-disk-boot.ps1','scripts/vm/windows/complete-new-windows-guest-boot.ps1'].includes(relative))return true;
