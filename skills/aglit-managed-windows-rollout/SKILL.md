@@ -242,6 +242,8 @@ existing `restrict`, forced recovery commands and `DisableForwarding` protection
 
 ## Recovery checks
 
+- Native public-asset receipt `failure.elapsedMs` includes discovery and live-pipe checks before the worker runner; a total above its outer timeout does not establish a late timer. A prior prepared receipt does not replace fresh validation on the next tool call: batch redundant read-only ACL checks before mutation/registration, retain full byte and native-owner proofs, and verify an actual native action rather than increasing every timeout or adding a TTL.
+
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
 - If a follow-up is queued but no tools follow it, inspect the exact provider error and local signer health/preflight. A running desktop does not prove the model proxy is listening. Recover the existing signer task, preserve active streams, then resume the original authorized task and verify activity newer than the handoff.
 - Windows PowerShell converts native stderr into ErrorRecord. With ErrorActionPreference Stop, even a Node warning can terminate a foreground signer. Generated signer launchers explicitly use Continue for the native process and propagate LASTEXITCODE. Verify this with a disposable native stderr probe; never kill the shared signer to test recovery.
