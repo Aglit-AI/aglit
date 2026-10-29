@@ -37,10 +37,39 @@ permission is required and is not changed by inspection.
 The Windows implementation verifies the system `consent.exe` Microsoft
 signature, original process creation time, interactive session and window. It
 handles accessible English Yes/No UAC dialogs on the existing `Default` desktop
-through UI Automation. It neither switches desktops nor changes UAC policy.
-Secure desktop returns `secure_desktop_unavailable`; unavailable UI Automation
-access, credentials, unknown layouts and ambiguous windows fail closed. This
-does not provide secure-desktop support.
+through UI Automation. Without native broker admission, secure desktop returns
+`secure_desktop_unavailable`. Unavailable UI Automation access, credentials,
+unknown layouts and ambiguous windows fail closed.
+
+## Windows secure-desktop development admission
+
+The native `windows-system-prompt` broker has an explicit administrator bootstrap.
+It copies the exact compiled executable and its hash-bound plan into a new
+SYSTEM/Administrators-only directory, registers a task with a six-minute hard
+execution limit, and admits only the original backend PID, process birth, SID
+and session for five minutes. IPC also requires an ephemeral HMAC capability,
+fresh nonce and timestamp; identifying metadata alone grants no access. The
+bootstrap never changes UAC policy or the existing desktop's permissions.
+
+Only the fixed `inspect`/`respond` operations reach a short-lived SYSTEM worker
+on that session's Winlogon desktop. The worker verifies Microsoft's signature
+on system `consent.exe` and uses the same original-dialog validation as the
+ordinary handler. It never targets LogonUI, editable credential fields or
+caller-specified processes. Native workers run inside a kill-on-close job. Backend
+exit, expiry or authenticated close ends the admission; the retained elevated
+installer then removes the exact task and staging files it created.
+
+`build-windows-system-prompt-broker.cjs` compiles the native source and prints its
+public hash. `dev-windows-system-prompt.ts` is an interactive development entry:
+bundle it with the task's compiler and run it with the compiled executable path
+in a console that retains stdin. It requests the initial administrator approval,
+then accepts JSON lines for the actual `inspect_system_prompt` and
+`respond_system_prompt` actions. Its fixed `open_uac` command requests only the
+Windows-signed `whoami.exe /?` help command; `close` tears down the admission.
+The source entry's local operator admission is separate from production agent
+enrollment. A normal provider has no broker authority until its native bootstrap
+explicitly admits the current process. This development adapter does not install
+a permanent production service or qualify production packaging.
 
 Each native operation is bounded by a 12-second subprocess deadline and a
 bounded accessibility tree. Native process/window identity stays in backend

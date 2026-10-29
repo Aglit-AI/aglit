@@ -1,5 +1,6 @@
-/** Same-desktop Windows consent only. No policy changes, desktop switching,
- * credentials, elevation, injected input or caller-selected windows. */
+/** Trusted Windows consent UI. The ordinary caller remains on Default; only
+ * the administrator-admitted SYSTEM worker can inspect its Winlogon desktop.
+ * No policy changes, credentials or caller-selected windows are accepted. */
 export const windowsSystemPromptProgram = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 try {
@@ -18,6 +19,8 @@ public static class AglitSystemPrompt {
  delegate bool Visitor(IntPtr window,IntPtr state);
  [DllImport("user32.dll")]static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
  [DllImport("user32.dll")]static extern bool CloseDesktop(IntPtr desktop);
+ [DllImport("user32.dll")]static extern IntPtr GetThreadDesktop(uint thread);
+ [DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern bool GetUserObjectInformation(IntPtr handle,int index,StringBuilder value,uint length,out uint needed);
  [DllImport("user32.dll")]static extern bool EnumWindows(Visitor visitor,IntPtr state);
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr window);
@@ -39,7 +42,9 @@ public static class AglitSystemPrompt {
  public static bool Interactive(){
   if(Process.GetCurrentProcess().SessionId<=0)return false;
   var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;
-  try{uint needed;var name=new StringBuilder(256);return GetUserObjectInformation(desktop,2,name,512,out needed)&&name.ToString()=="Default";}
+  try{uint needed;var name=new StringBuilder(256);var own=new StringBuilder(256);
+   return GetUserObjectInformation(desktop,2,name,512,out needed)&&GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()),2,own,512,out needed)&&
+    name.ToString()==own.ToString()&&(name.ToString()=="Default"||(name.ToString()=="Winlogon"&&System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem));}
   finally{CloseDesktop(desktop);}
  }
  sealed class Dialog {

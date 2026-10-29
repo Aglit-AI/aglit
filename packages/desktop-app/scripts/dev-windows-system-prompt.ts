@@ -1,0 +1,118 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { SystemPromptService } from '../api/src/services/core/system-prompt/system-prompt-service';
+import { admitWindowsSystemPromptBroker, requestWindowsSystemPromptBroker,
+  closeWindowsSystemPromptBroker } from '../api/src/services/core/system-prompt/windows-system-prompt-broker';
+
+// Interactive local developer entry, not a test runner or production enrollment.
+// Build with esbuild --bundle --platform=node; pass the built native executable.
+const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+const executable = path.resolve(process.argv[2] ?? '');
+const env = { ...process.env };
+for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+function shellArgs(code: string): string[] {
+  return ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand',
+    Buffer.from("$ProgressPreference='SilentlyContinue';" + code, 'utf16le').toString('base64')];
+}
+function native(code: string, input: unknown): string {
+  return execFileSync(shell, shellArgs(code), { input: JSON.stringify(input), env, windowsHide: true,
+    timeout: 10000, maxBuffer: 4096 }).toString();
+}
+const write = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
+const service = new SystemPromptService();
+const scope = { agentId: 'local-development-operator', sessionId: randomUUID() };
+const launchers = new Set<ReturnType<typeof spawn>>();
+let closing: Promise<void> | undefined;
+let installer: ReturnType<typeof spawn> | undefined;
+let installerDone: Promise<unknown> | undefined;
+let sourceFile: string | undefined;
+let sourceDirectory: string | undefined;
+const id = randomUUID();
+
+async function close(): Promise<void> {
+  if (closing) return closing;
+  closing = (async () => {
+    service.close();
+    try { await closeWindowsSystemPromptBroker(); } catch { write({ stage: 'broker_close_unconfirmed' }); }
+    if (installerDone) await Promise.race([installerDone, new Promise(resolve => setTimeout(resolve, 10000))]);
+    for (const child of launchers) if (child.exitCode === null) write({ stage: 'pending_uac_request', pid: child.pid });
+    if (sourceFile && fs.existsSync(sourceFile)) fs.unlinkSync(sourceFile);
+    if (sourceDirectory && fs.existsSync(sourceDirectory)) fs.rmdirSync(sourceDirectory);
+    write({ stage: 'closed', nativeInstallerExited: installer?.exitCode !== null });
+  })();
+  return closing;
+}
+
+async function main(): Promise<void> {
+  if (process.platform !== 'win32' || !executable.endsWith('PromptBroker.exe') || !fs.statSync(executable).isFile()) {
+    throw new Error('Built Windows prompt broker required.');
+  }
+  const identity = JSON.parse(native(`$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$p=Get-Process -Id $r.pid;
+@{sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;birth=$p.StartTime.ToUniversalTime().ToFileTimeUtc().ToString();session=$p.SessionId}|ConvertTo-Json -Compress`, { pid: process.pid }));
+  const key = randomBytes(32);
+  const expires = Date.now() + 300000;
+  const plan = { id, ownerPid: process.pid, birth: identity.birth, sid: identity.sid, session: identity.session,
+    expires: new Date(expires).toISOString(), key: key.toString('hex'),
+    sourceSha256: createHash('sha256').update(fs.readFileSync(executable)).digest('hex') };
+  sourceDirectory = path.join(path.dirname(executable), 'admission-' + id);
+  sourceFile = path.join(sourceDirectory, 'plan.json');
+  native(`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;
+if(Test-Path -LiteralPath $r.directory){throw 'New admission directory required'}
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$acl=[Security.AccessControl.DirectorySecurity]::new();$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);
+foreach($who in @($sid,[Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}
+[IO.Directory]::CreateDirectory($r.directory,$acl)|Out-Null;[IO.File]::WriteAllText((Join-Path $r.directory 'plan.json'),$r.content,[Text.UTF8Encoding]::new($false))`,
+    { directory: sourceDirectory, content: JSON.stringify(plan) });
+  admitWindowsSystemPromptBroker({ id, key, expires }); key.fill(0);
+  const hash = createHash('sha256').update(fs.readFileSync(sourceFile)).digest('hex');
+  // Values are passed through stdin JSON, not interpreted as PowerShell source.
+  const bootstrap = `$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;
+try{$p=Start-Process -FilePath $r.executable -ArgumentList @('--install',('"'+$r.plan+'"'),$r.sha256) -Verb RunAs -PassThru -Wait -WindowStyle Hidden;exit $p.ExitCode}catch{exit 1}`;
+  installer = spawn(shell, shellArgs(bootstrap), { env, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  installer.stdin!.end(JSON.stringify({ executable, plan: sourceFile, sha256: hash }));
+  installerDone = new Promise(resolve => installer!.once('close', code => { write({ stage: 'installer_exited', code }); resolve(code); }));
+  write({ stage: 'administrator_setup_pending', expires_in_seconds: 300,
+    backendPid: process.pid, installerPid: installer.pid, admissionId: id });
+  const deadline = Date.now() + 90000;
+  let ready = false;
+  while (Date.now() < deadline && installer.exitCode === null) {
+    try {
+      const receipt = await requestWindowsSystemPromptBroker({ operation: 'inspect' });
+      if (receipt && typeof receipt === 'object' && 'status' in receipt) {
+        write({ stage: 'native_readiness', receipt });
+        ready = true; break;
+      }
+    } catch { /* Read-only readiness can wait for initial administrator approval. */ }
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  if (!ready) throw new Error('Administrator-admitted broker did not become ready.');
+  fs.unlinkSync(sourceFile); fs.rmdirSync(sourceDirectory); sourceFile = undefined; sourceDirectory = undefined;
+  write({ stage: 'ready', admissionId: id });
+  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of input) {
+    if (line.length > 4096) { write({ error: 'Bounded development command required.' }); continue; }
+    try {
+      const command = JSON.parse(line);
+      if (Object.keys(command).join(',') === 'action' && command.action === 'open_uac') {
+        const launcher = spawn(shell, shellArgs(`try{$p=Start-Process -FilePath 'C:\\Windows\\System32\\whoami.exe' -ArgumentList '/?' -Verb RunAs -PassThru -Wait -WindowStyle Hidden;exit 0}catch{exit 1}`),
+          { env, windowsHide: true, stdio: 'ignore' });
+        launchers.add(launcher);
+        launcher.once('close', code => { launchers.delete(launcher); write({ stage: 'uac_request_exited', pid: launcher.pid, code }); });
+        write({ stage: 'uac_requested', pid: launcher.pid });
+      } else if (Object.keys(command).join(',') === 'action' && command.action === 'close') {
+        input.close(); break;
+      } else {
+        const result = await service.execute(scope, command, async () => {
+          if (closing || Date.now() >= expires) throw new Error('Original developer admission expired.');
+        });
+        write({ action: command.action, ...result });
+      }
+    } catch { write({ error: 'Invalid development command or unavailable operation.' }); }
+  }
+  await close();
+}
+process.once('SIGINT', () => { void close(); });
+process.once('SIGTERM', () => { void close(); });
+main().catch(async () => { write({ stage: 'development_session_failed' }); await close(); process.exitCode = 1; });

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { macSystemPromptProgram } from './mac-system-prompt-program';
 import { windowsSystemPromptProgram } from './windows-system-prompt-program';
+import { requestWindowsSystemPromptBroker } from './windows-system-prompt-broker';
 
 type Scope = { agentId: string; sessionId: string };
 type Response = 'allow_once' | 'deny';
@@ -41,7 +42,10 @@ async function nativeRequest(request: NativeRequest, signal?: AbortSignal): Prom
     child.stdin?.on('error', () => {});
     child.stdin?.end(mac ? undefined : JSON.stringify(request));
   });
-  const value = JSON.parse(raw);
+  let value = JSON.parse(raw);
+  if (!mac && value?.status === 'unavailable' && value.reason === 'secure_desktop_unavailable') {
+    value = await requestWindowsSystemPromptBroker(request, signal) ?? value;
+  }
   const keys = Object.keys(value).sort().join(',');
   if (keys === 'status' && ['none', 'responded'].includes(value.status)) return value;
   if (keys === 'reason,status' && value.status === 'unavailable' && reasons.has(value.reason)) return value;
