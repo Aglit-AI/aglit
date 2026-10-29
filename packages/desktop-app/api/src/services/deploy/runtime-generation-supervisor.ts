@@ -5504,29 +5504,31 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error('A runtime transition started while validating the build');
     }
     const previous = this.getActiveGeneration();
-    if (previous?.initialSetup?.state === 'pending' &&
-        await this.startInitialCustomerDevelopmentSetup(previous, resolvedEntry)) return;
     const nativeSource = process.platform==='darwin'?admittedCustomerDevelopmentSource():
       process.platform==='win32'?admittedWindowsDevelopmentSource():undefined;
     let warmSource: {assertCurrent():void;close():void}|undefined;
     let sourceOwnerSnapshot:string|undefined,sourceConfigurationSnapshot:string|undefined;
     // Initial setup and public/managed admission retain their full canaries.
-    // A configured original source guest rotates API code under retained native
-    // custody; tool/provider/capture readiness remains separately observable.
-    if(nativeSource&&!isManagedRuntimeSupervisor()&&this.getCustomerGuestService()&&
-      previous?.status==='ready'&&previous.developmentEntryPath){
+    // A configured original source guest rotates or reconnects API code under
+    // retained native custody, including after its prior process closed. Tool,
+    // provider and capture readiness remain separately observable.
+    if(nativeSource&&!isManagedRuntimeSupervisor()&&this.getCustomerGuestService()){
       const owner=readCustomerGuestLocalOwner(PathManager.getUserDataPath());
       const configuration=await this.storageManager.get('customer-local-guest-configuration-v1','agent');
-      if(!owner||!matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)||
+      if(!owner||configuration&&!matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)||
         ('owner' in nativeSource?JSON.stringify(nativeSource.owner)!==JSON.stringify(owner):
           owner.kind!=='customer-local-guest-owner-v1'||nativeSource.vmId!==owner.vmId||nativeSource.guestUid!==owner.guestUid))
         throw Error('Original configured development guest required');
       if(this.isClosing||this.promotionInFlightGenerationId||this.activeRecoveryPromise||this.getActiveGeneration()!==previous)
         throw Error('A runtime transition started during source admission');
-      sourceOwnerSnapshot=JSON.stringify(owner);sourceConfigurationSnapshot=JSON.stringify(configuration);
-      warmSource=holdDevelopmentCustomerWorker(resolvedEntry);
-      try{warmSource!.assertCurrent()}catch(error){warmSource!.close();throw error;}
+      if(configuration){
+        sourceOwnerSnapshot=JSON.stringify(owner);sourceConfigurationSnapshot=JSON.stringify(configuration);
+        warmSource=holdDevelopmentCustomerWorker(resolvedEntry);
+        try{warmSource!.assertCurrent()}catch(error){warmSource!.close();throw error;}
+      }
     }
+    if (!warmSource && previous?.initialSetup?.state === 'pending' &&
+        await this.startInitialCustomerDevelopmentSetup(previous, resolvedEntry)) return;
     const id = `dev-${now().toString(36)}`;
     this.promotionInFlightGenerationId = id;
     try {

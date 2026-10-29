@@ -27,6 +27,8 @@ import {
 
 protectConsoleOutput();
 
+let closeFailedDevelopmentStartup:(()=>Promise<void>)|undefined;
+
 type CaptureTarget = PersistentDesktopPublisherOrchestration & { requestedAt: number };
 
 const pendingCaptureTargets = new Map<number, CaptureTarget>();
@@ -245,10 +247,8 @@ app
     let sourceControl: {close():Promise<void>} | undefined;
     const windowsControllerSource=windowsSourceAdmission?.takeInitialGeneration();
     if (developmentEntryPath) {
-      let shuttingDown = false;
-      const shutdown = async () => {
-        if (shuttingDown) return;
-        shuttingDown = true;
+      let cleanup:Promise<void>|undefined;
+      closeFailedDevelopmentStartup=()=>cleanup??=(async()=>{
         const errors: unknown[] = [];
         for (const close of [
           () => sourceControl?.close(),
@@ -257,14 +257,15 @@ app
         ]) {
           try { await close(); } catch (error) { errors.push(error); }
         }
-        if (errors.length) {
-          // An unconfirmed native/child cleanup retains the controller owner.
-          // Exiting here would turn the selected Electron generation into an
-          // orphan and prevent the Host's normal stop/join from completing.
-          console.error('[RuntimeSupervisor] Original development shutdown remains unconfirmed:', errors[0]);
-          return;
+        if(errors.length)throw errors[0];
+      })();
+      const shutdown = async () => {
+        try{await closeFailedDevelopmentStartup!();app.exit(0)}
+        catch(error){
+          // Retain the controller until all original children/native workers
+          // have confirmed closure; startup failure follows the same boundary.
+          console.error('[RuntimeSupervisor] Original development shutdown remains unconfirmed:',error);
         }
-        app.exit(0);
       };
       process.once('SIGTERM', () => {
         void shutdown();
@@ -374,12 +375,19 @@ app
       void supervisor?.focusActiveGeneration();
     });
   })
-  .catch((error: unknown) => {
+  .catch(async (error: unknown) => {
     if (error instanceof RuntimeSupervisorAlreadyRunningError) {
       console.warn(`[DeploySupervisor] ${error.message}; exiting duplicate startup.`);
       app.exit(0);
       return;
     }
     console.error('[DeploySupervisor] Failed to start runtime supervisor:', error);
+    if(closeFailedDevelopmentStartup){
+      try{await closeFailedDevelopmentStartup()}
+      catch(cleanupError){
+        console.error('[RuntimeSupervisor] Failed startup cleanup remains unconfirmed; retaining original owner:',cleanupError);
+        return;
+      }
+    }
     app.exit(1);
   });
