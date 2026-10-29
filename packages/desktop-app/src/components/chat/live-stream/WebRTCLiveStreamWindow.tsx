@@ -32,6 +32,7 @@ import {
 } from './AppControlPickerDialog';
 import { PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { WebRTCLiveStreamPlayer } from './WebRTCLiveStreamPlayer';
+import { useNativeDesktopPreviewKey } from './nativeDesktopPreviewFrame';
 import { WebRtcLiveStreamHeaderControls } from './WebRtcLiveStreamHeaderControls';
 import { useDesktopWebAuthnViewer } from './useDesktopWebAuthnViewer';
 import {
@@ -592,6 +593,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       : isPrivateNativeRuntimeView()
         ? null
         : sessionId;
+  const nativeDesktopPreviewKey = useNativeDesktopPreviewKey(registeredDeviceId ?? deviceId);
 
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
@@ -1476,6 +1478,8 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}
+        nativeDesktopPreviewKey={streamType === 'desktop' && webRtcConnected && inputSessionId && webRtcRemoteStream
+          ? nativeDesktopPreviewKey : null}
         deviceSelector={
           streamType === 'desktop' ? (
             <AssignedStreamDeviceSelector
