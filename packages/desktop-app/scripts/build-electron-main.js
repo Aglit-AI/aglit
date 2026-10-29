@@ -2,6 +2,7 @@
 
 const esbuild = require('esbuild');
 const developmentBundler = require('./development-esbuild-context.cjs');
+const { installCustomerDevelopmentStartupDiagnostics } = require('./customer-development-startup-diagnostics.cjs');
 const path = require('path');
 const fs = require('fs');
 const { desktopManagedDataPlugin, assertNoPrivateManagedData, assertWindowsReleaseInputCoverage } = require('./utils/desktop-managed-data.cjs');
@@ -213,7 +214,8 @@ async function build() {
       // Managed deltas ship the complete current SDK outside the baseline ASAR.
       // Resolve it before the bootstrap's packaged-first fallback can select an
       // old archive header that lacks newly added SDK modules. Preloads skip this.
-      banner: { js: `if (process.type === 'browser' && process.resourcesPath) {
+      banner: { js: `(${installCustomerDevelopmentStartupDiagnostics.toString()})();
+      if (process.type === 'browser' && process.resourcesPath) {
         const nativeSdkModule = require('module');
         const nativeSdkPath = require('path').join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk');
         if (require('fs').existsSync(nativeSdkPath)) {

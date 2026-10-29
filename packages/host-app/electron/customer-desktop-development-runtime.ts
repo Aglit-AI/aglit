@@ -35,7 +35,7 @@ const root=path.join(home,'Library/Application Support/Aglit Customer Guest'),pr
 directory(profile);directory(workspace);directory(runtime);
 const sessionPath=path.join(runtime,'session.json'),sessionBytes=read(sessionPath),session=JSON.parse(sessionBytes);
 if(session.kind!=='aglit-desktop-development-session-v1'||session.sourceSessionId!==data.sourceSessionId||session.initialGenerationSha256!==data.initialGenerationSha256||Object.keys(expected).some(k=>k!=='kind'&&session[k]!==expected[k]))throw Error('Original development session required');
-const initial=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',data.initialGenerationSha256,'desktop-app/electron/runtime-supervisor.js');
+const initial=path.join(workspace,'packages/desktop-app/dist-dev-electron/host-builds',data.generationSha256,'desktop-app/electron/runtime-supervisor.js');
 const socketDirectory='/private/tmp/aglit-desktop-'+uid+'-'+sha(data.vmId+'\0'+data.sourceSessionId).slice(0,24),socket=path.join(socketDirectory,'control.sock');
 function current(){if(!read(ownerPath).equals(ownerBytes)||!read(sessionPath).equals(sessionBytes))throw Error('Original guest owner changed')}
 async function status(){
@@ -90,8 +90,19 @@ async function run(){
  if(oldPid){const observed=command('/bin/ps',['-p',String(oldPid),'-o','uid=,comm=']).trim(),match=/^(\d+)\s+(.+)$/.exec(observed);if(!match||Number(match[1])!==uid||match[2]!==specification.ProgramArguments[0])throw Error('Original supervisor PID changed');}
  command('/usr/bin/python3',['-I','-S','-c',data.idleInspection,profile]);current();
  const xmlEscape=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
- const xml='<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,initial,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
- if(exists(devPlist)){if(read(devPlist,65536).toString('utf8')!==xml)throw Error('Existing source launcher changed');}else fs.writeFileSync(devPlist,xml,{flag:'wx',mode:0o600});
+ const launcherXml=entry=>'<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>'+xmlEscape(devLabel)+'</string><key>ProgramArguments</key><array>'+[exe,entry,'--aglit-desktop-development-session='+data.sourceSessionId].map(x=>'<string>'+xmlEscape(x)+'</string>').join('')+'</array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>StandardOutPath</key><string>'+xmlEscape(path.join(runtime,'desktop.out.log'))+'</string><key>StandardErrorPath</key><string>'+xmlEscape(path.join(runtime,'desktop.err.log'))+'</string></dict></plist>';
+ const xml=launcherXml(initial);
+ if(exists(devPlist)){
+  const previous=read(devPlist,65536);
+  if(previous.toString('utf8')!==xml){
+   // A failed initial activation may be retried with a newer admitted source.
+   // Only the source entry changes, while this original launcher is stopped.
+   const value=JSON.parse(command('/usr/bin/plutil',['-convert','json','-o','-',devPlist])),entry=value.ProgramArguments?.[1];
+   if(typeof entry!=='string'||!path.isAbsolute(entry)||!/^packages\/desktop-app\/dist-dev-electron\/host-builds\/[a-f0-9]{64}\/desktop-app\/electron\/runtime-supervisor\.js$/.test(path.relative(workspace,entry))||previous.toString('utf8')!==launcherXml(entry)||inspectLabel(devLabel)||appProcesses())throw Error('Existing source launcher changed');
+   const next=devPlist+'.incoming-'+crypto.randomUUID();fs.writeFileSync(next,xml,{flag:'wx',mode:0o600});
+   try{current();if(!read(devPlist,65536).equals(previous))throw Error('Original source launcher changed');fs.renameSync(next,devPlist)}finally{if(exists(next))fs.unlinkSync(next)}
+  }
+ }else fs.writeFileSync(devPlist,xml,{flag:'wx',mode:0o600});
  for(const name of ['desktop.out.log','desktop.err.log']){const file=path.join(runtime,name);if(!exists(file))fs.writeFileSync(file,'',{flag:'wx',mode:0o600});const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||fs.realpathSync(file)!==file)throw Error('Private source runtime log required');}
  const errorLog=path.join(runtime,'desktop.err.log'),errorLogBefore=fs.lstatSync(errorLog),errorOffset=errorLogBefore.size;
  const startupPhases=['entry','native-platform','owner','source-session','generation-receipt','source-manifest','native-shell','original-resources','native-capability','source-environment','source-compile','source-loaded'];
@@ -225,7 +236,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
   execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier \"ai.aglit.desktop.store\" and anchor apple generic and certificate leaf[subject.OU] = \"JXF6MR68Q8\" and certificate leaf[field.1.2.840.113635.100.6.1.2] exists',bundle],{stdio:'ignore',timeout:30000});
   descriptor.verify();
  }finally{descriptor.close();}
- const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection};
+ const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection};
  async function rpc(action:'probe'|'ensure',archive?:ReturnType<typeof heldResource>,verifyShell=false){
   await assertCurrent();const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
   const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
