@@ -47,11 +47,36 @@ function aglitConsentStart() {
  const finish=(code)=>{
   if(finished)return;finished=true;clearTimeout(deadline);clearTimeout(killTimer);clearTimeout(readyTimer);
   readyResolve(false);let value;try{value=JSON.parse(output)}catch{}
-  const admission=/Existing customer native Accessibility consent required/.test(stderr)?'accessibility-denied':/bootstrap launcher|installed customer launcher/.test(stderr)?'launcher-denied':/PermissionError|Operation not permitted|permission denied/i.test(stderr)?'privacy-denied':/enrollment|ownership/.test(stderr)?'owner-denied':/SyntaxError|ReferenceError|TypeError|ERR_/.test(stderr)?'launcher-error':undefined;
-  const reason=admission??failure??'verification-failed';
+  // Native helper stderr remains private. Match only authored, fixed failures
+  // and its closed observation events; never replay AX text or traceback data.
+  const known=[
+   ['Existing customer native Accessibility consent required','admission','accessibility-denied'],
+   ['Native customer consent prompt is not focused','focus','focus-required'],
+   ['Complete native consent observation required','observation','observation-incomplete'],
+   ['Complete native consent closure observation required','closure','closure-observation-incomplete'],
+   ['Native customer consent closure not observed','closure','closure-unconfirmed'],
+   ['Native customer consent outcome uncertain','action','press-unconfirmed'],
+   ['Observed native consent action required','action','action-unavailable'],
+   ['Unambiguous native consent required','observation','ambiguous-prompt'],
+   ['Original customer notification process required','admission','notification-owner-rejected'],
+   ['Original Apple notification image required','admission','notification-image-rejected'],
+   ['Native customer notification unavailable','observation','notification-unavailable'],
+   ['Original development permission scope changed','admission','development-identity-rejected'],
+   ['Original customer bootstrap lifecycle changed','admission','owner-changed'],
+   ['subprocess.CalledProcessError','admission','native-command-rejected'],
+   ['subprocess.TimeoutExpired','admission','native-command-timeout'],
+  ].find(row=>stderr.includes(row[0]));
+  let observationPhase;
+  for(const line of stderr.split('\n'))try{const event=JSON.parse(line);
+   if(event?.kind==='aglit-customer-consent-observation-v1'&&['focus','closure'].includes(event.phase))observationPhase=event.phase;
+  }catch{}
+  const admission=/bootstrap launcher|installed customer launcher/.test(stderr)?'launcher-denied':/PermissionError|Operation not permitted|permission denied/i.test(stderr)?'privacy-denied':/enrollment|ownership/.test(stderr)?'owner-denied':/SyntaxError|ReferenceError|TypeError|ERR_/.test(stderr)?'launcher-error':undefined;
+  const reason=known?.[2]??admission??failure??'verification-failed';
+  const phase=known?.[1]??observationPhase??(admission?'admission':failure?.includes('readiness')?'readiness':'completion');
   const result=!failure&&code===0&&value?.success===true&&value.status==='completed'&&
    Number.isSafeInteger(value.allowedCaptureDialogs)&&value.allowedCaptureDialogs>=0&&value.allowedCaptureDialogs<=16
-    ?{status:'completed',allowedCaptureDialogs:value.allowedCaptureDialogs}:{status:'failed',reason,exitCode:Number.isInteger(code)&&code>=0&&code<=255?code:null};
+    ?{status:'completed',allowedCaptureDialogs:value.allowedCaptureDialogs}:{status:'failed',phase,reason,exitCode:Number.isInteger(code)&&code>=0&&code<=255?code:null};
+  if(result.status==='failed')try{process.stderr.write(JSON.stringify({kind:'aglit-native-capture-consent-failure-v1',phase:result.phase,reason:result.reason,exitCode:result.exitCode})+'\n')}catch{}
   doneResolve(result);
  };
  try {
