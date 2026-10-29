@@ -140,3 +140,10 @@ UUID, physical binding and every other directory identity field still matched.
 Use that already-verified stable volume UUID while comparing saved identities;
 require all current payload paths to remain on that same current native device,
 and retain exact inode/birth/owner/metadata, byte hashes and native closure checks.
+
+A successful release can be followed by an unrelated Wrangler transport failure.
+Do not purge its pending publication or replay it from `fetch failed` alone. The
+exact native reconciliation may record `unchanged` only after original publisher
+closure and two complete fresh observations matching all four original Worker
+identities. Keep the native output and reconciliation receipt, then use the normal
+new-publication path. This outcome is distinct from provider rejection and success.
