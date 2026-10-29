@@ -209,6 +209,7 @@ module.exports = async function afterPack(context) {
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
   if (context.electronPlatformName === 'win32') {
+    require('./utils/windows-system-prompt-resource.cjs').prepareWindowsSystemPromptResource(resourcesPath);
     await require('../../../scripts/deploy/windows-app-branding.cjs').brandUnsignedWindowsApp(context, require);
     // The pinned builder otherwise copies this helper only when NSIS packages
     // appOutDir, after ZIP can already have snapshotted it. Reuse that target's

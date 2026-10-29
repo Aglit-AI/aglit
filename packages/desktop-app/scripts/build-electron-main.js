@@ -176,6 +176,7 @@ function stagePipelineControllerManifest(outputDir) {
 
 async function build() {
   try {
+    require('./prepare-windows-system-prompt-identity.cjs').prepareWindowsSystemPromptIdentity();
     for (const [name, entry] of Object.entries(entryPoints)) {
       if (!fs.existsSync(entry)) {
         console.error(`[build-electron-main] Entry point not found for ${name}: ${entry}`);
