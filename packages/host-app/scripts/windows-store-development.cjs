@@ -22,8 +22,10 @@ async function prepareWindowsStoreDevelopment(electron,host){
  const identity=JSON.parse(fs.readFileSync(path.join(host,'windows-store-identity.json'),'utf8'));
  const selected=options(identity,'store');selected.identityName+='.Dev.'+sha(Buffer.from(fs.realpathSync(host))).slice(0,8);selected.publisher='CN=Aglit Source Development';
  const electronRoot=fs.realpathSync(path.dirname(electron));
- const envelopeInputs=['resources/windows-store-manifest.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
- const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v3|'+JSON.stringify(selected)),...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
+ const {ICON_SCRIPT}=require('./package-windows-store.cjs');
+ const iconBytes=execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576});
+ const envelopeInputs=['resources/windows-store-manifest.xml','resources/windows-store-development-priconfig.xml','native/windows-store-billing.cpp','native/windows-store-billing.manifest','scripts/windows-host-execution.cjs'];
+ const runtimeKey=sha(Buffer.concat([fs.readFileSync(electron),Buffer.from('native-package-v4|'+JSON.stringify(selected)),Buffer.from(ICON_SCRIPT),iconBytes,...envelopeInputs.map(file=>fs.readFileSync(path.join(host,file)))])).slice(0,20);
  const layout=path.join(work,'layout-'+runtimeKey),target=path.join(layout,'app');
  if(!fs.existsSync(layout)){
   directory(layout,false);directory(target,false);
@@ -42,8 +44,8 @@ async function prepareWindowsStoreDevelopment(electron,host){
  if(!fs.existsSync(assets)){
   directory(assets,false);
   const source=path.join(assets,'source.png');
-  fs.writeFileSync(source,execFileSync('git',['-c','maintenance.auto=false','-c','gc.auto=0','show','HEAD:assets/icons/windows-icon-256x256.png'],{cwd:root,windowsHide:true,maxBuffer:1048576}),{flag:'wx'});
-  if(powershell(require('./package-windows-store.cjs').ICON_SCRIPT,{source,destination:assets})!=='icons-ready')throw Error('Native development icons unavailable');
+  fs.writeFileSync(source,iconBytes,{flag:'wx'});
+  if(powershell(ICON_SCRIPT,{source,destination:assets})!=='icons-ready')throw Error('Native development icons unavailable');
  }
  const billing=path.join(target,'resources/store-billing');
  if(!fs.existsSync(billing)){
@@ -67,6 +69,7 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const version=fs.readdirSync(kit).filter(value=>/^10\.0\.[0-9]+\.0$/.test(value)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0];
   const makeappx=path.join(kit,version,'x64/makeappx.exe'),archive=path.join(work,'runtime-'+runtimeKey+'.appx');
   console.log('Host source Store: preparing native package metadata once');
+  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',layout,'/ConfigXml',path.join(host,'resources/windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['pack','/d',layout,'/p',archive,'/o','/nc'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['unpack','/p',archive,'/d',registeredLayout,'/o'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
  }
