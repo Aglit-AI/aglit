@@ -696,19 +696,33 @@ async function startController() {
   })().catch(async error => {
     if(process.platform==='win32')await recordCustomerWindowsReconnectFailure(app.getPath('userData'),cleanupStage,error);
     if(signedMacSource){
-      const reason=error instanceof Error?new Map([
+      const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
+      const reason=new Map<unknown,string>([
+        ['AGLIT_GUEST_VIEWERS_ACTIVE','viewers-active'],
+        ['AGLIT_GUEST_SESSIONS_ACTIVE','sessions-active'],
+        ['AGLIT_GUEST_PROVIDER_WORK_ACTIVE','provider-work'],
+        ['AGLIT_GUEST_IDLE_UNAVAILABLE','idle-unavailable'],
+      ]).get(code)??(error instanceof Error?new Map([
         ['Original source mini computer setup is unavailable','setup-unavailable'],
         ['The original Host viewer could not close','viewer-open'],
         ['Guest viewers must drain before changing development source','viewers-active'],
         ['Guest provider work must finish before changing development source','provider-work'],
         ['Mini computer must shut down before reopening development source','shutdown-unconfirmed'],
-      ]).get(error.message)??'cleanup-failed':'cleanup-failed';
+      ]).get(error.message)??'cleanup-failed':'cleanup-failed');
       console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:cleanupStage,reason}));
     }
     closing = undefined; throw error;
   });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
-    .catch(async() => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
+    .catch(async(error) => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}
+      const code=typeof error==='object'&&error!==null&&'code' in error?error.code:undefined;
+      const detail=new Map<unknown,string>([
+        ['AGLIT_GUEST_VIEWERS_ACTIVE','Your mini computer still has a connected viewer. Close its viewers, then try quitting again.'],
+        ['AGLIT_GUEST_SESSIONS_ACTIVE','Finish active mini computer sessions, then try quitting again.'],
+        ['AGLIT_GUEST_PROVIDER_WORK_ACTIVE','Wait for mini computer tasks to finish, then try quitting again.'],
+        ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
+      ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
+      void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
   window.on('close', event => {
     if (quitting) return;
     event.preventDefault();
