@@ -750,7 +750,7 @@ async function startController() {
     restore:async()=>{if(!updating&&!closing&&!quitting&&!window.isDestroyed())await showPrimary();},
   });
   const captureStreamDiagnostics=()=>{
-    if(process.platform!=='win32'||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())return Promise.reject(Error('Original active Host required'));
+    if(!['win32','darwin'].includes(process.platform)||updating||closing||quitting||window.isDestroyed()||standby&&!standby.active())return Promise.reject(Error('Original active Host required'));
     return diagnosticPending??=captureCustomerHostStreamDiagnostics({window,assertOwner:assertHostOwner,profile:app.getPath('userData')}).finally(()=>{diagnosticPending=undefined;});
   };
   if(process.platform==='win32'&&!adopted)ipcMain.handle('customer-host-window-v1',async(event,input)=>{
@@ -770,7 +770,7 @@ async function startController() {
       { label: 'Reconnect mini computer', visible: Boolean(managed||managedVBox), click: () => { if(managedVBox){void stopGuest().then(()=>openManagedWindows()).catch(()=>dialog.showErrorBox('Managed desktop unavailable','The original managed mini computer could not be verified.'));return;}if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
       {label:'Virtual machine resources',visible:process.platform==='win32'&&!adopted,accelerator:'CmdOrCtrl+,',click:()=>{void showVmResources().catch(()=>dialog.showErrorBox('Resources unavailable','The original mini computer is preserved. Finish its current action and try again.'));}},
-      {label:'Capture stream diagnostics',visible:process.platform==='win32',accelerator:'CmdOrCtrl+Shift+D',click:()=>{void captureStreamDiagnostics().catch(()=>dialog.showErrorBox('Diagnostics unavailable','Keep the original stream open and try again.'));}},
+      {label:'Capture stream diagnostics',visible:['win32','darwin'].includes(process.platform),accelerator:'CmdOrCtrl+Shift+D',click:()=>{void captureStreamDiagnostics().catch(()=>dialog.showErrorBox('Diagnostics unavailable','Keep the original stream open and try again.'));}},
       { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal('user-stop').catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
     ...(process.platform==='win32'&&!isManagedExistingVmPackage(process.resourcesPath) ? [{ label: 'Mini computers', submenu: customerMiniComputerMenu({
