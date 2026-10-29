@@ -367,11 +367,15 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
  }finally{descriptor.close();}
  const b={installationId:guest.enrollment.owner.installationId,hostBinding:guest.enrollment.owner.hostBinding,vmId:guest.enrollment.options.vmId,enrollmentRevision:guest.enrollment.revision,guestUid:staged.guestUid,sourceSessionId:guest.sourceSessionId,generationSha256:staged.generationSha256,initialGenerationSha256:staged.initialGenerationSha256,resource,zipInspection,idleInspection,nativeCloneProgram,shellOverlayProgram};
  async function rpc(action:'probe'|'ensure'|'shutdown',archive?:ReturnType<typeof heldResource>,verifyShell=false,onShutdownIssued?:()=>void){
-  await assertCurrent();const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
+  // A lost reverse tunnel does not revoke the captured native VM. Shutdown
+  // still requires the original controller capability and live enrollment.
+  const rpcSignal=action==='shutdown'?signal:combined;
+  if(action==='shutdown'){rpcSignal.throwIfAborted();if(getMacDevelopmentSourceCapability()!==capability)throw Error('Signed source capability changed');await guest.assertLive()}else await assertCurrent();
+  const source='const data='+JSON.stringify({...b,action,verifyShell})+';\n'+program;
   const child=spawn('/usr/bin/ssh',[...guest.sshArgs,guest.destination,guestProgram(source)],{stdio:['pipe','pipe','pipe']});processes.add(child);
   let out=Buffer.alloc(0),diagnostic='',failed=false,shutdownIssued=false,kill:ReturnType<typeof setTimeout>|undefined;
   const abort=()=>{failed=true;child.kill('SIGTERM');kill??=setTimeout(()=>child.kill('SIGKILL'),2000);};
-  const timer=setTimeout(abort,300000);combined.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(abort,300000);rpcSignal.addEventListener('abort',abort,{once:true});
   child.stdout!.on('data',chunk=>{if(out.length+chunk.length>4096){abort();return;}out=Buffer.concat([out,chunk]);
    if(action==='shutdown'&&!shutdownIssued&&out.includes(10)){try{const value=JSON.parse(out.toString('utf8'));if(Object.keys(value).sort().join(',')!=='sourceSessionId,state'||value.state!=='prepared'||value.sourceSessionId!==guest.sourceSessionId||!onShutdownIssued)throw Error();onShutdownIssued();shutdownIssued=true;child.stdin!.end(JSON.stringify({kind:'aglit-development-shutdown-v1',sourceSessionId:guest.sourceSessionId})+'\n');}catch{abort();}}
   });child.stderr!.on('data',chunk=>{if(diagnostic.length+chunk.length<=4096)diagnostic+=chunk.toString('utf8')});child.stdin!.on('error',()=>{});
@@ -388,7 +392,7 @@ async function start(staged:Staged,guest:OriginalDesktopSourceGuest,signal:Abort
     transfer=pipeline(reader,child.stdin!,{signal:combined});
    }else transfer=Promise.resolve(action==='shutdown'?undefined:child.stdin!.end());
    const settled=await Promise.allSettled([ended,transfer]);if(action==='shutdown'&&shutdownIssued)return{state:'stopping'};if(failed||settled[0].status!=='fulfilled'||settled[0].value!==0||settled[1].status!=='fulfilled'){let message='Original guest development startup failed; inspect its source runtime log';try{const value=JSON.parse(diagnostic.trim());if(value.kind==='aglit-desktop-development-runtime-failed-v1'&&typeof value.message==='string'&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(value.message))message=value.message}catch{}throw Error(message)}archive?.verify();if(action!=='shutdown')await assertCurrent();return JSON.parse(out.toString('utf8'));}
-  finally{clearTimeout(timer);if(kill)clearTimeout(kill);combined.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
+  finally{clearTimeout(timer);if(kill)clearTimeout(kill);rpcSignal.removeEventListener('abort',abort);if(child.exitCode===null&&child.signalCode===null)await stop(child);processes.delete(child);}
  }
  signal.addEventListener('abort',onAbort,{once:true});
  try{
