@@ -73,8 +73,6 @@ def main():
     global core
     need(sys.platform=='darwin' and os.getuid()==os.geteuid() and os.getpgrp()==os.getpid(),'Original Darwin guardian required')
     core_path=ROOT/'scripts/deploy/package-output-native-custody.py';core_raw=raw(core_path)
-    spec=importlib.util.spec_from_file_location('pnpm_native_custody',core_path);core=importlib.util.module_from_spec(spec);spec.loader.exec_module(core)
-    core.DEADLINE=time.monotonic()+1100
     request_raw=sys.stdin.buffer.read(1024**2+1);need(len(request_raw)<=1024**2,'Bounded original request required');r=json.loads(request_raw)
     need(set(r)=={'version','id','root','source','cwd','operation','args','pm','node','inputs','configPath','writerRoots'} and r['version']==1 and r['root']==str(ROOT) and r['operation'] in ('install','mobile','prune') and re.fullmatch('[a-f0-9]{40}',r['source']) and isinstance(r['inputs'],list) and 3<=len(r['inputs'])<=512,'Closed original pnpm operation required')
     need(Path(r['cwd']).resolve()==Path(r['cwd']) and (r['cwd']==str(ROOT) or r['cwd'].startswith(str(ROOT)+'/packages/')),'Original package cwd required')
@@ -91,6 +89,11 @@ def main():
     elif r['operation']=='mobile':need(r['args']==[] and r['cwd']==str(ROOT/'packages/mobile-app'),'Original mobile scope only')
     else:need(r['args']==[] and r['configPath']==str(Path.home()/'.aglit-ai/package-cd/config.json'),'Canonical idle prune only')
     need(len(r['args'])<=64 and all(isinstance(v,str) and len(v)<=4096 and not any(c in v for c in '\0\r\n') for v in r['args']),'Bounded package-manager arguments required')
+    inputs={Path(x['path']):x['sha256'] for x in r['inputs']};need(len(inputs)==len(r['inputs']) and inputs.get(core_path)==sha(core_raw) and inputs.get(Path(__file__).resolve())==sha(raw(Path(__file__).resolve())),'Original native helper inputs required')
+    # Compile the exact held/hashed core bytes rather than importing by pathname
+    # before admission or reopening it between verification and execution.
+    spec=importlib.util.spec_from_file_location('pnpm_native_custody',core_path);core=importlib.util.module_from_spec(spec);exec(compile(core_raw,str(core_path),'exec'),core.__dict__)
+    core.DEADLINE=time.monotonic()+1100
     pm=Path(r['pm']);need(pm.is_absolute() and pm.resolve()==pm and pm.name=='pnpm','Original native pnpm image required')
     pm_fd=os.open(pm,os.O_RDONLY|os.O_NOFOLLOW);pm_stat=os.fstat(pm_fd)
     need(stat.S_ISREG(pm_stat.st_mode) and pm_stat.st_uid in (0,os.getuid()) and not pm_stat.st_mode&0o022
@@ -103,7 +106,6 @@ def main():
         os.lseek(pm_fd,0,os.SEEK_SET);h=hashlib.sha256()
         for block in iter(lambda:os.read(pm_fd,1024**2),b''):h.update(block)
         need(h.hexdigest()==pm_hash,'Original pnpm image bytes changed')
-    inputs={Path(x['path']):x['sha256'] for x in r['inputs']};need(len(inputs)==len(r['inputs']) and inputs.get(core_path)==sha(core_raw) and inputs.get(Path(__file__).resolve())==sha(raw(Path(__file__).resolve())),'Original native helper inputs required')
     def source_check():
         for p,h in inputs.items():need(p.is_relative_to(ROOT) and sha(raw(p))==h,'Original pnpm source input changed')
         q=core.capture(['/usr/bin/git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(ROOT),'rev-parse','HEAD'],10,4096)
