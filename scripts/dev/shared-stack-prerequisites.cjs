@@ -5,15 +5,26 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const root=path.resolve(__dirname,'../..');
 const profile=require('./task-worktree-profile.json').sourceProfiles['shared-native-development'];
 const hash=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const generatedTypes=['desktop-api-types.ts','docs-examples.ts','public-api-types.ts','host-ios-bridge-client.ts','invitation-runtime-api.ts','deployment-control-api.ts','runtime-api-types.ts','tool-builder-input.ts','tool-schemas.ts','tool-ids.ts'].map(name=>'packages/types/src/generated/'+name);
+const generatedOutputs=new Set([...generatedTypes,'packages/public-api-client/src/generated-routes.ts']);
+if(fs.existsSync(path.join(root,'packages/types/schema/api/base.yaml')))generatedOutputs.add('packages/types/schema/api.openapi.yaml');
 const excluded=new Set(['node_modules','dist','.dev','.cache','.git','.build']);
-function sourceStamp(inputs){
+function sourceStamp(inputs,{authored=false}={}){
  const rows=[];let visited=0;
  function read(relative){
   if(++visited>20000)throw Error('Shared package input budget exceeded');
+  if(authored&&generatedOutputs.has(relative))return;
   const file=path.join(root,relative),s=fs.lstatSync(file);
   if(s.isSymbolicLink()||fs.realpathSync.native(file).toLowerCase()!==file.toLowerCase())throw Error('Canonical shared package source required: '+relative);
   if(s.isDirectory()){for(const name of fs.readdirSync(file).sort())if(!excluded.has(name)&&!name.startsWith('dist-')&&!name.startsWith('.env'))read(relative+'/'+name)}
-  else if(s.isFile())rows.push(relative.startsWith('packages/types/src/generated/')?[relative,hash(fs.readFileSync(file))]:[relative,s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs]);
+  else if(s.isFile()){
+   if(generatedOutputs.has(relative)){
+    if(s.size>128*1024**2)throw Error('Generated shared input budget exceeded');
+    const bytes=fs.readFileSync(file),after=fs.lstatSync(file);
+    if(s.dev!==after.dev||s.ino!==after.ino||s.size!==after.size||s.mtimeMs!==after.mtimeMs||s.ctimeMs!==after.ctimeMs)throw Error('Generated shared input changed while reading: '+relative);
+    rows.push([relative,crypto.createHash('sha256').update(bytes).digest('hex')]);
+   }else rows.push([relative,s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs]);
+  }
   else throw Error('Regular shared package source required: '+relative);
  }
  for(const item of inputs)read(item);return hash(rows);
@@ -28,29 +39,44 @@ function outputsExist(outputs){return outputs.every(relative=>{try{const file=pa
 function prepareSharedStack({publicApi=true,web=false}={}){
  requiredSources(publicApi,web);
  const targets=[
- {id:'types',inputs:['packages/types/src','packages/types/schema','scripts/sync','packages/host-app/schema'],outputs:['packages/types/dist/index.js','packages/types/dist/index.d.ts','packages/types/src/generated/tool-schemas.ts','packages/types/src/generated/public-api-types.ts'],commands:[['--filter','@aglit-ai/types','generate:interfaces'],['--filter','@aglit-ai/types','dev']]},
+ {id:'types',inputs:['packages/types/package.json','packages/types/tsconfig.json','packages/types/src','packages/types/schema','scripts/sync','packages/host-app/schema'],outputs:['packages/types/dist/index.js','packages/types/dist/index.d.ts','packages/types/src/generated/tool-schemas.ts','packages/types/src/generated/public-api-types.ts'],generators:[['--filter','@aglit-ai/types','generate:interfaces']],commands:[['--filter','@aglit-ai/types','dev']]},
  {id:'crypto',deps:['types'],inputs:['packages/crypto/src','packages/crypto/scripts','packages/crypto/package.json','packages/crypto/tsconfig.json','packages/crypto/tsconfig.esm.json'],outputs:['packages/crypto/dist/index.js','packages/crypto/dist/request-signing.js','packages/crypto/dist/remote-http-channel.js','packages/crypto/dist/esm/package.json'],commands:[['--filter','@aglit-ai/crypto','build']]},
- {id:'public-api-client',deps:['types','crypto'],inputs:['packages/public-api-client/src','packages/public-api-client/package.json','packages/public-api-client/tsconfig.json'],outputs:['packages/public-api-client/dist/index.js','packages/public-api-client/dist/generated-routes.js','packages/public-api-client/dist/generated-routes.d.ts'],commands:[['--filter','@aglit-ai/public-api-client','build']]},
+ {id:'public-api-client',deps:['types','crypto'],inputs:['packages/public-api-client/src','packages/public-api-client/package.json','packages/public-api-client/tsconfig.json'],outputs:['packages/public-api-client/dist/index.js','packages/public-api-client/dist/generated-routes.js','packages/public-api-client/dist/generated-routes.d.ts'],generators:[['--filter','@aglit-ai/public-api-client','generate']],commands:[['--filter','@aglit-ai/public-api-client','dev']]},
  ...(publicApi?[
  {id:'shared-ui',deps:['types','public-api-client'],inputs:['packages/shared-ui/src','packages/shared-ui/package.json','packages/shared-ui/tsconfig.management.json'],outputs:['packages/shared-ui/dist/management/index.js','packages/shared-ui/dist/management/index.d.ts'],commands:[['--filter','@aglit-ai/shared-ui','build:management']]},
- {id:'pipeline-ui',deps:['types','shared-ui','public-api-client'],inputs:['packages/pipeline-app/src','packages/pipeline-app/scripts','packages/pipeline-app/package.json','packages/pipeline-app/tsconfig.app.json'],outputs:['packages/pipeline-app/dist/index.js','packages/pipeline-app/dist/index.d.ts','packages/pipeline-app/dist/remote-browser-source.js','packages/pipeline-app/dist/package-cd-report.cjs'],commands:[['--filter','@aglit-ai/pipeline-app','build:ui']]},
- {id:'team-app',deps:['types','shared-ui','public-api-client'],inputs:['packages/team-app/src','packages/team-app/package.json','packages/team-app/tsconfig.app.json'],outputs:['packages/team-app/dist/index.js'],commands:[['--filter','@aglit-ai/team-app','build:module']]}
+ {id:'pipeline-ui',deps:['types','shared-ui','public-api-client'],inputs:['scripts/build/fix-esm-imports.js','packages/pipeline-app/src','packages/pipeline-app/scripts','packages/pipeline-app/package.json','packages/pipeline-app/tsconfig.app.json'],outputs:['packages/pipeline-app/dist/index.js','packages/pipeline-app/dist/index.d.ts','packages/pipeline-app/dist/remote-browser-source.js','packages/pipeline-app/dist/package-cd-report.cjs'],commands:[['--filter','@aglit-ai/pipeline-app','build:ui']]},
+ {id:'team-app',deps:['types','shared-ui','public-api-client'],inputs:['scripts/build/fix-esm-imports.js','packages/team-app/src','packages/team-app/package.json','packages/team-app/tsconfig.app.json'],outputs:['packages/team-app/dist/index.js'],commands:[['--filter','@aglit-ai/team-app','build:module']]}
  ]:[])];
- const stamps=new Map(),lock=sourceStamp(['pnpm-lock.yaml','scripts/dev/shared-stack-prerequisites.cjs']);
+ const proofs=new Map(),rules=()=>sourceStamp(['pnpm-lock.yaml','tsconfig.base.json','scripts/dev/shared-stack-prerequisites.cjs']),ruleStamp=rules();
+ function inputFor(target){
+  const dependencies=(target.deps||[]).map(id=>{
+   const proof=proofs.get(id);
+   if(!proof||inputFor(proof.target)!==proof.input||!outputsExist(proof.target.outputs)||sourceStamp(proof.target.outputs)!==proof.output)throw Error('Shared dependency changed during preparation: '+id);
+   return[id,proof.input,proof.output];
+  });
+  return hash([ruleStamp,sourceStamp(target.inputs),dependencies]);
+ }
  for(const target of targets){
-  const input=()=>hash([1,lock,sourceStamp(target.inputs),(target.deps||[]).map(id=>[id,stamps.get(id)])]);
   const receipt=path.join(root,'packages',target.id==='pipeline-ui'?'pipeline-app':target.id,'dist','.shared-dev-'+target.id+'.json');
   let cached;try{const s=fs.lstatSync(receipt);if(s.isFile()&&!s.isSymbolicLink()&&s.size<4096)cached=JSON.parse(fs.readFileSync(receipt,'utf8'))}catch{}
-  const before=input();
-  if(cached?.version===1&&cached.input===before&&outputsExist(target.outputs)&&cached.outputs===sourceStamp(target.outputs)){stamps.set(target.id,before);continue}
+  const before=inputFor(target);
+  if(rules()!==ruleStamp)throw Error('Shared compiler rules changed during preparation');
+  if(cached?.version===2&&cached.input===before&&outputsExist(target.outputs)&&cached.outputs===sourceStamp(target.outputs)){proofs.set(target.id,{target,input:before,output:cached.outputs});continue}
   console.info('[dev] Preparing shared package '+target.id+'.');
+  const authoredBefore=sourceStamp(target.inputs,{authored:true});
+  for(const command of target.generators||[])run(command);
+  if(rules()!==ruleStamp||sourceStamp(target.inputs,{authored:true})!==authoredBefore)throw Error('Authored shared package inputs changed during generation: '+target.id);
+  // Generated files are actual tsc inputs. Pin them after the owned generator,
+  // then reject every authored/generated/dependency change during compilation.
+  const compileInput=inputFor(target);
   for(const command of target.commands)run(command);
+  if(rules()!==ruleStamp||sourceStamp(target.inputs,{authored:true})!==authoredBefore||inputFor(target)!==compileInput)throw Error('Shared package inputs changed during compilation: '+target.id);
   if(!outputsExist(target.outputs))throw Error('Shared package build did not produce required outputs: '+target.id);
-  const after=input(),parent=path.dirname(receipt);
+  const output=sourceStamp(target.outputs),parent=path.dirname(receipt);
   if(fs.realpathSync.native(parent).toLowerCase()!==parent.toLowerCase())throw Error('Canonical shared output directory required');
   const temporary=receipt+'.'+crypto.randomUUID();
-  fs.writeFileSync(temporary,JSON.stringify({version:1,input:after,outputs:sourceStamp(target.outputs)})+'\n',{flag:'wx',mode:0o600});
-  fs.renameSync(temporary,receipt);stamps.set(target.id,after);
+  fs.writeFileSync(temporary,JSON.stringify({version:2,input:compileInput,outputs:output})+'\n',{flag:'wx',mode:0o600});
+  fs.renameSync(temporary,receipt);proofs.set(target.id,{target,input:compileInput,output});
  }
 }
 module.exports={prepareSharedStack};

@@ -186,6 +186,10 @@ receipts bind each package's input metadata, lockfile/build rule and required
 output identities. An emitted partial `dist/index.js` from a failed compiler is
 insufficient. Unchanged package receipts are reused; ordinary Desktop backend
 edits do not depend on the repository HEAD and do not rebuild this package chain.
+Authored inputs must remain stable across generation and compilation. Only the
+explicit generator-owned outputs are excluded from the authored snapshot; their
+actual bytes become compiler inputs and must remain stable during compilation.
+Receipts record that precompile snapshot, never a new after-build source label.
 This cache is a compilation optimization, not source/native admission.
 
 Public API bundles the pure tracked workspace-config parser and its original
@@ -197,6 +201,11 @@ source compilation on Iris in 15.5 seconds. The canonical shared entry then
 prepared the package chain, started Console/renderer/local Public API and reached
 native Host registration. Iris loose development package registration currently
 fails with Windows access denied; guest setup, HMR and authenticated actions are
-still separate acceptance gates. Injected pnpm workspace hardlinks also need
-private source materialization before the unchanged one-link source guard can
-admit them. These results do not establish TestFlight or whole-journey success.
+still separate acceptance gates. The canonical cold source-preparation path still
+lacks a supported fix for
+pnpm injected workspace hardlinks (666 selected files on Iris). This is an open
+implementation gate, not an operator/manual-detach step: normal preparation must
+produce private single-link source under the existing custody guard before fleet
+qualification can pass. Cache stability refinements currently have bounded syntax
+validation; the corrected cold/warm entry still needs actual acceptance after the
+Mike gate. These results do not establish TestFlight or whole-journey success.
