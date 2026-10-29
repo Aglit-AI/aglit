@@ -110,8 +110,10 @@ async function run(){
   const s=fs.lstatSync(errorLog),fd=fs.openSync(errorLog,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
   try{
    const held=fs.fstatSync(fd);
-   if(s.dev!==errorLogBefore.dev||s.ino!==errorLogBefore.ino||s.uid!==uid||s.nlink!==1||(s.mode&0o077)||!s.isFile()||fs.realpathSync(errorLog)!==errorLog||stamp(held)!==stamp(s)||s.size<errorOffset)throw Error('Private source startup log changed');
+   const sameLog=value=>value.isFile()&&value.dev===errorLogBefore.dev&&value.ino===errorLogBefore.ino&&value.uid===uid&&value.nlink===1&&!(value.mode&0o077)&&value.size>=errorOffset;
+   if(!sameLog(s)||!sameLog(held)||fs.realpathSync(errorLog)!==errorLog)throw Error('Private source startup log changed');
    const length=Math.min(s.size-errorOffset,65536),bytes=Buffer.alloc(length);fs.readSync(fd,bytes,0,length,Math.max(errorOffset,s.size-length));
+   if(!sameLog(fs.fstatSync(fd))||!sameLog(fs.lstatSync(errorLog)))throw Error('Private source startup log changed');
    for(const line of bytes.toString('utf8').split('\n').reverse()){
     let event;try{event=JSON.parse(line)}catch{continue}
     if(event?.kind!=='aglit-desktop-development-startup-failed-v1'||!startupPhases.includes(event.phase))continue;
