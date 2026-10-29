@@ -141,6 +141,15 @@ function admittedReportTarget(config,target,state){
   if(git(target.directory,['rev-parse',state.sha+'^{commit}'])!==state.sha)throw Error('Original report source changed');
   const selected={...target};let signature;
   try{signature=JSON.parse(state.signature);}catch{throw Error('Original report pipeline admission differs');}
+  const nativeInputs=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'nativeBuildInput')):[];
+  // Report retained work with its original input selector. The configured target
+  // still carries the new selector for a separately admitted successor build.
+  delete selected.nativeBuildInput;
+  if(nativeInputs.length){
+    const input=nativeInputs[0];
+    if(nativeInputs.length!==1||Object.keys(input).length!==1||typeof input.nativeBuildInput!=='string'||!path.isAbsolute(input.nativeBuildInput)||path.resolve(input.nativeBuildInput)!==input.nativeBuildInput||/[\x00-\x1f\x7f]/.test(input.nativeBuildInput))throw Error('Original report native build input invalid');
+    selected.nativeBuildInput=input.nativeBuildInput;
+  }
   const profiles=Array.isArray(signature)?signature.slice(5).filter(item=>item&&typeof item==='object'&&Object.hasOwn(item,'macNotaryProfile')):[];
   if(selected.package==='packages/desktop-app'&&selected.platform==='darwin')delete selected.macNotaryProfile;
   if(profiles.length){
