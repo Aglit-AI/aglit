@@ -249,13 +249,22 @@ app
       const shutdown = async () => {
         if (shuttingDown) return;
         shuttingDown = true;
-        try {
-          await sourceControl?.close();
-          await supervisor!.close();
-          await windowsControllerSource?.close();
-        } finally {
-          app.exit(0);
+        const errors: unknown[] = [];
+        for (const close of [
+          () => sourceControl?.close(),
+          () => supervisor!.close(),
+          () => windowsControllerSource?.close(),
+        ]) {
+          try { await close(); } catch (error) { errors.push(error); }
         }
+        if (errors.length) {
+          // An unconfirmed native/child cleanup retains the controller owner.
+          // Exiting here would turn the selected Electron generation into an
+          // orphan and prevent the Host's normal stop/join from completing.
+          console.error('[RuntimeSupervisor] Original development shutdown remains unconfirmed:', errors[0]);
+          return;
+        }
+        app.exit(0);
       };
       process.once('SIGTERM', () => {
         void shutdown();

@@ -3490,9 +3490,32 @@ export class RuntimeGenerationSupervisor {
       await new Promise<void>(resolve => this.server.close(() => resolve()));
       return;
     }
+    // Capture development children before closing native workers. A worker
+    // cleanup failure must not skip normal Electron shutdown and orphan its
+    // selected generation when the controller exits.
+    const developmentShutdownPids = new Set<number>();
+    const developmentShutdownErrors: unknown[] = [];
+    if (this.options.developmentEntryPath && !this.preserveGenerationsOnClose) {
+      for (const pid of new Set([
+        ...Array.from(this.children.values(), child => child.pid),
+        ...Object.values(this.state.generations).map(generation => generation.pid),
+      ])) {
+        if (pid && isPidAlive(pid)) {
+          for (const member of await listProcessTreePids(pid)) developmentShutdownPids.add(member);
+        }
+      }
+    }
     if (!this.preserveGenerationsOnClose) {
-      await this.getCustomerGuestService()?.close();
-      await this.options.persistentPublisherLifecycle?.close();
+      for (const close of [
+        () => this.getCustomerGuestService()?.close(),
+        () => this.options.persistentPublisherLifecycle?.close(),
+      ]) {
+        try { await close(); }
+        catch (error) {
+          if (!this.options.developmentEntryPath) throw error;
+          developmentShutdownErrors.push(error);
+        }
+      }
     }
     if (this.preserveGenerationsOnClose) {
       // The restart endpoint durably commits the final state before calling close(). Freeze any
@@ -3538,8 +3561,17 @@ export class RuntimeGenerationSupervisor {
         await terminateProcessTree(generation.pid);
       }
     }
+    if (developmentShutdownPids.size) {
+      await waitForPidsToExit([...developmentShutdownPids], 45_000);
+      if ([...developmentShutdownPids].some(isPidAlive)) {
+        developmentShutdownErrors.push(new Error('Original development generation shutdown remains unconfirmed'));
+      }
+    }
     await new Promise<void>(resolve => this.server.close(() => resolve()));
     await Promise.allSettled([...(this.windowsDevelopmentRetirements??[])]);
+    if (developmentShutdownErrors.length) {
+      throw new Error('Original development runtime cleanup remains unconfirmed', {cause: developmentShutdownErrors[0]});
+    }
   }
 
   private async loadState(): Promise<void> {
