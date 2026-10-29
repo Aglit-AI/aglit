@@ -15,6 +15,9 @@ function hasPrivateEmail(text, pattern) {
   const localCharacter = /[A-Z0-9.!#$%&'*+\/=?^_`{|}~-]/i;
   const domainCharacter = /[A-Z0-9.-]/i;
   const candidatePattern = new RegExp('^(?:' + pattern.source + ')', 'i');
+  // The admitted Desktop inventory names this public first-party density asset.
+  // Allow only its exact path, never a general filename or @2x.png exception.
+  const publicTrayResource = 'resources/assets/icons/aglit-trayTemplate@2x.png';
   // Starting at literal @ signs avoids repeatedly backtracking through long
   // embedded image data which contains no address at all.
   for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
@@ -25,7 +28,7 @@ function hasPrivateEmail(text, pattern) {
     if (!match) continue;
     const email = match[0], matchedEnd = start + email.length;
     const complete = text[start - 1] !== '@' && (matchedEnd === text.length || /[\s"'<>()[\]{},;:!?]/.test(text[matchedEnd]));
-    if (!complete || email.toLowerCase() !== 'support@aglit.ai') return true;
+    if (!complete || email.toLowerCase() !== 'support@aglit.ai' && email !== publicTrayResource) return true;
   }
   return false;
 }
@@ -35,8 +38,8 @@ function assertPublicHostBytes(bytes) {
     throw new Error('Bounded host release bytes required');
   const text = bytes.toString('utf8');
   for (const [reason, pattern] of rules) {
-    // The product explicitly publishes this company support contact. Match the
-    // entire email before allowing it; other contacts and lookalikes stay private.
+    // Match the entire published support contact or exact public resource path;
+    // other contacts and lookalikes stay private.
     if (reason === 'email-address' ? hasPrivateEmail(text, pattern) : pattern.test(text)) {
       // Do not echo the matched value, surrounding text or caller's local path.
       const error = new Error('Host release privacy check rejected: ' + reason);

@@ -205,3 +205,26 @@ can revisit this phase below the build floor; status publication stays read-only
 Deferred or stopped collection uses a separate one-minute retry throttle; it
 does not consume the hourly successful-maintenance cadence. Small scheduling
 records neither prove native closure nor grant retirement authority.
+
+## Android creation-time custody
+
+The original Darwin Android release producer now records a distinct pre-build
+native occurrence and, after successful receipt publication and recorded command
+group closure, seals the exact copied AAB. The witness reuses the qualified
+native tree ABI for held full hashes, persistent volume UUID, inode/birth, mode,
+ownership, flags, ACLs and xattrs. The actual protobuf package/version/build
+manifest is read from the same inherited held descriptor; a pathname replacement
+cannot substitute its contents. Its reader is joined through the existing bounded
+native subprocess-group capture path. Original source, parent occurrence, heavy
+lease, receipt and artifact identity are repeated before immutable publication.
+
+This is `original-android-copied-bundle-custody-v1`, not the iOS archive policy or
+a legacy adoption. The operation, full witness and compact seal retain actual
+creator hashes and explicitly grant no retirement or historical descendant-closure
+authority. Deferred capture preserves the known successful build and all outputs.
+Android admission includes all original Android operation-capsule bytes in the
+existing output budget; these capsules never qualify as retired audit-only output.
+Non-Darwin producers stay on their existing protected path. Android collection
+still needs fresh complete Google Play/current/queued/newest-two/rollback/readers
+protection, independently verified backup custody and a platform-native claim
+engine. No AAB, IPA, archive, dSYM, selector or Store state is deleted here.
