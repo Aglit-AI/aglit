@@ -1,5 +1,16 @@
 # Mobile output custody, upload scratch and legacy compiler caches
 
+
+Pipeline and local release output belongs under ~/.aglit-ai/pipelines.
+Reuse fixed target build/output folders. Automatic Pipeline, pnpm-prune,
+mobile-output and guest deploy-cache cleanup jobs have been removed at Allen's
+request; do not restore them or make their retired metadata checks a release
+prerequisite. For an explicitly authorized purge, stop the relevant writers,
+preserve authored source, device data and the running app, remove the exact
+generated paths with ordinary filesystem commands, and verify actual free bytes.
+Older retention case notes are historical evidence, not instructions to recreate
+the removed jobs.
+
 Mobile package builds must preserve their previous selected receipt until the new IPA/AAB is verified and atomically published. Keep exact previous/built receipts and build/upload outcomes in the bounded private `.package-operations` journal beside release-artifacts. A failed replacement, interrupted upload or changed source/selector must retain original custody; do not infer successful upload from a reserved output marker or return code without its binding. These records do not retire output or prove native child closure. Qualify actual package-command failure/success transitions, then implement separate guarded retention and migrate legacy outputs from original authority.
 
 New mobile v2 output retention runs under the original whole-build heavy lease,

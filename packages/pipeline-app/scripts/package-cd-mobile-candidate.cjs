@@ -100,8 +100,8 @@ async function readMobileCandidate(target,sourceCommit,state){
     const built=JSON.parse(receipt.bytes);
     need(closed(built,['artifact','directory','platform','sha256','source','version'])&&built.platform===platform&&built.source===sourceCommit&&digest.test(built.sha256||'')&&typeof built.directory==='string');
     require('../../../scripts/deploy/mobile-release-version.cjs').assertRecordedVersion(directory,sourceCommit,built.version,{platform});
-    const outputRoot=path.join(os.homedir(),'.aglit-ai/release-artifacts',platform),relative=path.relative(outputRoot,built.directory);
-    need(uuid.test(relative)&&built.directory===path.join(outputRoot,relative)&&built.artifact===path.join(built.directory,platform==='ios'?'AglitAI.ipa':'app-release.aab'));
+    const outputRoot=path.join(os.homedir(),'.aglit-ai/pipelines/release-artifacts',platform),relative=path.relative(outputRoot,built.directory);
+    need((relative==='current'||uuid.test(relative))&&built.directory===path.join(outputRoot,relative)&&built.artifact===path.join(built.directory,platform==='ios'?'AglitAI.ipa':'app-release.aab'));
     files.directory(outputRoot);files.directory(built.directory);
     const checkpointFile=path.join(built.directory,platform==='ios'?'.aglit-ios-package-upload.json':'.aglit-android-package-production.json'),checkpoint=files.read(checkpointFile);need(checkpoint);
     const build=checkpointIdentity(platform,JSON.parse(checkpoint.bytes),built,receipt);

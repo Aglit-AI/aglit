@@ -156,7 +156,7 @@ async function main(args,worker=false) {
     if(!cli.execute)return {kind:'aglit-customer-mac-identify-notary-continuation-plan-v1',sourceCommit:input.sourceCommit,operation:input.operation,inputSha256:loaded.sha256,nativeExecuted:false,distributionEligible:false};
     supervision.admitCanonicalQueues(repo);
     if(!worker)return await supervision.runOwnedWorker({repo,entry:__filename,input:cli.input,deadlineMs:1200000});
-    const base=path.join(os.userInfo().homedir,'.aglit-ai/purgeable-artifacts');let receipt,receiptFile;
+    const base=path.join(os.userInfo().homedir,'.aglit-ai/pipelines/artifacts');let receipt,receiptFile;
     if(input.operation==='original-vm-notarize') {
       c.need(path.dirname(job)===base&&/^customer-identify-notary-[a-f0-9-]{36}$/.test(path.basename(job))&&path.basename(input.archiveFile)==='signed-package.zip');
       const precedent=read(custody,input.precedentReceiptFile,input.precedentReceiptSha256,true).value;

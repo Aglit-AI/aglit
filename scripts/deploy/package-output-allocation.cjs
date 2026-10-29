@@ -12,7 +12,7 @@ function configuration(sourceRoot,home,selectedFile){
  const file=selectedFile||process.env.AGLIT_PIPELINE_RUNNER_CONFIG||path.join(home,'.aglit-ai/pipeline/config.json');files.canonical(file);
  let held;try{held=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}catch(error){
   need(error.code==='ENOENT'&&!process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'Original package output configuration unavailable');
-  return {file,absent:true,selectedRoot:artifactRoot({repo:sourceRoot,stateDirectory:path.join(home,'.aglit-ai/pipeline'),artifactDirectory:path.join(home,'.aglit-ai/purgeable-artifacts')})};
+  return {file,absent:true,selectedRoot:artifactRoot({repo:sourceRoot,stateDirectory:path.join(home,'.aglit-ai/pipeline'),releasePipelineDirectory:require('./pipeline-storage-paths.cjs').buildRoot(home)})};
  }
  try{
   const before=fs.fstatSync(held,{bigint:true});need(before.isFile()&&before.uid===BigInt(process.getuid())&&before.nlink===1n&&!(before.mode&0o077n)&&before.size>0n&&before.size<=1048576n,'Private original package output configuration required');
@@ -34,17 +34,17 @@ function plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home=os.h
  const selected=configuration(sourceRoot,home),base=selected.selectedRoot;
  need(base!==sourceRoot&&!sourceRoot.startsWith(base+path.sep)&&!base.startsWith(sourceRoot+path.sep),'Package payloads must remain outside source');
  files.canonical(base);fs.mkdirSync(base,{recursive:true,mode:0o700});files.directory(base,true);
- const parent=path.join(base,'native-packages'),payload=path.join(parent,'github-build-'+outputSuffix);
- files.canonical(parent);files.canonical(payload);need(!fs.existsSync(payload),'Original package payload already exists; preserve prior allocation');
- const workspace=path.join(capsule,'build-logs');
+ const parent=path.join(base,'native-packages'),payload=path.join(parent,packageName+'-'+platform+'-'+process.arch);
+ files.canonical(parent);files.canonical(payload);
+ const workspace=path.join(base,'workspaces',packageName+'-'+platform+'-'+process.arch);
  const binding=device(base);need(device(capsule).volumeUuid===binding.volumeUuid,'Original package capsule and payload must share the same native volume');
  const outputs={workspace,outputDirectory:path.join(payload,'artifacts'),customerOutput:packageName==='host-app'?path.join(payload,'customer'):null,controllerOutput:packageName==='host-app'?path.join(payload,'controller'):null};
- return {kind:'aglit-normal-package-output-allocation-v1',version:1,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
+ return {kind:'aglit-normal-package-output-allocation-v1',version:2,id,sourceRoot,packageName,platform,outputSuffix,capsule,home,configuration:selected,artifactRoot:base,artifactRootIdentity:directoryIdentity(base),device:binding,parent,payloadRoot:payload,outputs};
 }
 function original(capsule,expectedSha256){
  files.directory(capsule,true);const raw=files.read(path.join(capsule,'allocation.json'));need(raw&&raw.sha256===expectedSha256,'Original immutable package allocation changed');
- const a=JSON.parse(raw.bytes);need(a.kind==='aglit-normal-package-output-allocation-v1'&&a.version===1&&UUID.test(a.id)&&UUID.test(a.outputSuffix)&&a.capsule===capsule&&path.basename(capsule)===a.id&&['desktop-app','host-app'].includes(a.packageName)&&a.platform==='mac'&&path.basename(path.dirname(capsule))==='.package-operations-'+a.packageName,'Original package allocation contract required');
- need(a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===path.join(a.parent,'github-build-'+a.outputSuffix)&&a.outputs.workspace===path.join(capsule,'build-logs')&&a.outputs.outputDirectory===path.join(a.payloadRoot,'artifacts')&&a.outputs.customerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'customer'):null)&&a.outputs.controllerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'controller'):null),'Original exact package output paths changed');
+ const a=JSON.parse(raw.bytes);need(a.kind==='aglit-normal-package-output-allocation-v1'&&[1,2].includes(a.version)&&UUID.test(a.id)&&UUID.test(a.outputSuffix)&&a.capsule===capsule&&path.basename(capsule)===a.id&&['desktop-app','host-app'].includes(a.packageName)&&a.platform==='mac'&&path.basename(path.dirname(capsule))==='.package-operations-'+a.packageName,'Original package allocation contract required');
+ need(a.parent===path.join(a.artifactRoot,'native-packages')&&a.payloadRoot===(a.version===1?path.join(a.parent,'github-build-'+a.outputSuffix):path.join(a.parent,a.packageName+'-'+a.platform+'-'+process.arch))&&a.outputs.workspace===(a.version===1?path.join(capsule,'build-logs'):path.join(a.artifactRoot,'workspaces',a.packageName+'-'+a.platform+'-'+process.arch))&&a.outputs.outputDirectory===path.join(a.payloadRoot,'artifacts')&&a.outputs.customerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'customer'):null)&&a.outputs.controllerOutput===(a.packageName==='host-app'?path.join(a.payloadRoot,'controller'):null),'Original exact package output paths changed');
  return a;
 }
 function unchanged(a){
@@ -56,14 +56,49 @@ function unchanged(a){
  need(JSON.stringify(current)===JSON.stringify(a.configuration),'Original package output root selection changed');
 }
 function allocate(a){
- unchanged(a);files.exclusiveDirectory(a.outputs.workspace);
- try{files.exclusiveDirectory(a.parent);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(a.parent,true);}
- files.exclusiveDirectory(a.payloadRoot);
- const pointer={kind:'aglit-normal-package-output-owner-v1',id:a.id,capsule:a.capsule,allocationSha256:files.read(path.join(a.capsule,'allocation.json')).sha256};
- files.exclusive(path.join(a.payloadRoot,'allocation-owner.json'),JSON.stringify(pointer)+'\n');
- files.exclusive(path.join(a.capsule,'allocated.json'),JSON.stringify({kind:'aglit-normal-package-output-created-v1',id:a.id,payloadIdentity:directoryIdentity(a.payloadRoot),device:a.device})+'\n');
- return a.outputs;
+ unchanged(a);
+ // A normal build replaces its own fixed slot. No pool scan or cleanup job.
+ // Keep active native readers and original package input admission intact.
+ const paths=[a.payloadRoot,a.outputs.workspace].filter(p=>fs.existsSync(p));
+ let previousLock;
+ try{
+  if(fs.existsSync(a.payloadRoot)){
+   files.directory(a.payloadRoot,true);
+   const pointer=files.read(path.join(a.payloadRoot,'allocation-owner.json'));
+   need(pointer,'Existing fixed package slot has no build owner');
+   const owner=JSON.parse(pointer.bytes),previous=original(owner.capsule,owner.allocationSha256);
+   need(previous.version===2&&previous.id===owner.id&&previous.payloadRoot===a.payloadRoot&&previous.packageName===a.packageName,'Fixed package slot belongs to another producer');
+   const use=require('./package-output-use.cjs');
+   previousLock=use.lock(previous.capsule);
+   need(use.inspectUses(previous.capsule).active.length===0,'Fixed package slot has an active reader');
+   const operation=files.read(path.join(previous.capsule,'operation.json'));
+   need(operation,'Previous fixed package build owner is unavailable');
+   const prior=JSON.parse(operation.bytes);let ownerExited=false;
+   try{process.kill(prior.owner.pid,0);}catch(error){if(error.code==='ESRCH')ownerExited=true;else throw error;}
+   need(['built','build-attention'].includes(prior.state)||ownerExited,'Previous fixed package build is active');
+  }
+  if(paths.length){
+   const ps=spawnSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024});
+   const open=spawnSync('/usr/sbin/lsof',['-nP','-Fpn'],{encoding:'utf8',timeout:60000,maxBuffer:64*1024*1024});
+   need(!ps.error&&ps.status===0&&!ps.stderr&&!open.error&&open.status===0&&!open.stderr,'Native fixed-slot use is unavailable');
+   const names=open.stdout.split('\n').filter(line=>line.startsWith('n')).map(line=>line.slice(1));
+   const rows=ps.stdout.split('\n').map(line=>/^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean).map(row=>({pid:Number(row[1]),parent:Number(row[2]),args:row[3]}));
+   const ancestors=new Set([process.pid]);let pid=process.ppid;
+   for(let i=0;i<64&&pid>0&&!ancestors.has(pid);i++){ancestors.add(pid);pid=rows.find(row=>row.pid===pid)?.parent??0;}
+   need(!paths.some(p=>rows.some(row=>!ancestors.has(row.pid)&&row.args.includes(p))||names.some(name=>name===p||name.startsWith(p+path.sep))),'Fixed package slot is in native use');
+   for(const p of paths){files.directory(p,true);fs.rmSync(p,{recursive:true,force:false});}
+  }
+  fs.mkdirSync(path.dirname(a.outputs.workspace),{recursive:true,mode:0o700});
+  files.exclusiveDirectory(a.outputs.workspace);
+  try{files.exclusiveDirectory(a.parent);}catch(error){if(error.code!=='EEXIST')throw error;files.directory(a.parent,true);}
+  files.exclusiveDirectory(a.payloadRoot);
+  const pointer={kind:'aglit-normal-package-output-owner-v1',id:a.id,capsule:a.capsule,allocationSha256:files.read(path.join(a.capsule,'allocation.json')).sha256};
+  files.exclusive(path.join(a.payloadRoot,'allocation-owner.json'),JSON.stringify(pointer)+'\n');
+  files.exclusive(path.join(a.capsule,'allocated.json'),JSON.stringify({kind:'aglit-normal-package-output-created-v1',id:a.id,payloadIdentity:directoryIdentity(a.payloadRoot),device:a.device})+'\n');
+  return a.outputs;
+ }finally{previousLock?.close();}
 }
+
 function assertReservedOutput(output,sourceRoot,field){
  const lifecycle=require('./package-output-lifecycle.cjs'),reference=lifecycle.parseReference(process.env.AGLIT_PACKAGE_BUILD_RESERVATION);
  const c=lifecycle.context(reference);need(c&&c.record.sourceRoot===sourceRoot,'Original active customer output reservation required');

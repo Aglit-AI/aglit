@@ -275,8 +275,8 @@ def main():
             a,n=core.original_argv(old['pid']);need(n==old and a==argv,'Original waiting ancestor changed')
         _,v=lease_reader.read();need({k:x for k,x in v.items() if k!='heartbeatAt'}==stable_lease,'Original heavy owner changed')
     DIAGNOSTIC_PHASE='native-namespaces'
-    home=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve();directory(home/'Library');directory(home/'Library/pnpm',True);store_parent=home/'Library/pnpm/store';directory(store_parent,True)
-    authority=home/'.aglit-ai';directory(authority);records=authority/'native-pnpm-store';directory(records,True)
+    home=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve();authority=home/'.aglit-ai';directory(authority,True);pipeline=authority/'pipelines';directory(pipeline,True);directory(pipeline/'cache',True);cache=pipeline/'cache/pnpm';directory(cache,True);store_parent=cache/'store';directory(store_parent,True)
+    records=pipeline/'native-pnpm-store';directory(records,True)
     # Closed successes compact under their original private native evidence.
     # Failure, unknown and unacknowledged records are never treated as stale.
     ident=r['id'];attempt=records/ident
@@ -294,6 +294,7 @@ def main():
         nonlocal command_index,all_closed,mutating
         owner_check();source_check();image_check();command_index+=1;joined={};child={};n=command_index
         program=program or r['pm'];need(program==r['pm'] or program==r['node'] and sha(raw(program,256*1024**2))==node_hash,'Original command image differs')
+        if program==r['pm']:args=['--store-dir',str(store_parent),'--state-dir',str(cache/'metadata'),*args]
         write(attempt/(str(n)+'.intent.json'),{'kind':'aglit-native-pnpm-command-v1','program':program,'args':args,'parent':parent,'guardian':core.occurrence(os.getpid())})
         def start(pid):
             child['occurrence']=core.occurrence(pid);active_child['occurrence']=child['occurrence'];write(attempt/(str(n)+'.child.json'),{'child':child['occurrence'],'guardian':core.occurrence(os.getpid())})
@@ -336,7 +337,7 @@ def main():
         attempt.mkdir(mode=0o700);write(attempt/'request.json',request_raw,raw_bytes=True);write(attempt/'owner.json',owner)
         DIAGNOSTIC_PHASE='source-and-owner'
         source_check();owner_check()
-        native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
+        native_idle([store_parent/'v11',cache/'metadata'])
         # All discovery commands may bootstrap the pinned manager, so even
         # --version runs inside both original CAS and metadata leases.
         DIAGNOSTIC_PHASE='package-manager-qualification'
@@ -344,8 +345,8 @@ def main():
         selected=command(['store','path']);need(selected.returncode==0 and not selected.stderr and selected.stdout.decode().strip()==str(store_parent/'v11'),'Original native store path differs')
         response=command(['config','list','--json']);need(response.returncode==0 and not response.stderr,'Original pnpm configuration unavailable');config=json.loads(response.stdout)
         normalized={k.replace('-','').replace('_','').lower():v for k,v in config.items()}
-        need(not os.environ.get('XDG_CACHE_HOME') and not any(normalized.get(k) for k in ['cachedir','globalpnpmfile','pnpmfile','configdependencies','packageconfigs','enableglobalvirtualstore']),'Unreviewed cache/hooks/global store protected')
-        metadata=home/'Library/Caches/pnpm';directory(home/'Library/Caches')
+        need(normalized.get('statedir')==str(cache/'metadata') and not os.environ.get('XDG_CACHE_HOME') and not any(normalized.get(k) for k in ['cachedir','globalpnpmfile','pnpmfile','configdependencies','packageconfigs','enableglobalvirtualstore']),'Unreviewed cache/hooks/global store protected')
+        metadata=cache/'metadata'
         # Never infer another producer's namespace from a cache directory name.
         store=store_parent/'v11';store_identity=directory(store) if store.exists() else None;metadata_identity=directory(metadata) if metadata.exists() else None
         DIAGNOSTIC_PHASE='native-idle'
@@ -402,7 +403,7 @@ def main():
             elif all_closed and not unconfirmed:
                 core.STOP=False;core.DEADLINE=time.monotonic()+90
                 try:
-                    native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
+                    native_idle([store_parent/'v11',cache/'metadata'])
                     for check,_ in locks:check()
                     if not complete:write(attempt/'failed-closed.json',{'kind':'aglit-native-pnpm-failed-closed-v1','nativeGroupsClosed':True,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
                     for _,close in reversed(locks):close()

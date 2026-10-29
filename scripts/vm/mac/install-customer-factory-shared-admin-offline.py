@@ -84,7 +84,7 @@ def run(argv):
     factory_id = factory.name[len("customer-mac-factory-"):]
     require(owner >= 501 and stat.S_IMODE(os.lstat(factory).st_mode) == 0o700 and
             str(uuid.UUID(factory_id)) == factory_id and uuid.UUID(factory_id).version == 4 and
-            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/purgeable-artifacts", "custody")
+            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/pipelines/artifacts", "custody")
     # The public signed bundle may be transported from the native signer, but
     # installation admits it only from this factory owner's actual artifact root.
     # A caller-selected home or another account's directory grants no authority.

@@ -68,7 +68,7 @@ def main():
     p.add_argument('--apply', action='store_true')
     p.add_argument('--max-files', type=int, default=1)
     a = p.parse_args()
-    parent = Path.home() / 'Projects/aglit-ai-release-pipeline/release-tooling'
+    parent = Path.home() / '.aglit-ai/pipelines/release-tooling'
     ledger = Path(a.ledger)
     if not ledger.is_absolute() or ledger.resolve() != ledger or ledger.parent.stat().st_uid != os.getuid():
         raise ValueError('ledger must be an owned absolute outside-source path')

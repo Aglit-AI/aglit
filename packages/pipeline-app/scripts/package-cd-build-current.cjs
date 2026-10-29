@@ -57,7 +57,7 @@ async function observeMaster(config, target) {
   } catch { return undefined; }
 }
 function paths(config, target, request) {
-  const root = path.join(config.stateDirectory, 'build-attempts', target.id, request.requestId);
+  const root = sourceLayout.attemptRoot(config.stateDirectory,target.id,request.requestId);
   const layout=sourceLayout.readSourceLayout(config.stateDirectory,target.id,request.requestId);
   return {root, directory:layout?.directory??path.join(root,'source'), stateFile:path.join(root,'state.json'), layout};
 }
@@ -104,7 +104,7 @@ function closedGeneratedInputSource(stateDirectory,targetId,request,event,nextSo
     return {bytes,sha256:digest(bytes),identity:identity(before)};
   };
   requireBound(f&&commit(f.sourceCommit)&&commit(f.nextSource)&&f.nextSource===nextSource&&sha(f.stateSha256)&&f.archiveSha256===f.stateSha256&&sha(f.admissionSha256));
-  requireBound(f.stateFile===path.join(stateDirectory,'build-attempts',targetId,request.requestId,'state.json'));
+  requireBound(f.stateFile===path.join(sourceLayout.attemptRoot(stateDirectory,targetId,request.requestId),'state.json'));
   const fingerprint=digest(Buffer.from(JSON.stringify([targetId,f.sourceCommit,f.stage,f.failedAt,f.stateSha256,f.signature]))),root=path.join(stateDirectory,'recovery','closed-commands',targetId,fingerprint);
   requireBound(f.archiveFile===path.join(root,'failed-state.json')&&f.admissionFile===path.join(root,f.nextSource+'.'+f.admissionSha256+'.json'));
   const stateControl=control(f.archiveFile),admissionControl=control(f.admissionFile),state=JSON.parse(stateControl.bytes),native=f.nativeClosure;
@@ -241,7 +241,7 @@ function createBuildJournal(stateDirectory, readOnly = false) {
         // Reusable workspaces belong to the target, not a historical request.
         if(sourceLayout.readSourceLayout(stateDirectory,targetId,request.requestId))return null;
         const closed=closedGeneratedInputSource(stateDirectory,targetId,request,e,e.failedOccurrence?.nextSource);
-        return {sequence:row.sequence,requestId:request.requestId,directory:path.join(stateDirectory,'build-attempts',targetId,request.requestId,'source'),generationSourceCommit:e.executionSource,...closed,eventSha256:digest(Buffer.from(row.record_bytes)),event:e};
+        return {sequence:row.sequence,requestId:request.requestId,directory:path.join(sourceLayout.attemptRoot(stateDirectory,targetId,request.requestId),'source'),generationSourceCommit:e.executionSource,...closed,eventSha256:digest(Buffer.from(row.record_bytes)),event:e};
       };
       const donor=newest?readEntry(newest):undefined;
       const rows=requestId===undefined?
@@ -428,7 +428,7 @@ async function advanceReusableSource({config,target,stateFile,sourceCommit,asser
   if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(requestId))return false;
   const layout=sourceLayout.readSourceLayout(config.stateDirectory,target.id,requestId);
   if(!layout)return false;
-  if(stateFile!==path.join(config.stateDirectory,'build-attempts',target.id,requestId,'state.json')||target.directory!==layout.directory||
+  if(stateFile!==path.join(sourceLayout.attemptRoot(config.stateDirectory,target.id,requestId),'state.json')||target.directory!==layout.directory||
       typeof assertClaim!=='function'||typeof assertReusable!=='function'||!/^[a-f0-9]{40}$/.test(sourceCommit))throw Error('Bound ordinary reusable source required');
   const reusable=require('../src/pipeline-build-source.cjs');
   const previous=reusable.validateBuildSourceReceipt(JSON.parse(privateStateBytes(path.join(path.dirname(layout.directory),'source-owner.json'))));
@@ -537,7 +537,7 @@ async function prepareClaimedBuild({config,target,request,journal,bytes,files,ob
     // captures remain readable at their original path and are never migrated.
     if(fs.existsSync(attempt.directory)&&!attempt.layout)throw Error('Existing source capture must retain its original owner');
     const reusable=require('../src/pipeline-build-source.cjs');
-    const directory=reusable.buildSourceDirectory(path.join(config.stateDirectory,'build-cache',target.id));
+    const directory=reusable.buildSourceDirectory(sourceLayout.cacheRoot(target.id));
     if(!attempt.layout)sourceLayout.writeSourceLayout(config.stateDirectory,target.id,request.requestId,executionSource,directory);
     attempt=paths(config,target,request);
     if(attempt.layout.sourceCommit!==executionSource||attempt.directory!==directory)throw Error('Reusable build source selection changed');
@@ -646,7 +646,7 @@ function validatePreparationCapture(value,record,stateDirectory) {
         !value.controls.some(v=>v.name==='source-layout.json')||value.controls.some(v=>!['source-layout.json','reusable-source.json','preparation-failure.json'].includes(v.name)))throw Error('Original reusable preparation controls required');
   }
   else if(value.directory===null){if(value.branch!==null||value.common!==null||value.gitFileSha256!==null||value.controls.some(v=>v.name!=='preparation-failure.json'))throw Error('Uncreated preparation capture changed');}
-  else if(value.directory!==path.join(stateDirectory,'build-attempts',record.target_id,record.request_id,'source')||typeof value.common!=='string'||!path.isAbsolute(value.common)||
+  else if(value.directory!==path.join(sourceLayout.attemptRoot(stateDirectory,record.target_id,record.request_id),'source')||typeof value.common!=='string'||!path.isAbsolute(value.common)||
       value.branch!=='codex/package-cd-'+record.target_id+'-'+record.request_id||!sha(value.gitFileSha256))throw Error('Original partial checkout binding required');
 }
 /** Read-only snapshot, not native closure proof. The actual package lease owner

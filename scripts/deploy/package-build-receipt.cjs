@@ -62,7 +62,7 @@ async function begin(options) {
   need(resourceJobId === undefined || UUID.test(resourceJobId), 'Original Pipeline resource job identity required');
   const sourceAdmission = sourcePolicy?.buildAdmission(sourceRoot, packageName, platform) ?? null;
   const id = crypto.randomUUID(), outputSuffix = resourceJobId ?? id;
-  const releaseRoot = path.join(home, '.aglit-ai', 'release-artifacts');
+  const releaseRoot = path.join(home, '.aglit-ai', 'pipelines', 'release-artifacts');
   files.canonical(releaseRoot); fs.mkdirSync(releaseRoot, { recursive: true }); files.directory(releaseRoot);
   const root = path.join(releaseRoot, '.package-operations-' + packageName); await files.privateDirectory(root);
   const inventory = fs.opendirSync(root); let entries = 0;
@@ -70,7 +70,7 @@ async function begin(options) {
   const capsule = path.join(root, id); files.exclusiveDirectory(capsule);
   const allocation = platform === 'mac' ? require('./package-output-allocation.cjs').plan({sourceRoot,packageName,platform,id,outputSuffix,capsule,home}) : null;
   const outputs = plannedOutputs(sourceRoot,packageName,platform,outputSuffix,allocation);
-  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
+  for (const output of Object.values(outputs).filter(Boolean)) { files.canonical(output); if (allocation?.version !== 2) need(!fs.existsSync(output), 'Reserved package output already exists; preserve original build'); }
   const allocationSha256 = allocation ? files.hash(JSON.stringify(allocation)+'\n') : null;
   if (allocation) files.exclusive(path.join(capsule,'allocation.json'),JSON.stringify(allocation)+'\n');
   if (previous) files.exclusive(path.join(capsule, 'previous-package-receipt.json'), previous.bytes);
