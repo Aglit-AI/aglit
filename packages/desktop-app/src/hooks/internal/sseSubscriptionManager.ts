@@ -1472,7 +1472,7 @@ class SSESubscriptionManager {
           }
         }
         if (this.isElectron && !hasSessionSubscription && session.agentId) {
-          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
         }
         this.notifyListeners(true);
       }
@@ -1539,6 +1539,9 @@ class SSESubscriptionManager {
       session.prewarm = false;
       session.awaitingUserMessage = false;
       session.lastActivity = Date.now();
+      if (this.isElectron && session.agentId) {
+        void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
+      }
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       this.notifyListeners(true);
     } else if (eventType === 'session_stop') {
@@ -1557,7 +1560,7 @@ class SSESubscriptionManager {
         this.markSessionEnded(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
         if (this.isElectron && !hasSessionSubscription && session.agentId) {
-          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
         }
       }
       if (!hasSessionSubscription) {
@@ -1579,7 +1582,7 @@ class SSESubscriptionManager {
         session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
         if (this.isElectron && !hasSessionSubscription && session.agentId) {
-          void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, session.agentId);
         }
       }
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);
@@ -1830,7 +1833,7 @@ class SSESubscriptionManager {
         // chat own its dedicated session stream. Auto-subscribing every active task here creates
         // unbounded remote SSE fan-out and delays the selected conversation under task load.
         if (this.isElectron) {
-          void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.agentId);
         }
         this.requestRecentHistoryRefresh();
         // Trigger immediate UI update so stop button shows up right away on Safari/iOS
@@ -1847,7 +1850,7 @@ class SSESubscriptionManager {
           this.isElectron
         ) {
           debugLog(`🔄 [SSEManager] Session restarted after ending, re-subscribing: ${sessionId}`);
-          void sessionEventsManager.subscribeToSession(sessionId, snapshot.agentId);
+          void sessionEventsManager.subscribeToBackgroundSession(sessionId, snapshot.agentId);
         }
         debugLog(
           `🔄 [SSEManager] Status transition detected for ${sessionId}: ${previousSession.status} → ${session.status}`

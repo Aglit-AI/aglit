@@ -430,6 +430,13 @@ class SessionEventsManager {
     };
   }
 
+  /** Reacquire desktop background ownership even when a visible view kept the stream open. */
+  subscribeToBackgroundSession(sessionId: string, agentId: string): Promise<void> {
+    const lease = this.retainedSessions.get(sessionId);
+    if (lease) lease.preexisting = true;
+    return this.subscribeToSession(sessionId, agentId);
+  }
+
   /**
    * Force a session stream to reconnect while preserving the buffered event history.
    */
