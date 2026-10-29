@@ -18,6 +18,16 @@ device-scoped `GET /system/model-endpoints` route verifies the configured local
 signer's managed identity before discovering models. Unmanaged devices receive
 an empty preset list; failed verification/discovery returns unavailable.
 
+Managed Mac and Windows bootstrap scripts seed this preset into the registered
+runtime profile using the shared public `scripts/deploy/managed-model-provider.json`.
+Mac seeding follows the existing original-device signer preflight. Windows native
+and VM setup preserve their existing key enrollment and signer startup path. The
+preset contains no key, bearer token or authorization header; `chatProvider: aglit`
+keeps inference on that signer. Bootstrap preserves unrelated settings, endpoint
+registrations and an existing Aglit model choice. New or previously non-Aglit
+selections use the backend's `default` model sentinel. Seeding metadata does not
+establish app, gateway or Console readiness.
+
 The preset uses the existing endpoint registry (`customEndpoints` and
 `chatEndpointId`) and saves `chatProvider: aglit`. Inference therefore retains
 the existing signed transport rather than the custom Ollama bridge. The browser

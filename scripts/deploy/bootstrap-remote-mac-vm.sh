@@ -353,6 +353,8 @@ if [[ "$PERMISSIONS_ONLY" != "1" && "$CHROME_ENROLLMENT_ONLY" != "1" ]]; then
   echo "Uploading Codex proxy setup bundle to host..."
   COPYFILE_DISABLE=1 tar -C "$ROOT_DIR" -cf - \
     scripts/install/install-codex-proxy-wrapper.sh \
+    scripts/deploy/configure-managed-model-provider.py \
+    scripts/deploy/managed-model-provider.json \
     scripts/tools/codex-proxy-wrapper.zsh \
     scripts/tools/aglit-codex-signed-proxy.js \
     packages/model-proxy-service/package.json | ssh "${SSH_TRANSPORT_ARGS[@]}" "$TAILSCALE_HOST" "cat > $(shell_quote "$CODEX_SETUP_TAR_REMOTE")"
@@ -1685,6 +1687,12 @@ rm -rf "$rollback_dir"
         input_text=env_content,
         timeout=180,
     )
+    # Only after the original device's authenticated signer preflight succeeds.
+    # This seeds public app metadata; the private key stays with that signer.
+    tart_shell(vm_name,
+        '/usr/bin/python3 "$HOME/.aglit-ai/codex-proxy-setup/scripts/deploy/configure-managed-model-provider.py" '
+        '--profile "$HOME/Library/Application Support/Aglit AI" --device-id ' + shlex.quote(device_id),
+        timeout=20)
     print(f'  codex proxy wrapper installed for {vm_name}')
 
 def seed_guest_identity(target):
