@@ -76,3 +76,8 @@ normal idle maintenance can recover those namespace locks plus its bound outer
 retention lock after a fresh native census. Preserve the attempt and renamed
 owner directories. PID age, free disk space or an absent process alone never
 authorize lock deletion.
+
+A stale website can be an owned source-admission failure, not a disabled gate:
+the mobile-only sharp branding fallback can dirty tracked mobile icons during
+a website dependency build. Preserve existing generated changes before repairing
+that source, and verify the scoped non-mobile build leaves it clean on the next run.

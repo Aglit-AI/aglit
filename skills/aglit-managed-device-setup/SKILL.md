@@ -40,6 +40,14 @@ cloud credentials requires its own explicit authorization.
 
 ## Setup Contract
 
+For authorized Apple silicon Mac development provisioning, use
+`provisioning_UDID` from `system_profiler SPHardwareDataType -json`, not
+`IOPlatformUUID` ([Apple’s registration guidance](https://developer.apple.com/help/account/devices/register-a-single-device)).
+Reuse the existing signing key, wait for the exact registered device to become
+`ENABLED`, and bind its development profile to that provisioning UDID. Verify
+the signed Host actually starts its source session on that Mac; a valid signature
+alone does not prove device admission.
+
 - Treat `deviceId` as the stable managed desktop identity.
 - Follow the registered `runtimeTarget`. Native Windows devices use the logged-in host account; guest-backed devices keep runtime work inside their registered guest.
 - Validate managed remote access on the registered runtime, including a native host when `runtimeTarget` is `host`.

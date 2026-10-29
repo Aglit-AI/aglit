@@ -7,8 +7,9 @@ const PREFIX = 'aglit_on_device_computer_v1_';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const validId = (id: string) => typeof id === 'string' && (id === 'legacy' || UUID.test(id));
 const queues = new Map<string, Promise<unknown>>();
+export const DEVICE_LOCAL_COMPUTER_SCOPE = 'native-device-local';
 
-/** A capability issued only to the authenticated native composition. Never accept
+/** A capability issued only to the native composition. Never accept
  * a webpage's account/computer IDs as authority to construct or select this ref. */
 export type LocalComputerRef = Readonly<{ id: string; name: string; accountNamespace: string; createdAt: number }>;
 type Binding = { keyPrefix: string; directory: string; cacheKey: string };
@@ -16,7 +17,7 @@ const bindings = new WeakMap<LocalComputerRef, Binding>();
 
 export function computerStorageBinding(ref: LocalComputerRef): Binding {
   const binding = bindings.get(ref);
-  if (!binding) throw new Error('Select a computer through the authenticated native registry');
+  if (!binding) throw new Error('Select a computer through the native registry');
   return binding;
 }
 
@@ -39,10 +40,11 @@ function nameOf(name: string) {
   return value;
 }
 
-/** Call after native authentication bootstrap with its canonical account subject.
- * Account names are hashed for storage and never sent through the product bridge. */
+/** Use the canonical account subject for signed-in computers, or the fixed
+ * device-local scope for signed-out setup. Names are hashed for storage and
+ * never sent through the product bridge. */
 export async function openLocalComputerRegistry(nativeAccountId: string) {
-  if (typeof nativeAccountId !== 'string' || !nativeAccountId.trim() || nativeAccountId.length > 512 || /[\u0000-\u001f]/.test(nativeAccountId)) throw new Error('An authenticated native account is required');
+  if (typeof nativeAccountId !== 'string' || !nativeAccountId.trim() || nativeAccountId.length > 512 || /[\u0000-\u001f]/.test(nativeAccountId)) throw new Error('A native computer scope is required');
   const namespace = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nativeAccountId);
   const prefix = `account_${namespace}_`, root = `${FileSystem.documentDirectory}on-device-computers/${namespace}/`;
   if (Platform.OS !== 'web') {
@@ -57,7 +59,7 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
     const value = JSON.parse(saved) as Record<string, unknown>;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid local computer descriptor');
     if (Object.keys(value).sort().join(',') !== 'createdAt,id,name' || value.id !== id || typeof value.name !== 'string' || nameOf(value.name) !== value.name || typeof value.createdAt !== 'number' || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) throw new Error('Invalid local computer descriptor');
-    if (id === 'legacy' && await read('legacy_owner_v2') !== namespace) throw new Error('Legacy computer belongs to another account');
+    if (id === 'legacy' && (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE || await read('legacy_owner_v2') !== namespace)) throw new Error('Legacy computer belongs to another account');
     const ref = Object.freeze({ id, name: value.name, createdAt: value.createdAt, accountNamespace: namespace });
     bindings.set(ref, { keyPrefix: id === 'legacy' ? '' : prefix + id + '_',
       directory: id === 'legacy' ? `${FileSystem.documentDirectory}on-device-computer/` : root + id + '/', cacheKey: namespace + ':' + id });
@@ -97,6 +99,8 @@ export async function openLocalComputerRegistry(nativeAccountId: string) {
         // Adoption is an in-place claim, not a copy. Serialize the single legacy
         // claim across accounts so concurrent bootstraps cannot both adopt it.
         const legacy = await serial('legacy-claim', async () => {
+          // Signed-out setup must never claim a previous account's computer.
+          if (nativeAccountId === DEVICE_LOCAL_COMPUTER_SCOPE) return null;
           const owner = await read('legacy_owner_v2');
           if ((owner !== null && owner !== namespace) || !await legacyExists()) return null;
           if (owner === null) await write('legacy_owner_v2', namespace);

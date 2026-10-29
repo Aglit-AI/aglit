@@ -1,3 +1,4 @@
+import releasePolicy from '../../../host-setup-shared/src/billing/release-policy.json';
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
 import type { MobileStoreSubscription } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
@@ -154,7 +155,7 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
   const stored = Object.values(account.mobileSubscriptions ?? {}).filter((record): record is StoreSubscription => Boolean(record));
   const verified: StoreSubscription[] = [];
   let verificationUnavailable: unknown;
-  for (const record of stored) {
+  for (const record of releasePolicy.paidAccessEnabled ? stored : []) {
     // Store APIs refresh at most once per minute; expiry is always enforced, even inside that interval.
     let current: StoreSubscription;
     try {
@@ -171,17 +172,18 @@ export async function mobileSubscriptionStatus(env: MobileBillingEnv, user: { id
     verified.push(current);
   }
   const trial = await accountSubscriptionTrial(env.USER_REGISTRY, account);
-  const subscription = verified.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? verified[0];
+  const currentSubscriptions = releasePolicy.paidAccessEnabled ? verified : stored;
+  const subscription = currentSubscriptions.filter(record => record.active && record.expiresAt > Date.now()).sort((a, b) => b.expiresAt - a.expiresAt)[0] ?? currentSubscriptions[0];
   const hasSubscription = Boolean(subscription?.active && subscription.expiresAt > Date.now());
   if (!trial.trialActive && !hasSubscription && verificationUnavailable) throw verificationUnavailable;
   const expiresAt = Math.max(trial.trialActive ? trial.trialExpiresAt! : 0, hasSubscription ? subscription!.expiresAt : 0) || null;
-  if (schedule) {
+  if (schedule && releasePolicy.paidAccessEnabled) {
     if (!env.MOBILE_SUBSCRIPTION_EXPIRY) throw new Error('Subscription expiry scheduler unavailable');
     const scheduler = env.MOBILE_SUBSCRIPTION_EXPIRY.get(env.MOBILE_SUBSCRIPTION_EXPIRY.idFromName(`mobile-subscription:v1:${user.id}`)) as unknown as {
       schedule(userId: string, at: number): Promise<void>;
     };
     await scheduler.schedule(user.id, expiresAt ? Math.min(expiresAt, Date.now() + 60 * 60 * 1000) : Date.now() + 1000);
   }
-  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: hasSubscription || trial.trialActive, store: subscription?.store ?? null,
-    expiresAt, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
+  return { userId: user.id, hasSubscription, teamExempt: false as const, ...trial, entitled: !releasePolicy.paidAccessEnabled || hasSubscription || trial.trialActive, store: subscription?.store ?? null,
+    expiresAt: releasePolicy.paidAccessEnabled ? expiresAt : null, productId: subscription?.productId ?? MOBILE_SUBSCRIPTION_PRODUCT, ...ids };
 }
