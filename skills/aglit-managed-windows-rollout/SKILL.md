@@ -67,6 +67,13 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+An observed pnpm alias failure packaged a current Codex wrapper with an older
+hoisted native platform package. Project actual pnpm descriptors (`from`,
+`version`, `path`) through the existing patched collector, require the selected
+manifest's exact identity, and verify official archive SRI plus whole-file hashes
+for the staged and final ZIP vendor members. Keep mismatches fail closed; do not
+manually overwrite vendor binaries, waive privacy checks or rebuild blindly.
+
 ### Native paired listener handoffs
 
 Count the complete Windows command line before dispatch: one encoded native
