@@ -3,7 +3,7 @@ import os from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { PathManager } from '../../utils/path-manager';
 import type { createDevicePipelineService } from '@aglit-ai/pipeline-app/device-service';
-import { createLegacyPipelineCustody, isOriginalRepository, requiresPrivateSourceParent } from '@aglit-ai/pipeline-app/legacy-custody';
+import { createLegacyPipelineCustody, isOriginalRepository, requiresPrivateSourceParent, originalTargetBindings } from '@aglit-ai/pipeline-app/legacy-custody';
 import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { createDevicePipelineAgentAdapter } from './device-pipeline-agent-adapter';
 import { createNativePipelineExecutionAdapter } from './native-pipeline-execution-adapter';
@@ -89,12 +89,6 @@ function scheduleLegacyHistoryArchive(): void {
   });
 }
 
-const originalTargetBranches: Readonly<Record<string, string>> = {
-  'public-api': '', 'web-app': '', 'model-proxy': '',
-  'mobile-ios': 'ios', 'mobile-android': 'android',
-  'desktop-mac': 'mac', 'host-mac': 'mac',
-};
-
 /** Registration uses the ordinary owner-authorized repository API. Adoption
  * remains held until the old launcher has been deliberately retired and every
  * original owner is positively idle. Each new API generation restores custody
@@ -120,14 +114,7 @@ async function reconcileLegacyAdoption(service: Service): Promise<void> {
     id: string; package: string; stages: string[];
   }[] };
   const registered = (await service.listPipelines()).pipelines.filter(value => value.repositoryId === repository.id);
-  const bindings: Parameters<Service['getLegacyAdoptionDefinitions']>[1] = {};
-  for (const pipeline of registered) {
-    bindings[pipeline.id] = configuration.targets.filter(target => target.package === pipeline.packagePath).map(target => {
-      const branch = originalTargetBranches[target.id];
-      if (branch === undefined) throw Error('Original target branch has no reviewed migration binding');
-      return { targetId: target.id, branch };
-    });
-  }
+  let bindings = originalTargetBindings(registered, configuration.targets);
   const definitions = await service.getLegacyAdoptionDefinitions(repository.id, bindings);
   const expectedPackages = new Set([
     'packages/public-api', 'packages/web-app', 'packages/model-proxy-service',
@@ -136,21 +123,7 @@ async function reconcileLegacyAdoption(service: Service): Promise<void> {
   if (definitions.length !== expectedPackages.size ||
       definitions.some(value => !expectedPackages.delete(value.packagePath)) || expectedPackages.size)
     throw Error('All six original package pipeline definitions are required for adoption');
-  for (const definition of definitions) {
-    bindings[definition.id] = configuration.targets.filter(target => target.package === definition.packagePath).map(target => {
-      const branch = originalTargetBranches[target.id];
-      if (branch === undefined) throw Error('Original target branch has no reviewed migration binding');
-      const gateStages: Record<string, string> = {};
-      const available = new Set(['build', ...target.stages]);
-      for (const node of definition.nodes.filter(value => value.branch === branch)) {
-        // Dependency installation was part of the original build gate.
-        const stage = node.command === 'pipeline:install' ? 'build' :
-          node.workflow ? node.key.split('/').at(-1)! : node.stageId;
-        if (available.has(stage)) gateStages[node.key] = stage;
-      }
-      return { targetId: target.id, branch, gateStages };
-    });
-  }
+  bindings = originalTargetBindings(definitions, configuration.targets);
   if (stopped) return;
   await fence.commitAdoption(service, { repositoryId: repository.id, legacyTargetsByPipeline: bindings });
   adoptionReady = true;
