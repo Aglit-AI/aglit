@@ -29,7 +29,12 @@ async function prepare({config,target,state,stateFile,nextSource,assertCurrentTa
  const previousTarget=candidate(config,target,state,nextSource);if(!previousTarget)return false;
  need(stateFile===path.join(config.stateDirectory,target.id+'.json')&&typeof assertCurrentTargetPreparation==='function');
  const held=[],admissions=[];let closed=false;
- const close=async()=>{if(!closed){closed=true;try{for(const admission of admissions)await admission.close();}finally{for(const row of held)fs.closeSync(row.fd);}}};
+ const close=async()=>{if(!closed){
+  closed=true;const failures=[];
+  for(const admission of admissions)try{await admission.close();}catch(error){failures.push(error);}
+  for(const row of held)try{fs.closeSync(row.fd);}catch(error){failures.push(error);}
+  if(failures.length)throw Error('Host native-input reader custody did not fully close; preserve its registrations');
+ }};
  const hold=file=>{
   if(held.some(row=>row.file===file))return;
   files.canonical(file);const before=fs.lstatSync(file,{bigint:true});
