@@ -3345,13 +3345,25 @@ export function registerProviderInvocation(
 
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
+  const sameKeyOriginalCodex = Boolean(existing && targetSessionId && entry.provider === 'codex' &&
+    existing.provider === 'codex' && existing.agentId === entry.agentId &&
+    existing.sessionId === targetSessionId && typeof existing.pid === 'number' &&
+    isOwnedResidentCodexProcess(targetSessionId, entry.agentId, existing.pid));
+  if (sameKeyOriginalCodex && options.preserveIdleCodex === true && !entry.pid &&
+      existing?.status === 'stopped' && existing.awaitingUserMessage === true &&
+      isOwnedResidentCodexProcess(targetSessionId!, entry.agentId, existing.pid!, true)) {
+    // A request without a separate stream ID shares this key. Keep the original
+    // parked owner intact until the manager proves and returns its next handle.
+    return;
+  }
+  const sameKeyOriginalTransfer = sameKeyOriginalCodex && entry.pid === existing?.pid;
   let inheritedCodexSessionId = existing?.codexSessionId;
   let inheritedGrokSessionId = existing?.grokSessionId;
   // A genuinely new admitted stream starts with explicit lifecycle state. Refreshes
   // retain unknown legacy fields; positive holds always survive replacement/deduplication.
   let inheritedPausedByUser = existing?.pausedByUser === true ||
     Boolean(targetSessionId && userCancelledSessions.has(targetSessionId));
-  let inheritedFinalized = existing?.finalized === true ||
+  let inheritedFinalized = (!sameKeyOriginalTransfer && existing?.finalized === true) ||
     Boolean(targetSessionId && finalizedSessions.has(targetSessionId));
   if (targetSessionId) {
     for (const resident of activeProviderInvocations.values()) {
@@ -3467,6 +3479,10 @@ export function registerProviderInvocation(
     } : {}),
     ...(existing ?? {}),
     ...entry,
+    ...(sameKeyOriginalTransfer ? {
+      awaitingUserMessage: entry.awaitingUserMessage ?? false,
+      finalized: inheritedFinalized || entry.finalized === true,
+    } : {}),
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
     grokSessionId: entry.grokSessionId ?? inheritedGrokSessionId,
     status: entry.status ?? existing?.status ?? 'active',
