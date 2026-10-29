@@ -94,13 +94,24 @@ def main():
          and owner['requestSha256'] == digest(request_raw),
          'Original retained owner binding required')
     if request['operation'] == 'install':
-        need(request['args'] == ['install', '--filter', '@aglit-ai/desktop-app...',
-             '--filter', '@aglit-ai/model-proxy-service...', '--frozen-lockfile',
-             '--ignore-scripts', '--package-import-method=clone'],
-             'Original Desktop install grammar required')
-        expected_args = [
-            ['--version'], ['store', 'path'], ['config', 'list', '--json'], request['args'],
-        ]
+        common = ['--frozen-lockfile', '--ignore-scripts', '--package-import-method=clone']
+        ordinary = [['install', '--filter', '@aglit-ai/' + name + '...', *common]
+                    for name in ('public-api', 'web-app')]
+        desktop = ['install', '--filter', '@aglit-ai/desktop-app...', '--filter',
+                   '@aglit-ai/model-proxy-service...', *common]
+        model = ['install', '--workspace-packages', 'packages/host-setup-shared',
+                 '--workspace-packages', 'packages/model-proxy-service', '--filter',
+                 '@aglit-ai/model-proxy-service...', '--node-linker=isolated', *common]
+        need((request['args'] in [*ordinary, desktop] and request['cwd'] == request['root'])
+             or (request['args'] == model and request['cwd'] ==
+                 str(Path(request['root']) / 'packages/model-proxy-service')),
+             'Original frozen install grammar required')
+        expected_args = [['--version'], ['store', 'path'], ['config', 'list', '--json']]
+        if (attempt / '4.intent.json').exists():
+            # Preserve the already qualified Desktop install recovery. Other
+            # install commands remain protected once actual installation began.
+            need(request['args'] == desktop, 'Original Desktop install recovery only')
+            expected_args.append(desktop)
     else:
         # This exact interrupted idle visit closed discovery before starting
         # either its writer-root query or pnpm prune. No store payload changed.
