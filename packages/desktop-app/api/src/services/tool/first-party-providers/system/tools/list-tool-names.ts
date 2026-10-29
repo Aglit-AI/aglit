@@ -38,6 +38,10 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_photos',
     description: 'Photos app: browse, search, and export photos from the native library',
   },
+  p1_vm: {
+    prefix: 'p1_vm',
+    description: 'Original mini computer disk capacity and grow-only resize requests',
+  },
   p1_device: {
     prefix: 'p1_device',
     description: 'Device control: smart home, TVs, and printers',

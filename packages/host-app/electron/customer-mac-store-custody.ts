@@ -272,6 +272,9 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
   async enroll(_sshUser:string){throw Error('App Store mini computer enrollment is automatic')}
   async readVendorDownloadBootstrap(enrollment:Readonly<NativeCustomerGuestEnrollment>){await this.assertLive(enrollment);const raw=JSON.stringify(this.issued!.record.bootstrapReceipt);if(createHash('sha256').update(raw).digest('hex')!==enrollment.vendorProvenance?.bootstrapReceiptSha256)throw denied();return raw}
   async readResources(){this.live();return this.consumer.readResources()}
+  get diskOperationPending(){return this.consumer.diskOperationPending}
+  async diskState(){this.live();return this.consumer.diskState()}
+  async queueDiskGrowth(diskGB:number,operationId:string){this.live();return this.consumer.queueDiskGrowth(diskGB,operationId)}
   async dispose(){if(this.closed)return;this.closed=true;this.developmentGuest=undefined;this.cancellation.abort();for(const item of this.subscriptions)item.revoke();this.subscriptions.clear();
     await this.issuing?.catch(()=>undefined);
     for(const transport of this.transports.values())await transport.close();this.transports.clear();await this.consumer.dispose()}

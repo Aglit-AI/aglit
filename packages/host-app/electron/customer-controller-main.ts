@@ -1,3 +1,4 @@
+import {isCustomerHostDevelopmentVmSettingsEntry} from '../../host-setup-shared/src/contracts/customer-host-console';
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
 import {getMacDevelopmentSourceCapability,resumeMacDevelopmentSourceAfterQuitVeto} from './customer-mac-development-capability';
 import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
@@ -557,6 +558,7 @@ async function startController() {
         if(!macSourceReceiver)throw Error('The original Desktop source receiver is unavailable');
         await macSourceReceiver.waitForReady(enrollment,signal);
       }}}:{}),
+      isOriginalGuestVmSettingsEntry:(value,action)=>{const connection=selectedProduct();return Boolean(isCustomerMacStoreRuntime()&&signedMacSource&&getMacDevelopmentSourceCapability()===signedMacSource&&(!computers||computers.current().setup===setup)&&connection?.isLive?.()===true&&controller.getStatus().state==='ready'&&isCustomerHostDevelopmentVmSettingsEntry(value,connection.url,action));},
       qualification:downloadObserver.qualification,registerIpc: false,active:()=>!updating&&!closing&&!quitting&&(!standby||standby.active()), window: () => window.isDestroyed() ? null : window, origin,
       guestModels: startCustomerGuestModelSelection, status: () => controller.getStatus(), startGuest: openGuest, stopGuest:()=>stopGuest('user-stop'), openProduct:async()=>{if(signedMacSource&&(updating||closing||quitting))throw Error('Original Host is closing');await showPrimary();},
       focusGuestWindow: async () => { if (!setup || !('custody' in setup) || !product || window.isDestroyed()) return false;
