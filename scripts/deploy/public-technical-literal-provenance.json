@@ -324,6 +324,18 @@
       "matchOffset": 73,
       "matchBytes": 13,
       "matchSha256": "09adf2a74acae2053873f7856e4a2b007c5e590d9eb78ebce6737edddd44005a"
+    },
+    {
+      "role": "mobile-workspace-preview-uri",
+      "category": "developer-profile",
+      "sourcePath": "packages/types/schema/runtime-api.openapi.yaml",
+      "sourceSnippet": "\"description\":\"HTTPS website, or aglit-workspace://preview/home/mobile/<project>/index.html for a static website and relative assets from one virtual workspace project directory. Navigate again after edits to refresh the snapshot.\"",
+      "sourceSnippetSha256": "86940ea297b47dc42923d9ce1d1af220e8f810340b0919d8b2afe5934848f425",
+      "context": "\"description\": \"HTTPS website, or aglit-workspace://preview/home/mobile/<project>/index.html for a static website and relative assets from one virtual workspace project directory. Navigate again after edits to refresh the snapshot.\"",
+      "contextSha256": "de9364dd8b9814d3883ef02934633484cd36819ebd4a6dca4a85a60c2cad2949",
+      "matchOffset": 59,
+      "matchBytes": 13,
+      "matchSha256": "80ee53485f0e61c9abd55dcfc699f8d2553c2441d929fab15a1fe0314e9b6fe1"
     }
   ]
 }

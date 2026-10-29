@@ -41,6 +41,11 @@ identity literals, retain the strict file/source allowlists and inspect the
 actual final artifact and public metadata. Do not describe regex scanning alone
 as a universal guarantee or silently waive a finding.
 
+The mobile static-preview URI describes a virtual workspace, not a host profile.
+Its exact runtime OpenAPI description and complete generated property bind the
+`/home/mobile/` span in the fixed types schema members. Every other original
+non-email match, altered context and private-policy literal still rejects.
+
 Both `host-app` and `desktop-app` GitHub releases use `scan-github-release.py`
 before the first draft upload. The independent master-only publication workflow
 downloads the exact draft assets and runs the same native inspection again.

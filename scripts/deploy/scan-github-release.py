@@ -598,7 +598,14 @@ def inspect_owned_entry(name, stream, length):
                 continue
             for category, pattern in RULES:
                 if category != 'email-address':
-                    need(pattern.search(view) is None, category)
+                    for found in pattern.finditer(view):
+                        # Require the complete source-bound virtual URI description.
+                        # Every other original non-email finding still rejects.
+                        proof = (TECHNICAL_LITERAL_PROVENANCE.prove(
+                            logical, view, found.start(), found.end(), category, TARGET_PLATFORM)
+                            if category == 'developer-profile' and
+                            TECHNICAL_LITERAL_PROVENANCE is not None else None)
+                        need(proof is not None and proof['role'] == 'mobile-workspace-preview-uri', category)
     ranges, matches = [], 0
     for category, pattern in RULES:
         if category not in ('email-address', 'private-key', 'developer-profile', 'access-token'):
