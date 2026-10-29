@@ -609,7 +609,7 @@ async function startController() {
     const resumeSource=await macSourceReceiver?.quiesce();
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
-    try{for(const transport of macSourceTransports)await transport.coldClose();}
+    try{await [...macSourceTransports].at(-1)?.coldClose();}
     catch(error){resumeSource?.();throw error}
     await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
