@@ -241,10 +241,11 @@ export class CustomerMacStoreCustody implements NativeCustomerGuestCustody {
       try{await runCustomerGuestCommand('ssh',[...ssh,destination,customerGuestExistingAppCommand(enrollment.options.vmId,enrollment.publisherTeamId,identity,enrollment.options.guestApiPort,enrollment.artifact.nativeBaseline,false)],()=>this.assertLive(enrollment),signal,120000,'install')}
       catch(error){if(!(error instanceof Error)||Object.getOwnPropertyDescriptor(error,'guestCommandFailure')?.value?.status!==75)throw error;
         await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort)}
-      this.developmentGuest=original;await source.start(enrollment,ssh,destination,signal);await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
+      this.developmentGuest=original;console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'waiting-for-desktop-source'}));await source.start(enrollment,ssh,destination,signal);console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'desktop-source-ready'}));await this.assertLive(enrollment);if(!this.sourceDevelopment())throw denied();}
     else if(!await this.deps.configurationComplete(enrollment))await installCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     else await resumeCustomerGuestApp(enrollment.options.vmId,enrollment.artifact,enrollment.publisherTeamId,ssh,destination,()=>this.assertLive(enrollment),signal,enrollment.options.guestApiPort);
     if(!this.deps.startLocalBootstrap)throw Error('Native model bootstrap is unavailable');
+    if(source)console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase:'guest-configuration'}));
     const transport=await this.deps.startLocalBootstrap(enrollment,ssh,destination,signal);
     try{await this.assertLive(enrollment);if(signal.aborted)throw denied();await this.transports.get(enrollment.revision)?.close();this.transports.set(enrollment.revision,transport);
       this.configurations.set(enrollment.revision,{state:'bootstrapping'});

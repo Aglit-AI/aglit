@@ -202,7 +202,9 @@ export function mountCustomerSetup(deps: {
     appBundle: path.resolve(process.resourcesPath, '..', '..'), localPrincipal: principal, assertRuntime,
     startLocalBootstrap: async (enrollment, sshArgs, destination, signal) => {
       let stage: 'owner' | 'accounts' | 'prerequisites' | 'model-handoff' = 'owner';
+      const progress=(phase:string)=>{if(deps.sourceDevelopment)console.info(JSON.stringify({kind:'aglit-host-development-setup-phase-v1',phase}));};
       try {
+      progress('owner');
       const owner = await principal();
       await assertScope(enrollment.owner);
       const storedCompletion = await readCompletedConfiguration(enrollment);
@@ -212,11 +214,13 @@ export function mountCustomerSetup(deps: {
         if (JSON.stringify(await readCompletedConfiguration(enrollment)) !== expectedCompletion)
           throw Error('Mini computer enrollment receipt does not match its original identity');
       };
+      progress('existing-guest-configuration');
       const adoptedAgentId = storedCompletion ? null : await readCustomerGuestCompletedConfiguration({ enrollment, sshArgs, destination, signal, assertLive });
       const completed = storedCompletion ?? (adoptedAgentId ? { agentId: adoptedAgentId } : null);
       const initialSetup=customerHostStartupAction(completed?{state:'configured',agentId:completed.agentId}:{state:'new'})==='setup';
       bootstrapPhase = completed ? 'Connecting your mini computer…' : undefined;
       if (initialSetup) await installCustomerGuestLocalOwner({ enrollment, sshArgs, destination, signal, assertLive });
+      progress('saved-ai-choices');
       const setup = await configuration.readReady();
       if (initialSetup) await checkSelectedAccounts(owner, setup, signal, assertLive, enrollment.options.vmId);
       const window = deps.window();
@@ -231,6 +235,7 @@ export function mountCustomerSetup(deps: {
       };
       await assertSavedSetup();
       stage = 'accounts';
+      progress('account-handoff');
       const copiedAccounts = new Map<CustomerLocalProvider, string>();
       const pendingProviders: CustomerLocalProvider[] = [];
       // Grok remains the selected model account; native browser control uses
@@ -284,6 +289,7 @@ export function mountCustomerSetup(deps: {
       const copiedAccountId = copiedAccounts.get('codex');
       if (setup.primaryProvider === 'grok' && !copiedAccountId) throw new Error('Browser account handoff unavailable');
       stage = 'prerequisites';
+      progress('native-prerequisites');
       const native = !initialSetup ? { guidedSteps: [] } : await bootstrapCustomerGuestNative({ enrollment,
         privateIp: destination.slice(destination.indexOf('@') + 1), assertLive, signal,
         progress: phase => { bootstrapPhase = customerNativeBootstrapPhaseLabel(phase); },
@@ -305,6 +311,7 @@ export function mountCustomerSetup(deps: {
       for (const [provider, accountId] of copiedAccounts)
         if (await providerCopies.readyAccountId(owner, enrollment.options.vmId, provider) !== accountId) throw new Error('Original provider handoff changed');
       stage = 'model-handoff';
+      progress('model-selection');
       if (!completed) bootstrapPhase = 'Connecting your AI…';
       if (signal.aborted) throw new Error('Native setup cancelled');
       if (native.guidedSteps.length > 10 || native.guidedSteps.some(step => typeof step !== 'string' || !step.trim() || step.length > 1000))
