@@ -10,7 +10,26 @@ let osMajor = 26
 let installationAllocationBudgetBytes: Int64 = 64_000_000_000
 let reserveBytes: Int64 = 10_000_000_000
 let producerParentPid = getppid()
-enum Rejected: Error { case guardFailed }
+enum Rejected: Error { case guardFailed, installationCancelled, installationResultNotStopped }
+enum CancellationReason: String { case none, signal, parent, lowSpace = "low-space", inputChanged = "input-changed", custody, capacityUnavailable = "capacity-unavailable" }
+func failureEvidence(_ error: Error, phase: String, cancelled: Bool, cancellationReason: CancellationReason, machine: VZVirtualMachine?) {
+ let phases: Set<String> = ["input","restore-image","storage","blank-disk","configuration","installation","filesystem-inspection","partition-layout","stopped-disk-hash"]
+ let reason: String
+ switch error { case Rejected.installationCancelled: reason="installation-cancelled";case Rejected.installationResultNotStopped: reason="installation-result-not-stopped";case Rejected.guardFailed: reason="guard-rejected";default:reason="native-error" }
+ var state="none"
+ if let machine=machine { switch machine.state {case .stopped:state="stopped";case .running:state="running";case .paused:state="paused";case .error:state="error";case .starting:state="starting";case .pausing:state="pausing";case .resuming:state="resuming";case .stopping:state="stopping";default:state="other"} }
+ var errors=[[String:Any]](),current: NSError?=error as NSError,seen=Set<ObjectIdentifier>()
+ while let value=current,errors.count<4,seen.insert(ObjectIdentifier(value)).inserted {
+  // Error domains are identifiers only; never emit descriptions or other userInfo.
+  let domain=value.domain
+  let known = ["NSPOSIXErrorDomain","NSCocoaErrorDomain","NSOSStatusErrorDomain","NSURLErrorDomain","VZErrorDomain","AMRestoreErrorDomain","MIInstallerErrorDomain","InstallationError"].contains(domain) || domain.hasPrefix("com.apple.")
+  let normalized=known && domain.utf8.count<=96 && matches(domain,"^[A-Za-z0-9_.-]{1,96}$") ? domain : "other"
+  errors.append(["domain":normalized,"code":value.code])
+  current=value.userInfo[NSUnderlyingErrorKey] as? NSError
+ }
+ let evidence: [String:Any] = ["kind":"aglit-native-template-failure-v1","phase":phases.contains(phase) ? phase : "other","reason":reason,"cancelled":cancelled,"cancelReason":cancellationReason.rawValue,"vmState":state,"errors":errors]
+ if let bytes=try? json(evidence) {FileHandle.standardError.write(bytes+Data([10]))}
+}
 func require(_ value: @autoclosure () throws -> Bool) throws { if try !value() { throw Rejected.guardFailed } }
 func matches(_ value: String, _ pattern: String) -> Bool { value.range(of:pattern,options:.regularExpression) != nil }
 func sha(_ value: Data) -> String { SHA256.hash(data:value).map { String(format:"%02x",$0) }.joined() }
@@ -52,6 +71,7 @@ final class Producer {
  var machine:VZVirtualMachine?,installer:VZMacOSInstaller?,watch:Timer?,sources:[DispatchSourceSignal]=[]
  var cancelled=false,started=false,finished=false,configuration=Data(),restoreBuild="",phase="restore-image"
  var reportedInstallationPercent = -1
+ var cancellationReason: CancellationReason = .none
  init(_ input:[String:Any]) throws {
   try require(Set(input.keys)==["kind","restoreImage","restoreSha256","restoreBytes","outputDirectory","helper","helperSha256","diskBytes"] && input["kind"] as? String == "aglit-native-mac-template-input-v1" && integer(input["diskBytes"])==diskBytes)
   guard let image=input["restoreImage"] as? String,let expected=input["restoreSha256"] as? String,let output=input["outputDirectory"] as? String,let helper=input["helper"] as? String,let helperHash=input["helperSha256"] as? String else {throw Rejected.guardFailed}
@@ -68,10 +88,10 @@ final class Producer {
   let requiredBytes=installationAllocationBudgetBytes+reserveBytes
   var raw=statfs();try require(statfs(file,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(requiredBytes) && (value ?? 0)>=requiredBytes)
  }
- func cancel() { if finished{return};cancelled=true;if started {installer?.progress.cancel()} }
+ func cancel(_ reason: CancellationReason) { if finished{return};if !cancelled {cancellationReason=reason};cancelled=true;if started {installer?.progress.cancel()} }
  func run() {
-  for number in [SIGINT,SIGTERM,SIGHUP] {signal(number,SIG_IGN);let source=DispatchSource.makeSignalSource(signal:number,queue:.main);source.setEventHandler{self.cancel()};source.resume();sources.append(source)}
-  VZMacOSRestoreImage.load(from:URL(fileURLWithPath:source.file)) { result in DispatchQueue.main.async {do {let image=try result.get();try self.configure(image)}catch{self.fail()}} }
+  for number in [SIGINT,SIGTERM,SIGHUP] {signal(number,SIG_IGN);let source=DispatchSource.makeSignalSource(signal:number,queue:.main);source.setEventHandler{self.cancel(.signal)};source.resume();sources.append(source)}
+  VZMacOSRestoreImage.load(from:URL(fileURLWithPath:source.file)) { result in DispatchQueue.main.async {do {let image=try result.get();try self.configure(image)}catch{self.fail(error)}} }
  }
  func configure(_ image:VZMacOSRestoreImage) throws {
   try require(!cancelled && image.isSupported && image.operatingSystemVersion.majorVersion==osMajor && getppid()==parentPid)
@@ -94,8 +114,12 @@ final class Producer {
   phase="installation";machine=VZVirtualMachine(configuration:config);installer=VZMacOSInstaller(virtualMachine:machine!,restoringFromImageAt:URL(fileURLWithPath:source.file));started=true
   watch=Timer.scheduledTimer(withTimeInterval:2,repeats:true){_ in
    do {
-    try directory(self.output);try self.source.unchanged();try require(getppid()==self.parentPid)
-    var raw=statfs();try require(statfs(self.output,&raw)==0 && UInt64(raw.f_bavail)*UInt64(raw.f_bsize)>=UInt64(reserveBytes))
+    do {try directory(self.output)} catch {self.cancel(.custody);throw error}
+    do {try self.source.unchanged()} catch {self.cancel(.inputChanged);throw error}
+    if getppid() != self.parentPid {self.cancel(.parent);throw Rejected.guardFailed}
+    var raw=statfs()
+    if statfs(self.output,&raw) != 0 {self.cancel(.capacityUnavailable);throw Rejected.guardFailed}
+    if UInt64(raw.f_bavail)*UInt64(raw.f_bsize)<UInt64(reserveBytes) {self.cancel(.lowSpace);throw Rejected.guardFailed}
     if let fraction=self.installer?.progress.fractionCompleted,fraction.isFinite,fraction>=0,fraction<=1 {
      let percent=Int(fraction*100)
      // Monotonic presentation bounds this diagnostic to at most 101 lines.
@@ -104,14 +128,14 @@ final class Producer {
       FileHandle.standardError.write(Data(("{\"kind\":\"aglit-native-template-progress-v1\",\"phase\":\"installation\",\"percent\":"+String(percent)+"}\n").utf8))
      }
     }
-   }catch{self.cancel()}
+   }catch{/* Installation completion owns cancellation/error reporting and native join. */}
   }
   installer!.install { result in
    self.watch?.invalidate();self.watch=nil
-   do {try result.get();try require(!self.cancelled && self.machine?.state == .stopped);try self.source.unchanged();self.installer=nil;self.machine=nil
+   do {try result.get();if self.cancelled {throw Rejected.installationCancelled};if self.machine?.state != .stopped {throw Rejected.installationResultNotStopped};try self.source.unchanged();self.installer=nil;self.machine=nil
     // Release the stopped VM's writable attachment before read-only inspection.
-    DispatchQueue.main.async {do {try self.qualify()}catch{self.fail()}}
-   }catch{self.fail()}
+    DispatchQueue.main.async {do {try self.qualify()}catch{self.fail(error)}}
+   }catch{self.fail(error)}
   }
  }
  func qualify() throws {
@@ -123,8 +147,13 @@ final class Producer {
   let attached=try plist(command("/usr/sbin/diskutil",["image","attach","--plist","--readOnly","--noMount",output+"/disk.img"]))
   guard let entries=attached["system-entities"] as? [[String:Any]] else{throw Rejected.guardFailed}
   let wholeDisks=entries.filter{entry in guard let device=entry["dev-entry"] as? String else{return false};return matches(device,"^(?:/dev/)?disk[0-9]+$")}
-  try require(wholeDisks.count==1)
-  let attachedRoot=wholeDisks[0],device=attachedRoot["dev-entry"] as! String
+  // A partitioned image also returns synthesized APFS whole disks. Only the
+  // GUID physical root owns the attachment; never select an APFS synthesis.
+  let guidDisks=wholeDisks.filter{$0["content-hint"] as? String == "GUID_partition_scheme"}
+  let attachedRoot: [String:Any]
+  if guidDisks.count==1 {attachedRoot=guidDisks[0]}
+  else {try require(guidDisks.isEmpty && wholeDisks.count==1);attachedRoot=wholeDisks[0]}
+  let device=attachedRoot["dev-entry"] as! String
   let disk=device.hasPrefix("/dev/") ? device : "/dev/"+device
   phase="partition-layout";var mainBytes:Int64=0,freeBytes:Int64=0,recoveryBytes:Int64=0
   do {
@@ -148,7 +177,7 @@ final class Producer {
   let result:[String:Any]=["kind":"aglit-native-mac-template-capacity-v1","diskBytes":diskBytes,"diskFileBytes":diskFile.original.st_size,"diskSha256":try diskFile.digest(),"restoreSha256":input["restoreSha256"]!,"restoreBytes":input["restoreBytes"]!,"restoreBuild":restoreBuild,"osMajor":osMajor,"mainContainerBytes":mainBytes,"mainContainerFreeBytes":freeBytes,"recoveryPartitionBytes":recoveryBytes,"configurationSha256":sha(configuration),"auxiliaryStorageSha256":try auxiliary.digest(),"capacityQualified":true,"bootstrapQualified":false,"runtimeReady":false,"distributionEligible":false]
   try source.unchanged();try require(getppid()==parentPid && !cancelled);let bytes=try json(result);try writeNew(output+"/capacity.json",bytes);finished=true;FileHandle.standardOutput.write(bytes+Data([10]));exit(0)
  }
- func fail(){finished=true;watch?.invalidate();FileHandle.standardError.write(Data(("Native Apple template did not qualify during "+phase+"; preserve its owned output.\n").utf8));exit(1)}
+ func fail(_ error: Error){finished=true;watch?.invalidate();failureEvidence(error,phase:phase,cancelled:cancelled,cancellationReason:cancellationReason,machine:machine);FileHandle.standardError.write(Data(("Native Apple template did not qualify during "+phase+"; preserve its owned output.\n").utf8));exit(1)}
 }
 var active:Producer?
 do {
@@ -157,4 +186,4 @@ do {
  while true {let n=Darwin.read(STDIN_FILENO,&buffer,buffer.count);if n<0 && errno==EINTR{continue};try require(n>=0);if n==0{break};try require(data.count+n<=16384);data.append(contentsOf:buffer.prefix(n))}
  guard let request=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw Rejected.guardFailed}
  active=try Producer(request);active!.run();RunLoop.main.run()
-}catch{FileHandle.standardError.write(Data("Native Apple template input was rejected.\n".utf8));exit(1)}
+}catch{failureEvidence(error,phase:"input",cancelled:false,cancellationReason:.none,machine:nil);FileHandle.standardError.write(Data("Native Apple template input was rejected.\n".utf8));exit(1)}
