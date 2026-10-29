@@ -1,4 +1,5 @@
 import { Platform, Text, View } from 'react-native';
+import productCopy from '../../../types/src/product-copy.json';
 
 import { useTypedTranslation } from '../../i18n';
 import { useMobileLoginPageStore } from '../../stores/mobile-login-page-store';
@@ -389,9 +390,9 @@ export function MobileLoginPage() {
       <MobileUnauthenticatedHero
         styles={newChatLoginStyles}
         titleFirstAccent=""
-        titleFirstRest="Your workforce."
+        titleFirstRest={productCopy.headline}
         titleSecondAccent=""
-        titleSecondRest="Anywhere."
+        titleSecondRest=""
         titleThirdAccent=""
         titleThirdRest=""
         subtitle="Sign in to assign work, watch the computer live, and review proof from your phone."

@@ -248,7 +248,7 @@ config.resolver.extraNodeModules = {
     publicApiClientPackageRoot,
     'src/mobile-remote-session-client.ts'
   ),
-  '@aglit-ai/types': path.resolve(typesPackageRoot, 'src/index.ts'),
+  '@aglit-ai/types': typesPackageRoot,
   '@aglit-ai/types/generated/public-api-types': path.resolve(
     typesPackageRoot,
     'src/generated/public-api-types.ts'
