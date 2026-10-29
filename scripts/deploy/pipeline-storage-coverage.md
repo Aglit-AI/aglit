@@ -113,7 +113,9 @@ native producer or closed-reader support remains an explicit unfinished boundary
 The normal Darwin writer uses the unchanged pnpm 12.6.0 executable and fixed
 original `~/Library/pnpm/store/v11` plus `~/Library/Caches/pnpm` context. Both
 namespace leases cover version/store/config discovery and the complete existing
-install command; Mobile retains its original native input/graph protocol. Only
+install command. Missing workspace manifests require original skip-worktree
+membership plus held original sparse/index controls and exact source-tree member
+bindings; untracked or merely missing inputs remain refused. Mobile retains its original native input/graph protocol. Only
 the exact existing frozen, scriptless producer arguments are admitted. Manual
 and non-Darwin package preparation retain their original route. Configuration
 values are never written to receipts; only a recursive full-value digest is kept.
@@ -130,11 +132,22 @@ external unmanaged writer participated in the lease protocol.
 The native guardian records original process occurrences before launch and
 positive owned-group closure after the actual unreaped child joins. A lost
 parent/cancellation never becomes success. Unconfirmed closure preserves both
-namespace leases and the outer legacy reservation. Successful or positively
-closed failed command receipts remain in the private evidence namespace; unknown
-records stay protected. Its 1,024-entry admission cap is a safety bound, not a
-completed evidence-compaction policy. Bounded closed-record compaction remains
-open separately from cache pruning.
+namespace leases and the outer legacy reservation. Successful command diagnostics become eligible only after the original caller
+acknowledges their positive native closure. The next original writer retains the
+newest 64, plus the current prune receipt's target; it can compact up to eight
+older exact private envelopes after a full held member/native/hash check and
+all-user no-holder census. Exclusive same-volume diagnostic claims never include
+module/store/build payloads. Failed, unacknowledged, changed, externally held or
+unknown records remain protected; an interrupted diagnostic claim is not adopted
+as completed. Busy preclaim refusal closes only its newly owned namespace leases
+and produces no new per-attempt diagnostic tree. A 4,096-entry unknown/failure
+inventory bound stays fail-closed rather than retiring those records by age.
+
+Routine successful pruning keeps the existing daily cadence. Fresh free capacity
+below canonical allocating admission (ten GB reserve plus two GB allowance) can
+retry pressure recovery without waiting a day. Running reserve stays ten GB;
+maintenance remains nonallocating. The published receipt is a single private
+latest-retention pointer, so obsolete successful prune attempts can compact too.
 
 Original-runner qualification must establish native pnpm/image/ownership and
 all-user census availability, normal install and cancellation, unchanged module

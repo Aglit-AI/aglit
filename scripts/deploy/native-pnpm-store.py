@@ -4,7 +4,7 @@
 Never selects a different dependency/store graph or removes cache payloads itself.
 Unconfirmed children/owners retain their original locks and evidence.
 """
-import base64, ctypes, hashlib, importlib.util, json, os, re, signal, socket, stat, subprocess, sys, threading, time, uuid
+import base64, ctypes, hashlib, importlib.util, json, os, pwd, re, signal, socket, stat, subprocess, sys, threading, time, uuid
 from pathlib import Path
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parents[2]
@@ -69,12 +69,73 @@ def lock(parent,name,owner):
         need(directory(p)==identity and raw(p/'owner.json')==encode(owner),'Original closed owner differs');(p/'owner.json').unlink();p.rmdir()
     return check,close
 
+
+def member_snapshot(p,fd=None):
+    own=fd is None
+    if own:fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        s=os.fstat(fd);need(stat.S_ISREG(s.st_mode) and s.st_uid==os.getuid() and not s.st_mode&0o077 and s.st_nlink==1 and not s.st_flags and 0<s.st_size<=1024**2,'Private terminal diagnostic member required')
+        need(core.same_named(fd,p.lstat()),'Terminal diagnostic name changed')
+        before=[core.stamp(s),core.birth(fd),core.metadata(fd),core.volume(fd)];os.lseek(fd,0,os.SEEK_SET);chunks=[];total=0
+        while total<=1024**2:
+            block=os.read(fd,min(65536,1024**2+1-total))
+            if not block:break
+            chunks.append(block);total+=len(block)
+        value=b''.join(chunks);need(total==s.st_size,'Full held diagnostic bytes required')
+        need(core.same_named(fd,p.lstat()) and before==[core.stamp(os.fstat(fd)),core.birth(fd),core.metadata(fd),core.volume(fd)],'Terminal diagnostic changed')
+        return {'native':before,'sha256':sha(value)}
+    finally:
+        if own:os.close(fd)
+def terminal_members(attempt):
+    names=sorted(os.listdir(attempt));need(4<=len(names)<=64 and all(name in ('request.json','owner.json','result.json','closure.json') or re.fullmatch('[1-9][0-9]?\.(?:intent|child|closed)\.json',name) for name in names),'Closed bounded terminal members required')
+    return {'kind':'aglit-native-pnpm-terminal-members-v1','version':1,'directory':directory(attempt),'members':{name:member_snapshot(attempt/name) for name in names}}
+def compact_records(records):
+    # Only this protocol's positively joined, successful and parent-acknowledged
+    # diagnostic envelope is eligible. No graph/store/build payload is a member.
+    names=os.listdir(records);need(len(names)<=4096,'Unresolved native pnpm diagnostic inventory protected')
+    latest=records/'retention-latest.json';pinned=json.loads(raw(latest)).get('attemptId') if latest.exists() else None
+    candidates=[]
+    for name in names:
+        if not re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',name):continue
+        p=records/name
+        try:
+            envelope=json.loads(raw(p/'terminal-members.json'));ack=json.loads(raw(p/'acknowledged.json'));result=json.loads(raw(p/'result.json'));closure=json.loads(raw(p/'closure.json'))
+            need(set(envelope)=={'kind','version','directory','members'} and envelope['kind']=='aglit-native-pnpm-terminal-members-v1' and envelope['version']==1 and directory(p)==envelope['directory'],'Original closed diagnostic directory required')
+            need(set(ack)=={'kind','version','id','requestSha256','resultSha256','closureSha256','exitCode'} and ack['kind']=='aglit-native-pnpm-store-acknowledged-v1' and ack['version']==1 and ack['id']==name and ack['exitCode']==0 and ack['resultSha256']==sha(raw(p/'result.json')) and ack['closureSha256']==sha(raw(p/'closure.json')) and ack['requestSha256']==sha(raw(p/'request.json')),'Original parent acknowledgement required')
+            need(result.get('exitCode')==0 and result.get('nativeGroupsClosed') is True and closure.get('nativeGroupsClosed') is True and closure.get('id')==name and closure.get('requestSha256')==ack['requestSha256'],'Original positive command closure required')
+            expected=set(envelope['members'])|{'terminal-members.json','acknowledged.json'}
+            need(4<=len(envelope['members'])<=64 and set(os.listdir(p))==expected and all(member_snapshot(p/n)==row for n,row in envelope['members'].items()),'Original terminal membership changed')
+            candidates.append((p.stat().st_mtime_ns,name,envelope,expected))
+        except Exception:continue
+    # Retain current plus the newest 64 acknowledged successes; do at most eight
+    # exact retired diagnostic directories in one normal writer/idle visit.
+    candidates.sort(reverse=True,key=lambda row:row[0])
+    for _,name,envelope,expected in candidates[64:72]:
+        if name==pinned:continue
+        p=records/name;held={}
+        try:
+            for n in sorted(expected):
+                fd=os.open(p/n,os.O_RDONLY|os.O_NOFOLLOW);held[n]=(fd,member_snapshot(p/n,fd))
+            core.native_closed([p],held=tuple(v[0] for v in held.values()))
+            need(directory(p)==envelope['directory'] and set(os.listdir(p))==expected and all(member_snapshot(p/n,fd)==row for n,(fd,row) in held.items()),'Diagnostic admission changed')
+            claimed='.terminal-diagnostic-'+name;rename_exclusive(records,name,claimed);q=records/claimed
+            need(directory(q)==envelope['directory'] and set(os.listdir(q))==expected,'Exact terminal diagnostic claim changed')
+            core.native_closed([p,q],held=tuple(v[0] for v in held.values()))
+            for n,(fd,row) in held.items():
+                core.bound();need(member_snapshot(q/n,fd)==row,'Claimed diagnostic member changed');(q/n).unlink()
+            need(not os.listdir(q) and directory(q)==envelope['directory'],'Claimed diagnostic directory changed');q.rmdir()
+            parent=os.open(records,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:os.fsync(parent)
+            finally:os.close(parent)
+        finally:
+            for fd,_ in held.values():os.close(fd)
+
 def main():
     global core
     need(sys.platform=='darwin' and os.getuid()==os.geteuid() and os.getpgrp()==os.getpid(),'Original Darwin guardian required')
     core_path=ROOT/'scripts/deploy/package-output-native-custody.py';core_raw=raw(core_path)
     request_raw=sys.stdin.buffer.read(1024**2+1);need(len(request_raw)<=1024**2,'Bounded original request required');r=json.loads(request_raw)
-    need(set(r)=={'version','id','root','source','cwd','operation','args','pm','node','inputs','configPath','writerRoots'} and r['version']==1 and r['root']==str(ROOT) and r['operation'] in ('install','mobile','prune') and re.fullmatch('[a-f0-9]{40}',r['source']) and isinstance(r['inputs'],list) and 3<=len(r['inputs'])<=512,'Closed original pnpm operation required')
+    need(set(r)=={'version','id','root','source','cwd','operation','args','pm','node','inputs','projection','configPath','writerRoots'} and r['version']==1 and r['root']==str(ROOT) and r['operation'] in ('install','mobile','prune') and re.fullmatch('[a-f0-9]{40}',r['source']) and isinstance(r['inputs'],list) and 3<=len(r['inputs'])<=512,'Closed original pnpm operation required')
     need(Path(r['cwd']).resolve()==Path(r['cwd']) and (r['cwd']==str(ROOT) or r['cwd'].startswith(str(ROOT)+'/packages/')),'Original package cwd required')
     need(isinstance(r['id'],str) and re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',r['id']),'Original request ID required')
     # Closed producer grammar precedes every request/argument evidence write.
@@ -87,13 +148,26 @@ def main():
         model=['install','--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter','@aglit-ai/model-proxy-service...','--node-linker=isolated',*common]
         need(r['args'] in ordinary and r['cwd']==str(ROOT) or r['args']==model and r['cwd']==str(ROOT/'packages/model-proxy-service'),'Original frozen producer arguments required')
     elif r['operation']=='mobile':need(r['args']==[] and r['cwd']==str(ROOT/'packages/mobile-app'),'Original mobile scope only')
-    else:need(r['args']==[] and r['configPath']==str(Path.home()/'.aglit-ai/package-cd/config.json'),'Canonical idle prune only')
+    else:need(r['args']==[] and r['configPath']==str(Path(pwd.getpwuid(os.getuid()).pw_dir)/'.aglit-ai/package-cd/config.json'),'Canonical idle prune only')
     need(len(r['args'])<=64 and all(isinstance(v,str) and len(v)<=4096 and not any(c in v for c in '\0\r\n') for v in r['args']),'Bounded package-manager arguments required')
     inputs={Path(x['path']):x['sha256'] for x in r['inputs']};need(len(inputs)==len(r['inputs']) and inputs.get(core_path)==sha(core_raw) and inputs.get(Path(__file__).resolve())==sha(raw(Path(__file__).resolve())),'Original native helper inputs required')
     # Compile the exact held/hashed core bytes rather than importing by pathname
     # before admission or reopening it between verification and execution.
     spec=importlib.util.spec_from_file_location('pnpm_native_custody',core_path);core=importlib.util.module_from_spec(spec);exec(compile(core_raw,str(core_path),'exec'),core.__dict__)
     core.DEADLINE=time.monotonic()+1100
+    native_capture=core.capture;unconfirmed=set()
+    def observed_capture(args,timeout,maximum,env=None,pass_fds=(),on_started=None,on_closed=None):
+        token=str(uuid.uuid4())
+        def started(pid):
+            unconfirmed.add(token)
+            if on_started:on_started(pid)
+        def closed(pid,status):
+            if on_closed:on_closed(pid,status)
+            unconfirmed.discard(token)
+        return native_capture(args,timeout,maximum,env=env,pass_fds=pass_fds,on_started=started,on_closed=closed)
+    # Inventory/Git children count too: a read-only exception is not evidence
+    # that an original spawned child/group was positively joined.
+    core.capture=observed_capture;core.N['capture']=observed_capture
     pm=Path(r['pm']);need(pm.is_absolute() and pm.resolve()==pm and pm.name=='pnpm','Original native pnpm image required')
     pm_fd=os.open(pm,os.O_RDONLY|os.O_NOFOLLOW);pm_stat=os.fstat(pm_fd)
     need(stat.S_ISREG(pm_stat.st_mode) and pm_stat.st_uid in (0,os.getuid()) and not pm_stat.st_mode&0o022
@@ -106,8 +180,20 @@ def main():
         os.lseek(pm_fd,0,os.SEEK_SET);h=hashlib.sha256()
         for block in iter(lambda:os.read(pm_fd,1024**2),b''):h.update(block)
         need(h.hexdigest()==pm_hash,'Original pnpm image bytes changed')
+    projection=r['projection'];need(isinstance(projection,dict) and set(projection)=={'listingSha256','selectors','absent','controls'} and re.fullmatch('[a-f0-9]{64}',projection['listingSha256']) and isinstance(projection['selectors'],list) and 10<=len(projection['selectors'])<=64 and all(isinstance(v,str) and 0<len(v)<=256 and not any(c in v for c in '\0\r\n') for v in projection['selectors']) and isinstance(projection['absent'],list) and len(projection['absent'])<=512 and isinstance(projection['controls'],list) and len(projection['controls']) in (0,2),'Original sparse input closure required')
     def source_check():
         for p,h in inputs.items():need(p.is_relative_to(ROOT) and sha(raw(p))==h,'Original pnpm source input changed')
+        for row in projection['absent']:
+            p=Path(row['path']);need(set(row)=={'path','treeSha256'} and p.is_relative_to(ROOT) and not os.path.lexists(p),'Original projected absence changed')
+            tree=core.capture(['/usr/bin/git','--no-optional-locks','-C',str(ROOT),'ls-tree',r['source'],'--',str(p.relative_to(ROOT))],10,16384)
+            need(tree.returncode==0 and not tree.stderr and sha(tree.stdout)==row['treeSha256'],'Original absent Git member changed')
+        unknown=core.capture(['/usr/bin/git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(ROOT),'ls-files','--others','-z','--',*projection['selectors']],10,1024**2)
+        need(unknown.returncode==0 and not unknown.stderr and not unknown.stdout,'Untracked pnpm source input appeared')
+        listing=core.capture(['/usr/bin/git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(ROOT),'ls-files','-v','-z','--',*projection['selectors']],10,1024**2)
+        need(listing.returncode==0 and not listing.stderr and sha(listing.stdout)==projection['listingSha256'],'Original sparse membership changed')
+        for row,name in zip(projection['controls'],['index','info/sparse-checkout']):
+            path=core.capture(['/usr/bin/git','--no-optional-locks','-C',str(ROOT),'rev-parse','--git-path',name],10,16384)
+            need(path.returncode==0 and not path.stderr and set(row)=={'path','sha256'} and str((ROOT/path.stdout.decode().strip()).resolve())==row['path'] and sha(raw(row['path']))==row['sha256'],'Original sparse Git control changed')
         q=core.capture(['/usr/bin/git','--no-optional-locks','-c','core.fsmonitor=false','-C',str(ROOT),'rev-parse','HEAD'],10,4096)
         need(q.returncode==0 and not q.stderr and q.stdout.decode().strip()==r['source'],'Original source advanced')
     parent=core.occurrence(os.getppid());ancestors=[];pid=os.getppid();owner_pid=int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID','0'))
@@ -130,13 +216,12 @@ def main():
         for old,argv in ancestors:
             a,n=core.original_argv(old['pid']);need(n==old and a==argv,'Original waiting ancestor changed')
         _,v=lease_reader.read();need({k:x for k,x in v.items() if k!='heartbeatAt'}==stable_lease,'Original heavy owner changed')
-    home=Path.home().resolve();directory(home/'Library');directory(home/'Library/pnpm',True);store_parent=home/'Library/pnpm/store';directory(store_parent,True)
+    home=Path(pwd.getpwuid(os.getuid()).pw_dir).resolve();directory(home/'Library');directory(home/'Library/pnpm',True);store_parent=home/'Library/pnpm/store';directory(store_parent,True)
     authority=home/'.aglit-ai';directory(authority);records=authority/'native-pnpm-store';directory(records,True)
-    # Existing historical/unconfirmed records are never adopted or cleared.
-    need(len(os.listdir(records))<=1024,'Native pnpm evidence inventory bound reached')
-    ident=r['id'];attempt=records/ident;attempt.mkdir(mode=0o700)
+    # Closed successes compact under their original private native evidence.
+    # Failure, unknown and unacknowledged records are never treated as stale.
+    ident=r['id'];attempt=records/ident
     owner={'kind':'aglit-native-pnpm-store-owner-v1','version':1,'id':ident,'pid':os.getpid(),'parent':parent,'source':r['source'],'operation':r['operation'],'requestSha256':sha(request_raw)}
-    write(attempt/'request.json',r);write(attempt/'owner.json',owner)
     locks=[];all_closed=True;command_index=0;complete=False;stopped=threading.Event();failure=[];mutating=False;active_child={};pruning=threading.Event()
     def watch():
         while not stopped.wait(.2):
@@ -185,6 +270,8 @@ def main():
         process_census()
     try:
         locks.append(lock(records,'.metadata-lock',owner));locks.append(lock(store_parent,'.aglit-native-sharing-lock',owner))
+        compact_records(records)
+        attempt.mkdir(mode=0o700);write(attempt/'request.json',r);write(attempt/'owner.json',owner)
         source_check();owner_check()
         native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
         # All discovery commands may bootstrap the pinned manager, so even
@@ -230,10 +317,11 @@ def main():
         # Cancellation is not success. Only positive native group cleanup plus
         # a fresh complete store/cache census can close this exact owner's locks.
         if not mutating:
+            need(not unconfirmed,'Original preclaim child closure unavailable')
             for check,_ in locks:check()
-            write(attempt/'preclaim-closed.json',{'kind':'aglit-native-pnpm-preclaim-closed-v1','commandStarted':False,'sourceRetirementAuthorized':False})
+            if attempt.exists():write(attempt/'preclaim-closed.json',{'kind':'aglit-native-pnpm-preclaim-closed-v1','commandStarted':False,'sourceRetirementAuthorized':False})
             for _,close in reversed(locks):close()
-        elif all_closed:
+        elif all_closed and not unconfirmed:
             core.STOP=False;core.DEADLINE=time.monotonic()+90
             try:
                 native_idle([store_parent/'v11',home/'Library/Caches/pnpm'])
@@ -242,7 +330,9 @@ def main():
                 for _,close in reversed(locks):close()
             except Exception:raise RuntimeError('Native pnpm closure uncertain; original locks/evidence preserved')
         else:raise RuntimeError('Native pnpm child unconfirmed; original locks/evidence preserved')
-        write(attempt/'closure.json',{'kind':'aglit-native-pnpm-store-closure-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':mutating,'nativeGroupsClosed':all_closed,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
+        if not attempt.exists():print(json.dumps({'kind':'aglit-native-pnpm-preclaim-result-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':False,'originalNamespaceLeasesClosed':True},separators=(',',':')))
+        if attempt.exists():write(attempt/'closure.json',{'kind':'aglit-native-pnpm-store-closure-v1','version':1,'id':ident,'requestSha256':sha(request_raw),'commandStarted':mutating,'nativeGroupsClosed':all_closed,'nativeDescendantClosureVerified':False,'sourceRetirementAuthorized':False})
+        if complete:write(attempt/'terminal-members.json',terminal_members(attempt))
         os.close(pm_fd)
 
 if __name__=='__main__':
