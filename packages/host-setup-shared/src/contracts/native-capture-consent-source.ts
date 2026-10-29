@@ -51,6 +51,9 @@ function aglitConsentStart() {
   // and its closed observation events; never replay AX text or traceback data.
   const known=[
    ['Existing customer native Accessibility consent required','admission','accessibility-denied'],
+   ['Native customer hardware proof denied','admission','hardware-model-denied'],
+   ['Native customer hardware proof unavailable','admission','hardware-model-unavailable'],
+   ['Native customer hardware proof malformed','admission','hardware-model-malformed'],
    ['Native customer consent prompt is not focused','focus','focus-required'],
    ['Complete native consent observation required','observation','observation-incomplete'],
    ['Complete native consent closure observation required','closure','closure-observation-incomplete'],
