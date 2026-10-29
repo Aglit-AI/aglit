@@ -14,6 +14,23 @@ function held(file,maximum=32*1024**2){
  receipt.canonical(file);const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const s=fs.fstatSync(fd,{bigint:true});need(s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&!(s.mode&0o022n)&&s.size>0n&&s.size<=BigInt(maximum),'Original bounded dependency control required');const bytes=fs.readFileSync(fd);need(bytes.length===Number(s.size)&&JSON.stringify(fingerprint(s))===JSON.stringify(fingerprint(fs.fstatSync(fd,{bigint:true})))&&JSON.stringify(fingerprint(s))===JSON.stringify(fingerprint(fs.lstatSync(file,{bigint:true}))),'Dependency control changed');return {path:file,bytes,sha256:hash(bytes),native:fingerprint(s)};}finally{fs.closeSync(fd);}
 }
+function deferredDependency(id,lock){
+ if(typeof id!=='string'||!id.length||id.length>4096||id.startsWith('.'))return false;
+ // Match pnpm 12.6 current_contains_dep_path: an exact snapshot or the
+ // still-locked package without its peer suffix. Peer variants can disappear
+ // while their deliberately deferred lifecycle debt remains in pendingBuilds.
+ const token=/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/;
+ const start=id.indexOf('('),base=start<0?id:id.slice(0,start);
+ if(!token.test(base)||!Object.hasOwn(lock.snapshots,id)&&!Object.hasOwn(lock.packages,base))return false;
+ if(start<0)return true;
+ const stack=[];let begin=start;
+ for(let i=start;i<id.length;i++){
+  if(id[i]==='('){if(stack.length>=64||i===begin&&i!==start&&id[i-1]!==')'||i>begin&&!token.test(id.slice(begin,i)))return false;stack.push(i);begin=i+1;}
+  else if(id[i]===')'){if(!stack.length||i===begin&&id[i-1]!==')'||i>begin&&!token.test(id.slice(begin,i))||i+1<id.length&&!['(',')'].includes(id[i+1]))return false;stack.pop();begin=i+1;}
+  else if(!stack.length)return false;
+ }
+ return !stack.length&&begin===id.length;
+}
 function plan(root){
  need(fs.realpathSync(root)===root,'Original mobile source root required');
  const selected=new Set(NAMES),inputs=[];
@@ -40,7 +57,11 @@ function metadata(root){
  const parse=bytes=>{const docs=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});need(docs.length===1&&!docs[0].errors.length,'One complete original dependency manifest required');return docs[0].toJS({maxAliasCount:0});};
  const m=parse(rows[0].bytes),lock=parse(rows[1].bytes),state=JSON.parse(rows[2].bytes);
  const required=['allowBuilds','hoistPattern','hoistedDependencies','included','layoutVersion','nodeLinker','packageManager','pendingBuilds','prunedAt','publicHoistPattern','skipped','storeDir','virtualStoreDir','virtualStoreDirMaxLength'];
- need(required.every(k=>Object.hasOwn(m,k))&&Object.keys(m).every(k=>required.includes(k)||['hoistedLocations','injectedDeps','ignoredBuilds','registries'].includes(k))&&m.layoutVersion===5&&m.packageManager==='pnpm@12.6.0'&&['hoisted','isolated'].includes(m.nodeLinker)&&Array.isArray(m.pendingBuilds)&&!m.pendingBuilds.length&&(!m.ignoredBuilds||Array.isArray(m.ignoredBuilds)&&!m.ignoredBuilds.length)&&['dependencies','devDependencies','optionalDependencies'].every(k=>m.included?.[k]===true)&&typeof m.virtualStoreDir==='string'&&path.resolve(modules,m.virtualStoreDir)===path.join(modules,'.pnpm')&&m.storeDir&&path.isAbsolute(m.storeDir)&&fs.realpathSync(m.storeDir)===m.storeDir&&lock.lockfileVersion==='9.0','Unknown or interrupted original dependency graph stays protected');
+ need(required.every(k=>Object.hasOwn(m,k))&&Object.keys(m).every(k=>required.includes(k)||['hoistedLocations','injectedDeps','ignoredBuilds','registries'].includes(k))&&m.layoutVersion===5&&m.packageManager==='pnpm@12.6.0'&&['hoisted','isolated'].includes(m.nodeLinker)&&Array.isArray(m.pendingBuilds)&&(!m.ignoredBuilds||Array.isArray(m.ignoredBuilds)&&!m.ignoredBuilds.length)&&['dependencies','devDependencies','optionalDependencies'].every(k=>m.included?.[k]===true)&&typeof m.virtualStoreDir==='string'&&path.resolve(modules,m.virtualStoreDir)===path.join(modules,'.pnpm')&&m.storeDir&&path.isAbsolute(m.storeDir)&&fs.realpathSync(m.storeDir)===m.storeDir&&lock.lockfileVersion==='9.0','Unknown or interrupted original dependency graph stays protected');
+ // pnpm 12.6 records dependency lifecycle debt even after a successful
+ // --ignore-scripts install. Admit only installed-lock dependency subjects;
+ // this neither executes that debt nor attests any native build as complete.
+ need(lock.snapshots&&typeof lock.snapshots==='object'&&!Array.isArray(lock.snapshots)&&lock.packages&&typeof lock.packages==='object'&&!Array.isArray(lock.packages)&&m.pendingBuilds.length<=4096&&new Set(m.pendingBuilds).size===m.pendingBuilds.length&&m.pendingBuilds.every(id=>deferredDependency(id,lock)),'Unknown deferred dependency build stays protected');
  need(Object.keys(state).sort().join(',')==='filteredInstall,lastValidatedTimestamp,pnpmfiles,projects,settings'&&typeof state.filteredInstall==='boolean'&&Number.isSafeInteger(state.lastValidatedTimestamp)&&state.lastValidatedTimestamp>0&&Array.isArray(state.pnpmfiles)&&!state.pnpmfiles.length&&state.settings&&typeof state.settings==='object'&&!Array.isArray(state.settings)&&state.projects&&typeof state.projects==='object'&&!Array.isArray(state.projects),'Original dependency workspace state required');
  const manifests=[];
  need(Object.keys(state.projects).length>0&&Object.keys(state.projects).length<=128,'Bounded original workspace manifest inventory required');
