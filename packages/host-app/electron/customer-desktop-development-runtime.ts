@@ -358,7 +358,10 @@ if not isinstance(state,dict) or any(k not in ['rollbackGenerationId','activeGen
 generations=state.get('generations')
 if not isinstance(generations,dict) or len(generations)>128: raise RuntimeError('Bounded original runtime state required')
 for key,g in generations.items():
- if not isinstance(g,dict) or g.get('id')!=key or g.get('connectedWebRtcPeerSessionIds',[])!=[]: raise RuntimeError('Guest viewers must drain before initial source activation')
+ if not isinstance(g,dict) or g.get('id')!=key: raise RuntimeError('Original runtime generation required')
+ peers=g.get('connectedWebRtcPeerSessionIds',[])
+ if not isinstance(peers,list) or len(peers)>1024 or any(not isinstance(peer,str) or not 1<=len(peer)<=128 for peer in peers): raise RuntimeError('Original runtime peer state required')
+ if peers: raise RuntimeError('Guest viewers must drain before initial source activation')
 import subprocess
 override=subprocess.run(['/bin/launchctl','getenv','AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'],capture_output=True,timeout=5)
 if override.returncode not in [0,1] or override.stdout.strip() or os.environ.get('AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR'): raise RuntimeError('Original invocation registry required')
