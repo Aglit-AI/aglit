@@ -117,7 +117,8 @@ def _types_member(source_path, member, platform):
         members += ('dist/generated/runtime-api-types.js',)
     # The API builder also copies these three authored schema leaves beside its
     # compiled types. Preserve the same exact source/context proof as npm copies.
-    if (source_path == 'packages/types/schema/api.openapi.yaml'
+    if (source_path in ('packages/types/schema/api.openapi.yaml',
+                        'packages/types/schema/runtime-api.openapi.yaml')
             and logical in tuple('dist-electron/types/' + suffix for suffix in members
                                  if suffix.endswith('.yaml'))):
         return True
@@ -215,7 +216,8 @@ def _member_matches(source_path, member, platform, role=None):
                 and (_types_member(source_path, member, platform)
                      or _renderer_member(source_path, member, platform)
                      or platform == 'win' and member in tuple(_WINDOWS_MEMBER_ROLES) +
-                     (root + 'dist-electron/desktop-app/electron/main.js',)))
+                     (root + 'dist-electron/desktop-app/electron/main.js',
+                      root + 'dist-electron/desktop-app/standalone/mcp-stdio-server.bundle.js')))
     # The fixed vendor guest account is a product protocol path, not a build
     # machine profile. Only this exact guard in a Desktop main bundle qualifies;
     # source and compiled context still have to prove the original match span.
