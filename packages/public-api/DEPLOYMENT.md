@@ -1,8 +1,3 @@
-> Host distribution now uses fixed Store metadata and retired artifact routes return
-> `410 Gone`. `PUBLIC_API_CUSTOMER_RELEASE_STORAGE` no longer selects Host downloads.
-> Historical Host release instructions below do not authorize new publication.
-> See [Host store distribution](../../docs/agent-guidance/host-store-distribution.md).
-
 # Deployment Guide
 
 ## Public HTTP configuration
@@ -21,14 +16,15 @@ plain-text, JSON and secret variable count must fit the Free plan's 64-variable 
 Verify the actual deployed count after publication; grouping does not establish the
 remaining request, CPU, KV or Durable Object usage limits.
 
-Customer Host downloads always select the public `host-app-release` GitHub assets;
-the storage setting cannot enable an R2 fallback. Installer links point directly
-to the admitted version and filename on GitHub Releases. Authenticated Desktop
-release metadata, updater YAML and asset-proxy aliases have been retired; there
-is no Desktop R2 update-feed selector or fallback. The former customer selector
-remains accepted for existing deployment configurations, but does not change
-public installer storage. Missing or unqualified GitHub assets still return
-unavailable through the existing receipt and native-package checks.
+Customer Host download lookups return fixed Mac App Store and Microsoft Store
+metadata. Public downloads remain disabled until the exact listings are live.
+Legacy versioned installer and factory archive paths validate their original
+strict names, then return 410 without GitHub or storage requests. The old Host
+release repositories have been deleted. `PUBLIC_API_CUSTOMER_RELEASE_STORAGE`
+is accepted only for configuration compatibility and selects no download source.
+Authenticated Desktop release metadata, updater YAML and asset-proxy aliases
+remain retired; Desktop's own GitHub updater is independent of these Host routes.
+See [Host store distribution](../../docs/agent-guidance/host-store-distribution.md).
 
 ```text
 request -> expand public HTTP settings -> KV/CORS/auth middleware -> existing route

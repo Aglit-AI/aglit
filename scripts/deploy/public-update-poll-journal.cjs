@@ -6,7 +6,7 @@ const path = require('node:path');
 // Diagnostic evidence only: no receipt, event or local file grants update admission.
 // Keep one small, private journal per original application profile.
 const MAX_BYTES = 64 * 1024;
-const repositories = new Set(['desktop-app-release', 'desktop-app-release-canary', 'host-app-release', 'host-app-release-canary'].map(name => 'https://github.com/Aglit-AI/' + name));
+const repositories = new Set(['desktop-app-release', 'desktop-app-release-canary'].map(name => 'https://github.com/Aglit-AI/' + name));
 const triggers = new Set(['startup', 'interval', 'manual']);
 const outcomes = new Set(['started', 'current', 'available', 'unavailable', 'not-serving', 'busy', 'owner-unavailable']);
 let pending = Promise.resolve();
@@ -17,7 +17,7 @@ function writePublicUpdatePollEvent(profile, value) {
   queued++;
   const write = async () => {
     if (typeof profile !== 'string' || !path.isAbsolute(profile) || !value ||
-        !['desktop-app', 'host-app'].includes(value.package) ||
+        value.package !== 'desktop-app' ||
         !(repositories.has(value.repository) && value.repository.includes('/' + value.package + '-release') || value.repository === null && value.outcome === 'owner-unavailable') ||
         !triggers.has(value.trigger) || !outcomes.has(value.outcome) ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.cycleId) || !Number.isSafeInteger(value.scheduledAt) ||
