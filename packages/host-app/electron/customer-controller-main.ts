@@ -724,6 +724,14 @@ async function startController() {
         ['AGLIT_GUEST_IDLE_UNAVAILABLE','Mini computer idle state could not be verified. Your work was preserved. Keep Aglit open and retry.'],
       ]).get(code)??'Keep Aglit open and stop your mini computer before quitting.';
       void dialog.showErrorBox('Mini computer cleanup could not finish',detail); }); });
+  // This controller starts after app.whenReady(). Keep repeat POSIX shutdown
+  // requests on the same guarded cleanup path: Electron's native handler
+  // restores SIG_DFL after its first signal, which would bypass a prior veto.
+  if(process.platform!=='win32'){
+    const requestQuit=()=>app.quit();
+    process.on('SIGTERM',requestQuit);process.on('SIGINT',requestQuit);
+    app.once('quit',()=>{process.removeListener('SIGTERM',requestQuit);process.removeListener('SIGINT',requestQuit);});
+  }
   window.on('close', event => {
     if (quitting) return;
     event.preventDefault();
