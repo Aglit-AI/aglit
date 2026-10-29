@@ -432,22 +432,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: false
-                required: [endpoints]
-                properties:
-                  endpoints:
-                    type: array
-                    items:
-                      type: object
-                      additionalProperties: false
-                      required: [endpoint, chatProvider]
-                      properties:
-                        endpoint:
-                          $ref: '#/components/schemas/RegisteredEndpoint'
-                        chatProvider:
-                          type: string
-                          enum: [aglit]
+                $ref: '#/components/schemas/ManagedModelEndpointsResponse'
         '400':
           description: Unknown input
         '401':
@@ -4733,6 +4718,24 @@ components:
           type: array
           items:
             type: string
+
+    ManagedModelEndpointsResponse:
+      type: object
+      additionalProperties: false
+      required: [endpoints]
+      properties:
+        endpoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [endpoint, chatProvider]
+            properties:
+              endpoint:
+                $ref: '#/components/schemas/RegisteredEndpoint'
+              chatProvider:
+                type: string
+                enum: [aglit]
 
     RegisteredEndpoint:
       type: object

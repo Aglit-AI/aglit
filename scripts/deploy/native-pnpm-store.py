@@ -213,7 +213,6 @@ def main():
         metadata=cache/'metadata'
         # Never infer another producer's namespace from a cache directory name.
         store=store_parent/'v11';store_identity=directory(store) if store.exists() else None;metadata_identity=directory(metadata) if metadata.exists() else None
-        DIAGNOSTIC_PHASE='native-idle'
         before_config=sha(encode(config))
         DIAGNOSTIC_PHASE='operation'
         if r['operation']=='mobile':output=command([str(ROOT/'scripts/deploy/mobile-dependency-scope.cjs')],32*1024**2,program=r['node'])
