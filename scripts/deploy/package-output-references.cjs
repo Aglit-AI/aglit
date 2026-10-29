@@ -622,11 +622,13 @@ function nativeInvocationUnchanged(row,owner){
 function installedWatcherBinding(row,owner,root,config,controls){
  strictKeys(row.invocationRole,['kind','configPath']);need(owner&&owner.uid===process.getuid()&&row.nativeScriptTokenIndex===1,'Original installed watcher occurrence required');
  const file=path.join(config.value.stateDirectory,'controllers/watcher-active.json'),marker=readControl(file,controls,{canonicalJson:true,maximum:16384}),w=marker.value;
- strictKeys(w,['kind','version','hostname','uid','launcherPid','launcherBirth','configPath','configSha256','directory','sourceCommit','node','createdAt']);
- need(w.kind==='aglit-package-cd-installed-watcher-v1'&&w.version===1&&w.hostname===require('node:os').hostname()&&w.uid===owner.uid&&w.launcherPid===owner.ppid&&Number.isSafeInteger(w.launcherPid)&&w.launcherPid>1&&typeof w.launcherBirth==='string'&&w.launcherBirth.length>0&&w.launcherBirth.length<=128&&w.configPath===config.control.path&&w.configSha256===config.control.sha256&&w.directory===root&&SOURCE.test(w.sourceCommit||'')&&Number.isSafeInteger(w.createdAt)&&w.createdAt>0&&sourcePredatesOccurrence(marker.control,owner),'Original installed watcher marker binding differs');
+ const v2=w.kind==='aglit-package-cd-installed-watcher-v2'&&w.version===2;
+ strictKeys(w,['kind','version','hostname','uid','launcherPid','launcherBirth','configPath','configSha256','directory','sourceCommit','node','createdAt',...(v2?['id','secretSha256','launcherNative']:[])]);
+ need((v2&&UUID.test(w.id||'')&&SHA.test(w.secretSha256||'')&&object(w.launcherNative)||w.kind==='aglit-package-cd-installed-watcher-v1'&&w.version===1)&&w.hostname===require('node:os').hostname()&&w.uid===owner.uid&&w.launcherPid===owner.ppid&&Number.isSafeInteger(w.launcherPid)&&w.launcherPid>1&&typeof w.launcherBirth==='string'&&w.launcherBirth.length>0&&w.launcherBirth.length<=128&&w.configPath===config.control.path&&w.configSha256===config.control.sha256&&w.directory===root&&SOURCE.test(w.sourceCommit||'')&&Number.isSafeInteger(w.createdAt)&&w.createdAt>0&&sourcePredatesOccurrence(marker.control,owner),'Original installed watcher marker binding differs');
  exactPath(w.node);const probe=String.raw`import sys,json,runpy,subprocess,os
 v=json.load(sys.stdin);n=runpy.run_path(sys.argv[1],run_name='readonly_installed_watcher_occurrences');w=v['marker'];child=n['occurrence'](v['child']['pid']);assert child==v['child']and child['ppid']==w['launcherPid']and child['uid']==w['uid']
 parent=n['occurrence'](w['launcherPid']);assert parent['uid']==child['uid']
+if w['version']==2:assert parent==w['launcherNative']
 script=w['directory']+'/packages/pipeline-app/scripts/package-cd.cjs'
 a,c=n['original_argv'](child['pid']);assert c==child and a==[w['node'],script,'--config',w['configPath'],'--watch']
 a,p=n['original_argv'](parent['pid']);assert p==parent and len(a)==4 and a[1:]==[script,'--config',w['configPath']]and a[0].startswith('/')and os.path.realpath(a[0])==w['node']
