@@ -294,6 +294,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(managed&&!Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name))
       managedCustomTool={id:payload.params.name,args:payload.params.arguments};
     const toolAction=payload.params.arguments.action;
+    // VM control retains the original Host lease and canonical persisted chat;
+    // harness hints below never grant another VM or session authority.
     const originalHostVmControl=!managed&&(payload.params.name==='p1_vm'||payload.params.name==='p1_system'&&toolAction==='host_vm_control');
     if(originalHostVmControl&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw new CustomerGuestToolInputError();
     // SDK custody and the current enrolled native owner authorize this device read.
