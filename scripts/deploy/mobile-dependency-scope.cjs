@@ -74,18 +74,27 @@ function metadata(root){
  return {rows,manifests,membership,linker:m.nodeLinker,store:m.storeDir,sha256:hash(Buffer.from(JSON.stringify(rows.map(r=>[r.path,r.sha256])))),importers:Object.keys(lock.importers||{})};
 }
 function unchanged(rows){for(const row of rows){const fresh=held(row.path);need(fresh.sha256===row.sha256&&JSON.stringify(fresh.native)===JSON.stringify(row.native),'Original dependency admission changed');}}
+function packageManagerScope(root,pm,before){
+ const query=args=>{const r=spawnSync(pm.executable,[...pm.args,...args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,encoding:'utf8',timeout:30000,maxBuffer:8*1024**2,stdio:['ignore','pipe','pipe'],shell:false});need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original pinned package-manager configuration unavailable');return r.stdout.trim();};
+ need(query(['--version'])==='12.6.0','Original native package-manager version differs');
+ const config=JSON.parse(query(['config','list','--json'])),normalized=Object.fromEntries(Object.entries(config).map(([k,v])=>[k.replace(/[-_]/g,'').toLowerCase(),v]));
+ const modules=normalized.modulesdir,virtual=normalized.virtualstoredir,lockfile=normalized.lockfiledir;
+ need((modules===undefined||typeof modules==='string'&&path.resolve(root,modules)===path.join(root,'node_modules'))&&(virtual===undefined||typeof virtual==='string'&&path.resolve(root,virtual)===path.join(root,'node_modules/.pnpm'))&&(lockfile===undefined||typeof lockfile==='string'&&path.resolve(root,lockfile)===root)&&[undefined,false].includes(normalized.enableglobalvirtualstore)&&!Object.entries(normalized).some(([k,v])=>/pnpmfile|configdependencies|packageconfigs/.test(k)&&(v&&typeof v==='object'?Object.keys(v).length:Boolean(v))),'Unreviewed module layout/global store/hooks stay protected');
+ const store=query(['store','path']);need(path.isAbsolute(store)&&fs.realpathSync(store)===store&&store===(before?.store||path.join(fs.realpathSync(os.userInfo().homedir),'Library/pnpm/store/v11')),'Original mobile package-manager store differs');
+ return {store,configSha256:hash(Buffer.from(JSON.stringify(config)))};
+}
 function originalOwner(root,selected){
  const r=spawnSync('/usr/bin/python3',[path.join(__dirname,'mobile-dependency-transition.py')],{cwd:root,input:JSON.stringify({root,abi:`${process.platform}-${process.arch}-node${process.versions.modules}`,source:process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT,inputs:selected.inputs.map(({bytes,...r})=>r)}),encoding:'utf8',maxBuffer:65536,timeout:100000,stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
  need(!r.error&&!r.signal&&r.status===0&&!r.stderr,'Original mobile dependency ownership/readers unavailable; graph preserved');const proof=JSON.parse(r.stdout);need(proof.kind==='aglit-mobile-dependency-transition-admission-v1'&&proof.sourceRoot===root,'Original mobile transition proof differs');return proof;
 }
 function install(root){
  need(process.platform==='darwin','Mobile graph transition requires the original Darwin native owner');
- const selected=plan(root),before=metadata(root),owner=originalOwner(root,selected);
+ const selected=plan(root),before=metadata(root),owner=originalOwner(root,selected),pm=nativePackageManager('pnpm'),manager=packageManagerScope(root,pm,before);
  const home=fs.realpathSync(os.userInfo().homedir),parent=path.join(home,'.aglit-ai/mobile-dependency-installs');
  fs.mkdirSync(parent,{recursive:true,mode:0o700});receipt.directory(parent,true);
  const directory=path.join(parent,hash(Buffer.from(root+'\0'+owner.abi)));fs.mkdirSync(directory,{mode:0o700,recursive:true});receipt.directory(directory,true);
  const current=path.join(directory,'current.json'),prior=receipt.read(current);
- if(prior){const value=JSON.parse(prior.bytes);need(value.kind===PROTOCOL&&value.sourceRoot===root&&value.abi===owner.abi&&before?.linker==='isolated'&&value.metadataSha256===before.sha256,'Existing mobile install protocol changed; preserve original graph');}
+ if(prior){const value=JSON.parse(prior.bytes);need(Object.keys(value).sort().join(',')==='abi,completedAt,configSha256,inputsSha256,kind,metadataSha256,originalAdmission,sourceCommit,sourceRoot,store,version'&&value.kind===PROTOCOL&&value.version===1&&value.sourceRoot===root&&value.abi===owner.abi&&/^[a-f0-9]{40}$/.test(value.sourceCommit)&&['inputsSha256','metadataSha256','configSha256'].every(k=>/^[a-f0-9]{64}$/.test(value[k]))&&Number.isFinite(Date.parse(value.completedAt))&&value.originalAdmission?.nativeReadersClosed===true&&value.originalAdmission?.sourceRetirementAuthorized===false&&value.originalAdmission?.sourceRoot===root&&value.originalAdmission?.abi===owner.abi&&before?.linker==='isolated'&&value.store===before.store&&value.metadataSha256===before.sha256,'Existing mobile install protocol changed; preserve original graph');}
  if(before?.linker==='isolated')need(prior,'Unqualified isolated graph requires its original install protocol');
  // Save the original whole pnpm manifests before the one admitted layout
  // transition. These are controls only, never another dependency/source tree.
@@ -96,11 +105,11 @@ function install(root){
  unchanged(selected.inputs);if(before){unchanged([...before.rows,...before.manifests]);for(const row of before.membership)need(JSON.stringify(fs.readdirSync(row.path).sort())===JSON.stringify(row.names),'Original dependency entry membership changed');}receipt.unchanged(current,prior);
  // The existing heavy/lane owner remains held throughout this exact supported
  // package-manager command. No force, cleanup fallback or metadata edits.
- const pm=nativePackageManager('pnpm'),r=spawnSync(pm.executable,[...pm.args,...selected.args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,stdio:'inherit',shell:false});
+ const r=spawnSync(pm.executable,[...pm.args,...selected.args],{cwd:path.join(root,'packages/mobile-app'),env:process.env,stdio:'inherit',shell:false});
  if(r.error||r.signal||r.status!==0)throw Object.assign(Error('Scoped mobile frozen install failed; original command/metadata retained'),{exitCode:r.status===75?75:1});
  unchanged(selected.inputs);const after=metadata(root);
- need(after?.linker==='isolated'&&(!before||after.store===before.store)&&after.importers.length>0&&after.importers.every(p=>IMPORTERS.includes(p)),'Mobile install materialized an unreviewed importer/store; preserve it for diagnosis');
- const value={kind:PROTOCOL,version:1,sourceRoot:root,abi:owner.abi,sourceCommit:owner.sourceCommit,inputsSha256:selected.inputsSha256,metadataSha256:after.sha256,store:after.store,originalAdmission:owner,completedAt:new Date().toISOString()};
+ need(after?.linker==='isolated'&&after.store===manager.store&&after.importers.length>0&&after.importers.every(p=>IMPORTERS.includes(p)),'Mobile install materialized an unreviewed importer/store; preserve it for diagnosis');
+ const value={kind:PROTOCOL,version:1,sourceRoot:root,abi:owner.abi,sourceCommit:owner.sourceCommit,inputsSha256:selected.inputsSha256,metadataSha256:after.sha256,store:after.store,configSha256:manager.configSha256,originalAdmission:owner,completedAt:new Date().toISOString()};
  receipt.replace(current,JSON.stringify(value)+'\n',prior);return {status:0};
 }
 module.exports={PROTOCOL,IMPORTERS,plan,install};
