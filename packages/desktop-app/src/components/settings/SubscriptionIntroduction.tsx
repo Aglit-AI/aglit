@@ -25,11 +25,11 @@ export function SubscriptionIntroduction(props: Parameters<typeof SharedSubscrip
   };
   return <div className="aglit-subscription-introduction">
     <div hidden={showPlans} aria-hidden={showPlans}>
-      <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={openPlans}>View plans</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.requiredAccess}</p></div>} />
+      <ProductIntroduction actions={<div className="space-y-3"><button type="button" className={productIntroductionButton} onClick={openPlans}>View Pro plans</button><p className="max-w-prose text-xs leading-5 text-neutral-600">{subscriptionCopy.requiredAccess}</p></div>} />
     </div>
     {openedPlans ? <div hidden={!showPlans} aria-hidden={!showPlans}>
       <div className="space-y-4">
-        <div className="sticky top-0 z-10 bg-white py-1"><button type="button" aria-label="Back to welcome" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-800 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-950" onClick={backToWelcome}><span aria-hidden="true">‹</span></button></div>
+        <div className="sticky top-0 z-10 bg-white py-1"><button type="button" aria-label="Back to Pro overview" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-2xl text-neutral-800 hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-neutral-950" onClick={backToWelcome}><span aria-hidden="true">‹</span></button></div>
         <SharedSubscriptionSettings {...props} checkoutIntent={checkoutIntent} />
       </div>
     </div> : null}
