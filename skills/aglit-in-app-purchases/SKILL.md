@@ -55,6 +55,8 @@ Capture the complete purchase page and its destination at readable scale, includ
 
 Follow existing package Pipelines and authorization boundaries for builds, uploads and review/publication. This skill grants no permission to start a manual release, replace an unrelated queued submission, change pricing or make a real purchase. Report source changes, saved live metadata, product submission, uploaded/selected binary, native evidence and public availability separately. If native build/evidence or account access is unavailable, name the exact remaining gate; do not resubmit the same incomplete binary.
 
+Observed failure, October 29, 2026: checking Host setup alone missed the mounted Desktop app shell automatically opening an expired-trial upgrade dialog on launch and every 15 minutes. Audit both entry and shell; expired-trial personal use must stay open without an automatic offer, while explicit Pro/Anywhere Access actions retain their purchase and verification boundaries.
+
 Observed failure, October 28, 2026: Macho’s source listing already contained the paid-access/EULA paragraph while its live App Store description and Notes still said no purchase was required. Verify saved live fields after reload; repository text alone does not establish metadata delivery.
 
 Observed failure, October 28, 2026: Aglit iOS 1.3.15618 (403) was rejected after its submission included only the app version. Its description lacked EULA/subscription disclosures and its unpaid gate had no exit; Persona's shared gate also hid Close until payment. Use this case to check the actual flow, not to infer the current status of every sibling app.
