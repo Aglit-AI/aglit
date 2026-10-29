@@ -43,8 +43,17 @@ as a universal guarantee or silently waive a finding.
 
 The mobile static-preview URI describes a virtual workspace, not a host profile.
 Its exact runtime OpenAPI description and complete generated property bind the
-`/home/mobile/` span in the fixed types schema members. Every other original
+`/home/mobile/` span in the fixed types, renderer and measured Windows native
+schema members. Every other original
 non-email match, altered context and private-policy literal still rejects.
+The product-introduction support contact also requires the exact ordered field
+layout from its source JSON, including the closed free-release copy variant,
+and the existing consumer and single hoisted binding checks.
+Subscription copy retains its whole-source hash pins and exact field order for
+the original layout and the reviewed layout with remote-login guidance.
+The copied Faker 10.6.0 directory fixture requires its complete literal hash,
+fixed split expression, exact upstream member hash and lockfile-bound registry
+integrity. Only the original finding span is classified as public fixture data.
 
 Both `host-app` and `desktop-app` GitHub releases use `scan-github-release.py`
 before the first draft upload. The independent master-only publication workflow

@@ -88,6 +88,7 @@ def _packet():
 
 def _renderer_member(source_path, member, platform):
     if (source_path not in ('packages/types/schema/api.openapi.yaml',
+                            'packages/types/schema/runtime-api.openapi.yaml',
                             'packages/types/src/i18n/translations/en.ts')
             or platform not in ('mac', 'win') or type(member) is not str):
         return False
@@ -132,10 +133,19 @@ def _contexts(rule, member, platform):
     match = rule['_context'][rule['matchOffset']:rule['matchOffset'] + rule['matchBytes']]
     yield rule['_context'], rule['matchOffset'], match, 'reviewed-compiled-context'
     if not (_types_member(rule['sourcePath'], member, platform)
-            or _renderer_member(rule['sourcePath'], member, platform)):
+            or _renderer_member(rule['sourcePath'], member, platform)
+            or rule['role'] == 'mobile-workspace-preview-uri'
+            and _member_matches(rule['sourcePath'], member, platform, rule['role'])):
         return
     variants = [(rule['_snippet'], 'authored-expression')]
     text = rule['sourceSnippet']
+    if rule['role'] == 'mobile-workspace-preview-uri':
+        description = json.loads('{' + text + '}')['description']
+        variants.append((('description:' + json.dumps(description, ensure_ascii=False)).encode(),
+                         'windows-runtime-workspace-description'))
+        if '`' not in description and '${' not in description:
+            variants.append((('description:`' + description + '`').encode(),
+                             'renderer-runtime-workspace-description'))
     property_value = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):\s*'([^'\r\n\\]*)'", text)
     if property_value:
         key, value = property_value.groups()
@@ -202,7 +212,10 @@ def _member_matches(source_path, member, platform, role=None):
     root = 'Contents/Resources/app.asar.unpacked/' if platform == 'mac' else 'resources/app.asar.unpacked/'
     if role == 'mobile-workspace-preview-uri':
         return (source_path == 'packages/types/schema/runtime-api.openapi.yaml'
-                and _types_member(source_path, member, platform))
+                and (_types_member(source_path, member, platform)
+                     or _renderer_member(source_path, member, platform)
+                     or platform == 'win' and member in tuple(_WINDOWS_MEMBER_ROLES) +
+                     (root + 'dist-electron/desktop-app/electron/main.js',)))
     # The fixed vendor guest account is a product protocol path, not a build
     # machine profile. Only this exact guard in a Desktop main bundle qualifies;
     # source and compiled context still have to prove the original match span.
