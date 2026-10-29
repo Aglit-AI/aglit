@@ -126,6 +126,32 @@ function exclusiveOrSame(file,bytes) {
   return saved;
 }
 
+// Current-source custody for a NEW Host cycle, not proof of how an older
+// failed checkout advanced. Ordinary release still fetches/FFs the exact head.
+function currentHostSource(directory) {
+  const directoryIdentity=file=>{
+    files.directory(file);const s=fs.lstatSync(file,{bigint:true});
+    return[s.dev,s.ino,s.mode,s.uid,s.gid,s.birthtimeNs].map(String);
+  };
+  const gitDirectory=git(directory,['rev-parse','--absolute-git-dir']);
+  const root=directoryIdentity(directory),repository=directoryIdentity(gitDirectory);
+  const control=name=>{
+    const file=path.join(gitDirectory,name);files.canonical(file);
+    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try{
+      const before=fs.fstatSync(fd,{bigint:true}),stamp=s=>[s.dev,s.ino,s.mode,s.uid,s.gid,s.nlink,s.size,s.birthtimeNs,s.mtimeNs,s.ctimeNs].map(String).join(':');
+      if(!before.isFile()||before.nlink!==1n||before.uid!==BigInt(process.getuid())||before.mode&0o022n||before.size<=0n||before.size>32n*1024n*1024n)throw Error('Owned current Host Git control required');
+      const hash=require('node:crypto').createHash('sha256'),buffer=Buffer.alloc(1024*1024),deadline=Date.now()+5000;let size=0,count;
+      while((count=fs.readSync(fd,buffer,0,buffer.length,null))){if(Date.now()>deadline)throw Error('Current Host Git control budget exceeded');hash.update(buffer.subarray(0,count));size+=count;}
+      if(BigInt(size)!==before.size||stamp(fs.fstatSync(fd,{bigint:true}))!==stamp(before)||stamp(fs.lstatSync(file,{bigint:true}))!==stamp(before))throw Error('Current Host Git control changed');
+      return{name,stamp:stamp(before),sha256:hash.digest('hex')};
+    }finally{fs.closeSync(fd);}
+  };
+  const controls=['HEAD','index'].map(control);
+  if(JSON.stringify(root)!==JSON.stringify(directoryIdentity(directory))||JSON.stringify(repository)!==JSON.stringify(directoryIdentity(gitDirectory)))throw Error('Current Host source owner changed');
+  return{directory,root,gitDirectory,repository,controls};
+}
+
 /** Preserve a target's closed command failure before a NEW source cycle.
  * Call only after fresh build-gate/capacity and matching-Retry checks. Native
  * callbacks close over the actual held package lane/serial runner and recovery
@@ -133,7 +159,7 @@ function exclusiveOrSame(file,bytes) {
  * nextSource is a candidate from native integrated-head admission. This archive
  * is NOT ancestry or publication proof: the ordinary release must still perform
  * its exact watched fetch/fast-forward and verify the resulting admitted SHA. */
-async function preserveClosedCommandFailure({config,target,stateFile,nextSource,assertClosedCommandPredecessor,serialOwner,assertRecoveryClosed}) {
+async function preserveClosedCommandFailure({config,target,stateFile,nextSource,assertClosedCommandPredecessor,assertCurrentTargetPreparation,serialOwner,assertRecoveryClosed}) {
   if (!['darwin','win32'].includes(process.platform) || config.branch!=='master' || target.platform && target.platform!==process.platform ||
       !commit.test(nextSource||'')) return false;
   if (typeof target.id!=='string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target.id) || !path.isAbsolute(config.stateDirectory) ||
@@ -192,6 +218,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   function sourceUnchanged(inspectSource=true) {
     if (inspectSource && (!samePath(git(target.directory,['rev-parse','--show-toplevel']),target.directory) || git(target.directory,['rev-parse','HEAD'])!==preparedSourceCommit ||
         git(target.directory,['status','--porcelain','--untracked-files=normal']))) throw Error('Closed failed command source changed');
+    if(currentSourcePreparation){
+      if(JSON.stringify(assertCurrentTargetPreparation(target.id,nextSource))!==JSON.stringify(currentSourcePreparation.worker))throw Error('Current Host native preparation changed');
+      if(inspectSource&&JSON.stringify(currentHostSource(target.directory))!==JSON.stringify(currentSourcePreparation.source))throw Error('Current Host source preparation changed');
+    }
     files.unchanged(stateFile,original);
     for(const row of sourceCustodyFiles)files.unchanged(row.file,row.original);
   }
@@ -199,10 +229,10 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   const preparationProof=()=>historicalSpawn?admitLegacySpawnFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):historicalHost?require('./package-cd-host-prepackage-failure.cjs').admitHostPrePackageFailure({config,target:previousTarget,state,predecessor:originalPredecessor}):null;
   const prePackageFailure=preparationProof();
   if(historicalHost&&!prePackageFailure)return false;
-  let preparedSourceCommit=state.sha,sourceCustody;
+  let preparedSourceCommit=state.sha,sourceCustody,currentSourcePreparation;
   const sourceCustodyFiles=[];
-  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
-    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{})});
+  const receiptValue=(stateSha256,candidate,custody,prepared)=>({kind:currentSourcePreparation?'aglit-closed-host-current-source-successor-v1':custody?'aglit-closed-windows-integrated-command-successor-v1':historicalSpawn?'aglit-closed-spawn-failure-successor-v1':prePackageFailure?'aglit-closed-host-prepackage-successor-v1':'aglit-closed-command-successor-v1',targetId:target.id,package:target.package,sourceCommit:state.sha,
+    stage:state.stage,failedAt:state.failedAt,previousSignature:state.signature,signature,stateFile,stateSha256,nextSource:candidate,integration:currentSourcePreparation?'new-cycle-normal-exact-fetch-and-fast-forward':'requires-normal-exact-fetch-and-fast-forward',predecessor,...(prePackageFailure?{prePackageFailure}:{}),...(custody?{preparedSourceCommit:prepared,sourceCustody:custody}:{}),...(currentSourcePreparation?{preparedSourceCommit,currentSourcePreparation}:{})});
   // A closed serial tick can FF and then fail before saving the new occurrence.
   // Only its existing private pre-FF admission can witness that later HEAD.
   if(process.platform==='win32'&&samePath(stateFile,path.join(config.stateDirectory,target.id+'.json'))&&git(target.directory,['rev-parse','HEAD'])!==state.sha){
@@ -249,6 +279,21 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
     }
     if(!sourceCustody)throw Error('Original pre-FF source custody unavailable');
   }
+  // Installed Host/controller sources can advance under their own custody
+  // before this target runs again. Preserve the real old failure, then admit
+  // the CURRENT clean source under a new worker; never invent the missing FF.
+  if(process.platform==='darwin'&&target.package==='packages/host-app'&&state.failureCommandClosed===true&&!historicalSpawn&&!prePackageFailure&&
+      samePath(stateFile,path.join(config.stateDirectory,target.id+'.json'))&&git(target.directory,['rev-parse','HEAD'])!==state.sha){
+    if(typeof assertCurrentTargetPreparation!=='function')throw Error('Current native Host source custody required');
+    preparedSourceCommit=git(target.directory,['rev-parse','HEAD']);
+    if(!commit.test(preparedSourceCommit))throw Error('Complete current Host source required');
+    // This ancestry authorizes only the FUTURE normal FF, never an old one.
+    git(target.directory,['merge-base','--is-ancestor',preparedSourceCommit,nextSource]);
+    const worker=assertCurrentTargetPreparation(target.id,nextSource);
+    if(worker?.kind!=='package-dispatch-current-host-preparation-v1'||worker.owner!==owner||worker.targetId!==target.id||worker.sourceCommit!==nextSource||
+        !uuid.test(worker.attemptId||'')||worker.worker?.pid!==process.pid||typeof worker.worker.birth!=='string'||!worker.worker.birth||!instant(worker.createdAt))throw Error('Exact current Host worker required');
+    currentSourcePreparation={worker,source:currentHostSource(target.directory)};
+  }
   sourceUnchanged();
   const fingerprint=files.hash(Buffer.from(JSON.stringify([target.id,state.sha,state.stage,state.failedAt,original.sha256,signature])));
   const root=path.join(config.stateDirectory,'recovery','closed-commands',target.id,fingerprint);
@@ -283,6 +328,6 @@ async function preserveClosedCommandFailure({config,target,stateFile,nextSource,
   assertUnchanged();
   files.unchanged(stateArchive,archivedState);files.unchanged(admissionArchive,archivedAdmission);
   return {nextSource,stateFile,stateSha256:original.sha256,signature,previousSignature:state.signature,sourceCommit:state.sha,stage:state.stage,failedAt:state.failedAt,
-    archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,...(sourceCustody?{preparedSourceCommit,sourceCustody}:{}),assertUnchanged};
+    archiveFile:stateArchive,archiveSha256:archivedState.sha256,admissionFile:admissionArchive,admissionSha256:archivedAdmission.sha256,nativeClosure:predecessor,...(sourceCustody?{preparedSourceCommit,sourceCustody}:{}),...(currentSourcePreparation?{preparedSourceCommit,currentSourcePreparation}:{}),assertUnchanged};
 }
 module.exports={preserveClosedCommandFailure,targetForSignature,pausedClosedCommandFailure};

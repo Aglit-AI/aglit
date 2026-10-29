@@ -391,6 +391,16 @@ function createDispatchJournal(stateDirectory) {
       }
       throw Error('Exact closed preparation worker unavailable');
     },
+    // This is the real current worker under its original SQLite package lane,
+    // before THIS target admits a source. It grants no historical FF evidence.
+    assertCurrentTargetPreparation(owner,id,targetId,nextSource) {
+      if(process.platform!=='darwin'||owner!=='host-app'||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(targetId||'')||!commitPattern.test(nextSource||''))throw Error('Exact current Host preparation required');
+      const current=currentWorker(owner,id),native=nativeProcessIdentity();
+      if(current.status!=='running'||current.requested_source!==nextSource||!current.worker_birth||current.worker_pid!==native.pid||current.worker_birth!==native.birth||
+          database.prepare('SELECT 1 FROM events WHERE owner=? AND attempt_id=? AND kind=? LIMIT 1').get(owner,id,'target-source-admitted:'+targetId))throw Error('Unadmitted current Host worker required');
+      return{kind:'package-dispatch-current-host-preparation-v1',owner,targetId,attemptId:id,sourceCommit:nextSource,createdAt:current.created_at,
+        worker:{pid:current.worker_pid,birth:current.worker_birth},coordinator:{pid:current.coordinator_pid,birth:current.coordinator_birth}};
+    },
     assertClosedCommandPredecessor(owner,id,failedSource,targetId,failedAt) {
       return closedCommandPredecessor(owner,id,failedSource,targetId,failedAt);
     },
