@@ -50,6 +50,48 @@ function packageCdAndroidCache(home=os.homedir(),env=process.env){
  directory(gradle);
  return {root:path.join(gradle,'caches'),stateDirectory,configurationSha256:held.sha256,verify(){files.unchanged(file,held);}};
 }
+// A completed cycle protects its exact reviewed occurrence, not every later
+// cache created at the same path. Retain every prior plan/intent; unresolved or
+// unknown history blocks a new cycle. A fresh native plan selects its own digest.
+function generationEvidence(base,current,{create=true}={}){
+ const ensure=folder=>{if(!fs.existsSync(folder)){requireCondition(create,'Original reviewed Gradle cache generation changed');fs.mkdirSync(folder,{mode:0o700});}};
+ const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+ const native=row=>Object.keys(row||{}).sort().join(',')==='ctimeNs,dev,ino,mtimeNs,path'&&['dev','ino','mtimeNs','ctimeNs'].every(key=>/^[0-9]+$/.test(row[key]));
+ requireCondition(current.targets.some(target=>target.absent!==true),'No newly generated Gradle cache exists');
+ const known=(plan)=>{
+  const keys=Object.keys(plan||{}).sort().join(',');
+  requireCondition(keys==='cacheTag,kind,packageCdConfigurationSha256,root,targets,version'&&plan.version===1&&plan.kind===current.kind&&native(plan.root)&&plan.root.path===current.root.path&&Object.keys(plan.cacheTag||{}).sort().join(',')==='ctimeNs,dev,ino,mtimeNs,path,sha256,size'&&plan.cacheTag.path===current.cacheTag.path&&['dev','ino','size','mtimeNs','ctimeNs'].every(key=>/^[0-9]+$/.test(plan.cacheTag[key]))&&/^[a-f0-9]{64}$/.test(plan.cacheTag.sha256||'')&&
+   /^[a-f0-9]{64}$/.test(plan.packageCdConfigurationSha256||'')&&Array.isArray(plan.targets)&&plan.targets.length===2&&plan.targets.every((target,index)=>target?.path===current.targets[index].path&&(native(target)||Object.keys(target).sort().join(',')==='absent,path'&&target.absent===true)),'Unknown prior Gradle cache plan is protected');
+ };
+ const retained=(folder,key)=>{
+  const planFile=path.join(folder,'plan.json'),intentFile=path.join(folder,'intent.json');
+  requireCondition(fs.existsSync(planFile),'Unknown prior Gradle cache evidence is protected');
+  const plan=privateJson(planFile);known(plan);
+  if(key)requireCondition(digest(plan)===key,'Prior Gradle cache generation differs');
+  if(fs.existsSync(intentFile)){
+   const intent=privateJson(intentFile);
+   requireCondition(Object.keys(intent).sort().join(',')==='plan,state,version'&&intent.version===1&&intent.state==='completed'&&JSON.stringify(intent.plan)===JSON.stringify(plan),'Unresolved prior Gradle cache intent is protected');
+   requireCondition(!current.targets.some((target,index)=>!target.absent&&!plan.targets[index].absent&&['path','dev','ino','mtimeNs','ctimeNs'].every(key=>target[key]===plan.targets[index][key])),'Completed Gradle cache occurrence cannot be replayed');
+  }
+ };
+ ensure(base);
+ directory(base);requireCondition(!(fs.lstatSync(base).mode&0o077),'Private cache evidence required');
+ if(fs.existsSync(path.join(base,'plan.json'))||fs.existsSync(path.join(base,'intent.json')))retained(base);
+ const history=path.join(base,'generations');
+ ensure(history);
+ directory(history);requireCondition(!(fs.lstatSync(history).mode&0o077),'Private cache generations required');
+ const names=fs.readdirSync(history);requireCondition(names.length<=128,'Bounded prior cache generations required');
+ for(const name of names){
+  requireCondition(/^[a-f0-9]{64}$/.test(name),'Unknown cache generation is protected');
+  const folder=path.join(history,name);directory(folder);requireCondition(!(fs.lstatSync(folder).mode&0o077),'Private prior cache generation required');
+  retained(folder,name);
+ }
+ const selected=path.join(history,digest(current));
+ if(!fs.existsSync(selected))requireCondition(names.length<128,'Bounded prior cache generations required');
+ ensure(selected);
+ directory(selected);requireCondition(!(fs.lstatSync(selected).mode&0o077),'Private selected cache generation required');
+ return selected;
+}
 async function retireGradleCache({config,apply,assertRecoveryLease,packageCdAndroid=false}){
  requireCondition(typeof packageCdAndroid==='boolean','Explicit Gradle cache scope required');
  requireCondition(process.platform==='darwin'&&os.homedir()==='/Users/admin','Original Agle macOS cache scope required');
@@ -57,7 +99,7 @@ async function retireGradleCache({config,apply,assertRecoveryLease,packageCdAndr
  const root=android?.root??path.join(os.homedir(),'.gradle','caches'),pipeline=pipelineRoot(config);
  // These two observed standard generated cache types are the entire allowlist.
  const targets=['8.14.3','build-cache-1'].map(name=>path.join(root,name));
- const evidence=path.join(config.stateDirectory,packageCdAndroid?'package-cd-android-gradle-cache-retention':'gradle-cache-retention');
+ let evidence=path.join(config.stateDirectory,packageCdAndroid?'package-cd-android-gradle-cache-retention':'gradle-cache-retention');
  for(const selected of [config.repo,config.stateDirectory,config.runnerDependencyRoot,config.compilerDependencyRoot,config.modelProxyCompilerRoot,config.operatorConfigRoot,config.artifactDirectory].filter(Boolean)){
   const actual=fs.realpathSync(selected);
   requireCondition(!targets.some(target=>actual===target||actual.startsWith(target+path.sep)),'Configured source, runtime or artifact root is protected');
@@ -91,6 +133,7 @@ async function retireGradleCache({config,apply,assertRecoveryLease,packageCdAndr
   // Native inventory is scoped to this cache, not the computer's open files.
   noOpenCacheFiles(root);idle();
   const plan={version:1,kind:'aglit-regenerable-gradle-cache-v1',root:custody,cacheTag,targets:targets.map(cacheTarget),...(android?{packageCdConfigurationSha256:android.configurationSha256}:{})};
+  if(android)evidence=generationEvidence(evidence,plan,{create:!apply});
   if(!fs.existsSync(evidence))fs.mkdirSync(evidence,{mode:0o700});
   directory(evidence);requireCondition(!(fs.lstatSync(evidence).mode&0o077),'Private cache evidence required');
   evidenceReady=true;
@@ -124,4 +167,4 @@ async function retireGradleCache({config,apply,assertRecoveryLease,packageCdAndr
  return receipt;
  }finally{lane?.close?.();close();}
 }
-module.exports={retireGradleCache,packageCdAndroidCache};
+module.exports={retireGradleCache,packageCdAndroidCache,generationEvidence};

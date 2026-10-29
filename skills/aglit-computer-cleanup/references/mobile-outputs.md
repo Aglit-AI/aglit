@@ -70,3 +70,10 @@ open cache files, and selects only `caches/8.14.3` and `caches/build-cache-1`.
 Download modules, distributions, source, compiled app products and signed release
 artifacts remain outside that selection. A completed global-cache cleanup does
 not cover this separately configured package cache.
+
+A later Android build may regenerate these two caches. The next explicit plan
+uses a new directory keyed by that exact native plan under the private cache
+retention history; apply must find that already-reviewed generation. Completed
+plans and intents stay unchanged. An unresolved intent, altered plan, unknown
+history, or replay of a completed cache occurrence still blocks retirement.
+Never delete or move prior evidence to make a second cleanup pass admission.
