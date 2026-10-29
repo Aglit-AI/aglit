@@ -11,6 +11,9 @@ function directory(file){
  requireCondition(s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(file)===file&&s.uid===BigInt(process.getuid())&&!(s.mode&0o022n),'Original owned cache directory required');
  return {path:file,dev:String(s.dev),ino:String(s.ino),mtimeNs:String(s.mtimeNs),ctimeNs:String(s.ctimeNs)};
 }
+function cacheTarget(file){
+ try{return directory(file);}catch(error){if(error.code==='ENOENT')return {path:file,absent:true};throw error;}
+}
 function privateJson(file){
  const s=fs.lstatSync(file);
  requireCondition(s.isFile()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&s.nlink===1&&!(s.mode&0o077)&&s.size<=65536,'Original private cache plan required');
@@ -56,7 +59,7 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
   const cacheTag={path:tag,dev:String(tagStat.dev),ino:String(tagStat.ino),size:String(tagStat.size),mtimeNs:String(tagStat.mtimeNs),ctimeNs:String(tagStat.ctimeNs),sha256:crypto.createHash('sha256').update(tagBytes).digest('hex')};
   // Native inventory is scoped to this cache, not the computer's open files.
   noOpenCacheFiles(root);idle();
-  const plan={version:1,kind:'aglit-regenerable-gradle-cache-v1',root:custody,cacheTag,targets:targets.map(directory)};
+  const plan={version:1,kind:'aglit-regenerable-gradle-cache-v1',root:custody,cacheTag,targets:targets.map(cacheTarget)};
   if(!fs.existsSync(evidence))fs.mkdirSync(evidence,{mode:0o700});
   directory(evidence);requireCondition(!(fs.lstatSync(evidence).mode&0o077),'Private cache evidence required');
   evidenceReady=true;
@@ -72,7 +75,8 @@ async function retireGradleCache({config,apply,assertRecoveryLease}){
    durable(intent,{version:1,state:'retiring',plan},true);
    receipt.intentPath=intent;
    for(const target of plan.targets){
-    idle();requireCondition(JSON.stringify(directory(target.path))===JSON.stringify(target),'Original Gradle cache target changed');
+    idle();requireCondition(JSON.stringify(cacheTarget(target.path))===JSON.stringify(target),'Original Gradle cache target changed');
+    if(target.absent)continue;
     // Native recursive removal unlinks internal symlinks and never follows them.
     fs.rmSync(target.path,{recursive:true,force:false});
    }
