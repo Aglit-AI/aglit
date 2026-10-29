@@ -72,7 +72,12 @@ async function prepareWindowsStoreDevelopment(electron,host){
   const version=fs.readdirSync(kit).filter(value=>/^10\.0\.[0-9]+\.0$/.test(value)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}))[0];
   const makeappx=path.join(kit,version,'x64/makeappx.exe'),archive=path.join(work,'runtime-'+runtimeKey+'.appx');
   console.log('Host source Store: preparing native package metadata once');
-  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',layout,'/ConfigXml',path.join(host,'resources/windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
+  // Starting at assets/ flattens it out of the PRI resource keys, so Windows
+  // cannot resolve the manifest's assets/ logo variants and adds a backplate.
+  const iconIndex=path.join(work,'icon-index-'+runtimeKey),indexAssets=path.join(iconIndex,'assets');
+  directory(iconIndex,false);directory(indexAssets,false);
+  for(const name of fs.readdirSync(assets))if(name!=='source.png')fs.copyFileSync(path.join(assets,name),path.join(indexAssets,name));
+  execFileSync(path.join(kit,version,'x64/makepri.exe'),['new','/Overwrite','/Manifest',manifestPath,'/ProjectRoot',iconIndex,'/ConfigXml',path.join(host,'resources/windows-store-development-priconfig.xml'),'/OutputFile',path.join(layout,'resources.pri')],{windowsHide:true,timeout:30000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['pack','/d',layout,'/p',archive,'/o','/nc'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
   execFileSync(makeappx,['unpack','/p',archive,'/d',registeredLayout,'/o'],{windowsHide:true,timeout:120000,stdio:['ignore','pipe','pipe']});
  }
