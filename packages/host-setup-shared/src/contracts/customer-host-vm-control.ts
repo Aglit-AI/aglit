@@ -2,13 +2,15 @@
 export type CustomerHostVmControlState = Readonly<{
   state: 'running' | 'stopped' | 'starting' | 'unavailable';
   canStart: boolean; canStop: boolean; canRestart: boolean;
+  disk?: Readonly<{ diskGB: number; canResize: boolean; pendingDiskGB?: number }>;
 }>;
 export type CustomerHostVmControlOwner = Readonly<{
   installationId: string; hostBinding: string; vmId: string; enrollmentRevision: string;
 }>;
 export type CustomerHostVmControlRequest = Readonly<{
-  request_id: string; operation: 'stop' | 'restart'; expires_at: number;
-}>;
+  request_id: string; expires_at: number;
+}> & (Readonly<{ operation: 'stop' | 'restart' }> | Readonly<{ operation: 'resize'; disk_gb: number }>) ;
+
 export type CustomerHostVmControlExchangeInput =
   | Readonly<{ version: 1; action: 'poll'; owner: CustomerHostVmControlOwner; lease_id: string; state: CustomerHostVmControlState }>
   | Readonly<{ version: 1; action: 'ack'; owner: CustomerHostVmControlOwner; lease_id: string; request_id: string; outcome: 'accepted' | 'failed' }>;
@@ -25,11 +27,20 @@ function closed(value: unknown, keys: string): Record<string, unknown> {
 function id(value: unknown): string { if (typeof value !== 'string' || !uuid.test(value)) return fail(); return value; }
 function outcome(value: unknown): 'accepted' | 'failed' { if (value !== 'accepted' && value !== 'failed') return fail(); return value; }
 export function parseCustomerHostVmControlState(input: unknown): CustomerHostVmControlState {
-  const value = closed(input, 'canRestart,canStart,canStop,state');
+  const hasDisk = !!input && typeof input === 'object' && Object.hasOwn(input, 'disk');
+  const value = closed(input, hasDisk ? 'canRestart,canStart,canStop,disk,state' : 'canRestart,canStart,canStop,state');
+  let disk: CustomerHostVmControlState['disk'];
+  if (hasDisk) {
+    const raw = value.disk as Record<string, unknown>;
+    const d = closed(raw, raw && Object.hasOwn(raw, 'pendingDiskGB') ? 'canResize,diskGB,pendingDiskGB' : 'canResize,diskGB');
+    if (!Number.isInteger(d.diskGB) || Number(d.diskGB) < 1 || Number(d.diskGB) > 1024 || typeof d.canResize !== 'boolean') return fail();
+    if (Object.hasOwn(d, 'pendingDiskGB')) parseCustomerVmDiskResize({disk_gb:d.pendingDiskGB});
+    disk = Object.freeze({ diskGB: d.diskGB as number, canResize: d.canResize, ...(Object.hasOwn(d,'pendingDiskGB') ? {pendingDiskGB:d.pendingDiskGB as number} : {}) });
+  }
   if (!['running', 'stopped', 'starting', 'unavailable'].includes(value.state as string) ||
       ['canStart', 'canStop', 'canRestart'].some(key => typeof value[key] !== 'boolean')) return fail();
   return Object.freeze({ state: value.state as CustomerHostVmControlState['state'],
-    canStart: value.canStart as boolean, canStop: value.canStop as boolean, canRestart: value.canRestart as boolean });
+    canStart: value.canStart as boolean, canStop: value.canStop as boolean, canRestart: value.canRestart as boolean, ...(disk ? {disk} : {}) });
 }
 export function parseCustomerHostVmControlOwner(input: unknown): CustomerHostVmControlOwner {
   const value = closed(input, 'enrollmentRevision,hostBinding,installationId,vmId');
@@ -58,8 +69,16 @@ export function parseCustomerHostVmControlExchangeResult(input: unknown): Custom
   if (action === 'ack') return Object.freeze({ version: 1, action, lease_id, request_id: id(value.request_id), outcome: outcome(value.outcome) });
   if (action !== 'poll') return fail();
   if (value.request === null) return Object.freeze({ version: 1, action, lease_id, request: null });
-  const request = closed(value.request, 'expires_at,operation,request_id');
-  if (!['stop', 'restart'].includes(request.operation as string) || !Number.isSafeInteger(request.expires_at) || Number(request.expires_at) < 1) return fail();
-  return Object.freeze({ version: 1, action, lease_id, request: Object.freeze({ request_id: id(request.request_id),
-    operation: request.operation as 'stop' | 'restart', expires_at: request.expires_at as number }) });
+  return Object.freeze({ version: 1, action, lease_id, request: parseCustomerHostVmControlRequest(value.request) });
+}
+export function parseCustomerVmDiskResize(input: unknown): Readonly<{disk_gb:number}> {
+  const value=closed(input,'disk_gb');
+  if(!Number.isInteger(value.disk_gb)||Number(value.disk_gb)<64||Number(value.disk_gb)>1024)return fail();
+  return Object.freeze({disk_gb:value.disk_gb as number});
+}
+export function parseCustomerHostVmControlRequest(input: unknown): CustomerHostVmControlRequest {
+  const resize=!!input&&typeof input==='object'&&(input as Record<string,unknown>).operation==='resize';
+  const request=closed(input,resize?'disk_gb,expires_at,operation,request_id':'expires_at,operation,request_id');
+  if(!['stop','restart','resize'].includes(request.operation as string)||!Number.isSafeInteger(request.expires_at)||Number(request.expires_at)<1)return fail();
+  return Object.freeze({request_id:id(request.request_id),expires_at:request.expires_at as number,...(resize?{operation:'resize' as const,...parseCustomerVmDiskResize({disk_gb:request.disk_gb})}:{operation:request.operation as 'stop'|'restart'})});
 }

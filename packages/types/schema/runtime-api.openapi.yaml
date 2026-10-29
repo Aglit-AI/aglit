@@ -334,14 +334,31 @@ components:
         hostBinding: { type: string, pattern: '^customer-(mac|windows):[a-f0-9]{64}$' }
         vmId: { type: string, pattern: '^aglit-[a-f0-9-]{36}$' }
         enrollmentRevision: { type: string, format: uuid }
+        disk:
+          type: object
+          additionalProperties: false
+          required: [diskGB, canResize]
+          properties:
+            diskGB: { type: integer, minimum: 1, maximum: 1024 }
+            canResize: { type: boolean }
+            pendingDiskGB: { type: integer, minimum: 64, maximum: 1024 }
     CustomerHostVmControlRequest:
-      type: object
-      additionalProperties: false
-      required: [request_id, operation, expires_at]
-      properties:
-        request_id: { type: string, format: uuid }
-        operation: { type: string, enum: [stop, restart] }
-        expires_at: { type: integer, minimum: 1, description: Epoch milliseconds; expired or uncertain delivery is never replayed. }
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [request_id, operation, expires_at]
+          properties:
+            request_id: { type: string, format: uuid }
+            operation: { type: string, enum: [stop, restart] }
+            expires_at: { type: integer, minimum: 1 }
+        - type: object
+          additionalProperties: false
+          required: [request_id, operation, disk_gb, expires_at]
+          properties:
+            request_id: { type: string, format: uuid }
+            operation: { const: resize }
+            disk_gb: { type: integer, minimum: 64, maximum: 1024 }
+            expires_at: { type: integer, minimum: 1 }
     CustomerHostVmControlExchangeInput:
       oneOf:
         - type: object

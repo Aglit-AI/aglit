@@ -22,6 +22,7 @@ export type CustomerSetupState = {
 
 export type CustomerSetupBridge = {
   getVmControlState?(): Promise<CustomerHostVmControlState>;
+  resizeVmDisk?(input:{disk_gb:number}):Promise<CustomerHostVmControlState>;
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;
   getState(): Promise<CustomerSetupState>;
@@ -52,6 +53,7 @@ export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetectio
 
 export type CustomerLocalSetupBridge = {
   getVmControlState?(): Promise<CustomerHostVmControlState>;
+  resizeVmDisk?(input:{disk_gb:number}):Promise<CustomerHostVmControlState>;
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;
   getVmResources?(): Promise<CustomerVmResourceState>;

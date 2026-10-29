@@ -1,3 +1,4 @@
+import {readMacDiskGrowthState,queueOriginalMacDiskGrowth,applyPendingMacDiskGrowth,assertMacDiskGrowthSettled} from './customer-mac-disk-growth';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -52,6 +53,8 @@ export interface MacStoreConsumerDependencies {
  * enrollment is a separate one-shot step; it never stands in for app/native QA. */
 export class CustomerMacStoreConsumer {
   private readonly root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Host/store-native-vms');
+  private diskOperation=false;
+  get diskOperationPending(){return this.diskOperation}
   private readonly children=new Set<ChildProcess>();
   private cancellation=new AbortController();private closed=false;private busy=false;
   private vm?:CustomerMacStoreVm;private vmRecord?:Readonly<MacStoreGuestRecord>;
@@ -159,6 +162,11 @@ export class CustomerMacStoreConsumer {
         }
         await this.retireImageSource(next,owner);
         const configuration=this.configuration(next);
+        if(!next.bootstrapStarted&&!this.vm){
+          const owner=this.diskOwner(next),disk=await readMacDiskGrowthState(owner);
+          if(disk.diskGB<64&&!disk.pendingDiskGB)await queueOriginalMacDiskGrowth(owner,64,randomUUID());
+          await applyPendingMacDiskGrowth(owner);
+        }
         const bootstrap=path.join(this.directory(next),'bootstrap');await this.privateDirectory(bootstrap,true);
         const zip=path.join(bootstrap,'customer-vendor-bootstrap.zip');
         if(!fs.existsSync(zip)){
@@ -172,11 +180,23 @@ export class CustomerMacStoreConsumer {
     })();this.pending=operation;
     try{return await operation}finally{this.busy=false;this.pending=undefined}
   }
+  private diskOwner(record:Readonly<MacStoreGuestRecord>) {
+    if(!record.configurationSha256)throw denied();const expected=JSON.stringify(record);
+    return {directory:this.directory(record),configurationSha256:record.configurationSha256,
+      assertOriginal:async()=>{await this.scope(record);this.configuration(record);if(JSON.stringify(await this.current())!==expected)throw denied();},
+      assertOriginalStopped:async()=>{await this.scope(record);this.configuration(record);if(this.vm||this.children.size||JSON.stringify(await this.current())!==expected)throw denied();},
+      progress:(phase:string)=>this.deps.progress({vmId:record.vmId,phase})};
+  }
+  async diskState(){const record=await this.current();if(!record||record.state!=='enrolled')throw denied();return readMacDiskGrowthState(this.diskOwner(record));}
+  async queueDiskGrowth(diskGB:number,operationId:string){if(this.diskOperation)throw denied();this.diskOperation=true;try{const record=await this.current();if(!record||record.state!=='enrolled')throw denied();return await queueOriginalMacDiskGrowth(this.diskOwner(record),diskGB,operationId);}finally{this.diskOperation=false}}
   async start(record:Readonly<MacStoreGuestRecord>):Promise<void>{
     if(this.cancellation.signal.aborted){if(this.closed||this.busy||this.vm||this.children.size)throw denied();this.cancellation=new AbortController()}
     await this.scope(record);this.configuration(record);
     if(this.vm){if(this.vmRecord?.nativeVmId!==record.nativeVmId)throw denied();await this.vm.assertLive();return}
     if(!record.configurationSha256)throw denied();
+    assertMacDiskGrowthSettled(this.diskOwner(record));
+    if(this.diskOperation)throw denied();this.diskOperation=true;
+    try{await applyPendingMacDiskGrowth(this.diskOwner(record));}finally{this.diskOperation=false}
     // Earlier releases retained image layers after enrollment. The first stopped
     // reopen verifies and retires them; subsequent opens skip missing blobs.
     if(record.state==='enrolled')await this.retireImageSource(record,await this.scope(record));
@@ -278,8 +298,8 @@ export class CustomerMacStoreConsumer {
   async suspendOriginal(record:Readonly<MacStoreGuestRecord>){await this.scope(record,undefined,true);if(!this.vm)return;
     if(this.vmRecord?.nativeVmId!==record.nativeVmId||this.vmRecord.configurationSha256!==record.configurationSha256)throw denied();
     const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}
-  async cancelOwnedSetup(){this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
-  assertOwnedClosed(){if(this.vm||this.children.size||this.busy||this.pending)throw Error('Original mini computer cleanup has not settled')}
+  async cancelOwnedSetup(){if(this.diskOperation)throw Error('Wait for disk resizing to finish');this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed;this.vm=undefined;this.vmRecord=undefined}if(this.children.size)throw denied();return true}
+  assertOwnedClosed(){if(this.diskOperation||this.vm||this.children.size||this.busy||this.pending)throw Error('Original mini computer cleanup has not settled')}
   async markManuallyStopped(){this.assertOwnedClosed();const record=await this.readCurrent(true,true);if(record?.state==='enrolled')await this.save({...record,manuallyStopped:true},true)}
-  async dispose(){this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed}if(this.children.size)throw denied()}
+  async dispose(){if(this.diskOperation)throw Error('Wait for disk resizing to finish');this.closed=true;this.cancellation.abort();await this.pending?.catch(()=>{});if(this.vm){const original=this.vm;await original.suspend();await original.closed}if(this.children.size)throw denied()}
 }

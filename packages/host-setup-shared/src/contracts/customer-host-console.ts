@@ -27,7 +27,7 @@ export function isCustomerHostVmSettingsEntry(value: string): boolean {
   return value === CUSTOMER_HOST_CONSOLE_ORIGIN + '/';
 }
 export function isCustomerHostSetupRequestEntry(value: string, localEntry: string, action: unknown): boolean {
-  if(isCustomerHostLocalVmSettingsEntry(value,localEntry))return ['read-vm-control','start-vm','read-resources','save-resources','stop-for-resources'].includes(action as string);
+  if(isCustomerHostLocalVmSettingsEntry(value,localEntry))return ['resize-vm-disk','read-vm-control','start-vm','read-resources','save-resources','stop-for-resources'].includes(action as string);
   return isCustomerHostSetupEntry(value, localEntry) || (isCustomerHostVmSettingsEntry(value) &&
-    ['state', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'save', 'open-vm-setup', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'].includes(action as string));
+    ['resize-vm-disk','state', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'save', 'open-vm-setup', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'].includes(action as string));
 }
