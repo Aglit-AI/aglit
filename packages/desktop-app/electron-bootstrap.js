@@ -245,7 +245,25 @@ try {
     Module._initPaths();
     writeBootstrapLog(`nodePath=${process.env.NODE_PATH}`);
   }
-  require(target);
+  // Packaged Windows Electron ignores a positional application root. Resolve
+  // supervised signed generations through installed native verification instead.
+  if (process.platform === 'win32' && process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== undefined) {
+    if (computerUseRequested || wantsRuntimeSupervisor) throw new Error('Conflicting signed runtime launch mode');
+    const nativeEntry = path.join(process.resourcesPath, 'app.asar.unpacked',
+      'dist-electron', 'desktop-app', 'electron', 'runtime-native-entry.js');
+    require(nativeEntry).loadSignedRuntimeEntry().then(verified => {
+      try {
+        verified.assertCurrent();
+        writeBootstrapLog(`signed_runtime_entry=${verified.entryPath}`);
+        require(verified.entryPath);
+      } catch (error) { verified.close(); throw error; }
+    }).catch(error => {
+      writeBootstrapLog(`signed runtime admission failed: ${error?.message || String(error)}`);
+      require('electron').app.exit(1);
+    });
+  } else {
+    require(target);
+  }
 } catch (error) {
   writeBootstrapLog(`require failed: ${error?.stack || error?.message || String(error)}`);
   throw error;
