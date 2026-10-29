@@ -78,6 +78,13 @@ do not qualify ZIP or DMG retirement. Unknown source versions, aliases, roles or
 inputs still defer. Ordinary current readers retain their registered-read
 contract across source revisions.
 
+The reviewed Mac GitHub inspection publisher revisions `ae09c1f4` and
+`12a4e257` share the existing first-byte input admission and selectors. The
+latter only adds optional pinned introduction source blobs for inspection.
+Their exact hashes participate in the existing Mac-only input compatibility
+list; helper provenance, native occurrence and complete reader inventories
+remain required. This does not equate publication success or adopt unknown readers.
+
 Runtime health updates do not change the input-policy fingerprint. Every read
 still validates the exact durable key and namespace migration, and compares all
 active, rollback, session, live and recovery input selectors, paths and statuses.
