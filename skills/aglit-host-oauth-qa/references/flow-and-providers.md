@@ -170,3 +170,10 @@ currently supports third-party use or offers a free tier.
   use has separate billing. Recheck current terms and the exact account flow.
 - [xAI pricing](https://x.ai/pricing) describes plan-level usage; it does not prove
   the connected account's plan or remaining quota.
+
+Windows provider integration follow-up (2026-10-29): the task-owned native Host
+rendered ChatGPT, Grok, Muse, Antigravity and Claude. The real ChatGPT catalog
+remained available; selecting Antigravity removed its model selector. Muse stays
+existing-account-only. Canonical Host development compilation and pinned Windows
+resource provenance passed. Full installed-guest inference and installer launch
+were not repeated; Claude and Muse live sign-in remain incomplete as above.

@@ -382,6 +382,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       const controller=new AbortController();continuation=controller;const abort=()=>controller.abort();window.webContents.once('destroyed',abort);
       try{
         const current=await setup.getState();
+        if(current.vm.state==='enrolled'&&!current.providerChoicesEditable)throw Error('Keep your mini computer’s existing AI choices');
         if(current.vm.vmId&&await accounts.hasProviderSelection(current.vm.vmId,input.provider))throw Error('The mini computer keeps its existing provider login');
         recordModelAccount({provider:input.provider,status:'unavailable',models:[]});
         const view=await oauthAccounts.account(input.provider,input.mode,controller.signal,async()=>{assertWindow();});
@@ -410,7 +411,8 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         try { modelAccounts = [await accounts.codexModels(AbortSignal.timeout(20000))]; }
         catch { modelAccounts = [{ provider: 'codex', status: 'unavailable', models: [] }]; }
       }
-      for(const account of await oauthAccounts.list()){if(account.provider==='codex'||account.provider==='gemini')continue;try{recordModelAccount(await providerModels(account.provider,AbortSignal.timeout(120000)));}catch{recordModelAccount({provider:account.provider,status:'unavailable',models:[]});}}
+      const current=await setup.getState();
+      for(const account of await oauthAccounts.list()){if(account.provider==='codex'||account.provider==='gemini'||current.vm.vmId&&await accounts.hasProviderSelection(current.vm.vmId,account.provider))continue;try{recordModelAccount(await providerModels(account.provider,AbortSignal.timeout(120000)));}catch{recordModelAccount({provider:account.provider,status:'unavailable',models:[]});}}
       assertWindow(); return { success: true };
     }
     if (fields.action === 'open-devices') {

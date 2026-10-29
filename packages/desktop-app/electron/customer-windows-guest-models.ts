@@ -115,7 +115,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
  deps.onStartupPhase?.('proxy');
  inference=(selection.provider!=='claude'||usesLibrary)?createModelProxyServer({host:'127.0.0.1',port:0,backend:'codex',upstreamBaseUrl:null,upstreamAuthorization:null,codexCliPath:deps.codexCliPath,
   localSignerPublicKey:signer!.publicKey,resolveLocalSessionGrant:id=>grants.get(id)??null,
-  localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'?{[selection.accountId]:accountHome!}:{}}},
+  localAccountOwners:{[owner.installationId]:{codex:selection.provider==='codex'?{[selection.accountId]:accountHome!}:{},grok:selection.provider==='grok'&&!usesLibrary?{[selection.accountId]:accountHome!}:{}}},
   ...{verifyProtectedLocalAccountHome:custody.verifyProtectedLocalAccountHome},
   ...(library?{localOAuthAccount:{ownerId:owner.installationId,accountId:selection.accountId,provider:selection.provider,library}}:{}),
   localAccountScoped:true,codexHomes:[],grokHomes:[],grokApiKey:null,localCodexModels:admittedCodexModels,allowUnsignedRequests:false,requestLogPath:null,responsesTransportCacheDir:null}):undefined;

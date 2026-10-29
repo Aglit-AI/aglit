@@ -454,7 +454,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       <section hidden={step !== 2} className="aglit-setup-step space-y-8 text-center" aria-label="AI provider">
         {embedded && <h2 className="text-[28px] font-semibold tracking-[-0.035em]">Choose an AI provider</h2>}
         {requiresConfigurationSave && <p role="status" className="text-sm text-neutral-600">Review your account and model, then choose Continue to update your saved setup.</p>}
-        <fieldset disabled={!editable} className="space-y-7">
+        <fieldset disabled={!editable&&!grokConnecting} className="space-y-7">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <span id="customer-provider-label" className="sr-only">AI provider</span>
@@ -486,11 +486,11 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
                 <span className="font-medium">Custom</span><span className="h-4" aria-hidden="true" />
               </button>
             </div>
-            {state.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
-            {state.platform.os==='windows'&&grokConnecting&&bridge?.completeOAuthCode&&<form className="space-y-2 pt-3" onSubmit={event=>{event.preventDefault();if(grokSubmitting||!grokCode.trim())return;setGrokSubmitting(true);void bridge.completeOAuthCode!({provider:'grok',code:grokCode.trim()}).catch(failure=>setError(customerSetupFailureDetails(failure))).finally(()=>setGrokSubmitting(false));}}>
+            {state?.platform.os==='windows'&&draft.primaryProvider&&draft.primaryProvider!=='codex'&&!windowsBrowserAccountReady&&<p role="status" className="pt-3 text-center text-xs text-neutral-500">Also connect OpenAI for browser access, then select your preferred AI provider.</p>}
+            {state?.platform.os==='windows'&&grokConnecting&&bridge?.completeOAuthCode&&<form className="space-y-2 pt-3" onSubmit={event=>{event.preventDefault();if(grokSubmitting||!grokCode.trim())return;setGrokSubmitting(true);void bridge.completeOAuthCode!({provider:'grok',code:grokCode.trim()}).catch(failure=>setError(customerSetupFailureDetails(failure))).finally(()=>setGrokSubmitting(false));}}>
               <label className="block text-sm" htmlFor="grok-sign-in-code">If Grok shows a completion code, paste it here.</label>
-              <input id="grok-sign-in-code" className="w-full rounded-lg border p-2" type="password" autoComplete="off" value={grokCode} maxLength={8192} onChange={event=>setGrokCode(event.target.value)} />
-              <button className={button} disabled={grokSubmitting||!grokCode.trim()} type="submit">Finish Grok sign-in</button>
+              <input id="grok-sign-in-code" disabled={grokSubmitting||stopping} className="w-full rounded-lg border p-2" type="password" autoComplete="off" value={grokCode} maxLength={8192} onChange={event=>setGrokCode(event.target.value)} />
+              <button className={button} disabled={stopping||grokSubmitting||!grokCode.trim()} type="submit">Finish Grok sign-in</button>
             </form>}
             {draft.primaryProvider && !selectedAvailable && <div className="flex min-h-10 flex-col items-center justify-center gap-3 pt-3 text-xs text-neutral-500">
               {(providerUnsupported(draft.primaryProvider) || providerDeviceOnly(draft.primaryProvider) || selectedOAuth?.issue === 'provider-setup-required') && <p role="status">{providerUnsupported(draft.primaryProvider) ? 'Antigravity does not allow its account login in other AI apps.' : providerDeviceOnly(draft.primaryProvider) ? 'Browser sign-in is unavailable for this provider. Choose another provider.' : `Finish setting up your ${providerLabels[draft.primaryProvider]} account to continue.`}</p>}
@@ -522,7 +522,7 @@ export function CustomerLocalSetupPage({ embedded = false, accountsOnly = false 
       {pending && !stopping && !centeredProgress && <p role="status">{pending}</p>}
       {pending && !stopping && state?.platform.os === 'windows' && ['new', 'creating', 'setup'].includes(state.vm.state) && <button className={button} onClick={() => void stop()}>Cancel setup</button>}
 
-      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…') && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
+      {(pending === 'Signing in to Codex…' || pending === 'Signing in with ChatGPT…' || ['Grok', 'Claude', 'Muse'].some(label => pending === `Connecting ${label}…`)) && !stopping && <button className={button} onClick={() => void stop()}>Cancel sign-in</button>}
       {stopping && !centeredProgress && <p role="status">Stopping setup…</p>}
       {embedded && error && <SetupFailureAlert failure={error} />}
       {step === 2 && error?.code === 'SETUP_PROVIDER_REFRESH_FAILED' && !guestCodexPreserved && <div className="flex justify-center">
