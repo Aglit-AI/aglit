@@ -48,7 +48,7 @@ while($null -ne ($line=[Console]::In.ReadLine())){
  [Console]::Out.Flush()
 }
 `;
-const privateVerifier=createCustomerWindowsNativeVerifier(privateProof);
+const privateVerifier=createCustomerWindowsNativeVerifier(privateProof,'privatePath');
 /** Guest-only native capability. No renderer-selected paths or claimed OS principals. */
 export class CustomerWindowsInferenceCustody {
  private readonly homes=new Set<string>();
