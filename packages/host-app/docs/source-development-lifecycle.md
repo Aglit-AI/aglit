@@ -285,3 +285,19 @@ The native media-scope handler also replied null before sending its qualified
 scope. Electron sends a synchronous IPC reply on assignment, so the handler now
 computes its result and assigns returnValue exactly once. Its original frame,
 connection, live-state and invalidation checks are unchanged.
+
+Actual source-only capture observations on Mike then showed a display-media
+request aborting and the source-ID fallback returning zero audio tracks, including
+when speaker audio was requested. The request owner resolver used undocumented
+WebFrameMain properties; Electron 43 exposes this lookup through
+`webContents.fromFrame(request.frame)`. The corrected resolver uses that API and
+still requires the exact held sender/frame, current owner and consent. Detached,
+missing or destroyed owners fail closed. Live audio acceptance remains pending;
+a connected video stream or RTP packets with zero audio energy is insufficient.
+
+The development watcher now also rejects filesystem events outside its declared
+roots. Renderer-only `src` events were observed triggering guest replacements
+despite being outside those roots; ordinary renderer edits must use Vite HMR.
+The exact filesystem alias that produced those events has not been established.
+Actual HMR without a replacement still needs qualification with the updated
+watcher loaded; syntax checks alone do not establish that behavior.
