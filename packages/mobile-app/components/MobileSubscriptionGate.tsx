@@ -6,6 +6,7 @@ import { PublicApiClientError } from '@aglit-ai/public-api-client';
 import { MobileSubscriptionPage } from './MobileSubscriptionPage';
 import { MobileAppModal } from './common/MobileAppModal';
 import type { createMobilePublicApiClient } from '../lib/publicApiClient';
+import releasePolicy from '../../host-setup-shared/src/billing/release-policy.json';
 
 type Status = PublicApiSchema.components['schemas']['SubscriptionAccessStatus'];
 type Props = { client: ReturnType<typeof createMobilePublicApiClient>; accountEmail: string | null; onSignOut: () => void; startWithPlans?: boolean; onDismissPlans?: () => void; children: React.ReactNode };
@@ -38,7 +39,13 @@ async function withSubscriptionTimeout<T>(timeoutMs: number, request: (signal: A
 
 /** Optional Pro purchase coordinator. Personal app use never depends on billing.
  * Anywhere Access remains authorized by the server, independently of this UI. */
-export function MobileSubscriptionGate({ client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
+export function MobileSubscriptionGate(props: Props) {
+  return releasePolicy.paidAccessEnabled
+    ? <PaidMobileSubscriptionGate {...props} />
+    : <SubscriptionPlansContext.Provider value={null}>{props.children}</SubscriptionPlansContext.Provider>;
+}
+
+function PaidMobileSubscriptionGate({ client, accountEmail, onSignOut, startWithPlans = false, onDismissPlans, children }: Props) {
   const mounted = useRef(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [checking, setChecking] = useState(true);
