@@ -21,7 +21,7 @@ export function startCustomerDesktopSourceReceiver(deps:{
  const assertDevelopment=async()=>{signal.throwIfAborted();if(getMacDevelopmentSourceCapability()!==capability)throw Error('Signed Host source capability changed')};
  const der=Buffer.from(capability.publicKey,'base64'),key=createPublicKey({key:der,format:'der',type:'spki'});
  if(key.asymmetricKeyType!=='ed25519'||der.length!==44||der.toString('base64')!==capability.publicKey)throw Error('Signed Host source key required');
- let etag:string|undefined,revision=0,closed=false,reported=false,timer:ReturnType<typeof setTimeout>|undefined,active:Promise<void>|undefined;
+ let etag:string|undefined,revision=0,closed=false,reported=false,timer:ReturnType<typeof setTimeout>|undefined,active:Promise<void>|undefined,activeFailure:Error|undefined;
  const request=async(route:'desktop-source'|'status',body?:object)=>{
   await assertDevelopment();return await new Promise<{status:number;bytes:Buffer;etag?:string}>((resolve,reject)=>{
    const payload=body?Buffer.from(JSON.stringify(body)):undefined;
@@ -52,12 +52,28 @@ export function startCustomerDesktopSourceReceiver(deps:{
    if(current.generationSha256!==generation.generationSha256)await requestCustomerDesktopDevelopmentGeneration({...connection,action:'replace',generationSha256:generation.generationSha256});
    phase='confirming the Desktop source generation is ready';
    await guest.assertLive();await notify('desktop-source-ready',generation.generationSha256);settle(identity(guest.enrollment));revision=value.revision;etag=nextEtag;
-  }catch(error){const detail=error instanceof Error&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?'; '+error.message:'';const failure=Error('Desktop development stopped while '+phase+detail);settle(identity(guest.enrollment),failure);if(!signal.aborted){console.error(failure.message);await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
+  }catch(error){const detail=error instanceof Error&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?'; '+error.message:'';const failure=Error('Desktop development stopped while '+phase+detail);activeFailure=failure;settle(identity(guest.enrollment),failure);if(!signal.aborted){console.error(failure.message);await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
  };
- const poll=()=>{if(closed||signal.aborted)return;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!signal.aborted)timer=setTimeout(poll,500)})};
+ const poll=()=>{if(closed||signal.aborted)return;activeFailure=undefined;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!signal.aborted)timer=setTimeout(poll,500)})};
  poll();return{
   async waitForReady(enrollment,callerSignal){
-   const id=identity(enrollment);callerSignal.throwIfAborted();await assertDevelopment();if(ready.has(id)){const guest=await deps.resolveOriginalGuest();if(guest&&identity(guest.enrollment)===id){try{await requestCustomerDesktopDevelopmentGeneration({...guest,signal:AbortSignal.any([signal,callerSignal]),assertDevelopment,action:'status'});return}catch{}}ready.delete(id);etag=undefined;}const failure=failures.get(id);if(failure)throw failure;
+   const id=identity(enrollment);callerSignal.throwIfAborted();await assertDevelopment();if(ready.has(id)){const guest=await deps.resolveOriginalGuest();if(guest&&identity(guest.enrollment)===id){try{await requestCustomerDesktopDevelopmentGeneration({...guest,signal:AbortSignal.any([signal,callerSignal]),assertDevelopment,action:'status'});return}catch{}}ready.delete(id);etag=undefined;}
+   // A new setup/readiness request retries the same admitted source after its
+   // prior failure (for example, after freeing guest disk space). Background
+   // polling still consumes a failed snapshot once; it cannot loop launches.
+   // Keep the revision floor so retry never admits an older source snapshot.
+   const priorFailure=failures.get(id);
+   if(priorFailure){
+    failures.delete(id);
+    if(!active||activeFailure!==priorFailure)etag=undefined;
+    else if(activeFailure===priorFailure){
+     // This attempt already rejected its waiters and is only acknowledging
+     // failure. A newer in-flight attempt instead owns our new waiter below.
+     void active.then(()=>{
+      if(!closed&&!signal.aborted&&!ready.has(id))etag=undefined;
+     });
+    }
+   }
    await new Promise<void>((resolve,reject)=>{let timer:ReturnType<typeof setTimeout>;const finish=(error?:Error)=>{clearTimeout(timer);callerSignal.removeEventListener('abort',abort);signal.removeEventListener('abort',close);waiters.get(id)?.delete(waiter);if(!waiters.get(id)?.size)waiters.delete(id);if(error)reject(error);else resolve()};const abort=()=>finish(Error('Desktop source readiness was cancelled')),close=()=>finish(Error('Desktop source receiver closed')),waiter={resolve:()=>finish(),reject:(error:Error)=>finish(error)};timer=setTimeout(()=>finish(Error('Desktop source runtime did not become ready in time')),120000);if(!waiters.has(id))waiters.set(id,new Set());waiters.get(id)!.add(waiter);callerSignal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',close,{once:true});if(callerSignal.aborted)abort();else if(signal.aborted)close()});
   },
   async close(){closed=true;clearTimeout(timer);cancellation.abort();for(const id of [...waiters.keys()])settle(id,Error('Desktop source receiver closed'));await active}
