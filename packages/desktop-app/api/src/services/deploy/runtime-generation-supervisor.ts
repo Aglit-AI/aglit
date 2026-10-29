@@ -3594,13 +3594,12 @@ export class RuntimeGenerationSupervisor {
       if (this.options.developmentEntryPath) {
         // Let Electron main join its capture/renderer/native children itself.
         // A pending root is judged only by the existing final 45s confirmation.
-        let admittedSource = false;
-        try { admittedSource = Boolean(process.platform === 'darwin' ? admittedCustomerDevelopmentSource() :
-          process.platform === 'win32' ? admittedWindowsDevelopmentSource() : undefined); } catch { /* No source diagnostics without admission. */ }
         await terminateGenerationAppRoot(child.pid, { reportPending: false,
-          observeSignal: admittedSource ? (outcome, nativeCode) => {
+          // The owning development child is already retained above. Reporting
+          // its fixed signal outcome must survive source admission revocation.
+          observeSignal: (outcome, nativeCode) => {
             console.info(JSON.stringify({kind:'aglit-development-root-signal-v1',pid:child.pid,outcome,nativeCode}));
-          } : undefined });
+          } });
       } else await terminateProcessTree(child.pid);
     }
     for (const generation of Object.values(this.state.generations)) {
