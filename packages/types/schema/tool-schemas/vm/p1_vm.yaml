@@ -1,6 +1,6 @@
 p1_vm:
   displayName: Mini Computer
-  description: Inspect or grow the enclosing original mini computer. Resize is available only when the original host advertises canResize. Resize is grow-only and queues disk growth for the next full macOS shutdown and start. Suspension does not apply a resize. No other VM, host, image or path is addressable. Accepted is admission, never completion; inspect status after restarting.
+  description: Inspect or grow the enclosing original mini computer. Resize is available only when the original host advertises canResize. Resize is grow-only and queues disk growth for the next full shutdown and start on macOS or Windows. Suspension does not apply a resize. Windows requires an expandable final OS partition; recovery partitions are preserved. No other VM, host, image or path is addressable. Accepted is admission, never completion; inspect status after restarting.
   x_aglit_ai_autoexecute: [status]
   inputSchema:
     oneOf:

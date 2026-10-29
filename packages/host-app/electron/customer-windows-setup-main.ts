@@ -23,6 +23,8 @@ import { recordComputerSetupTerms } from './customer-computer-setup-terms';
 import fs from 'node:fs';
 import path from 'node:path';
 import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import {randomUUID} from 'node:crypto';
+import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry, isCustomerHostLocalVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
@@ -39,7 +41,7 @@ import {installedCustomerWindowsGuestBaseline} from './customer-windows-guest-ba
 import {parseCustomerWindowsConfiguredAgent} from '../../host-setup-shared/src/contracts/customer-windows-configured-agent';
 const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 
-const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'prepare-windows', 'install-vm-engine',
+const actions = ['open-setup-terms', 'read-vm-control', 'start-vm', 'restart-vm', 'resize-vm-disk', 'read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'connect-provider', 'oauth-provider', 'complete-oauth-code', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
@@ -294,9 +296,11 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if(fields.action==='complete-oauth-code'){const input=parseCustomerOAuthCodeRequest(fields.input);await oauthAccounts.complete(input);assertWindow();return{success:true};}
     if (fields.action === 'create-vm') { const input=parseComputerSetupInput(fields.input, 'windows'); await admitComputerSetupResources(profile,input.resources); }
     if (fields.action === 'open-setup-terms') { const url = computerSetupTermUrl(fields.input, 'windows'); assertWindow(); await shell.openExternal(url); return { opened: true }; }
-    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    const resize=fields.action==='resize-vm-disk'?parseCustomerVmDiskResize(fields.input):fields.action==='save-resources'&&fields.input&&typeof fields.input==='object'&&(fields.input as Record<string,unknown>).operation==='resize_disk'?parseCustomerVmDiskResizeResourceWrite(fields.input):undefined;
+    if (fields.action === 'save-resources'&&!resize) parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
     if (fields.action === 'read-vm-control') { const state = await setup.vmControls.state(); assertWindow(); return state; }
+    if(resize){await setup.vmControls.resizeDisk!(resize.disk_gb,randomUUID());assertWindow();return setup.vmControls.state();}
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
       validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
       await setup.vmControls.execute(fields.action === 'start-vm' ? 'start' : 'restart');

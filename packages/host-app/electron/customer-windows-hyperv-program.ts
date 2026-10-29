@@ -3,7 +3,7 @@ export const customerWindowsHyperVProgram=String.raw`$ErrorActionPreference='Sto
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Closed($value,$keys){if(!$value -or (@($value.PSObject.Properties.Name|Sort-Object)-join ',') -cne (($keys.Split(',')|Sort-Object)-join ',')){throw 'Closed native Hyper-V operation required'}}
 Closed $r 'action,options,record,root'
-if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','save','stop','resources','grow-disk','retire-installed-image')){throw 'Known native Hyper-V operation required'}
+if($r.action -cnotin @('create','inspect','prepare','prepare-pe','run','copy','open','save','stop','resources','grow-disk','disk-info','resize-disk','retire-installed-image')){throw 'Known native Hyper-V operation required'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent();$principal=New-Object Security.Principal.WindowsPrincipal($identity)
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Hyper-V administrator access required'}
 $computer=Get-CimInstance Win32_ComputerSystem;$os=Get-CimInstance Win32_OperatingSystem
@@ -100,6 +100,22 @@ public static class AglitRetiredInstaller {
  [IO.File]::WriteAllText($ledger,($record|ConvertTo-Json -Compress));Result $record;exit
 }
 
+if($r.action -cin @('disk-info','resize-disk')){
+ foreach($at in @((Join-Path $r.root 'machines'),$folder,$disk)){if((Get-Item -LiteralPath $at -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Original native disk paths required'}}
+ $before=Get-VHD -Path $disk
+ if($before.VhdFormat -ne 'VHDX' -or $before.VhdType -ne 'Dynamic' -or $before.ParentPath -or (Get-Item -LiteralPath $disk -Force).LinkType -eq 'HardLink' -or @(Get-VMSnapshot -VM $vm).Count){throw 'Original dynamic disk without checkpoints required'}
+ if($r.action -ceq 'resize-disk'){
+  Closed $r.options 'bytes,identifier,targetBytes'
+  $target=$r.options.targetBytes
+  if(($target -isnot [long] -and $target -isnot [int]) -or $target -lt 64000000000 -or $target -gt 1024000000000 -or $target%1000000000 -or $target -le $before.Size -or $vm.State -ne 'Off'){throw 'Grow only fully stopped original disk required'}
+  if($before.Size -ne $r.options.bytes -or $before.DiskIdentifier.ToString() -cne $r.options.identifier){throw 'Original disk changed before expansion'}
+  if(([IO.DriveInfo]::new([IO.Path]::GetPathRoot($disk))).AvailableFreeSpace -lt 8000000000){throw 'Free host storage required'}
+  Resize-VHD -Path $disk -SizeBytes $target
+ }else{Closed $r.options 'kind'}
+ $after=Get-VHD -Path $disk
+ if($after.DiskIdentifier -ne $before.DiskIdentifier -or ($r.action -ceq 'resize-disk' -and $after.Size -ne $target)){throw 'Original disk expansion unconfirmed'}
+ Result @{bytes=[long]$after.Size;identifier=$after.DiskIdentifier.ToString()};exit
+}
 if($r.action -ceq 'grow-disk'){
  Closed $r.options 'additionalBytes'
  $additional=$r.options.additionalBytes

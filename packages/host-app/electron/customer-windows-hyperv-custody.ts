@@ -199,6 +199,8 @@ export class CustomerWindowsHyperVCustody {
   if(!Number.isSafeInteger(result.previousBytes)||!Number.isSafeInteger(result.sizeBytes)||result.sizeBytes-result.previousBytes!==additionalBytes)throw Error('Original disk growth unconfirmed');
   trace('completed');
  }
+ async readDisk(){const record=await this.record();if(!record)throw Error('Original Hyper-V disk required');return JSON.parse(await this.execute('disk-info',record)) as {bytes:number;identifier:string};}
+ async expandDisk(targetBytes:number,expected:{bytes:number;identifier:string},signal?:AbortSignal){const record=await this.record();if(!record)throw Error('Original Hyper-V disk required');await this.execute('resize-disk',record,{targetBytes,...expected},60000,signal);}
  private async resourceSnapshot(record:Record){
   const value=JSON.parse(await this.execute('inspect',record,{kind:'resources'}));
   const values=parseCustomerVmResources({cpuCount:value.cpuCount,memoryMiB:value.memoryMiB,display:null},{cpuMax:64,memoryMaxMiB:131072,memoryMinMiB:4096});
