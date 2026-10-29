@@ -33,7 +33,26 @@ or purged here. Live adoption and actual same-source reuse remain separate
 acceptance gates. Read-only native path qualification is not proof of a compiler
 hit, signed release or recovered disk bytes.
 
-## Ordinary package releases without a Simulator runtime
+## Required native components
+
+Before reserving compiler storage, both producers read the selected Xcode and
+device SDK plus CoreSimulator's runtime inventory. At least one available iOS
+runtime must have an existing canonical bundle and runtime root. Its version,
+build and paths, plus a matching image UUID when available, are recorded in a private
+`required-components.json` beside unsigned output or in signed-build logs. These
+observations stay outside the compiler fingerprint, so adding a runtime does not
+discard warm compiler storage. There is no SDK/runtime version-equality rule,
+automatic installation, latest-version selection or runtime cleanup. A bundled
+runtime need not have a separately registered disk image to qualify.
+
+This is a necessary component check, not proof that asset compilation succeeded.
+An actual device-product build failed in `actool` when CoreSimulator reported no
+available runtimes. Physical-phone QA and an idle Simulator app do not make its
+required runtime disposable: preserve runtimes needed by current or pending
+native builds until their original owners qualify retirement. This helper grants
+no deletion authority.
+
+## Compiled resources and device-product archives
 
 The normal `pnpm --filter @aglit-ai/mobile-app deploy:ios` command automatically
 uses the existing compiled-resource manifest when it is present. The same helper

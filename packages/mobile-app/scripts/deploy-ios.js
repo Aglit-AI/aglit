@@ -1420,7 +1420,7 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
     resources = prepareCompiledIosResources();
     if (resources) process.env.AGLIT_IOS_PROJECT_ARCHIVE = '1';
     if (clean) cleanBuild(cache.directory);
-    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory);
+    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory, cache.requiredComponents);
     if (resources) {
       const receipt = resources.verify(archive);
       fs.writeFileSync(path.join(exportPath, 'compiled-resources.json'), JSON.stringify(receipt) + '\n', { flag: 'wx', mode: 0o600 });
@@ -1442,7 +1442,7 @@ function buildArchive(exportPath, signingConfig, { clean = false, nativeInputs }
   }
 }
 
-function buildArchiveWithCache(exportPath, signingConfig, derived) {
+function buildArchiveWithCache(exportPath, signingConfig, derived, requiredComponents) {
   log('Building iOS archive...');
   log('This may take several minutes...');
 
@@ -1452,11 +1452,14 @@ function buildArchiveWithCache(exportPath, signingConfig, derived) {
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
   }
+  fs.mkdirSync(logsDir, { mode: 0o700 });
+  fs.writeFileSync(path.join(logsDir, 'required-components.json'), JSON.stringify(requiredComponents) + '\n', { flag: 'wx', mode: 0o600 });
 
   if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
     // A project target uses the installed device SDK without scheme destination
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
-    // product directory first; no simulator platform or runtime is installed.
+    // product directory first. Component admission requires an available asset
+    // compiler runtime; this build path never installs or boots one.
     run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
     if (!signingConfig.hasDistributionProfiles) throw new Error('Device-product archive requires exact local App Store profiles');
     const entryFile = fs.realpathSync(process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js'));
