@@ -163,3 +163,10 @@ determine UI correctness from those bytes: the operator must inspect the native
 journey before authoring the receipt. Missing, stale or changed evidence holds
 production while preserving the existing review and uploaded binary. Mac's
 registered package command remains upload-only and does not submit App Review.
+
+
+## Bundled free release
+
+`packages/host-setup-shared/src/billing/release-policy.json` is the source-controlled release policy shared by clients and Public API. With `paidAccessEnabled: false`, authenticated account access reports `entitled: true` and `expiresAt: null`; store ownership and existing account-trial fields remain factual and unchanged. This policy does not grant access to another account, device or workspace: the consolidated authorization checks still run before the Anywhere Access billing check.
+
+Free access does not depend on store verification or the expiry scheduler. Existing expiry alarms cancel themselves without changing tunnel/device state, account settings, enterprise licensing or purchase records. New Microsoft checkout tickets are unavailable; verification/restoration of an existing purchase remains strict and account-bound. Re-enabling paid access requires a reviewed bundled source change and release; no environment or remote switch changes this policy.
