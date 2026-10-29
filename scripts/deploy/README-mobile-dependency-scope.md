@@ -26,6 +26,15 @@ remain unchanged. This does not migrate stores or create another source or
 dependency graph. Interrupted or unqualified transitions require original-owner
 diagnosis, rather than an automatic replacement graph.
 
+pnpm 12.6 writes `pendingBuilds` for dependency scripts deliberately deferred by
+the normal `--ignore-scripts` producer, including after a successful install.
+Those entries are admitted only as bounded, unique dependency subjects in the
+held installed lockfile: exact snapshots or registry versions in `packages`
+without the peer suffix, matching pnpm's retained-debt lookup. Unknown subjects
+and workspace lifecycle entries remain protected. The original manifest remains preserved; this does not
+run deferred scripts or qualify any native dependency as built.
+The upstream behavior is defined in [pnpm 12.6 lifecycle handling](https://github.com/pnpm/pnpm/blob/v12.6.0/pnpm/crates/package-manager/src/install/modules_state/merge_metadata.rs#L203-L214).
+
 Ordinary development and other platform installers retain their existing entry
 until their own native ownership is qualified; an environment value alone does
 not admit this PackageCD transition.
