@@ -98,7 +98,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       let phase: 'worker-close' | 'lease-release' = 'worker-close';
       try {
         if (!handle.workerClosed) { await handle.worker.close(); handle.workerClosed = true; }
-        phase = 'lease-release'; handle.lease.release(); handles.delete(handle);
+        phase = 'lease-release'; await handle.lease.release(); handles.delete(handle);
       }
       catch (error) { workerCleanupFailure(phase, error); throw error; }
     })();
@@ -141,7 +141,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
           admitBrokerRequest: async request => { await admit(request); const permit = permits.get(request); if (!permit || permit.worker !== worker || permit.lease !== lease) throw new Error('Original admitted request handle required'); } });
         phase = 'revalidate'; await assertOwner(); assertStarting(); lease.assertCurrent(); const after = selectedRuntime();
         if (!after || after.generationId !== lease.generationId || after.source !== lease.source) throw new Error('Worker generation changed during startup');
-        if (!worker) { lease.release(); lease = undefined; return null; }
+        if (!worker) { await lease.release(); lease = undefined; return null; }
         phase = 'binding'; const selected = custody.selection(), binding = worker.binding;
         if (worker.kind !== (custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-worker-v1' : 'customer-windows-guest-model-worker-v1') ||
             typeof worker.handle !== 'function' || typeof worker.close !== 'function' || worker.maxRequestBytes !== 1048576 || worker.requestBodyDeadlineMs !== 15000 ||
@@ -155,7 +155,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
           try {
             if (worker) { if (typeof worker.close !== 'function') throw new Error('Unknown worker cleanup preserved'); await worker.close(); }
             workerClosed = true;
-            phase = 'lease-release'; lease.release();
+            phase = 'lease-release'; await lease.release();
           } catch (error) { workerCleanupFailure(phase, error); failedStarts.add({ lease, worker, workerClosed }); }
         }
         throw new Error('Verified guest worker unavailable');
@@ -323,7 +323,7 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
         }
       }
       catch (error) { workerCleanupFailure('failed-start-worker-close', error); throw error; }
-      try { start.lease.release(); }
+      try { await start.lease.release(); }
       catch (error) { workerCleanupFailure('lease-release', error); throw error; }
       failedStarts.delete(start);
     }

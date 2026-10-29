@@ -2618,7 +2618,7 @@ export class RuntimeGenerationSupervisor {
     let root: string;
     let source: string | undefined;
     let record: { sha256: string; bytes: number } | undefined;
-    let rootCustody: { assertCurrent(): void; close(): void } | undefined;
+    let rootCustody: { assertCurrent(): void; close(): void | Promise<void> } | undefined;
     let assertRootCurrent: () => void;
     let developmentWorkerRoot: string | undefined;
     if (generation.developmentEntryPath && this.options.developmentEntryPath) {
@@ -2641,7 +2641,7 @@ export class RuntimeGenerationSupervisor {
       const native=await holdPublicDesktopWindowsWorker(build,generation.appPath);
       try{if(JSON.stringify(readCustomerGuestLocalOwner(PathManager.getUserDataPath()))!==JSON.stringify(owner))throw Error('Original Windows customer worker owner changed');}
       catch(error){await native.close();throw error;}
-      rootCustody={assertCurrent:native.assertCurrent,close:()=>{void native.close().catch(()=>console.warn('[DeploySupervisor] Public Windows worker custody closure unconfirmed.'));}};
+      rootCustody={assertCurrent:native.assertCurrent,close:()=>native.close()};
       root=native.root;source=native.source;record=native.files.find(file=>file.path===relative);
       assertRootCurrent=()=>{
         native.assertCurrent();
@@ -2682,31 +2682,41 @@ export class RuntimeGenerationSupervisor {
       const leases = this.getCustomerWorkerLeases();
       leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
       let released = false, retiring = false, workerClosed = false, rootClosed = !rootCustody;
+      let releaseAttempt: Promise<void> | undefined;
       return Object.freeze({ generationId: generation.id, source, workerExports: Object.freeze({ ...heldWorker.workerExports }),
         assertCurrent: () => { if (retiring || released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); },
         release: () => {
-          if (released) return;
+          if (released) return Promise.resolve();
+          if (releaseAttempt) return releaseAttempt;
           retiring = true;
-          let failure: unknown, failed = false;
-          const close = (phase: 'worker-file' | 'root-custody', action: () => void) => {
-            try { action(); }
-            catch (error) {
-              if (!failed) failure = error;
-              failed = true;
-              const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
-              const code = typeof value === 'string' && ['EBADF', 'EIO', 'EINVAL', 'EBUSY', 'EPERM', 'EACCES'].includes(value) ? value : null;
-              try { console.warn('[DeploySupervisor] Customer worker lease closure unconfirmed', { phase, code }); } catch { /* Preserve closure evidence if diagnostic output is unavailable. */ }
-            }
-          };
-          // Independent custody must each settle. Keep the generation pin and
-          // completed-step state if either close fails; never close twice on retry.
-          if (!workerClosed) close('worker-file', () => { heldWorker.close(); workerClosed = true; });
-          if (!rootClosed) close('root-custody', () => { rootCustody!.close(); rootClosed = true; });
-          if (failed) throw failure;
-          released = true; leases.delete(leaseKey);
+          const attempt = (async () => {
+            let failure: unknown, failed = false;
+            const close = async (phase: 'worker-file' | 'root-custody', action: () => void | Promise<void>) => {
+              try { await action(); }
+              catch (error) {
+                if (!failed) failure = error;
+                failed = true;
+                const value = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+                const code = typeof value === 'string' && ['EBADF', 'EIO', 'EINVAL', 'EBUSY', 'EPERM', 'EACCES'].includes(value) ? value : null;
+                try { console.warn('[DeploySupervisor] Customer worker lease closure unconfirmed', { phase, code }); } catch { /* Preserve closure evidence if diagnostic output is unavailable. */ }
+              }
+            };
+            // Independent custody must each settle. Keep the generation pin and
+            // completed-step state if either close fails; never close twice on retry.
+            if (!workerClosed) await close('worker-file', () => { heldWorker.close(); workerClosed = true; });
+            if (!rootClosed) await close('root-custody', async () => { await rootCustody!.close(); rootClosed = true; });
+            if (failed) throw failure;
+            released = true; leases.delete(leaseKey);
+          })();
+          releaseAttempt = attempt;
+          const settled = () => { if (releaseAttempt === attempt) releaseAttempt = undefined; };
+          // Both outcomes join this attempt; a failed close remains retryable
+          // without spawning an overlapping close or detached rejection.
+          void attempt.then(settled, settled);
+          return attempt;
         },
       });
-    } catch (error) { held?.close(); rootCustody?.close(); throw error; }
+    } catch (error) { try { held?.close(); } finally { await rootCustody?.close(); } throw error; }
   }
 
   private getGenerationConnections(): Map<string, number> {
