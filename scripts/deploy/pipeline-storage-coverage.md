@@ -20,7 +20,7 @@ unknown custody. Audit receipts and source history are not disposable payloads.
 | Astra / Faith / Verso / Disco / Macho | Five Persona release entrypoints in the separate Persona repo | Shared instrumented upload scratch, explicit archive/persistent compiler ownership and revalidated same-source signed-output reuse are integrated in source. The monorepo collector does not own their final IPA/archive/dSYM/AAB outputs. Fresh producer-native final-output custody, Store/readers and genuine original runner/archive bindings remain required. |
 | Buddy | Avatar repo `pipeline-mac.cjs` | Exact-source signed-package reuse retains immutable original app/PKG receipts and resets new-run native/store acceptance. Final-output retirement and verified live registration remain open; its outputs cannot be relabeled as mobile-app. |
 | Host dependency projections | `pipeline-host-dependencies.cjs` | Content-keyed projects currently accumulate inside a reusable source when inputs change. Original projection ownership, current alias, pending install and native/queued readers need a bounded lifecycle. A reusable outer source alone does not bound this nested pool. |
-| Package pnpm CAS / metadata | `package-build-dependencies.cjs` | Package installs use their producer's actual native namespace. Legacy automatic pruning of `shared/package-store` does not cover the native default Library store. Record the actual pinned pnpm/store/cache context and serialize every writer before supported prune; no guessed namespace move or raw store deletion. |
+| Package pnpm CAS / metadata | `package-build-dependencies.cjs`, `native-pnpm-store.cjs/.py` | Admitted normal Darwin Desktop, Mobile, Public API, Web and model installs now serialize their existing native Library store and metadata cache. The original PackageCD idle phase invokes the pinned official prune on that same namespace under the global maintenance owner, original runner/all configured package lanes and legacy shared-store lock. Current and configured writer sources must have adopted this protocol; unknown/busy/native writers defer. No store migration, module graph change or raw cache deletion. Source only until the original normal writer/cancel/idle path is qualified. Host's explicit tool stores/projections and uninstrumented manual producers remain separate. |
 | Web / Public API | Reusable package source plus their existing publication owner | Legacy resource retention covers its authored artifact root. PackageCD/generalized roots require their own closed/idle integration and original publication/readers evidence. Source and installed Worker outcome remain distinct. |
 | Model proxy | `model-proxy-service/scripts/deploy-package.mjs` | Preserve its existing serving/current/rollback/drain and prior-runtime retirement. Builder source/CAS growth is separate; do not restart or delete serving packages to recover compiler disk. |
 | Compiler / Nx / ccache | Original target/toolchain owner | Durable Nx already has bounded LRU/reader policy; ccache is capped. iOS compiler slots have their own lock. Keep warm current caches; closed regenerable cache recovery needs exact native producer and input custody. Old namespaces require explicit original-owner migration. |
@@ -107,3 +107,40 @@ measure actual free bytes before/after collection. Do not start another release
 to manufacture evidence, infer installation from a merge, certify Windows from
 Mac evidence, or call nominal APFS allocation recovered space. Missing transport,
 native producer or closed-reader support remains an explicit unfinished boundary.
+
+## Native default pnpm namespace qualification
+
+The normal Darwin writer uses the unchanged pnpm 12.6.0 executable and fixed
+original `~/Library/pnpm/store/v11` plus `~/Library/Caches/pnpm` context. Both
+namespace leases cover version/store/config discovery and the complete existing
+install command; Mobile retains its original native input/graph protocol. Only
+the exact existing frozen, scriptless producer arguments are admitted. Manual
+and non-Darwin package preparation retain their original route. Configuration
+values are never written to receipts; only a recursive full-value digest is kept.
+
+Prune runs inside existing below-floor maintenance, after original runner and
+all configured native lanes are held and the command journal is inactive. It
+also takes the legacy shared-store reservation and checks its idle lanes. A
+complete native store/cache reference census precedes and follows the command;
+a bounded all-user process monitor stops only the owned prune if another package
+manager appears. Unknown or unadopted writer sources block collection. This
+monitor does not grant control over unrelated processes or prove that an
+external unmanaged writer participated in the lease protocol.
+
+The native guardian records original process occurrences before launch and
+positive owned-group closure after the actual unreaped child joins. A lost
+parent/cancellation never becomes success. Unconfirmed closure preserves both
+namespace leases and the outer legacy reservation. Successful or positively
+closed failed command receipts remain in the private evidence namespace; unknown
+records stay protected. Its 1,024-entry admission cap is a safety bound, not a
+completed evidence-compaction policy. Bounded closed-record compaction remains
+open separately from cache pruning.
+
+Original-runner qualification must establish native pnpm/image/ownership and
+all-user census availability, normal install and cancellation, unchanged module
+metadata/store/config, an actual idle prune, and measured filesystem free bytes.
+If the official CLI replaces the cache directory rather than preserving its
+original native identity, this version deliberately defers; no replacement or
+partial is retrospectively admitted. A merge alone proves none of these native
+checks. This change does not retire signed outputs, Host projections, Windows
+store roots, companion outputs or legacy unknown dependency graphs.

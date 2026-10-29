@@ -99,16 +99,19 @@ def wait_original_unreaped(pid):
     need(info.code in (1,2,3),'Unknown original child terminal state')
     return info.status if info.code==1 else -info.status
 
-def capture(args,timeout,maximum,env=None,pass_fds=()):
+def capture(args,timeout,maximum,env=None,pass_fds=(),on_started=None,on_closed=None):
     # Native inventories are exact owned subprocess groups, joined on every path.
     need(isinstance(pass_fds,tuple)and len(pass_fds)<=4 and len(set(pass_fds))==len(pass_fds)
          and all(type(fd)is int and fd>2 for fd in pass_fds),'Exact bounded inherited native descriptors required')
     for fd in pass_fds:os.fstat(fd)
+    need((on_started is None or callable(on_started))and(on_closed is None or callable(on_closed)),
+         'Exact original native observer callbacks required')
     process=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                              env=env,start_new_session=True,pass_fds=pass_fds)
     buffers=[bytearray(),bytearray()];limit=min(DEADLINE,time.monotonic()+timeout)
     selector=selectors.DefaultSelector()
     try:
+        if on_started is not None:on_started(process.pid)
         selector.register(process.stdout,selectors.EVENT_READ,0)
         selector.register(process.stderr,selectors.EVENT_READ,1)
         while selector.get_map():
@@ -130,6 +133,7 @@ def capture(args,timeout,maximum,env=None,pass_fds=()):
         return subprocess.CompletedProcess(args,status,bytes(buffers[0]),bytes(buffers[1]))
     finally:
         selector.close()
+        group_closed=False
         try:
             for attempt in range(32):
                 probe=subprocess.run(['/bin/ps','-axo','pid=,pgid=,stat='],
@@ -141,7 +145,7 @@ def capture(args,timeout,maximum,env=None,pass_fds=()):
                     parts=line.strip().split();need(len(parts)==3,'Incomplete owned group inventory')
                     if int(parts[1])==process.pid and not parts[2].startswith('Z'):
                         live.append(int(parts[0]))
-                if not live:break
+                if not live:group_closed=True;break
                 try:os.killpg(process.pid,signal.SIGTERM if attempt<20 else signal.SIGKILL)
                 except ProcessLookupError:pass
                 time.sleep(.1)
@@ -151,6 +155,7 @@ def capture(args,timeout,maximum,env=None,pass_fds=()):
             # name or adopts a process with a reused PID.
             process.wait(timeout=3)
             process.stdout.close();process.stderr.close()
+            if group_closed and on_closed is not None:on_closed(process.pid,process.returncode)
 
 
 

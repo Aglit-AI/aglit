@@ -32,10 +32,15 @@ function ensurePackageDependencies(directory){
   }
  }
  for(const cwd of directories){
-  const command=mobile?[process.execPath,path.join(root,'scripts/deploy/mobile-dependency-scope.cjs')]:[pnpm.executable,...pnpm.args,
+  const installArgs=[
    // Desktop bundles model-proxy source through relative imports. Prepare that
    // build-only workspace closure without adding it to packaged production deps.
-   'install',...(model?['--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+    'install',...(model?['--workspace-packages','packages/host-setup-shared','--workspace-packages','packages/model-proxy-service','--filter',manifest.name+'...','--node-linker=isolated']:['--filter',manifest.name+'...',...(desktop?['--filter','@aglit-ai/model-proxy-service...']:[])]),'--frozen-lockfile','--ignore-scripts',...(windowsDesktop?['--node-linker=isolated','--package-import-method=copy']:[]),...(process.platform==='darwin'?['--package-import-method=clone']:[])];
+  // The mobile predicate above already requires Darwin and admitted normal CD.
+  // Other platforms and direct/manual installs retain their original command.
+  const nativeStore=process.platform==='darwin'&&['packages/desktop-app','packages/public-api','packages/web-app','packages/model-proxy-service'].includes(relative)&&/^[a-f0-9]{40}$/.test(process.env.AGLIT_PACKAGE_CD_SOURCE_COMMIT||'');
+  const command=mobile?[process.execPath,path.join(root,'scripts/deploy/native-pnpm-store.cjs'),'--mobile-scope']:nativeStore?
+    [process.execPath,path.join(root,'scripts/deploy/native-pnpm-store.cjs'),'--install',...installArgs]:[pnpm.executable,...pnpm.args,...installArgs];
   const args=[path.join(root,'scripts/deploy/with-heavy-deploy-lease.js'),'--label','package-build-dependencies','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',...command];
   const result=spawnSync(process.execPath,args,{cwd,stdio:'inherit',shell:false,env:process.env});
   if(result.error||result.status!==0)throw Object.assign(Error('Package dependency preparation failed; preserve the command output.'),
