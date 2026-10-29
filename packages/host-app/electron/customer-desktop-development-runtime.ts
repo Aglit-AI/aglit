@@ -50,7 +50,7 @@ function inspectIdle(closedRuntime=false){
    ['Guest viewers must drain before initial source activation','Guest viewers are still connected. Close your viewers and retry.','AGLIT_GUEST_VIEWERS_ACTIVE'],
    ['Guest sessions must drain before initial source activation','Finish active mini computer sessions and retry.','AGLIT_GUEST_SESSIONS_ACTIVE'],
    ['Guest provider work must finish before initial source activation','Wait for mini computer tasks to finish and retry.','AGLIT_GUEST_PROVIDER_WORK_ACTIVE'],
-   ['Closed guest database exceeds inspection budget','The mini computer database is too large to verify safely. Existing work was preserved.','AGLIT_GUEST_DATABASE_TOO_LARGE'],
+   ['Closed guest database exceeds inspection budget','The mini computer database is too large to verify safely. Existing work was preserved.','AGLIT_GUEST_IDLE_UNAVAILABLE'],
    ['Closed guest database snapshot unavailable','The closed mini computer database could not be verified. Existing work was preserved.','AGLIT_GUEST_IDLE_UNAVAILABLE'],
   ];
   const reason=reasons.find(([message])=>terminal==='RuntimeError: '+message);
