@@ -70,7 +70,7 @@ export async function loginCustomerWindowsCodex(options:{profile:string;assertOw
    try{
     const url=new URL(match[1]);
     if(url.protocol!=='https:'||url.hostname!=='auth.openai.com'||url.port||url.username||url.password||url.hash||url.pathname!=='/oauth/authorize'||
-      url.searchParams.get('response_type')!=='code'||url.searchParams.get('redirect_uri')!=='http://localhost:1455/auth/callback'||
+      url.searchParams.get('response_type')!=='code'||url.searchParams.get('redirect_uri')!=='http://127.0.0.1:1455/auth/callback'||
       url.searchParams.get('code_challenge_method')!=='S256'||! /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('code_challenge')??'')||
       !/^[A-Za-z0-9_-]{1,256}$/.test(url.searchParams.get('state')??''))throw Error('Closed native OAuth URL required');
     // The isolated CLI HOME must not choose the user's browser. Let the native

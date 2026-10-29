@@ -49,7 +49,14 @@ open it. The worker must execute its verified closed program without resolving
 that long filename, and its temporary download must fit the native path limit.
 A successful download is not dependency readiness: the vendor's moving URL can
 serve bytes that fail the pinned size/hash checks. Preserve those checks and
-report the pin mismatch separately from path or login failures.
+report the pin mismatch separately from path or login failures. A pre-extracted
+scoped CLI is reusable only after matching its contract size, full SHA-256 and
+valid OpenAI signature; never copy account data from another device. Create the
+exclusive login directory through the private-directory helper rather than
+pre-creating it with `mkdtemp`. Keep the CLI environment isolated, and let the
+Host open only its validated official OAuth URL. Iris verified browser sign-in,
+model discovery and saved settings this way; original-VM inference remains a
+separate acceptance gate.
 
 ## Squad development access
 

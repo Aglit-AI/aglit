@@ -13,18 +13,18 @@ function OfficialCli($exe){
  if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch 'O="?OpenAI OpCo, LLC"?(,|$)'){throw 'Verified official Codex CLI required'}
  return $exe
 }
-$exe=Join-Path $r.root 'codex.exe'
-if(Test-Path -LiteralPath $exe){
- $file=Get-Item -LiteralPath $exe -Force
- if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne ${customerWindowsCodexRelease.cli.bytes} -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsCodexRelease.cli.sha256}'){throw 'Existing native dependency preserved'}
- [Console]::Write((OfficialCli $exe));exit 0
-}
 if($r.mode -ceq 'automatic'){
  $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop)
  if($vendor.Count){
   if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Existing Codex registration preserved'}
   [Console]::Write((OfficialCli (Join-Path $vendor[0].InstallLocation 'app\resources\codex.exe')));exit 0
  }
+}
+$exe=Join-Path $r.root 'codex.exe'
+if(Test-Path -LiteralPath $exe){
+ $file=Get-Item -LiteralPath $exe -Force
+ if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -ne ${customerWindowsCodexRelease.cli.bytes} -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne '${customerWindowsCodexRelease.cli.sha256}'){throw 'Existing native dependency preserved'}
+ [Console]::Write((OfficialCli $exe));exit 0
 }
 $package=Join-Path $r.root 'official.msix'
 if(!(Test-Path -LiteralPath $package)){
