@@ -1,4 +1,4 @@
-import {parseCustomerVmDiskResize} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
+import {parseCustomerVmDiskResize,parseCustomerVmDiskResizeResourceWrite} from '../../host-setup-shared/src/contracts/customer-host-vm-control';
 import {customerGuestConfigurationFailure} from './customer-guest-configuration';
 import {computerSetupTermsForImage} from '../../host-setup-shared/src/contracts/customer-computer-setup-image-terms';
 import {isCustomerMacStoreRuntime,isAdmittedCustomerMacStoreRuntime,type AdmittedMacStoreRuntime} from './customer-mac-store-runtime';
@@ -447,8 +447,8 @@ export function mountCustomerSetup(deps: {
         !customerLocalProviders.some(provider => provider === (fields.input as Record<string, unknown>).provider) ||
         !customerLocalProviderConnectionSchema.properties.source.enum.some(source=>source===(fields.input as Record<string, unknown>).source)))
       throw new Error('Invalid Codex sign-in request');
-    if (fields.action === 'resize-vm-disk') parseCustomerVmDiskResize(fields.input);
-    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    const resize = fields.action==='resize-vm-disk'?parseCustomerVmDiskResize(fields.input):fields.action==='save-resources'&&fields.input&&typeof fields.input==='object'&&(fields.input as Record<string,unknown>).operation==='resize_disk'?parseCustomerVmDiskResizeResourceWrite(fields.input):undefined;
+    if (fields.action === 'save-resources'&&!resize) parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).join(',') !== 'sshUser' ||
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
@@ -464,7 +464,7 @@ export function mountCustomerSetup(deps: {
     };
     await assertOwner();
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
-    if (fields.action === 'resize-vm-disk') { const input=parseCustomerVmDiskResize(fields.input);await assertOwner();await vmControls.resizeDisk!(input.disk_gb,randomUUID());await assertOwner();return vmControls.state(); }
+    if (resize) { await assertOwner();await vmControls.resizeDisk!(resize.disk_gb,randomUUID());await assertOwner();return vmControls.state(); }
     if (fields.action === 'read-vm-control') { await assertOwner(); return vmControls.state(); }
     if (fields.action === 'start-vm' || fields.action === 'restart-vm') {
       await assertOwner();

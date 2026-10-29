@@ -82,3 +82,10 @@ export function parseCustomerHostVmControlRequest(input: unknown): CustomerHostV
   if(!['stop','restart','resize'].includes(request.operation as string)||!Number.isSafeInteger(request.expires_at)||Number(request.expires_at)<1)return fail();
   return Object.freeze({request_id:id(request.request_id),expires_at:request.expires_at as number,...(resize?{operation:'resize' as const,...parseCustomerVmDiskResize({disk_gb:request.disk_gb})}:{operation:request.operation as 'stop'|'restart'})});
 }
+
+/** Existing signed preloads already forward this closed resource-write variant.
+ * An older controller rejects it before side effects. */
+export type CustomerVmDiskResizeResourceWrite=Readonly<{operation:'resize_disk';disk_gb:number}>;
+export function parseCustomerVmDiskResizeResourceWrite(input:unknown) {
+ const value=closed(input,'disk_gb,operation');if(value.operation!=='resize_disk')return fail();return parseCustomerVmDiskResize({disk_gb:value.disk_gb});
+}

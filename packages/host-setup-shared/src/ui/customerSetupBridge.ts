@@ -1,3 +1,4 @@
+import type {CustomerVmDiskResizeResourceWrite} from '../contracts/customer-host-vm-control';
 import type { CustomerHostVmControlState } from '../contracts/customer-host-vm-control';
 import type { ComputerSetupInput } from '../contracts/customer-computer-setup';
 import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
@@ -57,7 +58,10 @@ export type CustomerLocalSetupBridge = {
   startVm?(): Promise<unknown>;
   restartVm?(): Promise<unknown>;
   getVmResources?(): Promise<CustomerVmResourceState>;
-  saveVmResources?(input: CustomerVmResources): Promise<CustomerVmResourceState>;
+  saveVmResources?: {
+    (input:CustomerVmResources):Promise<CustomerVmResourceState>;
+    (input:CustomerVmDiskResizeResourceWrite):Promise<CustomerHostVmControlState>;
+  };
   stopVmForResources?(): Promise<unknown>;
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;

@@ -23,7 +23,7 @@ export function CustomerVmControls({ disabled = false }: { disabled?: boolean })
     if ((action === 'start' && (!state?.canStart || !bridge.startVm)) ||
         (action === 'stop' && !state?.canStop) ||
         (action === 'restart' && (!state?.canRestart || !bridge.restartVm)) ||
-        (action === 'resize' && (!state?.disk?.canResize || !bridge.resizeVmDisk || !Number.isInteger(diskGB) || diskGB < Math.max(64,state.disk.diskGB+7) || diskGB>1024))) return;
+        (action === 'resize' && (!state?.disk?.canResize || (!bridge.resizeVmDisk&&!bridge.saveVmResources) || !Number.isInteger(diskGB) || diskGB < Math.max(64,state.disk.diskGB+7) || diskGB>1024))) return;
     currentAction.current = action;
     setPending(action); setError(null);
     let failed = false;
@@ -31,7 +31,7 @@ export function CustomerVmControls({ disabled = false }: { disabled?: boolean })
       if (action === 'start') await bridge.startVm!();
       if (action === 'stop') await bridge.stopVm();
       if (action === 'restart') await bridge.restartVm!();
-      if (action === 'resize') await bridge.resizeVmDisk!({disk_gb:diskGB});
+      if (action === 'resize') {if(bridge.resizeVmDisk)await bridge.resizeVmDisk({disk_gb:diskGB});else await bridge.saveVmResources!({operation:'resize_disk',disk_gb:diskGB});}
     } catch {
       failed = true;
       if (mounted.current) setError('The mini computer operation could not finish. Check its status before trying again.');
@@ -70,7 +70,7 @@ export function CustomerVmControls({ disabled = false }: { disabled?: boolean })
       <button type="button" className={button} disabled={busy || !state?.canStop} onClick={() => void run('stop')}>Stop</button>
       <button type="button" className={button} disabled={busy || !state?.canRestart || !bridge.restartVm} onClick={() => void run('restart')}>Restart</button>
     </div>
-    {bridge.resizeVmDisk && state && !state.disk && <p className="text-sm text-neutral-600">Disk resizing is unavailable on this host.</p>}
+    {(bridge.resizeVmDisk||bridge.saveVmResources) && state && !state.disk && <p className="text-sm text-neutral-600">Disk resizing is unavailable on this host.</p>}
     {state?.disk && <div className="space-y-2 border-t border-neutral-200 pt-3">
       <p className="text-sm">Disk capacity: {state.disk.diskGB} GB</p>
       {state.disk.pendingDiskGB ? <p role="status" className="text-sm text-neutral-600">Resize to {state.disk.pendingDiskGB} GB is queued. Shut down macOS inside the mini computer, then start it again.</p> : <>
@@ -80,7 +80,7 @@ export function CustomerVmControls({ disabled = false }: { disabled?: boolean })
             className="w-24 rounded-lg border border-neutral-300 px-2 py-2"/>
         </label>
         <p className="text-sm text-neutral-600">Grow by at least 7 GB. The resize runs after a full macOS shutdown and start. Pausing keeps the current size.</p>
-        <button type="button" className={button} disabled={busy || !state.disk.canResize || !bridge.resizeVmDisk || !Number.isInteger(diskGB) || diskGB<Math.max(64,state.disk.diskGB+7) || diskGB>1024} onClick={()=>void run('resize')}>Resize disk</button>
+        <button type="button" className={button} disabled={busy || !state.disk.canResize || (!bridge.resizeVmDisk&&!bridge.saveVmResources) || !Number.isInteger(diskGB) || diskGB<Math.max(64,state.disk.diskGB+7) || diskGB>1024} onClick={()=>void run('resize')}>Resize disk</button>
       </>}
     </div>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
