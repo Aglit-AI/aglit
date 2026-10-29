@@ -15,6 +15,9 @@ inputs:
   - ../../scripts/deploy/ios-upload-scratch.cjs
   - ../../scripts/deploy/managed-macos-unlock-keychains.py
   - ../../scripts/deploy/mobile-release-version.cjs
+  - ../../scripts/deploy/mobile-dependency-scope.cjs
+  - ../../scripts/deploy/mobile-dependency-transition.py
+  - ../../scripts/deploy/package-build-dependencies.cjs
   - ../../scripts/deploy/native-package-manager.cjs
   - ../../scripts/deploy/package-release-version.cjs
   - ../../scripts/deploy/package-output-native-custody.py
