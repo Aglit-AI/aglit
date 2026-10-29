@@ -1753,7 +1753,7 @@ class SSESubscriptionManager {
           sessionId,
           status: normalizedStatus,
         });
-        sessionEventsManager.unsubscribeFromSession(sessionId);
+        sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
         this.sessions.delete(sessionId);
         this.markSessionEnded(sessionId);
         hasStopOrEndTransition = true;
@@ -1857,7 +1857,7 @@ class SSESubscriptionManager {
           debugLog(
             `🛑 [SSEManager] Session ${sessionId} stopped/ended, will trigger immediate UI update`
           );
-          sessionEventsManager.unsubscribeFromSession(sessionId);
+          sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
           this.markSessionEnded(sessionId);
           hasStopOrEndTransition = true;
           this.requestRecentHistoryRefresh();
@@ -1870,7 +1870,8 @@ class SSESubscriptionManager {
       if (this.localPendingTurns.has(sessionId)) continue;
       if (!currentSessionIds.has(sessionId)) {
         debugLog(`🛑 [SSEManager] Removing session absent from active snapshot: ${sessionId}`);
-        sessionEventsManager.unsubscribeFromSession(sessionId);
+        // The active snapshot may precede the final message on the session stream.
+        sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
         this.sessions.delete(sessionId);
         this.clearToolExecutionState(sessionId);
         this.markSessionEnded(sessionId);
@@ -2040,8 +2041,8 @@ class SSESubscriptionManager {
       if (session.status !== 'ended') {
         session.status = 'ended';
         changed = true;
-        // Unsubscribe from ended sessions
-        sessionEventsManager.unsubscribeFromSession(sessionId);
+        // A visible conversation still owns final-message delivery and history reconciliation.
+        sessionEventsManager.unsubscribeFromSession(sessionId, { preserveRetained: true });
       }
       if (changed) {
         // IMMEDIATE notification for end events - no debouncing
