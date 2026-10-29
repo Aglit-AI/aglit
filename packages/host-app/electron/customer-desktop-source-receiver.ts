@@ -7,12 +7,13 @@ const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contract
 export type OriginalDesktopSourceGuest=Readonly<{
  enrollment:Readonly<NativeCustomerGuestEnrollment>;sourceSessionId:string;
  sshArgs:readonly string[];destination:string;assertLive():Promise<void>;
+ coldClose(shutdown:(issued:()=>void)=>Promise<void>):Promise<void>;
 }>;
 /** The sealed, signed development bootstrap supplies capability; arguments and env grant none. */
 export function startCustomerDesktopSourceReceiver(deps:{
  signal:AbortSignal;resolveOriginalGuest():Promise<OriginalDesktopSourceGuest|undefined>;
  startOriginalDevelopmentRuntime(staged:{generationSha256:string;guestUid:number;entryPath:string;initialGenerationSha256:string},guest:OriginalDesktopSourceGuest,signal:AbortSignal):Promise<void>;
-}):{close():Promise<void>;waitForReady(enrollment:Readonly<NativeCustomerGuestEnrollment>,signal:AbortSignal):Promise<void>}|undefined {
+}):{close():Promise<void>;quiesce():Promise<()=>void>;waitForReady(enrollment:Readonly<NativeCustomerGuestEnrollment>,signal:AbortSignal):Promise<void>}|undefined {
  const capability=getMacDevelopmentSourceCapability();if(!capability)return;
  const identity=(enrollment:Readonly<NativeCustomerGuestEnrollment>)=>JSON.stringify([enrollment.owner.installationId,enrollment.owner.hostBinding,enrollment.options.vmId,enrollment.revision]);
  const ready=new Set<string>(),failures=new Map<string,Error>(),waiters=new Map<string,Set<{resolve():void;reject(error:Error):void}>>();
@@ -21,7 +22,7 @@ export function startCustomerDesktopSourceReceiver(deps:{
  const assertDevelopment=async()=>{signal.throwIfAborted();if(getMacDevelopmentSourceCapability()!==capability)throw Error('Signed Host source capability changed')};
  const der=Buffer.from(capability.publicKey,'base64'),key=createPublicKey({key:der,format:'der',type:'spki'});
  if(key.asymmetricKeyType!=='ed25519'||der.length!==44||der.toString('base64')!==capability.publicKey)throw Error('Signed Host source key required');
- let etag:string|undefined,revision=0,closed=false,reported=false,timer:ReturnType<typeof setTimeout>|undefined,active:Promise<void>|undefined,activeFailure:Error|undefined;
+ let etag:string|undefined,revision=0,closed=false,quiescing=false,reported=false,timer:ReturnType<typeof setTimeout>|undefined,active:Promise<void>|undefined,activeFailure:Error|undefined;
  const request=async(route:'desktop-source'|'status',body?:object)=>{
   await assertDevelopment();return await new Promise<{status:number;bytes:Buffer;etag?:string}>((resolve,reject)=>{
    const payload=body?Buffer.from(JSON.stringify(body)):undefined;
@@ -54,8 +55,9 @@ export function startCustomerDesktopSourceReceiver(deps:{
    await guest.assertLive();await notify('desktop-source-ready',generation.generationSha256);settle(identity(guest.enrollment));revision=value.revision;etag=nextEtag;
   }catch(error){const detail=error instanceof Error&&/^[A-Za-z][A-Za-z0-9 ;.,()-]{0,240}$/.test(error.message)?'; '+error.message:'';const failure=Error('Desktop development stopped while '+phase+detail);activeFailure=failure;settle(identity(guest.enrollment),failure);if(!signal.aborted){console.error(failure.message);await notify('desktop-source-failed',generation.generationSha256);revision=value.revision;etag=nextEtag;}throw error}
  };
- const poll=()=>{if(closed||signal.aborted)return;activeFailure=undefined;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!signal.aborted)timer=setTimeout(poll,500)})};
+ const poll=()=>{if(closed||quiescing||signal.aborted)return;activeFailure=undefined;active=receive().then(()=>{reported=false}).catch(()=>{if(!signal.aborted&&!reported)console.error('Desktop source handoff unavailable; preserving the original running guest');reported=true}).finally(()=>{active=undefined;if(!closed&&!quiescing&&!signal.aborted)timer=setTimeout(poll,500)})};
  poll();return{
+  async quiesce(){quiescing=true;clearTimeout(timer);await active;return()=>{if(!closed&&!signal.aborted){quiescing=false;poll();}};},
   async waitForReady(enrollment,callerSignal){
    const id=identity(enrollment);callerSignal.throwIfAborted();await assertDevelopment();if(ready.has(id)){const guest=await deps.resolveOriginalGuest();if(guest&&identity(guest.enrollment)===id){try{await requestCustomerDesktopDevelopmentGeneration({...guest,signal:AbortSignal.any([signal,callerSignal]),assertDevelopment,action:'status'});return}catch{}}ready.delete(id);etag=undefined;}
    // A new setup/readiness request retries the same admitted source after its
@@ -76,6 +78,9 @@ export function startCustomerDesktopSourceReceiver(deps:{
    }
    await new Promise<void>((resolve,reject)=>{let timer:ReturnType<typeof setTimeout>;const finish=(error?:Error)=>{clearTimeout(timer);callerSignal.removeEventListener('abort',abort);signal.removeEventListener('abort',close);waiters.get(id)?.delete(waiter);if(!waiters.get(id)?.size)waiters.delete(id);if(error)reject(error);else resolve()};const abort=()=>finish(Error('Desktop source readiness was cancelled')),close=()=>finish(Error('Desktop source receiver closed')),waiter={resolve:()=>finish(),reject:(error:Error)=>finish(error)};timer=setTimeout(()=>finish(Error('Desktop source runtime did not become ready in time')),120000);if(!waiters.has(id))waiters.set(id,new Set());waiters.get(id)!.add(waiter);callerSignal.addEventListener('abort',abort,{once:true});signal.addEventListener('abort',close,{once:true});if(callerSignal.aborted)abort();else if(signal.aborted)close()});
   },
-  async close(){closed=true;clearTimeout(timer);cancellation.abort();for(const id of [...waiters.keys()])settle(id,Error('Desktop source receiver closed'));await active}
+  async close(){closed=true;clearTimeout(timer);for(const id of [...waiters.keys()])settle(id,Error('Desktop source receiver closed'));
+   // Let the original guest transaction finish or roll back before closing its
+   // SSH transport. A local aborted SSH child is not a guest completion receipt.
+   await active;cancellation.abort();}
  };
 }
