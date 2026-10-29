@@ -105,6 +105,7 @@ export async function inspectActiveCustomerCodexNativeRuntime(
 
 /** Codex's native conversation protocol owns user input, independently of tool execution. */
 export class CodexNativeConversation {
+  private readonly startupObservedAt = performance.now();
   private nextId = 0;
   private pending = new Map<
     number,
@@ -151,12 +152,15 @@ export class CodexNativeConversation {
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
       startupDiagnostics?: () => NativeStartupDiagnostics;
+      protocolTiming?: (method: string, elapsedMs: number) => void;
+      mcpStartupTiming?: (status: string, elapsedMs: number) => void;
     }
   ) {}
 
   private request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     if (this.stopped) return Promise.reject(new Error('Native conversation closed'));
     const id = ++this.nextId;
+    const startedAt = performance.now();
     return new Promise((resolve, reject) => {
       // Startup and resume can backfill/replay native storage under device pressure.
       // They need a bounded loading deadline longer than ordinary control RPCs.
@@ -175,6 +179,9 @@ export class CodexNativeConversation {
         this.pending.delete(id);
         reject(error);
       }
+    }).finally(() => {
+      try { this.options.protocolTiming?.(method, Math.round(performance.now() - startedAt)); }
+      catch { /* Timing observation cannot change native delivery. */ }
     });
   }
 
@@ -533,6 +540,14 @@ export class CodexNativeConversation {
 
   receive(message: RpcMessage): void {
     if (this.stopped) return;
+    if (message.id === undefined && message.method === 'mcpServer/startupStatus/updated') {
+      // Preserve vendor startup timing without server names, thread IDs or errors.
+      const status = message.params?.status;
+      if (typeof status === 'string' && ['starting', 'ready', 'failed', 'cancelled'].includes(status)) {
+        try { this.options.mcpStartupTiming?.(status, Math.round(performance.now() - this.startupObservedAt)); }
+        catch { /* Timing observation cannot change native delivery. */ }
+      }
+    }
     try {
       this.drainLifecycleHooks();
       if (typeof message.id === 'number' && this.pending.has(message.id)) {
@@ -953,6 +968,16 @@ export const spawnCodexNativeInvocation = (options: {
     mailbox: options.mailbox,
     onTurnCompleted: options.onTurnCompleted,
     startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
+    protocolTiming: (method, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.protocol_timing', timestamp: new Date().toISOString(), method, elapsedMs }) + '\n';
+      if (stderr.listenerCount('data')) stderr.emit('data', line);
+      else bufferedStderr = (bufferedStderr + line).slice(-maxBufferedStderrChars);
+    },
+    mcpStartupTiming: (status, elapsedMs) => {
+      const line = JSON.stringify({ type: 'native.mcp_startup_timing', timestamp: new Date().toISOString(), status, elapsedMs }) + '\n';
+      if (stderr.listenerCount('data')) stderr.emit('data', line);
+      else bufferedStderr = (bufferedStderr + line).slice(-maxBufferedStderrChars);
+    },
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');

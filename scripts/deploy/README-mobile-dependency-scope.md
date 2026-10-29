@@ -1,13 +1,15 @@
 # Mobile frozen dependency scope
 
-The mobile package owns four importers: mobile-app, public-api-client, crypto and
-types. Its registered Darwin PackageCD build now uses their original frozen workspace policies and
-lockfile with pnpm's isolated linker. The root manifest also describes Desktop's
-runtime; installing it to obtain shared generator tools materializes unrelated
-Desktop dependencies. Shared schema generators therefore resolve their declared
-tools from types. The types importer explicitly pins the existing yaml 2.9.1.
-Mobile explicitly owns the existing adm-zip 0.6.1 used by its required IPA/AAB
-credential scan; it no longer obtains that release tool from Desktop's root.
+The registered Darwin Mobile release declares the existing root importer plus
+mobile-app, public-api-client, crypto and types. Native pnpm 12.6 materializes
+the root even when workspace patterns and a filter select four child projects.
+The release protocol therefore explicitly binds the existing root's 95 runtime,
+7 development and 11 optional dependency pins by a source-owned declaration
+digest. This is a release compatibility contract, not a minimal graph or a
+permanent disk-growth fix. The root manifest and dependency pins are unchanged.
+The types importer still owns shared schema tools, and Mobile owns adm-zip.
+The root's existing local root-workspace, SDK and shared-ui manifests join the
+same original HEAD/native source verification as the four selected packages.
 
 `mobile-dependency-scope.cjs` is called inside the normal heavy build wrapper.
 Before a package-manager invocation, the native observer joins the actual mobile
@@ -19,12 +21,22 @@ existing graph. No force, graph deletion or manual pnpm metadata edits exist.
 
 The first known hoisted installation retains its three whole original pnpm
 manifests in a private metadata-only predecessor namespace. Only supported pnpm
-performs the layout transition. A successful isolated installation receives the
-new `aglit-mobile-frozen-importers-v1` protocol and full manifest fingerprints;
+performs the layout transition. A successful installation receives the
+`aglit-mobile-declared-root-importers-v2` protocol and full manifest fingerprints;
 old generic hoisted reuse receipts do not admit it. The actual store path must
 remain unchanged. This does not migrate stores or create another source or
-dependency graph. Interrupted or unqualified transitions require original-owner
-diagnosis, rather than an automatic replacement graph.
+dependency graph. An isolated graph without a completion receipt can only enter a new rerun
+when its exact five importer/project sets, all source-authored dependency
+specifiers and frozen resolved versions match, the original three whole
+hoisted controls remain intact in the native-admitted root/ABI slot, and the
+original store/configuration and full native reader admission pass. The new
+immutable rerun-required attempt preserves current whole controls, original
+control identities and fresh admission. It does not complete the earlier failed
+postcondition. Only a new real normal package-manager return of zero, followed
+by fresh source/configuration/native-owner checks, unchanged post-controls and
+actual importer package/bin health, can create a v2 completion receipt. These
+health checks do not prove native dependency scripts or a native build complete.
+No metadata rewrite, force install or replacement dependency graph is used.
 
 Native admission failures expose only a closed diagnostic schema of fixed
 source-owned phase and refusal-code enums. The Node caller accepts only that
@@ -78,3 +90,17 @@ Reader bootstrap profile 20 binds 228 exact original files and the same four
 absent historical helper paths. It preserves all 19 prior profiles and other
 reader families. This is source admission only; it does not hot-adopt retained
 native outputs, migrate a legacy graph or establish native acceptance.
+
+The native pnpm behavior is explicit in the pinned
+[12.6 root-install selection](https://github.com/pnpm/pnpm/blob/v12.6.0/pnpm/crates/cli/src/cli_args/pipelines/selection.rs#L246-L261).
+An actual original e55 install returned zero and then failed the former four-only
+postcondition. Its failure and original metadata are preserved; the v2 path
+requires a new command and never creates a historical success receipt. Actual
+five-importer resolved dependency/dev/optional versions matched the source's
+workspace lock document, independently observed on the original runner.
+
+Native pnpm 12.6 can serialize equivalent nested configuration maps in different
+key order. The before/after configuration fingerprint recursively sorts object
+keys while preserving every value and array position. A changed semantic field
+still refuses completion. This does not adopt the old failed run: a new guarded
+package-manager return of zero and fresh before/after checks remain required.

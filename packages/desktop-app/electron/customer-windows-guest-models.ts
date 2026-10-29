@@ -122,8 +122,9 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const next=Buffer.from(JSON.stringify({...original.current,sha256:createHash('sha256').update(updated).digest('hex')}));
   try{custody.replacePrivate(receiptFile!,next);}finally{next.fill(0);}
  };
- const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();let phase='admission';res.once('close',()=>life.abort());return(async()=>{
+ const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();let phase='admission';const startedAt=performance.now(),startedUtc=new Date().toISOString(),timings:Record<string,number>={};const requestKind=req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')?'catalog':req.method==='POST'&&req.url==='/backend-api/codex/preflight'?'preflight':req.method==='POST'&&['/v1/responses','/backend-api/codex/responses','/v1/chat/completions'].includes(req.url??'')?'inference':null;const trace=requestKind!==null;const mark=(name:string)=>{timings[name]=Math.round(performance.now()-startedAt);};res.once('close',()=>life.abort());return(async()=>{
   await deps.admitBrokerRequest(req);await assertOwner();const count=(name:string)=>req.rawHeaders.filter((_,i)=>i%2===0&&req.rawHeaders[i].toLowerCase()===name).length;
+  if(trace)mark('admission');
   if(req.method==='GET'&&req.url==='/health'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({kind:'customer-windows-guest-model-worker-v1',installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}));return;}
   if(req.method==='GET'&&(req.url??'').startsWith('/backend-api/aura/')){
    if(!browser||count('x-aglit-guest-session-id')!==1||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-guest-session-id']!=='string'||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
@@ -142,7 +143,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
     } finally { original.credential.fill(0); }
   };
   if(req.method==='GET'&&['/v1/models','/backend-api/codex/models'].includes(req.url??'')){
-    const view=await catalog();await assertOwner();res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
+    const view=await catalog();mark('catalog-fetched');await assertOwner();mark('catalog-owner-checked');res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
     res.end(JSON.stringify({object:'list',default_model:view.defaultModel,data:view.models.map(model=>({...model,object:'model',owned_by:selection.provider}))}));return;
   }
   if(req.method==='POST'&&req.url==='/backend-api/codex/preflight'){res.writeHead(204);res.end();return;}
@@ -150,24 +151,27 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
   phase='session-authority';
   const sessionId=req.headers['x-aglit-session-id'];await authorize(sessionId);const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1048576){res.writeHead(413);res.end();return;}chunks.push(chunk);}
+  mark('session-authority-and-body');
   const body=Buffer.concat(chunks);
   let releaseModel:(()=>void)|undefined;
   try{
   phase='model-account';releaseModel=await acquireModel(life.signal);
+  mark('model-account-acquired');
   const requestModel=JSON.parse(body.toString('utf8')).model;
   if(!(await catalog()).models.some(model=>model.id===requestModel))throw Error();await authorize(sessionId);
+  mark('catalog-and-authority');
   const original=currentAccount();const sourceDigest=createHash('sha256').update(original.credential).digest('hex');
   try{if(selection.provider==='codex'&&accountHome)custody.replacePrivate(path.win32.join(accountHome,'auth.json'),original.credential);}finally{original.credential.fill(0);}
   const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:requestModel,expiresAt:Date.now()+240000});
   let prepared:Awaited<ReturnType<LocalInferenceDispatch['prepare']>>|undefined;
   phase='signed-dispatch';
-  try{prepared=await dispatch!.prepare({ownerId:owner.installationId,sessionId,grantId:id,path:requestPath,body});const address=inference!.address();if(!address||typeof address==='string')throw Error();
+  try{prepared=await dispatch!.prepare({ownerId:owner.installationId,sessionId,grantId:id,path:requestPath,body});const address=inference!.address();if(!address||typeof address==='string')throw Error();mark('signed-dispatch-prepared');
    phase='model-transport';
    const response=await fetch('http://127.0.0.1:'+address.port+requestPath,{method:'POST',headers:{...prepared.headers,'content-type':'application/json'},body:new Uint8Array(prepared.body),signal:AbortSignal.any([prepared.signal,life.signal])});
    const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=response.headers.get(name);if(value)headers[name]=value;}res.writeHead(response.status,headers);if(response.body)await pipeline(Readable.fromWeb(response.body as any),res);else res.end();
   }finally{prepared?.release();dispatch!.revoke(id);grants.delete(id);if(accountHome){const updated=custody.read(path.win32.join(accountHome,'auth.json'),65536);try{rotate(updated,sourceDigest);}finally{updated.fill(0);}}body.fill(0);}
   }finally{releaseModel?.();body.fill(0);}
- })().catch(()=>{console.warn('[CustomerWindowsModelWorker] Request unavailable at '+phase);if(!res.headersSent){res.writeHead(503,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({error:{code:'guest_model_unavailable',message:'Guest Windows model worker unavailable at '+phase}}));}else res.end();});};
+ })().catch(()=>{console.warn('[CustomerWindowsModelWorker] Request unavailable at '+phase);if(!res.headersSent){res.writeHead(503,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify({error:{code:'guest_model_unavailable',message:'Guest Windows model worker unavailable at '+phase}}));}else res.end();}).finally(()=>{if(trace){try{console.log(JSON.stringify({event:'customer_windows_model_request_timing',requestKind,startedAt:startedUtc,statusCode:res.statusCode,timings,durationMs:Math.round(performance.now()-startedAt)}));}catch{/* Observation never changes model delivery. */}}});};
  let checking=false;recheck=setInterval(()=>{if(checking||closed||!grants.size)return;checking=true;void(async()=>{custody.assertOwner();for(const [id,grant]of grants){try{if(grant.expiresAt<=Date.now())throw Error();await authorize(grant.sessionId);}catch{dispatch!.revoke(id);grants.delete(id);}}})().catch(()=>close()).finally(()=>{checking=false;});},1000);recheck.unref();
  deps.onStartupPhase?.('listen');
  starting=(async()=>{if(inference)await new Promise<void>((resolve,reject)=>{inference!.once('error',()=>reject(new Error('Windows guest model transport unavailable')));inference!.listen(0,'127.0.0.1',resolve);});})();await starting;await assertOwner();

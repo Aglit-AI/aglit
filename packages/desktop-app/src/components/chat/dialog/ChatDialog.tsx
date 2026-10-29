@@ -1499,18 +1499,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!isOpen) {
       return;
     }
-    return sessionEventsManager.subscribeToConnectionState((connectedSessionId, state) => {
-      if (state !== 'connected') {
-        return;
-      }
-      const targetSessionId =
-        sessionIdRef.current ??
-        sessionId ??
-        currentSession?.id ??
-        initialSession?.id ??
-        storeSessionKey ??
-        normalizedRouteSessionId ??
-        null;
+    const currentTargetSessionId = () =>
+      sessionIdRef.current ??
+      sessionId ??
+      currentSession?.id ??
+      initialSession?.id ??
+      storeSessionKey ??
+      normalizedRouteSessionId ??
+      null;
+    const hydrateConnectedSession = (connectedSessionId: string) => {
+      const targetSessionId = currentTargetSessionId();
       if (!targetSessionId || connectedSessionId !== targetSessionId) {
         return;
       }
@@ -1518,7 +1516,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // snapshot whenever the replacement subscription binds; the conversation store merges by
       // stable backend/client IDs so replayed messages and tool executions remain exactly once.
       hydrateSessionRequestRef.current(targetSessionId);
+    };
+    const unsubscribe = sessionEventsManager.subscribeToConnectionState((connectedSessionId, state) => {
+      if (state !== 'connected') {
+        return;
+      }
+      hydrateConnectedSession(connectedSessionId);
     });
+    // The stream may connect before this dialog's effect mounts. Subscribe first
+    // so a subsequent transition and the current-state read cannot leave a gap.
+    const targetSessionId = currentTargetSessionId();
+    if (targetSessionId && sessionEventsManager.getConnectionState(targetSessionId) === 'connected') {
+      hydrateConnectedSession(targetSessionId);
+    }
+    return unsubscribe;
   }, [
     currentSession?.id,
     initialSession?.id,
