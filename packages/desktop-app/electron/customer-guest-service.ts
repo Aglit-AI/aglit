@@ -204,6 +204,12 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
   const admitJobOwner = () => assertOwner();
   const responses = new Set<http.ServerResponse>();
   const server = http.createServer((request, response) => {
+    const ingressAt = new Date().toISOString(), ingressStart = performance.now();
+    const traceInference = request.method === 'POST' && ['/v1/responses', '/backend-api/codex/responses', '/v1/chat/completions'].includes(request.url ?? '');
+    const timings: Record<string, number> = { ingress: 0 };
+    const mark = (name: 'admittedJob' | 'reobservedJob' | 'workerDispatch') => {
+      if (traceInference) timings[name] = Math.round(performance.now() - ingressStart);
+    };
     responses.add(response); response.once('close', () => responses.delete(response));
     let phase='admission';
     void (async () => {
@@ -250,11 +256,15 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       const rawSession = request.headers[sessionHeader], sessionCount = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i].toLowerCase() === sessionHeader).length;
       if (sessionCount !== 1 || typeof rawSession !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(rawSession)) throw new Error('Actual guest session lookup required');
       phase='job-observation';
-      const admittedJob = await runtimeJobHandle(rawSession), handle = admittedJob.affinity.handle; await admit(request);
+      const admittedJob = await runtimeJobHandle(rawSession);
+      mark('admittedJob');
+      const handle = admittedJob.affinity.handle; await admit(request);
       if (!handle || closed) throw new Error('Selected guest worker unavailable');
       const contentLength = request.headers['content-length']; if (contentLength !== undefined && (typeof contentLength !== 'string' || !/^[0-9]{1,10}$/.test(contentLength) || Number(contentLength) > handle.worker.maxRequestBytes)) throw new Error('Guest request budget exceeded');
       phase='job-revalidation';
-      const observed = await observe(rawSession); await assertOwner();
+      const observed = await observe(rawSession);
+      mark('reobservedJob');
+      await assertOwner();
       if (affinities.get(rawSession) !== admittedJob.affinity || observed.state !== 'active' || observed.jobId !== admittedJob.affinity.jobId || observed.generationId !== admittedJob.affinity.generationId) throw new Error('Original active guest job unavailable');
       if (!admittedJob.existing) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original dispatch generation changed'); }
       handle.lease.assertCurrent();
@@ -263,6 +273,11 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
       request.once('end', () => clearTimeout(bodyDeadline)); if (request.method === 'GET' || request.readableEnded) clearTimeout(bodyDeadline);
       const settledResponse = () => { if (settled) return; settled = true; clearTimeout(bodyDeadline); permits.delete(request); handle.active--; if (handle.retired) retire(handle); };
       phase='worker-dispatch';
+      mark('workerDispatch');
+      if (traceInference) {
+        try { console.log(JSON.stringify({ event: 'customer_guest_inference_admission_timing', ingressAt, timings })); }
+        catch { /* Diagnostics cannot change admission or dispatch. */ }
+      }
       try { await handle.worker.handle(request, response); }
       catch { throw new Error('Original guest dispatch unavailable'); }
       finally { settledResponse(); }
