@@ -203,7 +203,7 @@ module.exports = async function afterPack(context) {
   if (macAppPath) {
     const macNames = require('../../../scripts/deploy/macos-app-display-name.cjs');
     macNames.assertMacAppHelperLookup(macAppPath);
-    macNames.localizeMacAppDisplayName(macAppPath);
+    macNames.localizeMacAppDisplayName(macAppPath, 'computer-use');
   }
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')

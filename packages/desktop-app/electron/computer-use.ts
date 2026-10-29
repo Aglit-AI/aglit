@@ -1,0 +1,176 @@
+import { app, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { container } from 'tsyringe';
+import { BaseRouter } from '../api/src/utils/base-router';
+import { FileStorageManager } from '../api/src/services/core/file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../api/src/services/core/oauth-storage-schema';
+import { SystemSettingsService } from '../api/src/services/system-settings-service';
+import { RemoteAccessService } from '../api/src/services/remote/remote-access-service';
+import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+import { UserOAuthRouter } from '../api/src/routers/user-oauth-router';
+import { createDesktopPublicApiClient, createBearerAuthHeaders } from '../api/src/utils/public-api-client';
+import { registerComputerUseNativeControl } from '../api/src/services/sdk/computer-use-control';
+import { detectComputerUseProviders } from './computer-use-providers';
+import { setComputerUseStartup } from './computer-use-startup';
+
+export const isComputerUse = (): boolean => process.argv.includes('--computer-use');
+
+type NativeSetup = {
+  permissions: () => Promise<unknown>;
+  requestPermissions: () => Promise<unknown>;
+};
+
+export function initializeComputerUse(setup: NativeSetup): void {
+  if (!isComputerUse()) return;
+  if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_LOCAL_GUEST === '1')
+    throw new Error('Computer Use cannot adopt an existing guest identity');
+  const storage = container.resolve<FileStorageManager>('FileStorageManager');
+  const profile = storage.userDataPath;
+  const root = path.dirname(profile);
+  if (path.basename(root) !== 'Aglit Computer Use' || path.basename(profile) !== 'profile' ||
+      fs.realpathSync(root) !== root || fs.lstatSync(profile).isSymbolicLink())
+    throw new Error('Dedicated Computer Use installation profile required');
+  const installation = JSON.parse(fs.readFileSync(path.join(root, 'installation.json'), 'utf8'));
+  if (installation.kind !== 'aglit-computer-use-installation-v1' ||
+      fs.realpathSync(installation.executable) !== fs.realpathSync(app.getPath('exe')))
+    throw new Error('Computer Use installed executable differs');
+  const settings = container.resolve(SystemSettingsService);
+  const remote = container.resolve<RemoteAccessService>('RemoteAccessService');
+  const local = (method: string, route: string) => BaseRouter.handleApiRequest({ method, path: route }, { isIpc: true });
+
+  // Read the explicit current session again after refresh. Never select an account
+  // by caller ID/email or use impersonation to register devices or invite people.
+  async function account() {
+    const token = await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storage);
+    const data = await storage.get<UnifiedOAuthStorage>(OAuthStorageHelper.STORAGE_KEY, 'sessions');
+    const current = data && OAuthStorageHelper.getExplicitCurrentSession(data);
+    if (!token || !current?.session.isActive || current.tokens.accessToken !== token ||
+        Date.parse(current.tokens.expiresAt) <= Date.now() || !Number.isFinite(Date.parse(current.tokens.expiresAt)) ||
+        Date.parse(current.session.expiresAt) <= Date.now() || !Number.isFinite(Date.parse(current.session.expiresAt)))
+      throw new Error('Sign in with aglit init first');
+    const headers: Record<string, string> = current.publicApiSession?.sessionId
+      ? { Cookie: `aglit_session_id=${encodeURIComponent(current.publicApiSession.sessionId)}`,
+          ...(current.publicApiSession.csrfToken ? { 'X-AGLIT-CSRF': current.publicApiSession.csrfToken } : {}) }
+      : createBearerAuthHeaders(token) as Record<string, string>;
+    return { userId: current.user.id, email: current.user.email, headers };
+  }
+
+  async function publicRequest(route: string, input: Record<string, unknown>, method: 'GET' | 'POST' | 'DELETE' = 'GET') {
+    const { headers, userId } = await account();
+    if (method === 'DELETE' && route === '/users/me/devices/:deviceId') {
+      const owner = await storage.get<{ userId: string; deviceId: string }>('computer-use', 'registration-owner');
+      if (!owner || owner.userId !== userId || owner.deviceId !== input.deviceId)
+        throw new Error('Sign in as this Computer Use installation owner to revoke its registration');
+    }
+    const client = createDesktopPublicApiClient();
+    const url = client.resolveUrl(route as never, input as never);
+    const body = Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'teamId' && key !== 'deviceId'));
+    const response = await fetch(url, {
+      method, headers: { ...headers, Origin: new URL(url).origin, ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}) },
+      ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
+      redirect: 'error', signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 404 && method === 'DELETE' && route === '/users/me/devices/:deviceId') return { deleted: true, alreadyAbsent: true };
+    if (!response.ok) throw new Error(`Account/team request denied (${response.status})`);
+    return response.json();
+  }
+
+  async function status() {
+    const config = await settings.getSettings();
+    const access = await remote.getUserRemoteAccessInfo({ repairManagedTunnel: false });
+    let email: string | null = null;
+    try { email = (await account()).email; } catch { /* Signed out is a real status. */ }
+    return {
+      product: 'Aglit Computer Use', version: app.getVersion(), running: true, pid: process.pid,
+      email, name: config.remoteAccessDeviceName || null, deviceId: config.remoteAccessDeviceId || null,
+      teamId: (await storage.get<{ teamId?: string }>('computer-use', 'team'))?.teamId || null,
+      sharing: 'owner-account',
+      enabled: config.enableAnywhereAccess === true,
+      connected: config.enableAnywhereAccess === true && access.enabled && Boolean(access.tunnelUrl),
+      permissions: await setup.permissions(), provider: config.providerSettings?.chatProvider || null,
+      consoleUrl: 'https://console.aglit.ai/',
+      // This is intentionally not a security guarantee based on health/status.
+      security: { transport: 'existing-device-bound-remote-access', endToEndAcceptance: 'requires-viewer-verification' },
+    };
+  }
+
+  async function disable() {
+    await settings.updateSettings({ enableAnywhereAccess: false });
+    await container.resolve(RemoteSessionService).revokeAllSessions();
+    await remote.stopComputerUseRemoteAccess();
+    const config = await settings.getSettings();
+    let cloudRevocation = 'not-registered';
+    if (config.remoteAccessDeviceId && await storage.get('computer-use', 'registration-owner')) {
+      try {
+        await publicRequest('/users/me/devices/:deviceId', { deviceId: config.remoteAccessDeviceId }, 'DELETE');
+        cloudRevocation = 'confirmed';
+      } catch { cloudRevocation = 'pending'; }
+    }
+    return { enabled: false, cloudRevocation };
+  }
+
+  registerComputerUseNativeControl(async input => {
+    switch (input.action) {
+      case 'status': return status();
+      case 'login': {
+        const result = await local('GET', '/oauth/google/auth-url') as { authUrl?: string };
+        const url = new URL(result.authUrl || '');
+        if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com') throw new Error('Unexpected sign-in URL');
+        await shell.openExternal(url.href);
+        return { opened: true };
+      }
+      case 'permissions': return setup.requestPermissions();
+      case 'enable': {
+        await account();
+        const config = await settings.getSettings();
+        if (!config.remoteAccessDeviceName || !config.providerSettings?.chatProvider)
+          throw new Error('Complete aglit init before enabling Anywhere Access');
+        const permissions = await setup.permissions() as { supported?: boolean; screenRecording?: string; accessibility?: string };
+        if (permissions.supported && (permissions.screenRecording !== 'granted' || permissions.accessibility !== 'granted'))
+          throw new Error('Screen Recording and Accessibility permissions are required');
+        return { ready: true };
+      }
+      case 'disable': return disable();
+      case 'providers': {
+        await account();
+        return { preferred: (await settings.getSettings()).providerSettings?.chatProvider || null, providers: await detectComputerUseProviders() };
+      }
+      case 'configure': {
+        await account();
+        if (input.provider && !(await detectComputerUseProviders()).some(provider => provider.provider === input.provider && provider.authenticated))
+          throw new Error('Selected provider has no usable local login. Sign in with that provider and rerun aglit init.');
+        if (input.teamId) await publicRequest('/companies/teams/:teamId/access', { teamId: input.teamId });
+        await settings.updateSettings({ remoteAccessDeviceName: input.name.trim() });
+        if (input.provider) await settings.updateSettings({ providerSettings: { chatProvider: input.provider as 'codex' | 'claude', chatModel: 'system' } });
+        // Selection is invitation context only. It cannot enroll a host in a team
+        // or grant team members access to an independently owned computer.
+        await storage.put('computer-use', 'team', { teamId: input.teamId || null });
+        setComputerUseStartup(true);
+        return status();
+      }
+      case 'teams': return publicRequest('/companies/me/roles', {});
+      case 'invite': return publicRequest('/companies/teams/:teamId/access', {
+        teamId: input.teamId, action: 'invite', value: input.email.trim().toLowerCase(),
+      }, 'POST');
+      case 'uninstall': {
+        const config = await settings.getSettings();
+        // Require the cloud revocation receipt before destroying credentials. On
+        // network failure leave the installation available for a safe retry.
+        await disable();
+        if ((await settings.getSettings()).enableAnywhereAccess) throw new Error('Remote access is still enabled');
+        if (config.remoteAccessDeviceId && await storage.get('computer-use', 'registration-owner'))
+          await publicRequest('/users/me/devices/:deviceId', { deviceId: config.remoteAccessDeviceId }, 'DELETE');
+        setComputerUseStartup(false);
+        await local('POST', '/oauth/logout');
+        fs.writeFileSync(path.join(root, 'uninstalling.json'), JSON.stringify({
+          kind: 'aglit-computer-use-uninstall-v1', root, revoked: true, pid: process.pid,
+        }) + '\n', { flag: 'wx', mode: 0o600 });
+        // Give the native socket time to return its revocation receipt.
+        setTimeout(() => app.quit(), 500);
+        return { revoked: true, quitting: true, pid: process.pid };
+      }
+      default: throw new Error('Unsupported native Computer Use command');
+    }
+  });
+}

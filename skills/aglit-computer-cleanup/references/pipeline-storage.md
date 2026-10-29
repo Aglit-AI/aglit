@@ -133,3 +133,17 @@ revision after Windows publication changes; its Mac existing-input first-byte
 registration and helper were unchanged. Review those exact bytes and extend only
 that consumer compatibility set, then verify a real native collection and free
 bytes. Never treat an unrelated code revision as an active artifact reference.
+
+After an Agle guest reboot, closed publication-copy cleanup rejected unchanged
+inodes because st_dev changed from 16777230 to 16777229. The original volume
+UUID, physical binding and every other directory identity field still matched.
+Use that already-verified stable volume UUID while comparing saved identities;
+require all current payload paths to remain on that same current native device,
+and retain exact inode/birth/owner/metadata, byte hashes and native closure checks.
+
+A successful release can be followed by an unrelated Wrangler transport failure.
+Do not purge its pending publication or replay it from `fetch failed` alone. The
+exact native reconciliation may record `unchanged` only after original publisher
+closure and two complete fresh observations matching all four original Worker
+identities. Keep the native output and reconciliation receipt, then use the normal
+new-publication path. This outcome is distinct from provider rejection and success.

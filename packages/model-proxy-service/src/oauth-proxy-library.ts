@@ -1,14 +1,14 @@
-import {customerOAuthDeviceOnlyProviders} from '../../host-setup-shared/src/contracts/customer-oauth-account';
-import {parseMacStoreEngineEvent} from '../../host-setup-shared/src/contracts/customer-mac-store-engine';
-import { accountModelDefault } from '../../host-setup-shared/src/contracts/account-model-default';
-import { startGrokBrowserOAuth } from './grok-browser-oauth';
+import {customerOAuthDeviceOnlyProviders} from '@aglit-ai/host-setup-shared/contracts/customer-oauth-account';
+import {parseMacStoreEngineEvent} from '@aglit-ai/host-setup-shared/contracts/customer-mac-store-engine';
+import { accountModelDefault } from '@aglit-ai/host-setup-shared/contracts/account-model-default';
+import { startGrokBrowserOAuth } from './grok-browser-oauth.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { spawn, execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '../../host-setup-shared/src/contracts/oauth-proxy-release.cjs';
+import { oauthProxyLibraryRelease, checkOAuthProxyExecutable } from '@aglit-ai/host-setup-shared/oauth-proxy-release';
 export { oauthProxyLibraryRelease };
 
 export type OAuthProxyProvider = 'codex' | 'grok' | 'muse' | 'antigravity' | 'claude';
