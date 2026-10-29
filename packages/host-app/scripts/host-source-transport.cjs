@@ -23,10 +23,10 @@ function sourceFile(root,name,limit){
  }finally{fs.closeSync(fd);}
 }
 function closed(input,keys){return !!input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).sort().join(',')===keys.slice().sort().join(',');}
-async function createHostSourceTransport({output,id,validateHostPid,onStarted,onRestartRequested,hostSource=true}){
+async function createHostSourceTransport({output,id,validateHostPid,onStarted,onRestartRequested,onRestartRejected,hostSource=true}){
  if(typeof hostSource!=='boolean'||(hostSource&&(typeof output!=='string'||!path.isAbsolute(output)||path.resolve(output)!==output||typeof uid!=='number'))||typeof id!=='string'||
   !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)||
-  [validateHostPid,onStarted,onRestartRequested].some(value=>typeof value!=='function'))throw Error('An owned Host source transport session is required');
+  [validateHostPid,onStarted,onRestartRequested].some(value=>typeof value!=='function')||onRestartRejected!==undefined&&typeof onRestartRejected!=='function')throw Error('An owned Host source transport session is required');
  if(hostSource)privateDirectory(output);
  const {parseDevelopmentGeneration}=require('../../host-setup-shared/src/contracts/customer-desktop-development.cjs');
  const desktopWaiters=new Map();let desktopSnapshot,desktopRevision=0;
@@ -93,7 +93,7 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
    for await(const chunk of request){size+=chunk.length;if(size>1024)return reject(response,413,'Host status messages must be at most 1024 bytes');chunks.push(chunk);}
    let status;try{status=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{return reject(response,400,'A valid Host status message is required');}
    const desktopStatus=['desktop-source-staged','desktop-source-ready','desktop-source-failed'].includes(status?.kind);
-   if(!(desktopStatus?closed(status,['kind','pid','generationSha256'])&&typeof status.generationSha256==='string'&&/^[a-f0-9]{64}$/.test(status.generationSha256):closed(status,['kind','pid'])&&['started','restart-requested'].includes(status.kind))||!Number.isSafeInteger(status.pid)||status.pid<2||status.pid>2147483647)return reject(response,400,'A closed Host status message is required');
+   if(!(desktopStatus?closed(status,['kind','pid','generationSha256'])&&typeof status.generationSha256==='string'&&/^[a-f0-9]{64}$/.test(status.generationSha256):closed(status,['kind','pid'])&&['started','restart-requested','restart-rejected'].includes(status.kind))||!Number.isSafeInteger(status.pid)||status.pid<2||status.pid>2147483647)return reject(response,400,'A closed Host status message is required');
    try{if(await validateHostPid(status.pid)===false)throw Error();}catch{return reject(response,403,'The selected running development Host is required');}
    if(closedTransport)return reject(response,503,'Host source session has closed');
    if(desktopStatus){
@@ -103,7 +103,9 @@ async function createHostSourceTransport({output,id,validateHostPid,onStarted,on
     if(status.kind==='desktop-source-staged')pending.staged.resolve(staged);
     else if(status.kind==='desktop-source-ready'){pending.staged.resolve(staged);pending.ready.resolve(staged);}
     else{pending.staged.reject(Error('Desktop source staging or readiness failed; the existing runtime is preserved'));pending.ready.reject(Error('Desktop source staging or readiness failed; the existing runtime is preserved'));}
-   }else if(status.kind==='started')await onStarted(status.pid);else if(!stopping)await onRestartRequested(status.pid);
+   }else if(status.kind==='started')await onStarted(status.pid);
+   else if(status.kind==='restart-rejected'){if(stopping||!onRestartRejected)return reject(response,409,'The original pending Host restart is required');await onRestartRejected(status.pid);}
+   else if(!stopping)await onRestartRequested(status.pid);
    response.writeHead(204,{'Cache-Control':'no-store'});response.end();
   }catch{return reject(response,503,'A complete compiled Host source snapshot is not available yet');}
  });

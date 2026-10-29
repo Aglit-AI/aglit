@@ -1,5 +1,5 @@
 import {recordCustomerWindowsReconnectFailure} from './customer-windows-reconnect-diagnostics';
-import {getMacDevelopmentSourceCapability} from './customer-mac-development-capability';
+import {getMacDevelopmentSourceCapability,resumeMacDevelopmentSourceAfterQuitVeto} from './customer-mac-development-capability';
 import {startCustomerDesktopSourceReceiver} from './customer-desktop-source-receiver';
 import {ensureCustomerDesktopDevelopmentRuntime} from './customer-desktop-development-runtime';
 import { mountCustomerMacStoreBilling } from './customer-mac-store-billing';
@@ -615,17 +615,19 @@ async function startController() {
     cleanupStage='cleanup-preflight';await downloadObserver.preflightCleanup();
     cleanupStage='cleanup-producers';
     if(macSourceTransports.size){
+      cleanupStage='source-selection';
       if(!setup||!('custody' in setup))throw Error('Original source mini computer setup is unavailable');
       // An already-running setup operation can still present its product after
       // new IPC is blocked. Join/veto it before releasing this owning viewer.
       setup.assertSelectionIdle();
     }
-    const resumeSource=await macSourceReceiver?.quiesce();
+    cleanupStage='source-quiesce';const resumeSource=await macSourceReceiver?.quiesce();
     // Source VM RAM restores can retain stale VirtIOFS handles. Close only the
     // idle original development runtime and observe a real guest OS shutdown.
     const releaseSourceViewer=macSourceTransports.size>0&&!window.isDestroyed()&&window.webContents.getURL()!==entry;
     try{
       if(releaseSourceViewer){
+        cleanupStage='source-viewer';
         // Normal document navigation releases only this Host's viewer. Foreign
         // WebRTC viewers and provider/session ownership still veto cold-close.
         nativeSdk.revoke();await showPrimary(true);
@@ -633,6 +635,7 @@ async function startController() {
       }
       const sourceTransport=[...macSourceTransports].at(-1);
       if(sourceTransport){
+        cleanupStage='source-guest';
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'closing-guest'}));
         await sourceTransport.coldClose();
         console.info(JSON.stringify({kind:'aglit-host-source-cold-close-v1',phase:'guest-stopped'}));
@@ -642,7 +645,7 @@ async function startController() {
       if(releaseSourceViewer&&!window.isDestroyed())try{await showPrimary()}catch{console.error('The original development viewer could not reopen')}
       throw error;
     }
-    await macSourceReceiver?.close();macSourceCancellation.abort();
+    cleanupStage='source-transports';await macSourceReceiver?.close();macSourceCancellation.abort();
     await Promise.all([...macSourceTransports].map(transport=>transport.close()));macSourceTransports.clear();
     await sourceReceiver?.dispose();
     storeBilling.dispose();
@@ -671,10 +674,20 @@ async function startController() {
     await closeCustomerWindowsNativeOwnerVerifier();
   })().catch(async error => {
     if(process.platform==='win32')await recordCustomerWindowsReconnectFailure(app.getPath('userData'),cleanupStage,error);
+    if(signedMacSource){
+      const reason=error instanceof Error?new Map([
+        ['Original source mini computer setup is unavailable','setup-unavailable'],
+        ['The original Host viewer could not close','viewer-open'],
+        ['Guest viewers must drain before changing development source','viewers-active'],
+        ['Guest provider work must finish before changing development source','provider-work'],
+        ['Mini computer must shut down before reopening development source','shutdown-unconfirmed'],
+      ]).get(error.message)??'cleanup-failed':'cleanup-failed';
+      console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:cleanupStage,reason}));
+    }
     closing = undefined; throw error;
   });
   app.on('before-quit', event => { if (quitting) return; event.preventDefault(); void cleanup().then(async () => { await updateCustody?.dispose(); quitting = true; app.quit(); })
-    .catch(() => { void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
+    .catch(async() => { if(signedMacSource)try{await resumeMacDevelopmentSourceAfterQuitVeto(signedMacSource)}catch{console.error(JSON.stringify({kind:'aglit-host-source-cleanup-veto-v1',phase:'source-resume',reason:'observer-resume-failed'}))}void dialog.showErrorBox('Mini computer cleanup could not finish', 'Keep Aglit open and stop your mini computer before quitting.'); }); });
   window.on('close', event => {
     if (quitting) return;
     event.preventDefault();

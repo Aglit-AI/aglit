@@ -62,7 +62,8 @@ async function main(args=process.argv.slice(2)){
     if(!args.includes('--aglit-host-source='+id)||!args.includes('--aglit-host-source-transport='+transport.port+':'+transport.publicKey))throw Error('Original development source session required');
    },
    onStarted:pid=>{if(hostPid&&hostPid!==pid&&alive(hostPid))throw Error('Development Host already owns this source session');hostPid=pid;restartAt=undefined;launchDeadline=undefined;started();console.info(JSON.stringify({kind:'aglit-native-host-source-started-v1',pid,source}));},
-   onRestartRequested:pid=>{if(pid!==hostPid||stopping)throw Error('Original live development Host required');restartAt=Date.now();}
+   onRestartRequested:pid=>{if(pid!==hostPid||stopping||restartAt)throw Error('Original live development Host required');restartAt=Date.now();},
+   onRestartRejected:pid=>{if(pid!==hostPid||stopping||!restartAt)throw Error('Original pending development Host restart required');restartAt=undefined;console.info(JSON.stringify({kind:'aglit-native-host-source-restart-vetoed-v1',pid}));}
   });
   const developmentEnv={...process.env,NODE_ENV:'development'};
   delete developmentEnv.AGLIT_DEV_AUTO_RESTART;
