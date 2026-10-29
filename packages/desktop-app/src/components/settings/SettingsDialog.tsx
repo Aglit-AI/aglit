@@ -1,4 +1,5 @@
 import { SubscriptionIntroduction } from './SubscriptionIntroduction';
+import releasePolicy from '../../../../host-setup-shared/src/billing/release-policy.json';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -724,7 +725,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       {
         id: 'billing',
         label: 'Billing',
-        description: 'Shared subscription and store purchases.',
+        description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
         Icon: CreditCard,
       },
       {
@@ -1333,7 +1334,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Shared subscription and store purchases.',
+            description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
             Icon: CreditCard,
             status: undefined,
           },
@@ -1371,7 +1372,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           {
             id: 'billing-overview',
             label: 'Billing',
-            description: 'Shared subscription and store purchases.',
+            description: releasePolicy.paidAccessEnabled ? 'Shared subscription and store purchases.' : 'Free personal access and existing subscription management.',
             Icon: CreditCard,
             status: undefined,
           },

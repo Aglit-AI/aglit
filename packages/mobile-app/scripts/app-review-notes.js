@@ -1,3 +1,4 @@
+const releasePolicy = require('../../host-setup-shared/src/billing/release-policy.json');
 const subscriptionCopy = require('../../host-setup-shared/src/ui/subscription-copy.json');
 const PREVIOUS_APP_PURPOSE_REVIEW_NOTE =
   'Aglit is not monetizing access. The app lets people turn their own computers into devices they can remotely control.';
@@ -15,8 +16,12 @@ const RETIRED_PURPOSE_NOTES = [
   'Aglit is currently free and does not monetize access. We plan to soon open it up to anyone so they can turn their own computer into a remote employee for free. Monetization will be added at a later time.',
 ];
 // Keep room for Apple's existing reviewer instructions; UI marketing copy can grow.
-const APP_PURPOSE_REVIEW_NOTE =
+const PAID_APP_PURPOSE_REVIEW_NOTE =
   `Aglit creates remotely controlled AI mini computers. ${subscriptionCopy.description} ${subscriptionCopy.accountTrial} Existing account trial expirations and verified paid access are preserved. ${subscriptionCopy.enterprise} ${subscriptionCopy.aiCredits} The App Store auto-renewable subscription (ai.aglit.anywhere.monthly) is separate from the account trial: eligible new subscribers receive one month free, then US$4.99/month in the US, with localized store pricing. It renews monthly unless cancelled in App Store subscription settings. Plans open only when requested; Back to app returns to the app without purchasing or blocking free personal use. Restore Purchases, Switch Accounts, Manage or cancel subscription, Privacy Policy and Apple Standard EULA remain accessible. Submit the subscription version and group with this binary and a real purchase-screen review screenshot. Attach a screen recording showing Back to app, reopening, price/duration, restore and legal links to App Review Information.`;
+
+const FREE_APP_PURPOSE_REVIEW_NOTE = 'Aglit creates remotely controlled AI mini computers. This release is free for personal use, including Anywhere Access. No purchase or subscription is required, and it has no paid trial, checkout or paywall. The bundled release policy disables new purchases; existing purchase implementations and product records are dormant. Existing subscriptions are not canceled automatically; users can manage them in their store account. Enterprise use requires a license: support@aglit.ai. AI provider credits and optional third-party services are separate. Privacy Policy and Apple Standard EULA links remain available. Submit this free binary as an app-only review with no dormant In-App Purchase products.';
+const APP_PURPOSE_REVIEW_NOTE = releasePolicy.paidAccessEnabled ? PAID_APP_PURPOSE_REVIEW_NOTE : FREE_APP_PURPOSE_REVIEW_NOTE;
+RETIRED_PURPOSE_NOTES.push(PAID_APP_PURPOSE_REVIEW_NOTE, FREE_APP_PURPOSE_REVIEW_NOTE);
 
 function mergeAppReviewNotes(existingNotes, additionalNotes = '') {
   const existing = typeof existingNotes === 'string' ? existingNotes.trim() : '';
