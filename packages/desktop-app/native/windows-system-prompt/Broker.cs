@@ -20,6 +20,7 @@ internal static class PromptBroker {
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=16};
  static readonly SecurityIdentifier SystemSid=new SecurityIdentifier("S-1-5-18");
  static readonly SecurityIdentifier AdminSid=new SecurityIdentifier("S-1-5-32-544");
+ static int InstallStage=100;
  static string Root {get{return Path.GetDirectoryName(typeof(PromptBroker).Assembly.Location);}}
  static string Exe {get{return typeof(PromptBroker).Assembly.Location;}}
  static Dictionary<string,object> Object(string value){return Json.Deserialize<Dictionary<string,object>>(value);}
@@ -53,34 +54,45 @@ internal static class PromptBroker {
  static bool Alive(Dictionary<string,object> plan){try{Owner(plan);return DateTime.UtcNow<DateTime.Parse(Text(plan,"expires",64),null,System.Globalization.DateTimeStyles.RoundtripKind);}catch{return false;}}
 
  static int Install(string source,string expectedHash){
+  InstallStage=101;
   if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new UnauthorizedAccessException();
+  InstallStage=102;
   var bytes=File.ReadAllBytes(source);if(!Equal(Hash(bytes),expectedHash))throw new InvalidDataException();
+  InstallStage=103;
   var plan=ParsePlan(Encoding.UTF8.GetString(bytes));Owner(plan);if(!Alive(plan)||!Equal(Hash(File.ReadAllBytes(Exe)),Text(plan,"sourceSha256",64)))throw new InvalidDataException();
+  InstallStage=104;
   string name="AglitSystemPromptDev-"+Text(plan,"id",36),folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),name);
   Canonical(Path.GetDirectoryName(folder));if(Directory.Exists(folder)||File.Exists(folder))throw new IOException();
   var security=new DirectorySecurity();security.SetOwner(AdminSid);security.SetAccessRuleProtection(true,false);
   foreach(var sid in new[]{AdminSid,SystemSid})security.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
-  Directory.CreateDirectory(folder,security);
   string installed=Path.Combine(folder,"PromptBroker.exe"),configuration=Path.Combine(folder,"plan.json");
   dynamic scheduler=null,root=null,task=null;
   try{
+   InstallStage=105;Directory.CreateDirectory(folder,security);
+   InstallStage=106;
    File.WriteAllBytes(installed,File.ReadAllBytes(Exe));if(!Equal(Hash(File.ReadAllBytes(installed)),Text(plan,"sourceSha256",64)))throw new IOException();
    File.WriteAllBytes(configuration,bytes);
+   InstallStage=107;
    foreach(var file in new[]{installed,configuration}){var acl=File.GetAccessControl(file);acl.SetOwner(AdminSid);File.SetAccessControl(file,acl);Protected(file,Text(plan,"sid",190));}
-   scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();root=scheduler.GetFolder("\\");dynamic definition=scheduler.NewTask(0);
+   InstallStage=108;scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();root=scheduler.GetFolder("\\");dynamic definition=scheduler.NewTask(0);
+   InstallStage=109;
    definition.RegistrationInfo.Description="Aglit scoped local system-prompt development check; expires in five minutes.";
    definition.Principal.UserId="SYSTEM";definition.Principal.LogonType=5;definition.Principal.RunLevel=1;
    definition.Settings.ExecutionTimeLimit="PT6M";definition.Settings.DisallowStartIfOnBatteries=false;definition.Settings.StopIfGoingOnBatteries=false;
    dynamic action=definition.Actions.Create(0);action.Path=installed;action.Arguments="--broker";action.WorkingDirectory=folder;
-   task=root.RegisterTaskDefinition(name,definition,2,"SYSTEM",null,5,null);task.Run(null);
+   InstallStage=110;task=root.RegisterTaskDefinition(name,definition,2,"SYSTEM",null,5,null);task.Run(null);
+   InstallStage=111;
    var clock=Stopwatch.StartNew();bool started=false;
-   while(clock.ElapsedMilliseconds<335000){task.Refresh();int state=task.State;if(state==4)started=true;else if(started)break;if(clock.ElapsedMilliseconds>15000&&!started)throw new IOException();System.Threading.Thread.Sleep(250);}
+   // IRegisteredTask.State is live. Refresh belongs to IRunningTask, not this
+   // registration; calling it here used to tear down every approved setup.
+   while(clock.ElapsedMilliseconds<335000){int state=task.State;if(state==4)started=true;else if(started)break;if(clock.ElapsedMilliseconds>15000&&!started)throw new IOException();System.Threading.Thread.Sleep(250);}
    return 0;
   }finally{
-   if(task!=null){try{task.Stop(0);}catch{}try{root.DeleteTask(name,0);}catch{}}
+   bool stopped=task==null;
+   if(task!=null){try{task.Stop(0);}catch{}var deadline=Stopwatch.StartNew();while(deadline.ElapsedMilliseconds<5000){try{if(task.GetInstances(0).Count==0){stopped=true;break;}}catch{break;}System.Threading.Thread.Sleep(100);}if(stopped)try{root.DeleteTask(name,0);}catch{}}
    // Exact files in this newly created private directory only; no recursive deletion.
-   foreach(string file in new[]{configuration,installed})try{File.Delete(file);}catch{}
-   try{Directory.Delete(folder,false);}catch{}
+   if(stopped){foreach(string file in new[]{configuration,installed})try{File.Delete(file);}catch{}
+    try{Directory.Delete(folder,false);}catch{}}
   }
  }
 
@@ -167,5 +179,5 @@ internal static class PromptBroker {
    WriteLine(pipe,Json.Serialize(result));return 0;
   }
  }
- [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return 1;}}
+ [STAThread]static int Main(string[] args){try{if(args.Length==3&&args[0]=="--install")return Install(args[1],args[2]);if(args.Length==1&&args[0]=="--broker")return Broker();if(args.Length==3&&args[0]=="--worker")return Worker(args[1],Int32.Parse(args[2]));return 2;}catch{return args.Length>0&&args[0]=="--install"?InstallStage:1;}}
 }

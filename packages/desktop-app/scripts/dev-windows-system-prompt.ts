@@ -75,7 +75,9 @@ try{$p=Start-Process -FilePath $r.executable -ArgumentList @('--install',('"'+$r
   installerDone = new Promise(resolve => installer!.once('close', code => { write({ stage: 'installer_exited', code }); resolve(code); }));
   write({ stage: 'administrator_setup_pending', expires_in_seconds: 300,
     backendPid: process.pid, installerPid: installer.pid, admissionId: id });
-  const deadline = Date.now() + 90000;
+  // Keep the human approval window within the five-minute admission while
+  // reserving at least one minute for native inspection/response and cleanup.
+  const deadline = Math.min(Date.now() + 240000, expires - 60000);
   let ready = false;
   while (Date.now() < deadline && installer.exitCode === null) {
     try {
