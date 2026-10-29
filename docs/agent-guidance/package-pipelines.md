@@ -272,16 +272,16 @@ The configured Agle LAN SSH route became unresponsive during source checks. The 
 ## Retained native pnpm namespace recovery
 
 A successful pnpm child is separate from its custody wrapper's final reference
-check. If a Desktop dependency attempt retains the original store and metadata
-locks after its wrapper closes, inspect the exact retained attempt:
+check. If a Desktop or Model dependency attempt retains the original store and
+metadata locks after its wrapper closes, inspect the exact retained attempt:
 
 ```sh
 python3 scripts/deploy/recover-native-pnpm-owner.py <attempt-id>
 ```
 
-The recovery accepts only the original four successful, joined Desktop discovery
-and install commands. It checks the private unchanged records, original protocol
-hashes, kernel process absence, a complete package-manager census and native
+The recovery accepts only the original four successful, joined Desktop or Model
+discovery and install commands. It checks the private unchanged records, original
+protocol hashes, kernel process absence, a complete package-manager census and native
 store/cache references. Live, reused or uncertain processes and other command
 shapes remain held. Use `--apply` only after inspection succeeds. It records the
 intent and renames the two exact closed owner directories, retaining both owners
@@ -291,8 +291,8 @@ closure receipt, or authorize source retirement. Resume through normal Pipeline
 admission afterward; a wrapper failure never becomes a successful release.
 
 Native pnpm idle maintenance first retries qualified namespace recovery. A closed
-Desktop install, or an interrupted idle prune with exactly its three joined
-discovery commands, can release its original namespace locks only after the
+Desktop or Model install, or an interrupted idle prune with exactly its three
+joined discovery commands, can release its original namespace locks only after the
 recorded caller, guardian and children are absent and a fresh native reference
 census passes. For interrupted prune, the exact outer retention store owner is
 also retained by exclusive rename. Original records and payloads stay intact;
