@@ -29,7 +29,7 @@ export async function bootCustomerWindowsOpenVmmBlankDisk(context:Context):Promi
   const result=await new Promise<{pulses:number;diskWritten:boolean}>((resolve,reject)=>{
    let settled=false;
    const finish=(error?:Error,value?:{pulses:number;diskWritten:boolean})=>{if(settled)return;settled=true;clearTimeout(timer);if(error){cancel();reject(error);}else resolve(value!);};
-   const timer=setTimeout(()=>finish(Error('First-boot Worker completion unavailable; computer preserved')),35000);
+   const timer=setTimeout(()=>finish(Error('First-boot Worker completion unavailable; computer preserved')),45000);
    worker!.once('error',()=>finish(Error('First-boot Worker unavailable; computer preserved')));
    worker!.once('exit',()=>{if(!settled)finish(Error('First-boot Worker closed without completion; computer preserved'));});
    worker!.on('message',(message:unknown)=>{
