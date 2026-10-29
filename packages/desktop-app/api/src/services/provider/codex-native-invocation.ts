@@ -1280,13 +1280,15 @@ export const spawnCodexNativeInvocation = (initialOptions: CodexNativeInvocation
       reattachNative: async next => {
         await turn.settled();
         if (!conversation.canRetain()) throw new Error('Original native owner is not idle');
+        // Rejected proof must retain the previous owner's teardown authority and
+        // completed channels; the next request's handle does not exist yet.
+        await conversation.reattach(next.input);
         turn.release();
         options = next;
         reattached = true;
         admission = newAdmission();
         turn = nativeTurnChannels();
         const handle = makeHandle();
-        await conversation.reattach(next.input);
         return handle;
       },
     };
