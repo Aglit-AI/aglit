@@ -870,7 +870,7 @@ async function runPass(config,targets,options,stopped,onSource,packageSourceComm
                 const successorTarget={...originalTarget};
                 applyPackagePipeline(successorTarget,currentContext.target.directory,nextSource,config);
                 successor=await freshBuild.admitLatestCommandSuccessor({config,target:successorTarget,journal:buildJournal,signature:releaseSignature(config,successorTarget),recoveryJournal,packageSourceCommit:nextSource,
-                  publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
+                  publish:()=>publishReport(config),assertClosedCommandPredecessor:workerAdmission?.assertClosedCommandPredecessor,assertCurrentTargetPreparation:workerAdmission?.assertCurrentTargetPreparation,serialOwner:workerAdmission?.serialOwner,shouldStop:stopped});
               }finally{if(successor!==false&&!successor?.ordinary){packageWorkAttempted=true;targetWorkAttempted=true;}}
               ordinarySuccessor=successor?.ordinary;
               currentContext=targetContext(config,originalTarget);file=currentContext.stateFile;
@@ -1098,6 +1098,7 @@ async function runMain(setInvocation) {
         {assertClosedPreparationPredecessor:(source,targetId,requestedAt)=>workerJournal.assertClosedPreparationPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,requestedAt),
           assertUnstartedTarget:(targetId,createdAt,source)=>workerJournal.assertUnstartedTarget(workerBinding.owner,workerBinding.attemptId,targetId,createdAt,source),
           assertClosedCommandPredecessor:(source,targetId,failedAt)=>workerJournal.assertClosedCommandPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,failedAt),
+          assertCurrentTargetPreparation:(targetId,source)=>workerJournal.assertCurrentTargetPreparation(workerBinding.owner,workerBinding.attemptId,targetId,source),
           assertClosedTargetSource:(source,targetId,completedAt)=>workerJournal.assertClosedTargetPredecessor(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           assertSuccessfulPausedTarget:(source,targetId,completedAt)=>workerJournal.assertSuccessfulPausedTarget(workerBinding.owner,workerBinding.attemptId,source,targetId,completedAt),
           noteTargetMetadataOnly:targetId=>workerJournal.noteTargetMetadataOnly(workerBinding.owner,workerBinding.attemptId,targetId)});
